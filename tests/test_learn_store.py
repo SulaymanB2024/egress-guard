@@ -34,6 +34,11 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(json.loads(features), {"types": {"ping": 3, "image": 2}, "cookie_id": 1})
         with self.assertRaises(ValueError):
             store.add_observations(self.db, [{**row, "layer": "kernel"}])
+        timed = {"day": "2026-12-01", "layer": "proxy", "actor": "RobloxPlayer", "host": "ecsv2.roblox.com", "count": 1}
+        store.add_observations(self.db, [{**timed, "features": {"first_ts_min": 50, "last_ts_max": 60, "bursts": 1}},
+                                         {**timed, "features": {"first_ts_min": 40, "last_ts_max": 55, "bursts": 2}}])
+        merged = json.loads(self.db.execute("SELECT features FROM observations WHERE actor='RobloxPlayer'").fetchone()[0])
+        self.assertEqual(merged, {"first_ts_min": 40, "last_ts_max": 60, "bursts": 3})
 
     def test_first_snapshot_is_baseline_then_changes_are_dated(self):
         r1 = store.record_snapshot(self.db, "easyprivacy", "tracker", ["a.example", "b.example", "# comment"], date="2026-12-01")
