@@ -28,6 +28,174 @@
   if (browserPrivacy) browserPrivacy.ready.catch(() => {});
   const hardeningApi = root.EGPrivacyHardening || null;
 
+  // ---- cross-site tracker learning (core/learner.js) ----
+  // webRequest is read-only in MV3: this observes what Chrome actually sends and feeds core/learner.js, which turns a
+  // party that identifies the user on three or more sites into a dynamic block or cookie-stripping rule (reconcile()).
+  const learnerApi = root.EGLearner || null;
+  const LEARNER_KEY = "egressGuardLearner";
+  const LEARNED_BASE = 800000;      // dynamic rule ids for learned parties
+  const tabTop = new Map();         // tabId -> registrable domain of the top-level page
+  let learnerState = null, learnerTimer = null;
+  const learnerLoaded = !learnerApi ? Promise.resolve(null) : C.storage.local.get(LEARNER_KEY).then((stored) => {
+    learnerState = learnerApi.validState(stored[LEARNER_KEY]);
+    learnerApi.prune(learnerState);
+    return learnerState;
+  }, () => (learnerState = learnerApi.createState()));
+  function saveLearner(now) {
+    if (learnerTimer && !now) return;
+    clearTimeout(learnerTimer);
+    learnerTimer = setTimeout(() => { learnerTimer = null; C.storage.local.set({[LEARNER_KEY]: learnerState}).catch(() => {}); }, now ? 0 : 15000);
+  }
+  function learnFrom(d) {
+    if (!learnerState || learnerState.off || !Number.isInteger(d.tabId) || d.tabId < 0) return;
+    const host = hosts.hostOfUrl(d.url), party = host && hosts.siteOf(host);
+    if (!party) return;
+    if (d.type === "main_frame") { tabTop.set(d.tabId, party); return; }
+    const top = tabTop.get(d.tabId) || hosts.siteOf(hosts.hostOfUrl(d.initiator || "") || "");
+    if (!top || top === party) return;
+    const header = (d.requestHeaders || []).find((h) => h.name.toLowerCase() === "cookie");
+    const hit = learnerApi.observe(learnerState, {site: top, party, type: d.type, now: Date.now(),
+      cookie: learnerApi.cookieIdentifies(header && header.value), ids: learnerApi.queryIdentifiers(d.url)});
+    saveLearner(Boolean(hit));
+    if (hit) sync().catch(() => {});
+  }
+  if (learnerApi && C.webRequest && C.webRequest.onBeforeSendHeaders) {
+    C.webRequest.onBeforeSendHeaders.addListener((d) => { learnerLoaded.then(() => learnFrom(d)).catch(() => {}); },
+      {urls: ["http://*/*", "https://*/*"]}, ["requestHeaders", "extraHeaders"]);
+    if (C.tabs && C.tabs.onRemoved) C.tabs.onRemoved.addListener((tabId) => tabTop.delete(tabId));
+  }
+
+  // ---- cookie consent: never more than what is necessary ----
+  // vendor/autoconsent (DuckDuckGo, MPL-2.0, unmodified) finds the consent prompt in each frame and runs its reject steps.
+  // This worker answers it with rules and an opt-out-only config (never optIn; heuristicMode "reject", never the tiers that
+  // click acknowledge or accept), runs its page snippets, and then reads back what the site actually stored
+  // (core/consent-verify.js), after a prompt and on every page load. A stored acceptance, including an old one or a site's
+  // default for US visitors, is rewritten to necessary-only where the tool's record allows it, or removed so the prompt
+  // returns and is rejected. consent-guard.js cancels scripted accept clicks inside prompts. Pause turns all of it off.
+  const AC = root.EGAutoconsent || null;
+  const consentVerify = root.EGConsentVerify || null;
+  const CONSENT_KEY = "egressGuardConsent";        // storage.local {off: true} only when the user switched it off
+  const CONSENT_TYPES = new Set(["init", "eval", "cmpDetected", "popupFound", "optOutResult", "optInResult", "selfTestResult",
+    "autoconsentDone", "autoconsentError", "report", "visualDelay", "eg-consent-veto"]);
+  const CONSENT_CONFIG = Object.freeze({autoAction: "optOut", enablePrehide: true, enableCosmeticRules: true, enableGeneratedRules: true,
+    enablePopupMutationObserver: true, detectRetries: 20, isMainWorld: false, prehideTimeout: 2000, heuristicMode: "reject",
+    logs: {lifecycle: false, rulesteps: false, detectionsteps: false, evals: false, errors: false, messages: false, waits: false}});
+  let consentRules = null, consentPrefs = null;
+  async function consentOn() {
+    if (!consentPrefs) consentPrefs = C.storage.local.get(CONSENT_KEY).then((r) => r[CONSENT_KEY] || {}, () => ({}));
+    return !(await consentPrefs).off;
+  }
+  const consentKey = (tabId) => `consent:${tabId}`;
+  async function tabConsent(tabId) { return (await C.storage.session.get(consentKey(tabId)).catch(() => ({})))[consentKey(tabId)] || null; }
+  async function noteConsent(tabId, change) {
+    const current = (await tabConsent(tabId)) || {};
+    await C.storage.session.set({[consentKey(tabId)]: {...current, ...change, at: Date.now()}}).catch(() => {});
+  }
+  const verifyTimers = new Map();
+  function scheduleVerify(tabId, delay) {
+    clearTimeout(verifyTimers.get(tabId));
+    verifyTimers.set(tabId, setTimeout(() => { verifyTimers.delete(tabId); verifyConsent(tabId).catch(() => {}); }, delay));
+  }
+  if (C.tabs && C.tabs.onRemoved) C.tabs.onRemoved.addListener((tabId) => {
+    clearTimeout(verifyTimers.get(tabId)); verifyTimers.delete(tabId);
+    C.storage.session.remove(consentKey(tabId)).catch(() => {});
+  });
+
+  async function consentHandle(msg, sender) {
+    if (sender.id !== C.runtime.id || !sender.tab || !Number.isInteger(sender.tab.id)) return {};
+    const tabId = sender.tab.id, frameId = Number.isInteger(sender.frameId) ? sender.frameId : 0;
+    const url = sender.url || (sender.origin ? `${sender.origin}/` : "");
+    const reply = (m) => C.tabs.sendMessage(tabId, m, {frameId}).catch(() => {});
+    switch (msg.type) {
+      case "init": {
+        await ready;
+        const host = hosts.hostOfUrl(url), site = host && hosts.siteOf(host);
+        const enabled = Boolean(AC && site && await consentOn() && !pausedUntil(site));
+        if (frameId === 0) {
+          await C.storage.session.set({[consentKey(tabId)]: {url, site, state: enabled ? "watching" : "off", at: Date.now()}}).catch(() => {});
+          if (enabled) scheduleVerify(tabId, 4000);   // audit a choice stored on an earlier visit, prompt or not
+        }
+        let rules = {autoconsent: []};
+        if (enabled) {
+          if (!consentRules) consentRules = fetch(OWN + "vendor/autoconsent/compact-rules.json").then((r) => r.json());
+          try { rules = {autoconsent: [], compact: AC.filterCompactRules(await consentRules, {url, mainFrame: frameId === 0})}; }
+          catch { consentRules = null; }
+        }
+        reply({type: "initResp", rules, config: {...CONSENT_CONFIG, enabled: enabled && Boolean(rules.compact)}});
+        return {};
+      }
+      case "eval": {
+        const fn = AC && AC.evalSnippets && AC.evalSnippets[msg.snippetId];
+        let result = false;
+        if (typeof fn === "function") {
+          try {
+            const [out] = await C.scripting.executeScript({target: {tabId, frameIds: [frameId]}, world: "MAIN", func: fn});
+            result = out ? out.result : false;
+          } catch { result = false; }
+        }
+        reply({type: "evalResp", id: msg.id, result});
+        return {};
+      }
+      case "popupFound":
+        await noteConsent(tabId, {cmp: String(msg.cmp || "").slice(0, 60), state: "prompt"});
+        return {};
+      case "optOutResult":
+        await noteConsent(tabId, {state: msg.result ? "rejected" : "failed", ...(msg.result && msg.scheduleSelfTest ? {selfTestFrame: frameId} : {})});
+        return {};
+      case "autoconsentDone": {
+        const entry = (await tabConsent(tabId)) || {};
+        await noteConsent(tabId, {cmp: String(msg.cmp || entry.cmp || "").slice(0, 60), state: msg.isCosmetic ? "hidden" : "rejected"});
+        if (Number.isInteger(entry.selfTestFrame)) C.tabs.sendMessage(tabId, {type: "selfTest"}, {frameId: entry.selfTestFrame}).catch(() => {});
+        scheduleVerify(tabId, 1500);
+        return {};
+      }
+      case "selfTestResult": await noteConsent(tabId, {selfTest: Boolean(msg.result)}); return {};
+      case "autoconsentError": await noteConsent(tabId, {error: true}); return {};
+      case "eg-consent-veto": {
+        const entry = (await tabConsent(tabId)) || {};
+        await noteConsent(tabId, {vetoes: (entry.vetoes || 0) + 1});
+        return {};
+      }
+      default: return {};   // report, cmpDetected, visualDelay, optInResult
+    }
+  }
+
+  async function verifyConsent(tabId) {
+    const entry = await tabConsent(tabId);
+    if (!consentVerify || !entry || !hosts.hostOfUrl(entry.url)) return;
+    const jar = await C.cookies.getAll({url: entry.url}).catch(() => []);
+    const cookies = Object.fromEntries(jar.map((c) => [c.name, c.value]));
+    let storage = {};
+    try {
+      const [out] = await C.scripting.executeScript({target: {tabId, frameIds: [0]}, args: [consentVerify.STORAGE_KEYS], func: (keys) => {
+        const found = {};
+        for (const key of keys) { try { const v = localStorage.getItem(key); if (v) found[key] = v.slice(0, 8192); } catch { /* storage blocked */ } }
+        return found;
+      }});
+      storage = (out && out.result) || {};
+    } catch { /* the page navigated or cannot be scripted */ }
+    const verdict = consentVerify.verdict(cookies, storage);
+    let fixed = 0;
+    if (verdict.state === "accepted" && await consentOn() && !pausedUntil(entry.site)) {
+      for (const fix of verdict.fixes) {
+        if (fix.op === "remove-storage") {
+          await C.scripting.executeScript({target: {tabId, frameIds: [0]}, args: [fix.key], func: (key) => { try { localStorage.removeItem(key); } catch { /* blocked */ } }})
+            .then(() => fixed++, () => {});
+          continue;
+        }
+        for (const c of jar.filter((x) => x.name === fix.name)) {
+          const where = `http${c.secure ? "s" : ""}://${c.domain.replace(/^\./, "")}${c.path}`;
+          const done = fix.op === "set-cookie"
+            ? C.cookies.set({url: where, name: c.name, value: fix.value, path: c.path, secure: c.secure, httpOnly: c.httpOnly, sameSite: c.sameSite,
+              storeId: c.storeId, ...(c.hostOnly ? {} : {domain: c.domain}), ...(c.session ? {} : {expirationDate: c.expirationDate})})
+            : C.cookies.remove({url: where, name: c.name, storeId: c.storeId});
+          await done.then(() => fixed++, () => {});
+        }
+      }
+    }
+    await noteConsent(tabId, {verified: verdict.state, tools: verdict.tools.map((t) => `${t.tool}: ${t.state}`).slice(0, 6), fixed});
+  }
+
   const store = new RuleStore({persist: {
     load: async () => (await C.storage.local.get(KEY))[KEY],
     save: (value) => C.storage.local.set({[KEY]: value}),
@@ -176,10 +344,12 @@
   // ---- "Continue through the scanner": one session allow for one scanner host in one tab ------------------------
   const PASS_BASE = 200000;
   const PASS_MS = 60000;
-  function addScannerPass(host, tabId) {
+  function addScannerPass(host, tabId, url = null) {
+    const tracker = url && root.EGLinks.scannerOf(url);
     return changeGrantsNow((list) => {
       const kept = list.filter((e) => !(e.kind === "pass" && e.tabId === tabId));
-      return [...kept, {kind: "pass", id: nextGrantId(kept, PASS_BASE), tabId, host, createdAt: Date.now(), expiresAt: Date.now() + PASS_MS}];
+      return [...kept, {kind: "pass", id: nextGrantId(kept, PASS_BASE), tabId, host, ...(tracker && tracker.kind === "tracker" ? {url} : {}),
+        createdAt: Date.now(), expiresAt: Date.now() + PASS_MS}];
     });
   }
   function dropPasses(test) { return changeGrants((list) => list.filter((e) => e.kind !== "pass" || !test(e))); }
@@ -457,7 +627,7 @@
 
   function rulesForGrant(entry) {
     if (entry.kind === "continue") return dnr.continueRules(entry.id, entry.host, entry.tabId);
-    if (entry.kind === "pass") return [dnr.scannerPassRule(entry.id, entry.host, entry.tabId)];
+    if (entry.kind === "pass") return [dnr.scannerPassRule(entry.id, entry.host, entry.tabId, entry.url || null)];
     if (entry.kind === "embed") return [dnr.embedRule(entry.id, entry.embed, entry.tabId, {withCookies: entry.withCookies, topSite: entry.site})];
     throw new Error("Unknown permission kind.");
   }
@@ -660,7 +830,9 @@
     }
     const siteModes = dnr.compileModes(requestedModes, {topSites});
     const hardeningRules = hardeningApi ? hardeningApi.compile({enabled: hardening.enabled, priority: dnr.PRIORITY.clientHints}) : [];
-    const wantedDynamic = [...compiled.rules, ...siteModes.rules, ...hardeningRules];
+    const learnedRules = learnerApi ? learnerApi.compile((await learnerLoaded) || learnerApi.createState(),
+      {firstId: LEARNED_BASE, priority: dnr.PRIORITY.learned}) : [];
+    const wantedDynamic = [...compiled.rules, ...siteModes.rules, ...hardeningRules, ...learnedRules];
     const wantedSession = [...grants.flatMap(rulesForGrant), ...persistent.rules, ...endpointRules];
     const snapshot = {schema: 2, epoch: EPOCH, modes: clone(modes), effectiveModes: requestedModes, pauses: clone(pauses), rules: store.snapshot(), topSites,
       preparationSchema: 1, preparationHold: siteModes.preparationHold, preparedSites: siteModes.preparedSites, privacyHardening: clone(hardening)};
@@ -684,7 +856,8 @@
     applied = {...snapshot, revision, dynamicDigest: await digest(checkedDynamic), observedAt: now, clockHighWater: lastWall};
     policy.dynamicRevision = revision; policy.appliedRevision = null;
     policy.topPartyCoverage = siteModes.preparationHold ? "closed-until-prepared" : "explicit-top-sites";
-    sources = compiled.sources; modeKinds = {...siteModes.kinds, ...Object.fromEntries(hardeningRules.map(rule => [rule.id, "client-hints"]))};
+    sources = compiled.sources; modeKinds = {...siteModes.kinds, ...Object.fromEntries(hardeningRules.map(rule => [rule.id, "client-hints"])),
+      ...Object.fromEntries(learnedRules.map((rule) => [rule.id, rule.action.type === "block" ? "learned" : null]))};
     allowIds = new Set(compiled.rules.filter((r) => r.action.type !== "block").map((r) => r.id));
 
     const intent = {schema: 2, epoch: EPOCH, phase: "intent", revision, observedAt: now, entries: clone(grants), endpoints: endpointGroups};
@@ -1128,7 +1301,7 @@
         if (!shown || message.url !== shown) return {error: "The address changed after this page loaded. Reload it and read it again."};
         const host = hosts.hostOfUrl(shown);
         if (!host) return {error: "Bad message."};
-        await addScannerPass(host, sender.tab.id);
+        await addScannerPass(host, sender.tab.id, shown);
         await schedule();
         return {ok: true};
       }
@@ -1178,7 +1351,8 @@
         const host = hosts.hostOfUrl(message.tabUrl);
         const lists = listsSummary();
         if (!host) return {site: null, lists, policy: {...policy}, preparation: preparationForUrl(message.tabUrl), coverage: LISTS.coverage || {complete: false, missing: ["build metadata"]},
-          mode: modeFor(null), siteMode: null, defaultMode: applied ? applied.modes.defaultMode : "unknown", requestedMode: modes.defaultMode, requestedDefaultMode: modes.defaultMode};
+          mode: modeFor(null), siteMode: null, defaultMode: applied ? applied.modes.defaultMode : "unknown", requestedMode: modes.defaultMode, requestedDefaultMode: modes.defaultMode,
+          learning: await learnerSummary(), consent: {on: await consentOn(), tab: null}};
         const now = Date.now();
         const active = store.activeFor(host);
         const report = await blockedReport(message.tabId);
@@ -1199,6 +1373,8 @@
           scannedDirect: modes.scannedDirect,
           cleaning: {on: cleaningOn(hosts.siteOf(host)), links: await countsReady.then(() => counts.links.get(message.tabId) || 0),
             cookies: counts.cookies.get(hosts.siteOf(host)) || 0},
+          learning: await learnerSummary(),
+          consent: {on: await consentOn(), tab: await tabConsent(message.tabId)},
         };
       }
       case "set-clean": {
@@ -1278,6 +1454,27 @@
         if (!result.error) await afterChange();
         return result;
       }
+      case "learner-undo": {
+        const party = hosts.siteOf(hosts.normalizeHost(message.host) || "");
+        if (!learnerApi || !party) return {error: "Not a learned tracker."};
+        await learnerLoaded;
+        if (!learnerApi.undo(learnerState, party)) return {error: "Not a learned tracker."};
+        saveLearner(true); await afterChange();
+        return {ok: true};
+      }
+      case "consent-set": {
+        if (typeof message.on !== "boolean") return {error: "Bad request."};
+        await C.storage.local.set({[CONSENT_KEY]: message.on ? {} : {off: true}});
+        consentPrefs = null;
+        return {ok: true};
+      }
+      case "learner-set": {
+        if (!learnerApi || typeof message.on !== "boolean") return {error: "Bad request."};
+        await learnerLoaded;
+        if (message.on) delete learnerState.off; else learnerState.off = true;
+        saveLearner(true);
+        return {ok: true};
+      }
       case "remove-rule": { const ok = await store.removeRule(message.id); if (ok) await afterChange(); return {ok}; }
       case "set-generic": {
         const site = hosts.siteOf(hosts.hostOfUrl(message.tabUrl) || "");
@@ -1351,6 +1548,8 @@
     // Separate authority and queue: DNR/storage recovery cannot block the exact
     // extension-owned privacy page's independent profile-control receipt.
     if (message && typeof message.type === "string" && message.type.startsWith("browser-privacy-")) return handlePrivacy(message, sender);
+    // Consent automation messages are frequent and need no policy queue.
+    if (message && CONSENT_TYPES.has(message.type)) return consentHandle(message, sender);
     // One queue owns all intent mutations and reconciliation. An event cannot
     // publish a half-saved message preference or overwrite a simultaneous edit.
     return serial(() => handleMessage(message, sender));
@@ -1364,6 +1563,12 @@
   }
 
   async function afterChange() { await apply(); await broadcast(); }
+
+  async function learnerSummary() {
+    if (!learnerApi) return null;
+    const state = (await learnerLoaded) || learnerApi.createState();
+    return {on: !state.off, learned: learnerApi.learned(state).map(({party, action, sites, why}) => ({party, action, sites: sites.length, why}))};
+  }
 
   // Chrome's onMessage needs sendResponse + `return true` for async replies.
   C.runtime.onMessage.addListener((message, sender, sendResponse) => {

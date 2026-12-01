@@ -6,6 +6,7 @@ The application code is MIT licensed. Downloaded blocking feeds retain their own
 | --- | --- | --- |
 | mitmproxy 12.3.1 | Local proxy transport | [MIT](https://github.com/mitmproxy/mitmproxy/blob/main/LICENSE) |
 | Public Suffix List | Complete pinned ICANN and PRIVATE suffix data in browser source and generated scope module | [MPL-2.0](https://mozilla.org/MPL/2.0/); [upstream source](https://publicsuffix.org/list/public_suffix_list.dat); original notices in `browser/vendor/` |
+| DuckDuckGo autoconsent 18.6.0 | Cookie-consent prompt rules and content script, vendored unmodified in `browser/vendor/autoconsent/` | [MPL-2.0](https://mozilla.org/MPL/2.0/); [npm source](https://registry.npmjs.org/@duckduckgo/autoconsent/-/autoconsent-18.6.0.tgz); integrity, file hashes and `LICENSE` in `browser/vendor/autoconsent/` |
 | HaGeZi DNS Blocklists | Ad/tracker, threat-intelligence and encrypted-DNS server data fetched at runtime; compiled into a locally built Chrome companion | [GPL-3.0](https://github.com/hagezi/dns-blocklists/blob/main/LICENSE) |
 | AdGuard CNAME trackers | Exact alias data fetched at runtime; compiled into a locally built Chrome companion | [MIT](https://github.com/AdguardTeam/cname-trackers/blob/master/LICENSE) |
 | URLhaus, via malware-filter `urlhaus-filter` | Malware-distribution hosts and IP addresses fetched at runtime | List: [CC0-1.0 and MIT](https://gitlab.com/malware-filter/urlhaus-filter#license); URLhaus data: [CC0](https://urlhaus.abuse.ch/) (abuse.ch does not endorse the republished list). Its popular-domain exclusions use Tranco (MIT), Cisco Umbrella and Cloudflare Radar rankings. |
@@ -36,7 +37,7 @@ For blocking feeds, the repository holds only compilers and small synthetic fixt
 
 Each user's installation downloads blocking lists directly from their publishers for local filtering. Release archives intentionally omit those caches and all device state. The pinned Public Suffix List is an explicit exception: its complete source and generated representation are shipped with preserved upstream notices. Retain the relevant upstream attribution and licenses when redistributing either data set.
 
-The optional on-device classifier uses Chrome's Prompt API. Model weights are managed by Chrome and are not bundled, relicensed or redistributed in this repository. There is no downloaded third-party executable extension code.
+The optional on-device classifier uses Chrome's Prompt API. Model weights are managed by Chrome and are not bundled, relicensed or redistributed in this repository. There is no downloaded third-party executable extension code. The one vendored third-party script, DuckDuckGo autoconsent, is committed in source form, pinned by version and hash, and never fetched at runtime.
 
 SponsorBlock timing data is not bundled. Its noncommercial, attribution and share-alike terms apply separately from this application's MIT code license. Exports retain the provider, license link, retrieval time and description of format changes. Preserve that information when sharing exports; the code license does not relicense community data.
 

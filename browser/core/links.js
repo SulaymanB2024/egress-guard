@@ -53,6 +53,12 @@
     {id: "rakuten", name: "Rakuten Advertising", domains: ["click.linksynergy.com"], open: true, prefix: `^${B}click\\.linksynergy\\.com/deeplink\\?`, param: "murl", params: ["murl"]},
     {id: "awin", name: "Awin", domains: ["awin1.com"], open: true, prefix: `^${B}www\\.awin1\\.com/cread\\.php\\?`, param: "ued", params: ["ued"]},
     {id: "mandrill", name: "Mandrill", domains: ["mandrillapp.com"], open: true, prefix: `^${B}mandrillapp\\.com/track/click/`, dnr: `^${B}mandrillapp\\.com/track/click/[0-9]+/[^?#]*\\?(.*&)?p=ey`, params: ["p"], decode: "mandrill"},
+    // Email click trackers that carry the destination in the address: opened directly, so no click is recorded.
+    {id: "ses", name: "Amazon SES", domains: ["awstrack.me"], open: true, prefix: `^${B}[a-z0-9.-]+\\.awstrack\\.me/C?L0/`,
+      dnr: `^${B}[a-z0-9.-]+\\.awstrack\\.me/C?L0/https?(%3A|:)`, decode: "ses"},
+    {id: "substack", name: "Substack", domains: ["substack.com"], open: true, prefix: `^${B}([a-z0-9-]+\\.)?substack\\.com/redirect/2/`,
+      // base64 of {"e":"htt, so only link redirects match; unsubscribe and other tokens keep working through Substack.
+      dnr: `^${B}([a-z0-9-]+\\.)?substack\\.com/redirect/2/eyJlIjoiaHR0`, decode: "substack"},
   ].map((w) => Object.freeze({...w, sites: w.open ? [] : w.sites, dnr: w.dnr || `${w.prefix}(.*&)?${w.param}=${w.dest || DEST}`})));
   // Mail security scanners: interstitial only, never unwrapped on their own. `dnr` matches every link of the scanner
   // (decodable or not); params / decode read the destination where the address carries it; hostParam names a parameter
@@ -65,6 +71,18 @@
     {id: "barracuda", name: "Barracuda Link Protection", domains: ["linkprotect.cudasvc.com"], prefix: `^${B}linkprotect\\.cudasvc\\.com(:[0-9]+)?/url`, params: ["a"]},
     {id: "trendmicro", name: "Trend Micro Click Time Protection", domains: ["trendmicro.com", "trendmicro.eu"], prefix: `^${B}[a-z0-9-]+\\.trendmicro\\.(com|eu)(:[0-9]+)?/wis/clicktime/v1/query`, params: ["url"]},
   ].map((w) => Object.freeze({...w, dnr: `${w.prefix}.*$`})));
+  // Email click trackers that keep the destination on the sender's server: the only way to the page is through the
+  // tracker, which records the click. They stop on the interstitial (kind "tracker"), which does not open them unless
+  // the user chooses to. Formats seen in a Dec 1, 2026 survey of real marketing and account mail; `domains` empty means any host.
+  const EMAIL_TRACKERS = Object.freeze([
+    {id: "sfmc", name: "Salesforce Marketing Cloud", domains: [], prefix: `^${B}click\\.[a-z0-9.-]+\\.[a-z]{2,}/\\?qs=[0-9a-f]{80,}`},
+    {id: "sparkpost", name: "SparkPost", domains: [], prefix: `^${B}[a-z0-9.-]+\\.[a-z]{2,}/f/a/[A-Za-z0-9_-]{22}~~/[A-Za-z0-9_-]+~/[A-Za-z0-9_~-]{40,}`},
+    {id: "sendgrid", name: "SendGrid", domains: [], prefix: `^${B}[a-z0-9.-]+\\.[a-z]{2,}/ls/click\\?upn=`},
+    {id: "constantcontact", name: "Constant Contact", domains: ["rs6.net"], prefix: `^${B}([a-z0-9-]+\\.)*rs6\\.net/tn\\.jsp\\?`},
+    {id: "eloqua", name: "Oracle Eloqua", domains: [], prefix: `^${B}[a-z0-9.-]+\\.[a-z]{2,}/e/er\\?[^#]*elq`},
+    {id: "mailchimp", name: "Mailchimp", domains: ["list-manage.com"], prefix: `^${B}[a-z0-9-]+\\.list-manage\\.com/track/click\\?`},
+    {id: "uber", name: "Uber email", domains: ["uber.com"], prefix: `^${B}tracking\\.ibt\\.uber\\.com/tracking/1/click/`},
+  ].map((w) => Object.freeze({...w, kind: "tracker", dnr: `${w.prefix}.*$`})));
   const MAX_DEPTH = 4;
   const MAX_LENGTH = 8192;
 
@@ -98,6 +116,18 @@
         return m ? [tryDecode(m[1])] : [];
       }
       case "rawquery": return [tryDecode(url.search.slice(1))];
+      case "ses": {
+        const m = /^\/C?L0\/(.+)\/\d+\/[0-9a-f]+-[0-9a-f-]+-000000\/[^/]+$/.exec(url.pathname);
+        return m ? [tryDecode(m[1])] : [];
+      }
+      case "substack": {
+        const m = /^\/redirect\/2\/([A-Za-z0-9_-]+)\./.exec(url.pathname);
+        if (!m) return [];
+        try {
+          const data = JSON.parse(base64url(m[1]));
+          return data && typeof data.e === "string" && (data.sub === undefined || data.sub === "link-redirect") ? [data.e] : [];
+        } catch { return []; }
+      }
       case "proofpoint3": {
         const m = /^\/v3\/__(.+?)__;/.exec(url.pathname + url.search + url.hash);
         // "*" marks characters Proofpoint moved into the trailing table; without that table the address is incomplete.
@@ -183,7 +213,7 @@
     return {error: "too many nested link trackers"};
   }
 
-  const scanners = SCANNERS.map((w) => ({w, re: new RegExp(w.dnr, "i")}));
+  const scanners = [...SCANNERS, ...EMAIL_TRACKERS].map((w) => ({w, re: new RegExp(w.dnr, "i")}));
   /** The mail security scanner `href` belongs to, or null. */
   function scannerOf(href) {
     if (typeof href !== "string" || href.length > MAX_LENGTH) return null;
@@ -256,7 +286,7 @@
     return labels.some((l) => l === null) ? null : labels.join(".");
   }
 
-  const api = Object.freeze({WRAPPERS, SCANNERS, MAX_DEPTH, wrapperOf, scannerOf, scanned, allowedFrom, unwrap, safeDestination, unicodeHost});
+  const api = Object.freeze({WRAPPERS, SCANNERS, EMAIL_TRACKERS, MAX_DEPTH, wrapperOf, scannerOf, scanned, allowedFrom, unwrap, safeDestination, unicodeHost});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.EGLinks = api;
 })(globalThis);
