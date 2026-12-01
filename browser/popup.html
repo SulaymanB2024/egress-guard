@@ -38,6 +38,7 @@
       <p class="metric" id="fact-cookies"><span class="value" id="cookies-removed">0</span><span class="label" id="cookies-unit">cookies removed</span></p>
       <p class="metric" id="fact-hidden"><span class="value" id="hidden-count">0</span><span class="label" id="hidden-unit">elements hidden</span></p>
     </div>
+    <p id="consent-line" class="note t-caption muted" role="status" hidden></p>
     <div id="rebuilt" class="callout" data-state="reduced" role="status" hidden>
       <p><strong class="state-text">Newer lists have been built.</strong> Reload Egress Guard in chrome://extensions to use them.</p>
     </div>
@@ -124,6 +125,17 @@
     <div id="default-modes" class="seg" role="group" aria-labelledby="default-h"></div>
     <label class="setting"><span>Always open scanned links directly</span><input class="switch" type="checkbox" id="scanned-direct" aria-describedby="scanned-desc"></label>
     <p id="scanned-desc" hidden>Off, the default: a Safe Links, Proofpoint, Mimecast, Barracuda or Trend Micro link first shows where it leads, and Continue goes through your mail's scanner. On: every scanned link whose address is readable opens straight away, skipping the scanner's click-time check. Malware and phishing blocking applies either way.</p>
+  </section>
+  <section class="group" id="consent-group" hidden>
+    <h2>Cookie consent</h2>
+    <label class="setting"><span>Reject every cookie prompt</span><input class="switch" type="checkbox" id="consent-on" aria-describedby="consent-desc"></label>
+    <p id="consent-desc" class="note t-caption muted">Answers consent prompts with Reject or necessary-only, never Accept, then checks what the site saved. A saved acceptance, including an old one or a site's default, is changed to necessary-only or cleared so the prompt is rejected next time. Paused sites are left alone.</p>
+  </section>
+  <section class="group" id="learning-group" hidden>
+    <h2><span>Learned trackers</span> <span class="num" id="learning-count"></span></h2>
+    <label class="setting"><span>Learn trackers from what sites send</span><input class="switch" type="checkbox" id="learning-on" aria-describedby="learning-desc"></label>
+    <p id="learning-desc" class="note t-caption muted">A third party that receives an identifying cookie, or the same identifier from different sites, on three sites is blocked, or loses its cookies when pages need it. Sign-in, payments, fraud checks and consent tools are never learned. Allow undoes one for good.</p>
+    <ul id="learned" class="list"></ul>
   </section>
   <section class="group provenance">
     <h2>Block lists <span class="num">Updated</span></h2>
