@@ -101,16 +101,22 @@ def today() -> str:
 
 
 def _merge(old: dict, new: dict) -> dict:
-    """Numbers add, nested objects merge, anything else takes the newer value."""
+    """Numbers add, except keys ending in _min / _max (kept as the minimum / maximum, e.g. first_ts_min, last_ts_max);
+    nested objects merge; anything else takes the newer value."""
     out = dict(old)
     for key, value in new.items():
-        if isinstance(value, bool) or not isinstance(value, (int, float, dict)):
+        prior = out.get(key)
+        number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)  # noqa: E731
+        if isinstance(value, dict):
+            out[key] = _merge(prior if isinstance(prior, dict) else {}, value)
+        elif not number(value):
             out[key] = value
-        elif isinstance(value, dict):
-            out[key] = _merge(out.get(key) if isinstance(out.get(key), dict) else {}, value)
+        elif key.endswith("_min"):
+            out[key] = min(prior, value) if number(prior) else value
+        elif key.endswith("_max"):
+            out[key] = max(prior, value) if number(prior) else value
         else:
-            prior = out.get(key)
-            out[key] = (prior if isinstance(prior, (int, float)) and not isinstance(prior, bool) else 0) + value
+            out[key] = (prior if number(prior) else 0) + value
     return out
 
 
