@@ -53,6 +53,8 @@ test("priority ladder preserves threat/manual denies and independent credential 
   const p = dnr.PRIORITY;
   assert.ok(p.userBlock > p.continueHeaders && p.continueHeaders > p.continue && p.continue > p.threat && p.threat > p.grantHeaders && p.grantHeaders > p.exception && p.exception > p.userAllow && p.userAllow > p.list);
   assert.ok(p.gpc > p.exception, "no allow rule can switch Sec-GPC off");
+  assert.ok(p.userAllow > p.list && p.list > p.learned && p.learned > p.relax,
+    "a learned tracker behaves like a list entry: your allows and timed exceptions lift it, Relaxed does not");
   assert.ok(p.surrogate > p.list && p.surrogate < p.userBlock, "a stub beats the list block, your own block beats the stub");
   assert.ok(p.relax > p.embedCookies && p.embedCookies > p.scannerPass && p.scannerPass > p.scanner && p.scanner > p.clean && p.modeHeaders > p.userBlock,
     "Relaxed lifts cleaning; a scanner pass lifts only the scanner redirect and cleaning");

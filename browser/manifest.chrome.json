@@ -16,7 +16,8 @@
     "clipboardWrite",
     "scripting",
     "webNavigation",
-    "browsingData"
+    "browsingData",
+    "webRequest"
   ],
   "host_permissions": [
     "http://*/*",
@@ -65,6 +66,19 @@
       ],
       "run_at": "document_start",
       "all_frames": false
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "consent-guard.js",
+        "vendor/autoconsent/content.bundle.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_origin_as_fallback": true
     }
   ],
   "web_accessible_resources": [
