@@ -86,6 +86,23 @@
       $("scan-body").hidden = false;
       $("scan-body").textContent = `${name} keeps the full address on its own server${scan.host ? "; only the host above is in the link" : ""}.`;
     }
+    if (scan.scanner.kind === "tracker") {
+      // An email click tracker: the destination is on the sender's server, and opening it records the click. Not opening
+      // is the default; "Open anyway" goes through the tracker once.
+      $("scan-eyebrow").textContent = "Email click tracker";
+      $("scan-title").textContent = `Opening this link tells ${name} you clicked`;
+      $("scan-host").textContent = "Hidden by the sender";
+      $("scan-host").className = "unknown";
+      $("scan-url").textContent = original;
+      $("direct").hidden = true;
+      $("scan-body").hidden = false;
+      $("scan-body").textContent = `${name} keeps the real address on its own server, so this link can only be opened through it, and it records that you did. If you know the site, go to it directly instead.`;
+      $("through").textContent = "Open anyway";
+      $("through").className = "btn lg";
+      $("scan-back").className = "btn primary lg";
+      $("scan-back").hidden = false;
+      $("scan-back").addEventListener("click", () => { if (root.history.length > 1) root.history.back(); else root.close(); });
+    }
     $("through").addEventListener("click", async () => {
       if (busy) return;
       busy = true; scanError("");
@@ -99,7 +116,7 @@
       const r = await go(scan.url, original);
       if (r && r.error) busy = false;
     });
-    $("through").focus();
+    (scan.scanner.kind === "tracker" ? $("scan-back") : $("through")).focus();
     return {scanner: scan.scanner.id, url: scan.url, host: scan.host};
   }
 

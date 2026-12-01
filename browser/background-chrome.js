@@ -344,10 +344,12 @@
   // ---- "Continue through the scanner": one session allow for one scanner host in one tab ------------------------
   const PASS_BASE = 200000;
   const PASS_MS = 60000;
-  function addScannerPass(host, tabId) {
+  function addScannerPass(host, tabId, url = null) {
+    const tracker = url && root.EGLinks.scannerOf(url);
     return changeGrantsNow((list) => {
       const kept = list.filter((e) => !(e.kind === "pass" && e.tabId === tabId));
-      return [...kept, {kind: "pass", id: nextGrantId(kept, PASS_BASE), tabId, host, createdAt: Date.now(), expiresAt: Date.now() + PASS_MS}];
+      return [...kept, {kind: "pass", id: nextGrantId(kept, PASS_BASE), tabId, host, ...(tracker && tracker.kind === "tracker" ? {url} : {}),
+        createdAt: Date.now(), expiresAt: Date.now() + PASS_MS}];
     });
   }
   function dropPasses(test) { return changeGrants((list) => list.filter((e) => e.kind !== "pass" || !test(e))); }
@@ -625,7 +627,7 @@
 
   function rulesForGrant(entry) {
     if (entry.kind === "continue") return dnr.continueRules(entry.id, entry.host, entry.tabId);
-    if (entry.kind === "pass") return [dnr.scannerPassRule(entry.id, entry.host, entry.tabId)];
+    if (entry.kind === "pass") return [dnr.scannerPassRule(entry.id, entry.host, entry.tabId, entry.url || null)];
     if (entry.kind === "embed") return [dnr.embedRule(entry.id, entry.embed, entry.tabId, {withCookies: entry.withCookies, topSite: entry.site})];
     throw new Error("Unknown permission kind.");
   }
@@ -1299,7 +1301,7 @@
         if (!shown || message.url !== shown) return {error: "The address changed after this page loaded. Reload it and read it again."};
         const host = hosts.hostOfUrl(shown);
         if (!host) return {error: "Bad message."};
-        await addScannerPass(host, sender.tab.id);
+        await addScannerPass(host, sender.tab.id, shown);
         await schedule();
         return {ok: true};
       }
