@@ -68,7 +68,9 @@ test("extension source has no HTML injection, eval or unapproved browser network
     if (path.basename(file) === "background-chrome.js") code = code.replace("fetch(OWN + file)", "OWN_RULESET").replace('fetch(OWN + "rules/build.json"', "OWN_STAMP(").replace("url: `https://${host}/`", "url: PROBE")
       // After the system proxy refused a page, the worker asks the local guard why, on the reserved name
       // egress-guard.invalid that only the proxy answers (CSP connect-src names exactly that origin).
-      .replace("fetch(WHY + encodeURIComponent(host)", "ASK_GUARD(");
+      .replace("fetch(WHY + encodeURIComponent(host)", "ASK_GUARD(")
+      // The consent rules shipped in the package (vendor/autoconsent/compact-rules.json), read from the extension itself.
+      .replace('fetch(OWN + "vendor/autoconsent/compact-rules.json")', "OWN_CONSENT_RULES");
     // Ban the network API identifier, not a local option such as includeWebSockets.
     for (const banned of [/innerHTML/, /outerHTML/, /insertAdjacentHTML/, /document\.write/, /\beval\s*\(/, /new Function/, /\bfetch\s*\(/, /XMLHttpRequest/, /\bWebSocket\b/, /sendBeacon/, /importScripts/, /setTimeout\(\s*["'`]/, /\bon[a-z]+\s*=\s*["']/]) {
       assert.doesNotMatch(code, banned, `${path.relative(root, file)} contains ${banned}`);

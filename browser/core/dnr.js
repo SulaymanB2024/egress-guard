@@ -19,7 +19,7 @@
 
   const PRIORITY = Object.freeze({easylist: 1, easylistAllow: 2, easyprivacy: 3, easyprivacyAllow: 4, filterImportant: 5, hand: 6,
     mode: 7, embed: 8, params: 9, clean: 10, scanner: 11, scannerPass: 12, embedCookies: 13, relax: 14,
-    list: 17, surrogate: 18, userAllow: 20, exception: 21, grantHeaders: 22, isolation: 24, threat: 30, continue: 31,
+    learned: 16, list: 17, surrogate: 18, userAllow: 20, exception: 21, grantHeaders: 22, isolation: 24, threat: 30, continue: 31,
     continueHeaders: 32, userBlock: 40, modeHeaders: 45, isolationHeaders: 46, clientHints: 48, gpc: 50});
   // Each URL filter list's own block / exception pair.
   const FILTER_PRIORITY = Object.freeze({easylist: {block: PRIORITY.easylist, allow: PRIORITY.easylistAllow},
@@ -203,15 +203,19 @@
       condition: {regexFilter: `${w.dnr}.*$`, requestDomains: [...w.domains], ...(w.open ? {} : {initiatorDomains: [...w.sites]}), resourceTypes: ["main_frame"]}}));
     // Mail security scanners always go to the interstitial, wherever the navigation started. Above the cleaning tier
     // so parameter stripping never rewrites a scanner's signed address first.
-    const scanners = links.SCANNERS.map((w) => ({priority: PRIORITY.scanner, action: redirect,
-      condition: {regexFilter: w.dnr, requestDomains: [...w.domains], resourceTypes: ["main_frame"]}}));
+    // Email click trackers that hide the destination stop on the same interstitial, which does not open them by itself.
+    const scanners = [...links.SCANNERS, ...links.EMAIL_TRACKERS].map((w) => ({priority: PRIORITY.scanner, action: redirect,
+      condition: {regexFilter: w.dnr, ...(w.domains.length ? {requestDomains: [...w.domains]} : {}), resourceTypes: ["main_frame"]}}));
     return [...wrapped, ...scanners].map((r, i) => ({id: i + 1, ...r}));
   }
 
   /** Session rule for "Continue through the scanner": the next navigation to that scanner host in that tab passes. */
-  function scannerPassRule(id, host, tabId) {
+  function scannerPassRule(id, host, tabId, url = null) {
     const name = hosts.normalizeHost(host);
-    if (!name || !links.SCANNERS.some((s) => s.domains.some((d) => name === d || name.endsWith(`.${d}`)))) throw new Error("not a scanner host");
+    // An email click tracker may run on any host; its pass names the exact tracker link the user chose to open.
+    const tracker = typeof url === "string" && links.scannerOf(url);
+    const trackerHost = Boolean(name && tracker && tracker.kind === "tracker" && hosts.hostOfUrl(url) === name);
+    if (!name || !(trackerHost || links.SCANNERS.some((s) => s.domains.some((d) => name === d || name.endsWith(`.${d}`))))) throw new Error("not a scanner host");
     if (!Number.isInteger(tabId) || tabId < 0 || !Number.isInteger(id) || id < 1) throw new Error("scanner pass needs a tab");
     return {id, priority: PRIORITY.scannerPass, action: {type: "allow"}, condition: {requestDomains: [name], resourceTypes: ["main_frame"], tabIds: [tabId]}};
   }

@@ -311,7 +311,7 @@ test("link unwrapping keeps a redirector's own safety check for links that arriv
     assert.ok(!links.allowedFrom(links.wrapperOf(url), from));
   }
   for (const w of links.WRAPPERS) assert.ok(w.open ? w.sites.length === 0 : w.sites.length > 0, `${w.id} names its sites or is open`);
-  assert.deepEqual(links.WRAPPERS.filter((w) => w.open).map((w) => w.id).sort(), ["awin", "hrefli", "mandrill", "rakuten", "skimlinks"], "only redirectors with no safety check of their own");
+  assert.deepEqual(links.WRAPPERS.filter((w) => w.open).map((w) => w.id).sort(), ["awin", "hrefli", "mandrill", "rakuten", "ses", "skimlinks", "substack"], "only redirectors with no safety check of their own");
 });
 
 test("mail scanners: never unwrapped automatically; decoded for the interstitial only, IDN shown both ways", () => {
@@ -370,7 +370,7 @@ test("link unwrapping refuses anything but an absolute http(s) destination, at a
 
 test("link unwrapping DNR rules: main frame only, redirect to the unwrap page, RE2-safe, and the same patterns as the page", () => {
   const rules = dnr.compileLinks(UNWRAP);
-  assert.equal(rules.length, links.WRAPPERS.length + links.SCANNERS.length);
+  assert.equal(rules.length, links.WRAPPERS.length + links.SCANNERS.length + links.EMAIL_TRACKERS.length);
   assert.throws(() => dnr.compileLinks("https://example.org/unwrap.html"));
   for (const r of rules) {
     assert.deepEqual(r.condition.resourceTypes, ["main_frame"]);
@@ -390,6 +390,13 @@ test("link unwrapping DNR rules: main frame only, redirect to the unwrap page, R
   }
   assert.ok(fires("https://l.facebook.com/l.php?u=https%3A%2F%2Fexample.org", "www.facebook.com"));
   assert.ok(fires("https://www.awin1.com/cread.php?ued=https%3A%2F%2Fshop.example", "blog.example"), "open affiliate redirectors from anywhere");
+  // Email click trackers: decodable ones open the destination directly; opaque ones stop on the interstitial, from anywhere.
+  assert.ok(fires("https://r1.us-east-2.awstrack.me/L0/https:%2F%2Fshop.example%2F/1/010f0193aabbccdd-11223344-5566-7788-99aa-bbccddeeff00-000000/AbC=401", null));
+  assert.ok(fires("https://click.e.store.example/?qs=" + "ab12".repeat(40), null));
+  assert.ok(fires("https://links.mail.example/ls/click?upn=u001.abc", null));
+  assert.ok(!fires("https://shop.example/ls/clicks", null));
+  assert.ok(!fires("https://news.substack.com/redirect/2/" + Buffer.from(JSON.stringify({e: "unsubscribe-token"})).toString("base64url") + ".sig", null),
+    "Substack tokens that are not web addresses keep working through Substack");
   // Mail security scanners: always to the interstitial (never unwrapped), from anywhere, above the cleaning tier.
   for (const url of ["https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fexample.org&data=x", "https://urldefense.proofpoint.com/v2/url?u=https-3A__example.org_a&d=x",
     "https://protect-eu.mimecast.com/s/AbCdEf?domain=example.org", "https://linkprotect.cudasvc.com/url?a=https%3a%2f%2fexample.org"]) {

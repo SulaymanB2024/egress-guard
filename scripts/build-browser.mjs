@@ -518,8 +518,14 @@ function chromeExtensionId(manifest) {
 const SHARED = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/decide.js", "core/store.js", "core/picker.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/dnr.js", "core/cosmetic-data.js", "core/cosmetic-selectors.js", "core/cosmetic.js", "core/semantic.js",
   "vendor/PSL-NOTICE.md", "vendor/public_suffix_list.dat", "content.js", "popup.html", "popup.css", "popup.js", "ui.css"];
 const SURROGATE_FILES = [...new Set(dnr.SURROGATES.map((s) => `surrogates/${s.file}`))];
-const CHROME_ONLY = ["warning.html", "warning.css", "warning.js", "refused.html", "refused.js", "unwrap.html", "unwrap.css", "unwrap.js", "page-gpc.js", "page-guard.js", "offscreen.html", "offscreen.js", "core/cookies.js", "core/tracking-protocols.js", "semantic.html", "semantic.css", "semantic.js", "core/local-model.js", "privacy.html", "privacy.css", "privacy.js", "core/browser-privacy.js", "core/privacy-hardening.js", ...SURROGATE_FILES];
-const CHROME_WORKER = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/store.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/cookies.js", "core/privacy-hardening.js", "core/dnr.js", "core/cosmetic-selectors.js", "core/cosmetic.js", "core/browser-privacy.js"];
+// DuckDuckGo autoconsent (MPL-2.0), vendored unmodified: see vendor/autoconsent/NOTICE.md.
+const AUTOCONSENT_FILES = ["vendor/autoconsent/content.bundle.js", "vendor/autoconsent/compact-rules.json", "vendor/autoconsent/autoconsent.cjs.js",
+  "vendor/autoconsent/LICENSE", "vendor/autoconsent/NOTICE.md"];
+// The worker uses the library's evalSnippets and filterCompactRules. The CommonJS file is wrapped, not edited.
+const autoconsentWorker = () => "globalThis.EGAutoconsent = (function () { const module = {exports: {}}; const exports = module.exports;\n" +
+  fs.readFileSync(path.join(SRC, "vendor/autoconsent/autoconsent.cjs.js"), "utf8") + "\nreturn module.exports; })();\n";
+const CHROME_ONLY = ["warning.html", "warning.css", "warning.js", "refused.html", "refused.js", "unwrap.html", "unwrap.css", "unwrap.js", "page-gpc.js", "page-guard.js", "offscreen.html", "offscreen.js", "core/cookies.js", "core/tracking-protocols.js", "semantic.html", "semantic.css", "semantic.js", "core/local-model.js", "privacy.html", "privacy.css", "privacy.js", "core/browser-privacy.js", "core/privacy-hardening.js", "core/learner.js", "core/consent-verify.js", "consent-guard.js", ...AUTOCONSENT_FILES, ...SURROGATE_FILES];
+const CHROME_WORKER = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/store.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/cookies.js", "core/privacy-hardening.js", "core/learner.js", "core/consent-verify.js", "core/dnr.js", "core/cosmetic-selectors.js", "core/cosmetic.js", "core/browser-privacy.js"];
 export const GUARANTEED_STATIC_RULES = 30000;   // Chrome's GUARANTEED_MINIMUM_STATIC_RULES
 export const MAX_STATIC_REGEX_RULES = 1000;     // Chrome's MAX_NUMBER_OF_REGEX_RULES
 
@@ -551,6 +557,7 @@ function notice(lists, filters = {}, protocols = false) {
     "easylist.json, filter-allow.json and core/cosmetic-data.js are converted from them (see each source below).", "",
     "Public Suffix List data is packaged in vendor/public_suffix_list.dat and compiled into core/psl-data.js.",
     "Its source notice, version and license (MPL-2.0) are preserved in vendor/PSL-NOTICE.md and the data header.",
+    "Cookie-consent rejection uses DuckDuckGo autoconsent 18.6.0 (MPL-2.0), vendored unmodified in vendor/autoconsent/ with its LICENSE and NOTICE.md.",
     "Source: https://publicsuffix.org/list/public_suffix_list.dat", ""];
   if (protocols) lines.push("The original protocol signatures in fp-trackers are MIT-licensed project code. Their source references",
     "and documented limits are recorded in tracking-protocols.json; upstream SDK code is not bundled.", "");
@@ -807,6 +814,7 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
       psl_sha256: crypto.createHash("sha256").update(fs.readFileSync(path.join(SRC, "core/psl-data.js"))).digest("hex")}));
     summary.build = buildId;
     const worker = [...CHROME_WORKER.map((f) => `// ---- ${f}\n${f === "core/param-data.js" ? parameterBody : fs.readFileSync(path.join(SRC, f), "utf8")}`),
+      `// ---- vendor/autoconsent/autoconsent.cjs.js (MPL-2.0, unmodified, wrapped)\n${autoconsentWorker()}`,
       `// ---- lists (generated)\nglobalThis.EGLists = Object.freeze(${JSON.stringify({extensionId: id, build: buildId, lists: meta, coverage})});\n`,
       `// ---- background-chrome.js\n${fs.readFileSync(path.join(SRC, "background-chrome.js"), "utf8")}`].join("\n");
     fs.writeFileSync(path.join(chrome, "background.js"), worker);

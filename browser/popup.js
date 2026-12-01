@@ -11,7 +11,7 @@
   const $ = (id) => document.getElementById(id);
   const FORM_TYPES = ["beacon", "ping", "xmlhttprequest", "image", "script", "sub_frame"];
   const EXCEPTION_MINUTES = 15;
-  const LIST_LABELS = {threats: "Malware and phishing", trackers: "Ads and trackers", cname: "Disguised trackers", user: "Your rules"};
+  const LIST_LABELS = {threats: "Malware and phishing", trackers: "Ads and trackers", cname: "Disguised trackers", user: "Your rules", learned: "Learned trackers"};
   const LIST_ORDER = ["threats", "trackers", "cname", "fp-trackers", "easyprivacy", "replay", "beacons", "easylist", "links", "surrogates", "preparation", "isolated", "strict", "noscript", "embeds", "user"];
   // Categories whose entries are a request you could let through for a while. Unwrapped links are navigations.
   const NO_EXCEPTION = new Set(["threats", "links", "preparation", "isolated"]);
@@ -371,6 +371,7 @@
         `Allow ${b.host}${b.path} (${b.type}) on this site for ${EXCEPTION_MINUTES} minutes`]];
       // Under Strict the repair is the whole host, for this site, until you remove it.
       if (list === "strict" && !isolationSelected(state)) buttons.unshift(["Allow host", () => act({type: "strict-allow", host: b.host}), `Allow ${b.host} on this site under Strict`]);
+      if (list === "learned") buttons.unshift(["Allow", () => act({type: "learner-undo", host: b.host}), `Stop blocking ${b.host} everywhere and never learn it again`]);
       return row({host: b.host, path: b.path, line2: `${typeName(b.type)}${b.count > 1 ? ` ×${fmt(b.count)}` : ""}`}, buttons);
     }), list === "threats" ? "threat" : null)));
 
@@ -561,6 +562,8 @@
     const preparation = renderPreparation(state);
     const isolation = renderIsolation(state);
     renderLists(lists);
+    renderLearning(state);
+    renderConsent(state);
     $("rebuilt").hidden = !(state && state.rebuilt === true);
     if (!state || !state.site) {
       const where = String(tab && tab.url || "").replace(/^([a-z-]+:\/\/[^/?#]*).*$/i, "$1");
@@ -645,6 +648,42 @@
     fitVisible();
   }
 
+  /** Cookie consent: one line on the page view (what this site stored), one switch in Settings. */
+  const CONSENT_TEXT = {
+    rejected: "Cookie prompt rejected", hidden: "Cookie notice hidden; nothing was accepted", failed: "Cookie prompt could not be rejected automatically",
+    prompt: "Cookie prompt found; rejecting", watching: null, off: null,
+  };
+  function renderConsent(state) {
+    const consent = state && state.consent;
+    $("consent-group").hidden = !consent;
+    if (!consent) { $("consent-line").hidden = true; return; }
+    $("consent-on").checked = consent.on === true;
+    const tab = consent.tab;
+    let text = null;
+    if (tab && consent.on) {
+      text = CONSENT_TEXT[tab.state] || null;
+      if (tab.verified === "rejected") text = `${text || "Cookie consent"}: site saved necessary-only`;
+      else if (tab.verified === "accepted") text = tab.fixed ? `Cookie consent: the site had saved an acceptance; changed it (${tab.fixed})` : "Cookie consent: the site saved an acceptance that could not be changed";
+      if (text && tab.cmp) text += ` · ${tab.cmp}`;
+      if (tab.vetoes) text += ` · stopped ${tab.vetoes} accept click${tab.vetoes === 1 ? "" : "s"}`;
+    }
+    $("consent-line").textContent = text || "";
+    $("consent-line").hidden = !text;
+  }
+
+  /** Learned trackers (Settings): what the extension worked out from browsing, each with its evidence and an undo. */
+  function renderLearning(state) {
+    const learning = state && state.learning;
+    $("learning-group").hidden = !learning;
+    if (!learning) return;
+    $("learning-on").checked = learning.on === true;
+    $("learning-count").textContent = fmt(learning.learned.length);
+    const why = (w) => w.includes("shared-id") && w.includes("cookie") ? "a cookie and a shared identifier" : w.includes("shared-id") ? "a shared identifier" : "an identifying cookie";
+    $("learned").replaceChildren(...learning.learned.map((x) => row({host: x.party,
+      line2: `${x.action === "block" ? "Blocked" : "Cookies removed"} · ${why(x.why)} on ${fmt(x.sites)} sites`},
+      [["Allow", () => act({type: "learner-undo", host: x.party}), `Stop acting on ${x.party} and never learn it again`]])));
+  }
+
   async function act(message) {
     const reply = await send(message);
     if (reply) await render();
@@ -718,6 +757,8 @@
     $("generic").addEventListener("click", () => act({type: "set-generic", on: !genericOn}));
     $("clean-toggle").addEventListener("click", () => act({type: "set-clean", on: !$("clean-toggle").__on}));
     $("scanned-direct").addEventListener("change", (event) => act({type: "set-scanned-direct", on: event.target.checked}));
+    $("learning-on").addEventListener("change", (event) => act({type: "learner-set", on: event.target.checked}));
+    $("consent-on").addEventListener("change", (event) => act({type: "consent-set", on: event.target.checked}));
     $("rule-add").addEventListener("click", () => openForm($("add-rule").hidden));
     $("rule-add-empty").addEventListener("click", () => openForm(true));
     $("rule-cancel").addEventListener("click", () => openForm(false));
