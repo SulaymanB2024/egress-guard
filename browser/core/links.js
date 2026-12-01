@@ -73,7 +73,7 @@
   ].map((w) => Object.freeze({...w, dnr: `${w.prefix}.*$`})));
   // Email click trackers that keep the destination on the sender's server: the only way to the page is through the
   // tracker, which records the click. They stop on the interstitial (kind "tracker"), which does not open them unless
-  // the user chooses to. Formats from the user's own mail (Dec 1, 2026 survey); `domains` empty means any host.
+  // the user chooses to. Formats seen in a Dec 1, 2026 survey of real marketing and account mail; `domains` empty means any host.
   const EMAIL_TRACKERS = Object.freeze([
     {id: "sfmc", name: "Salesforce Marketing Cloud", domains: [], prefix: `^${B}click\\.[a-z0-9.-]+\\.[a-z]{2,}/\\?qs=[0-9a-f]{80,}`},
     {id: "sparkpost", name: "SparkPost", domains: [], prefix: `^${B}[a-z0-9.-]+\\.[a-z]{2,}/f/a/[A-Za-z0-9_-]{22}~~/[A-Za-z0-9_-]+~/[A-Za-z0-9_~-]{40,}`},
