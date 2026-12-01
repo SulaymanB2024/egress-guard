@@ -61,13 +61,36 @@ const server = http.createServer((req, res) => {
   if (url.pathname === "/static/site.css") return send(200, "text/css", fs.readFileSync(path.join(fixtureDir, "static/site.css")));
   if (url.pathname === "/api/session") return send(200, "text/plain", "ok");
   if (url.pathname === "/collect") return send(204, "text/plain", "");
+  if (url.pathname === "/learn-page") {
+    return send(200, "text/html; charset=utf-8", `<!doctype html><title>Learn</title><p>${host}</p><img id="lp" src="http://learnme-tracker.test:${port}/p.gif?uid=a8F3kQ29xZ7mP4wL1vR6&v=1">`);
+  }
+  if (url.pathname === "/consent-accepted") {
+    res.writeHead(200, {"content-type": "text/html; charset=utf-8", "cache-control": "no-store",
+      "set-cookie": `OptanonConsent=isGpcEnabled=0&datestamp=Mon+Dec+01+2026&version=202409.1.0&interactionCount=1&groups=${encodeURIComponent("C0001:1,C0002:1,C0004:1")}&AwaitingReconsent=false; Path=/; Max-Age=86400`});
+    return res.end("<!doctype html><title>Accepted earlier</title><p>page</p>");
+  }
+  if (url.pathname === "/consent-banner") {
+    return send(200, "text/html; charset=utf-8", `<!doctype html><title>Banner</title><p>Article text.</p>
+<div id="cookie-banner" class="cookie-consent-banner" role="dialog" aria-label="Cookie consent" style="position:fixed;bottom:0;left:0;right:0;padding:16px;background:#fff;border-top:1px solid #000;z-index:9999">
+<p>We use cookies to improve your experience and for analytics and advertising. You can accept or reject them.</p>
+<button id="accept" onclick="window.__choice='accept';document.getElementById('cookie-banner').remove()">Accept all cookies</button>
+<button id="reject" onclick="window.__choice='reject';document.getElementById('cookie-banner').remove()">Reject all</button></div>`);
+  }
+  if (url.pathname === "/consent-scripted-accept") {
+    return send(200, "text/html; charset=utf-8", `<!doctype html><title>Scripted</title><div id="cookie-notice" class="cookie-banner" style="position:fixed;bottom:0">We use cookies.
+<button id="accept" onclick="window.__accepted=(window.__accepted||0)+1">Accept</button></div>
+<script>setTimeout(() => document.getElementById('accept').click(), 800);</script>`);
+  }
   if (/\.(gif|png)$/.test(url.pathname)) return send(200, "image/gif", Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64"));
   return send(404, "text/plain", "not found");
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 port = server.address().port;
 const FIXTURE_HOSTS = ["publisher.example", "metrics.publisher.example", "tracker-fixture.test", "pixel.tracker-fixture.test",
-  "malware-fixture.test", "clean-fixture.test", "phish.example"];
+  "malware-fixture.test", "clean-fixture.test", "phish.example", "site-a.test", "site-b.test", "site-c.test", "site-d.test",
+  "learnme-tracker.test", "consent.test"];
+// Email click-tracker hosts are served on the fixture port under their real (portless) addresses. None may be reached.
+const PORT_MAPPED = ["r1.us-east-2.awstrack.me", "links.mail.test", "news.substack.com"];
 
 // ---- headless Chrome over the DevTools pipe --------------------------------------------
 const profile = path.join(work, "profile");
@@ -78,7 +101,7 @@ const child = spawn(chromeBin, [
   "--disable-sync", "--disable-domain-reliability", "--disable-client-side-phishing-detection", "--no-pings",
   "--metrics-recording-only", "--disable-breakpad", "--no-proxy-server", "--password-store=basic", "--use-mock-keychain",
   "--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,OptimizationHints,MediaRouter,Translate",
-  `--host-resolver-rules=${FIXTURE_HOSTS.map((h) => `MAP ${h} 127.0.0.1`).join(", ")}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`,
+  `--host-resolver-rules=${PORT_MAPPED.map((h) => `MAP ${h} 127.0.0.1:${port}`).join(", ")}, ${FIXTURE_HOSTS.map((h) => `MAP ${h} 127.0.0.1`).join(", ")}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`,
   "--window-size=1280,900", "about:blank",
 ], {stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], detached: true});
 let stderr = "";
@@ -317,6 +340,63 @@ try {
   await navigate(page, THREAT);
   const again = await until(page, `location.href.startsWith("chrome-extension://${id}/warning.html")`, "warning shown again");
   check("continue once: returning later is blocked again", again && !hits.some((h) => h.host === "malware-fixture.test"));
+
+  // ---- cross-site tracker learning: no list names learnme-tracker.test; its behaviour does --------------------------
+  hits.length = 0;
+  for (const site of ["site-a.test", "site-b.test", "site-c.test"]) {
+    await navigate(page, `http://${site}:${port}/learn-page`);
+    await until(page, "document.getElementById('lp') && document.getElementById('lp').complete", `learn page on ${site}`);
+  }
+  check("learner: an unlisted tracker is reached from the first three sites", hits.filter((h) => h.host === "learnme-tracker.test").length === 3, hitPaths().join(" "));
+  const learnedRules = () => swEval(`chrome.declarativeNetRequest.getDynamicRules().then((r) => r.filter((x) => x.id >= 800000).flatMap((x) => x.condition.requestDomains || []))`);
+  check("learner: the same identifier from three sites becomes a dynamic block rule",
+    await waitFor(async () => (await learnedRules()).includes("learnme-tracker.test"), 15000), JSON.stringify(await learnedRules()));
+  hits.length = 0;
+  await navigate(page, `http://site-d.test:${port}/learn-page`);
+  await sleep(600);
+  check("learner: the learned tracker is blocked on a fourth site", hits.some((h) => h.host === "site-d.test") && !hits.some((h) => h.host === "learnme-tracker.test"), hitPaths().join(" "));
+  // Only the popup may undo a learned tracker (a page gets "Not allowed from a page.").
+  const fromPage = await swEval(`__EGBackground.handle({type: "learner-undo", host: "learnme-tracker.test"}, {id: chrome.runtime.id})`);
+  check("learner: a page cannot undo a learned tracker", /Not allowed/.test(fromPage && fromPage.error || ""), JSON.stringify(fromPage));
+  const undone = await swEval(`__EGBackground.handle({type: "learner-undo", host: "learnme-tracker.test"}, {id: chrome.runtime.id, url: "chrome-extension://" + chrome.runtime.id + "/popup.html"})`);
+  hits.length = 0;
+  await navigate(page, `http://site-d.test:${port}/learn-page?again=1`);
+  await sleep(600);
+  check("learner: Allow undoes it for good", Boolean(undone && undone.ok) && hits.some((h) => h.host === "learnme-tracker.test"), JSON.stringify(undone));
+
+  // ---- cookie consent: reject, read back, never accept by script ---------------------------------------------------
+  await navigate(page, `http://consent.test:${port}/consent-accepted`);
+  const cookieNow = () => evaluate(page, "document.cookie").catch(() => "");
+  check("consent: a stored OneTrust acceptance is rewritten to necessary-only",
+    await waitFor(async () => /groups=C0001%3A1%2CC0002%3A0%2CC0004%3A0/.test(await cookieNow()), 15000), await cookieNow());
+  await navigate(page, `http://consent.test:${port}/consent-banner`);
+  const choice = () => evaluate(page, "window.__choice || 'none'").catch(() => "none");
+  check("consent: a cookie banner is answered with Reject, never Accept", await waitFor(async () => (await choice()) === "reject", 15000), await choice());
+  await navigate(page, `http://consent.test:${port}/consent-scripted-accept`);
+  await sleep(2000);
+  check("consent: a scripted Accept click inside a cookie prompt is cancelled", (await evaluate(page, "window.__accepted || 0")) === 0);
+  await click(page, "#accept");
+  await sleep(300);
+  check("consent: the user's own Accept click still goes through", (await evaluate(page, "window.__accepted || 0")) === 1);
+  const consentState = await swEval(`chrome.storage.session.get(null).then((all) => Object.entries(all).filter(([k]) => k.startsWith("consent:")).map(([, v]) => v))`);
+  check("consent: the popup's per-tab record names what happened", Array.isArray(consentState) && consentState.some((s) => s.vetoes >= 1), JSON.stringify(consentState).slice(0, 300));
+
+  // ---- email click trackers: decodable ones skip the tracker, opaque ones stop -------------------------------------
+  hits.length = 0;
+  const bodyText = () => evaluate(page, "document.body ? document.body.innerText : ''").catch(() => "");
+  const here = () => evaluate(page, "location.href").catch(() => "");
+  const ses = `http://r1.us-east-2.awstrack.me/L0/${encodeURIComponent(`http://publisher.example:${port}/article?id=9`)}/1/010f0193aabbccdd-11223344-5566-7788-99aa-bbccddeeff00-000000/AbC=401`;
+  await cdp("Page.navigate", {url: ses}, page);
+  check("email: an Amazon SES link opens its destination without touching the tracker",
+    await waitFor(async () => (await here()).endsWith("/article?id=9"), 15000) && !hits.some((h) => h.host.endsWith("awstrack.me")), `${await here()} ${hitPaths().join(" ")}`);
+  const payload = Buffer.from(JSON.stringify({e: `http://publisher.example:${port}/article?id=11`, p: 1, s: 2, sub: "link-redirect"})).toString("base64url");
+  await cdp("Page.navigate", {url: `http://news.substack.com/redirect/2/${payload}.sig`}, page);
+  check("email: a Substack link opens its destination without touching Substack",
+    await waitFor(async () => (await here()).endsWith("/article?id=11"), 15000) && !hits.some((h) => h.host === "news.substack.com"), await here());
+  await cdp("Page.navigate", {url: "http://links.mail.test/ls/click?upn=u001.AbCdEfGh"}, page);
+  check("email: an opaque SendGrid link stops on a page that says the click would be reported",
+    await waitFor(async () => /tells SendGrid you clicked/.test(await bodyText()), 15000), (await bodyText()).split("\n").slice(0, 4).join(" | "));
+  check("email: the opaque tracker received nothing", !hits.some((h) => h.host === "links.mail.test"));
 
   // Fingerprinting: a web page cannot read the warning page at the fixed id (use_dynamic_url).
   await navigate(page, PAGE);
