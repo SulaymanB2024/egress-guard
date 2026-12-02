@@ -33,6 +33,7 @@ import datetime
 import json
 import math
 import re
+import sqlite3
 import sys
 import time
 from collections import defaultdict
@@ -265,6 +266,20 @@ def candidates(samples: list[dict], scores: list[float], threshold: float, *, mi
 CONTENT_TYPES = ("script", "stylesheet", "font", "media", "sub_frame", "object")
 
 
+def write(db, fn, *, attempts: int = 8, wait: float = 15.0):
+    """Run `fn(db)` in one short transaction, retrying while another job holds the store's write lock (the label
+    history and backtests write long transactions); gives up after `attempts`."""
+    for attempt in range(attempts):
+        try:
+            with db:
+                return fn(db)
+        except sqlite3.OperationalError as error:
+            if "locked" not in str(error) and "busy" not in str(error) or attempt == attempts - 1:
+                raise
+            print(f"learning store busy; retrying in {wait:g} s", flush=True)
+            time.sleep(wait)
+
+
 def tier_for(sample: dict) -> str:
     """T2 (block) for a party that receives beacons and pixels; T1 (cookies stripped only) for one pages load content from."""
     total = sum(sample["types"].values()) or 1
@@ -278,16 +293,14 @@ def record(db, picked: list[dict], metrics: dict, *, version: str, dry_run: bool
         {"address": e, "score": round(s["score"], 4), "sites": s["party_sites"], "tier": tier_for(s)} for e, s in zip(entries, picked)]}
     if dry_run:
         return report
-    now = time.time()
-    with db:
-        db.executemany("INSERT OR REPLACE INTO predictions(model, version, host, score, tier, reasons, created) VALUES(?,?,?,?,?,?,?)",
-                       [(MODEL, version, e, s["score"], tier_for(s), json.dumps({"party_sites": s["party_sites"]}), now) for e, s in zip(entries, picked)])
-        day = store.today()
-        for name, value in (("browser_classifier_auc", metrics.get("auc")), ("browser_classifier_precision", metrics.get("precision_at_threshold")),
-                            ("browser_classifier_recall", metrics.get("recall_at_threshold")), ("browser_classifier_samples", metrics["samples"]),
-                            ("browser_classifier_candidates", len(entries))):
-            if value is not None:
-                db.execute("INSERT OR REPLACE INTO metrics(day, name, value) VALUES(?,?,?)", (day, name, float(value)))
+    now, day = time.time(), store.today()
+    numbers = [(day, name, float(value)) for name, value in (
+        ("browser_classifier_auc", metrics.get("auc")), ("browser_classifier_precision", metrics.get("precision_at_threshold")),
+        ("browser_classifier_recall", metrics.get("recall_at_threshold")), ("browser_classifier_samples", metrics["samples"]),
+        ("browser_classifier_candidates", len(entries))) if value is not None]
+    rows = [(MODEL, version, e, s["score"], tier_for(s), json.dumps({"party_sites": s["party_sites"]}), now) for e, s in zip(entries, picked)]
+    write(db, lambda c: (c.executemany("INSERT OR REPLACE INTO predictions(model, version, host, score, tier, reasons, created) VALUES(?,?,?,?,?,?,?)", rows),
+                         c.executemany("INSERT OR REPLACE INTO metrics(day, name, value) VALUES(?,?,?)", numbers)))
     reports = store.learn_dir() / "reports"
     reports.mkdir(parents=True, exist_ok=True, mode=0o700)
     (reports / f"browser-classifier-{store.today()}.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -353,8 +366,8 @@ def publish(db, *, today: datetime.date | None = None, gate_days: int = GATE_DAY
             rows.append((now, entry, "browser", tier, "promote", MODEL, f"predicted for {gate_days}+ nights with no breakage feedback"))
         for entry in sorted(before[tier] - set(publishable[tier])):
             rows.append((now, entry, "browser", tier, "demote", MODEL, "breakage feedback or no longer predicted"))
-    with db:
-        db.executemany("INSERT INTO promotions(ts, host, layer, tier, action, model, why) VALUES(?,?,?,?,?,?,?)", rows)
+    if rows:
+        write(db, lambda c: c.executemany("INSERT INTO promotions(ts, host, layer, tier, action, model, why) VALUES(?,?,?,?,?,?,?)", rows))
     return {"T1": len(publishable["T1"]), "T2": len(publishable["T2"]), "held": held, "broken": dropped_broken, "stale": stale,
             "changes": len(rows)}
 
@@ -400,8 +413,8 @@ def rollup(db, days: int = 2, *, today: datetime.date | None = None) -> dict:
         for signal, n in db.execute("SELECT signal, count(*) FROM feedback WHERE layer='browser' AND date(ts, 'unixepoch', 'localtime')=? "
                                     "GROUP BY signal", (day,)):
             m[f"browser.feedback_{signal}"] = n
-        with db:
-            db.executemany("INSERT OR REPLACE INTO metrics(day, name, value) VALUES(?,?,?)", [(day, k, float(v)) for k, v in sorted(m.items())])
+        values = [(day, k, float(v)) for k, v in sorted(m.items())]
+        write(db, lambda c: c.executemany("INSERT OR REPLACE INTO metrics(day, name, value) VALUES(?,?,?)", values))
         out[day] = dict(m)
     return out
 
