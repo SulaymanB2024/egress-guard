@@ -21,14 +21,48 @@ test("GPC supplies a document fallback without changing unrelated navigator valu
   assert.equal(evaluate(ctx, "Object.getOwnPropertyDescriptor(Navigator.prototype, 'globalPrivacyControl').set"), undefined);
 });
 
-test("GPC preserves both true and false native/inherited properties without invoking their getter", () => {
-  for (const value of [true, false]) {
-    const ctx = realm(`globalThis.reads = 0; Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', {get() { reads++; return ${value}; }, configurable: true}); globalThis.original = Object.getOwnPropertyDescriptor(Navigator.prototype, 'globalPrivacyControl').get;`);
-    evaluate(ctx, source);
-    assert.equal(evaluate(ctx, "reads"), 0);
-    assert.equal(evaluate(ctx, "Object.getOwnPropertyDescriptor(Navigator.prototype, 'globalPrivacyControl').get === original"), true);
-    assert.equal(evaluate(ctx, "navigator.globalPrivacyControl"), value);
+const nativeAccessor = (body, configurable = true) => realm(`globalThis.reads = 0; Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', {get() { reads++; ${body} }, configurable: ${configurable}, enumerable: true}); globalThis.original = Object.getOwnPropertyDescriptor(Navigator.prototype, 'globalPrivacyControl').get;`);
+
+test("a native accessor that already reads true is kept, read once", () => {
+  const ctx = nativeAccessor("return true;");
+  evaluate(ctx, source);
+  assert.equal(evaluate(ctx, "reads"), 1);
+  assert.equal(evaluate(ctx, "Object.getOwnPropertyDescriptor(Navigator.prototype, 'globalPrivacyControl').get === original"), true);
+  assert.equal(evaluate(ctx, "navigator.globalPrivacyControl"), true);
+});
+
+test("Chrome's native accessor reading false is replaced, so scripts agree with Sec-GPC: 1", () => {
+  const ctx = nativeAccessor("return false;");
+  evaluate(ctx, source);
+  assert.equal(evaluate(ctx, "Object.getOwnPropertyDescriptor(Navigator.prototype, 'globalPrivacyControl').get === original"), false);
+  assert.equal(evaluate(ctx, "navigator.globalPrivacyControl"), true);
+  assert.equal(evaluate(ctx, "Object.hasOwn(navigator, 'globalPrivacyControl')"), false);
+  assert.equal(evaluate(ctx, "Object.getOwnPropertyDescriptor(Navigator.prototype, 'globalPrivacyControl').enumerable"), true);
+  assert.equal(evaluate(ctx, "Object.getOwnPropertyDescriptor(Navigator.prototype, 'globalPrivacyControl').set"), undefined);
+});
+
+test("a false accessor that cannot be replaced, a throwing getter and non-boolean values are preserved", () => {
+  const locked = nativeAccessor("return false;", false);
+  assert.doesNotThrow(() => evaluate(locked, source));
+  assert.equal(evaluate(locked, "Object.getOwnPropertyDescriptor(Navigator.prototype, 'globalPrivacyControl').get === original"), true);
+  assert.equal(evaluate(locked, "navigator.globalPrivacyControl"), false);
+  const throwing = nativeAccessor("throw new TypeError('Illegal invocation');");
+  assert.doesNotThrow(() => evaluate(throwing, source));
+  assert.equal(evaluate(throwing, "Object.getOwnPropertyDescriptor(Navigator.prototype, 'globalPrivacyControl').get === original"), true);
+  for (const value of ["undefined", "0", "'false'"]) {
+    const odd = nativeAccessor(`return ${value};`);
+    evaluate(odd, source);
+    assert.equal(evaluate(odd, "Object.getOwnPropertyDescriptor(Navigator.prototype, 'globalPrivacyControl').get === original"), true, value);
   }
+  const data = realm("Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', {value: false, configurable: true});");
+  evaluate(data, source);
+  assert.equal(evaluate(data, "navigator.globalPrivacyControl"), false, "a data property is not Chrome's accessor");
+});
+
+test("a property inherited from above Navigator.prototype is preserved", () => {
+  const ctx = realm("Object.defineProperty(Object.prototype, 'globalPrivacyControl', {value: false, configurable: true});");
+  evaluate(ctx, source);
+  assert.equal(evaluate(ctx, "Object.hasOwn(Navigator.prototype, 'globalPrivacyControl')"), false);
 });
 
 test("an existing navigator own property is preserved without adding a misleading prototype fallback", () => {
