@@ -135,3 +135,41 @@ test("state validation and bounds", () => {
   for (let i = 0; i < 1600; i++) L.observe(s, {site: "a.example", party: `p${i}.example`, type: "ping", cookie: true, now: NOW + i});
   assert.ok(Object.keys(s.parties).length <= 1500);
 });
+
+test("cookie-store evidence matches the old header test for cookies Chrome sends to third parties", () => {
+  const sent = {sameSite: "no_restriction", secure: true};
+  // The header the old listener read and the cookie store the worker reads now give the same answer for third-party cookies.
+  for (const [header, jar] of [
+    [`theme=dark; uid=${ID}`, [{name: "theme", value: "dark", ...sent}, {name: "uid", value: ID, ...sent}]],
+    [`OptanonConsent=${ID}; euconsent-v2=${ID}`, [{name: "OptanonConsent", value: ID, ...sent}, {name: "euconsent-v2", value: ID, ...sent}]],
+    ["lang=en; seen=1", [{name: "lang", value: "en", ...sent}, {name: "seen", value: "1", ...sent}]],
+    [`uid=${encodeURIComponent("x" + ID + "/=")}`, [{name: "uid", value: encodeURIComponent("x" + ID + "/="), ...sent}]],
+  ]) assert.equal(L.cookiesIdentify(jar), L.cookieIdentifies(header), header);
+  // Cookies Chrome would not send in a third-party request are not evidence: Lax or unset SameSite, not Secure, partitioned.
+  assert.equal(L.cookiesIdentify([{name: "uid", value: ID, sameSite: "lax", secure: true}]), false);
+  assert.equal(L.cookiesIdentify([{name: "uid", value: ID, sameSite: "unspecified", secure: true}]), false);
+  assert.equal(L.cookiesIdentify([{name: "uid", value: ID, sameSite: "no_restriction", secure: false}]), false);
+  assert.equal(L.cookiesIdentify([{name: "uid", value: ID, ...sent, partitionKey: {topLevelSite: "https://a.example"}}]), false);
+  assert.equal(L.cookiesIdentify(null), false);
+  // A parsed URL is read without parsing it again.
+  assert.deepEqual(L.queryIdentifiers(new URL(`https://t.tracker.example/p?uid=${ID}`)), [ID]);
+  assert.deepEqual(L.queryIdentifiers(new URL("https://t.tracker.example/p")), []);
+});
+
+test("compiled rules follow tier decisions: strip at T1, block only at T2, lifted sites excluded", () => {
+  const state = L.createState();
+  for (const site of ["a.example", "b.example", "c.example"]) L.observe(state, {site, party: "beacon.example", type: "ping", ids: [ID], now: NOW});
+  for (const site of ["a.example", "b.example", "c.example"]) L.observe(state, {site, party: "widget.example", type: "script", cookie: true, now: NOW});
+  assert.deepEqual(L.learned(state).map((x) => `${x.party}:${x.action}`), ["beacon.example:block", "widget.example:strip"]);
+  const opts = {firstId: 800000, priority: 16};
+  assert.deepEqual(L.compile(state, {...opts, enforced: []}), [], "nothing in shadow acts");
+  const t1 = L.compile(state, {...opts, enforced: [{subject: "beacon.example", tier: "T1", off: []}]});
+  assert.deepEqual(t1.map((r) => r.action.type), ["modifyHeaders"], "a block party at T1 only loses its cookies");
+  const t2 = L.compile(state, {...opts, enforced: [{subject: "beacon.example", tier: "T2", off: ["d.example"]}, {subject: "widget.example", tier: "T2", off: []}]});
+  const block = t2.find((r) => r.action.type === "block"), strip = t2.find((r) => r.action.type === "modifyHeaders");
+  assert.deepEqual(block.condition.requestDomains, ["beacon.example"]);
+  assert.deepEqual(block.condition.excludedTopDomains, ["d.example"], "lifted on the site where it broke");
+  assert.deepEqual(strip.condition.requestDomains, ["widget.example"], "a party pages load content from never blocks, whatever its tier");
+  assert.equal(strip.condition.excludedTopDomains, undefined);
+  assert.deepEqual(L.compile(state, {...opts, enforced: [{subject: "unknown.example", tier: "T2", off: []}]}), [], "only learned parties compile");
+});

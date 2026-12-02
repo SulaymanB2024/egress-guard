@@ -28,41 +28,340 @@
   if (browserPrivacy) browserPrivacy.ready.catch(() => {});
   const hardeningApi = root.EGPrivacyHardening || null;
 
-  // ---- cross-site tracker learning (core/learner.js) ----
-  // webRequest is read-only in MV3: this observes what Chrome actually sends and feeds core/learner.js, which turns a
-  // party that identifies the user on three or more sites into a dynamic block or cookie-stripping rule (reconcile()).
+  // ---- learning layer (docs/learning-system.md) -----------------------------------------------------------------
+  // webRequest is read-only in MV3: the worker watches what Chrome actually sends and learns from it in the background.
+  // Observed with onSendHeaders and onErrorOccurred and no extra info, so Chrome hands the worker only the URL, type and
+  // initiator of each request. Nothing here scores a request: each request costs a few map lookups and counter updates.
+  //   core/learner.js       third parties that receive an identifier on three sites (Privacy Badger's rule, on identifiers)
+  //   core/decorations.js   query parameters that carry a person's id across sites (PURL)
+  //   core/fp-cookies.js    first-party cookies whose values leave in third-party requests (CookieGraph-lite)
+  //   core/learned-urls.js  addresses the offline classifier flagged (learn/browser_classifier.py, compiled at build time)
+  //   core/tiers.js         when each learned decision may act: shadow, then strip, then block; demoted on breakage
+  //   core/telemetry.js     daily aggregates and feedback, posted to the local guard's learning store
+  // The identifying-cookie evidence comes from Chrome's cookie store, looked up once per party and cached, not from each
+  // request's Cookie header: reading headers needs `extraHeaders`, which routes every request's headers through the
+  // extension (tests/browser/learner-perf.mjs measures the difference).
   const learnerApi = root.EGLearner || null;
-  const LEARNER_KEY = "egressGuardLearner";
-  const LEARNED_BASE = 800000;      // dynamic rule ids for learned parties
+  const tiersApi = root.EGTiers || null, telemetryApi = root.EGTelemetry || null;
+  const decoApi = root.EGDecorations || null, fpApi = root.EGFpCookies || null;
+  const LEARNED_URLS = root.EGLearnedUrls && Array.isArray(root.EGLearnedUrls.entries) ? root.EGLearnedUrls : {entries: [], rulesets: {}};
+  const LEARNER_KEY = "egressGuardLearner", LEARNING_KEY = "egressGuardLearning", AGG_KEY = "learnAggregate";
+  const LEARNED_BASE = 800000;      // dynamic rule ids: learned parties
+  const DECORATION_BASE = 810000;   // learned link decorations
+  const URL_OVERRIDE_BASE = 820000; // classifier addresses lifted on some sites (their static rule is switched off)
+  const COOKIE_TTL = 5 * 60000, JAR_TTL = 10 * 60000, MAX_MEMO = 4000;
+  const LEARN_ALARM = "eg-learn", LEARN_MINUTES = 5;
+  // The local guard's learning endpoint: the reserved name only the system proxy answers (CSP connect-src names it).
+  const LEARN_URL = "http://egress-guard.invalid/learn";
+  const BLOCK_WINDOW = 10 * 60000, RELOAD_WINDOW = 5000, MAX_SITE_BLOCKS = 32, MAX_BLOCK_SITES = 300;
   const tabTop = new Map();         // tabId -> registrable domain of the top-level page
+  const siteMemo = new Map();       // host -> registrable domain (PSL lookups are the hot path's main cost)
+  const partyCookie = new Map();    // party -> {at, value: boolean | Promise<boolean>}
+  const jarSeen = new Map();        // site -> when its first-party cookies were last indexed
+  const pages = new Map();          // tabId -> {site, decorations: Map(hash -> name), fired: Set(keys), blocks: [{host, at}], prev}
+  const navFired = new Map();       // tabId -> decision keys a navigation's address fired (before Chrome rewrote it)
+  const matchedCategory = new Map();// requestId -> list that blocked it (onRuleMatchedDebug, unpacked builds)
+  const urlIndex = new Map(LEARNED_URLS.entries.filter((e) => e && typeof e.host === "string" && typeof e.path === "string")
+    .map((e) => [e.host + e.path, {id: e.id, key: `url:${e.host}${e.path}`, max: e.max === "T2" ? "T2" : "T1"}]));
+  const fpMemory = fpApi ? fpApi.createMemory() : null;
   let learnerState = null, learnerTimer = null;
-  const learnerLoaded = !learnerApi ? Promise.resolve(null) : C.storage.local.get(LEARNER_KEY).then((stored) => {
+  let learning = null, learningTimer = null;   // {tiers, decorations, fpCookies}
+  let agg = telemetryApi ? telemetryApi.create() : null, siteBlocks = {}, aggTimer = null;
+  const learnerLoaded = !learnerApi ? Promise.resolve(null) : C.storage.local.get([LEARNER_KEY, LEARNING_KEY]).then((stored) => {
     learnerState = learnerApi.validState(stored[LEARNER_KEY]);
     learnerApi.prune(learnerState);
+    const saved = stored[LEARNING_KEY] || {};
+    learning = {tiers: tiersApi ? tiersApi.validState(saved.tiers) : null, decorations: decoApi ? decoApi.validState(saved.decorations) : null,
+      fpCookies: fpApi ? fpApi.validState(saved.fpCookies) : null};
+    if (tiersApi) {
+      tiersApi.prune(learning.tiers);
+      // Parties learned before tiers existed start in shadow; their clock started when they were learned.
+      for (const {party, action, learnedAt} of learnerApi.learned(learnerState)) {
+        const key = tiersApi.keyOf("party", party);
+        if (!tiersApi.get(learning.tiers, key)) tiersApi.propose(learning.tiers, {kind: "party", subject: party, max: action === "block" ? "T2" : "T1", now: learnedAt});
+      }
+      for (const [subject, entry] of urlIndex) if (!tiersApi.get(learning.tiers, entry.key)) tiersApi.propose(learning.tiers, {kind: "url", subject, max: entry.max});
+    }
+    if (decoApi) decoApi.prune(learning.decorations);
+    if (fpApi) fpApi.prune(learning.fpCookies);
     return learnerState;
-  }, () => (learnerState = learnerApi.createState()));
+  }, () => {
+    learnerState = learnerApi.createState();
+    learning = {tiers: tiersApi ? tiersApi.createState() : null, decorations: decoApi ? decoApi.createState() : null, fpCookies: fpApi ? fpApi.createState() : null};
+    return learnerState;
+  });
+  const aggLoaded = !telemetryApi ? Promise.resolve() : C.storage.session.get(AGG_KEY).then((stored) => {
+    const saved = stored[AGG_KEY];
+    if (!saved || saved.schema !== 1) return;
+    if (saved.agg && saved.agg.day === agg.day) {
+      for (const r of (saved.agg.rows || []).slice(0, 6000)) if (r && r.site && r.party && !agg.rows.has(`${r.site}\u0000${r.party}`)) agg.rows.set(`${r.site}\u0000${r.party}`, r);
+      agg.feedback.push(...(saved.agg.feedback || []).slice(0, 500));
+    }
+    if (saved.siteBlocks && typeof saved.siteBlocks === "object") siteBlocks = {...saved.siteBlocks, ...siteBlocks};
+  }).catch(() => {});
   function saveLearner(now) {
     if (learnerTimer && !now) return;
     clearTimeout(learnerTimer);
-    learnerTimer = setTimeout(() => { learnerTimer = null; C.storage.local.set({[LEARNER_KEY]: learnerState}).catch(() => {}); }, now ? 0 : 15000);
+    learnerTimer = setTimeout(() => { learnerTimer = null; C.storage.local.set({[LEARNER_KEY]: learnerState, [LEARNING_KEY]: learning}).catch(() => {}); }, now ? 0 : 15000);
   }
-  function learnFrom(d) {
-    if (!learnerState || learnerState.off || !Number.isInteger(d.tabId) || d.tabId < 0) return;
-    const host = hosts.hostOfUrl(d.url), party = host && hosts.siteOf(host);
+  // The aggregate outlives a stopped worker in session storage (memory only; never written to disk).
+  function saveAggSoon() {
+    if (aggTimer) return;
+    aggTimer = setTimeout(() => {
+      aggTimer = null;
+      C.storage.session.set({[AGG_KEY]: {schema: 1, agg: {day: agg.day, rows: [...agg.rows.values()], feedback: agg.feedback}, siteBlocks}}).catch(() => {});
+    }, 10000);
+  }
+  const learningOn = () => Boolean(learnerState && !learnerState.off);
+  function siteOfHost(name) {
+    let site = siteMemo.get(name);
+    if (site === undefined) {
+      if (siteMemo.size >= MAX_MEMO) siteMemo.clear();
+      const host = hosts.normalizeHost(name);
+      site = (host && hosts.siteOf(host)) || null;
+      siteMemo.set(name, site);
+    }
+    return site;
+  }
+  const siteOfUrl = (value) => { try { return siteOfHost(new URL(value).hostname); } catch { return null; } };
+  /** Does the party hold an identifying cookie that Chrome sends to it in third-party requests? Cached per party. */
+  function partyCookieEvidence(party, now) {
+    const known = partyCookie.get(party);
+    if (known && now - known.at < COOKIE_TTL) return known.value;
+    if (partyCookie.size >= MAX_MEMO) partyCookie.clear();
+    const value = C.cookies && C.cookies.getAll
+      ? C.cookies.getAll({domain: party}).then((jar) => learnerApi.cookiesIdentify(jar), () => false)
+      : Promise.resolve(false);
+    const entry = {at: now, value};
+    partyCookie.set(party, entry);
+    value.then((found) => { if (partyCookie.get(party) === entry) entry.value = found; });
+    return value;
+  }
+  /** A decision fired on `site` (in shadow, or acting): counted, remembered for breakage on this page, reported. */
+  function fired(key, site, tabId, party, now) {
+    if (!tiersApi || !learning) return null;
+    const tier = tiersApi.fire(learning.tiers, key, site, now);
+    if (!tier) return null;
+    const page = pages.get(tabId);
+    if (page) page.fired.add(key);
+    if (agg && learningOn()) telemetryApi.decision(agg, {site, party, kind: key.slice(0, key.indexOf(":")), tier, now});
+    saveLearner(false);
+    return tier;
+  }
+  /** Propose a newly learned decision in shadow and say so to the store's caller (the next policy pass compiles it). */
+  function propose(kind, subject, max, now) {
+    if (!tiersApi || !learning) return;
+    tiersApi.propose(learning.tiers, {kind, subject, max, now});
+    saveLearner(true);
+  }
+  function learnRecord(top, party, type, cookie, ids, url, now) {
+    const hit = learnerApi.observe(learnerState, {site: top, party, type, now, cookie, ids});
+    if (hit) {
+      const p = learnerState.parties[hit];
+      propose("party", hit, p.action === "block" ? "T2" : "T1", now);
+      sync().catch(() => {});
+    } else saveLearner(false);
+    if (agg) telemetryApi.request(agg, {site: top, party, type, host: url.hostname, path: url.pathname, qnames: url.search ? [...url.searchParams.keys()] : [], ids: ids.length, cookie, now});
+  }
+  /** Index a site's script-readable first-party cookies (for CookieGraph-lite), at most once per JAR_TTL. */
+  function indexJar(site, now) {
+    if (!fpApi || !C.cookies || !C.cookies.getAll || now - (jarSeen.get(site) || 0) < JAR_TTL) return;
+    if (jarSeen.size >= MAX_MEMO) jarSeen.clear();
+    jarSeen.set(site, now);
+    C.cookies.getAll({domain: site}).then((jar) => {
+      for (const c of jar.slice(0, 200)) {
+        if (c.partitionKey || siteOfHost(c.domain.replace(/^\./, "")) !== site) continue;
+        fpApi.noteCookie(fpMemory, {site, name: c.name, value: c.value, domain: c.domain, httpOnly: c.httpOnly});
+      }
+    }, () => {});
+  }
+  function observeNavigation(d, url, site, now) {
+    const prev = pages.get(d.tabId);
+    const page = {site, at: now, decorations: new Map(), fired: new Set(navFired.get(d.tabId) || []), blocks: [],
+      prev: prev ? {blocks: prev.blocks, fired: prev.fired, site: prev.site} : null};
+    navFired.delete(d.tabId);
+    pages.set(d.tabId, page);
+    if (!learningOn()) return;
+    indexJar(site, now);
+    if (!decoApi) return;
+    const found = decoApi.candidates(url);
+    if (!found.length) return;
+    for (const {name, key} of found) page.decorations.set(key, name);
+    const from = d.initiator ? siteOfUrl(d.initiator) : null;
+    for (const name of decoApi.observeNavigation(learning.decorations, {from, to: site, found, now})) propose("param", name, "T1", now);
+    saveLearner(false);
+  }
+  /** The learned address a request falls under: host or registrable domain, with its exact path or as a whole host. */
+  const learnedUrl = (url, party) => urlIndex.get(url.hostname + url.pathname) || urlIndex.get(party + url.pathname) ||
+    urlIndex.get(url.hostname) || urlIndex.get(party) || null;
+  /** Every request that left the browser for a page in a tab. */
+  function observeRequest(d) {
+    if (!Number.isInteger(d.tabId) || d.tabId < 0) return;
+    let url;
+    try { url = new URL(d.url); } catch { return; }
+    const party = siteOfHost(url.hostname);
     if (!party) return;
-    if (d.type === "main_frame") { tabTop.set(d.tabId, party); return; }
-    const top = tabTop.get(d.tabId) || hosts.siteOf(hosts.hostOfUrl(d.initiator || "") || "");
+    const now = Date.now();
+    if (d.type === "main_frame") { tabTop.set(d.tabId, party); observeNavigation(d, url, party, now); return; }
+    let top = tabTop.get(d.tabId);
+    if (!top && d.initiator) top = siteOfUrl(d.initiator);
     if (!top || top === party) return;
-    const header = (d.requestHeaders || []).find((h) => h.name.toLowerCase() === "cookie");
-    const hit = learnerApi.observe(learnerState, {site: top, party, type: d.type, now: Date.now(),
-      cookie: learnerApi.cookieIdentifies(header && header.value), ids: learnerApi.queryIdentifiers(d.url)});
-    saveLearner(Boolean(hit));
-    if (hit) sync().catch(() => {});
+    // Learned decisions that would act (shadow) or act without blocking (strip) on this request.
+    if (learning && learning.tiers.decisions[`party:${party}`]) fired(`party:${party}`, top, d.tabId, party, now);
+    if (urlIndex.size) { const u = learnedUrl(url, party); if (u) fired(u.key, top, d.tabId, party, now); }
+    if (!learningOn()) return;
+    const ids = learnerApi.queryIdentifiers(url);
+    if (url.search) {
+      // CookieGraph-lite: a first-party cookie's value leaving for this third party.
+      if (fpApi) {
+        for (const name of fpApi.matches(fpMemory, top, fpApi.queryValues(url))) {
+          const learnedName = fpApi.observeFlow(learning.fpCookies, {site: top, name, party, now});
+          if (learnedName) propose("cookie", learnedName, "T1", now);
+          saveLearner(false);
+        }
+      }
+      // PURL: an identifier that arrived in this page's address, passed on to a third party.
+      const page = pages.get(d.tabId);
+      if (decoApi && page && page.decorations.size && ids.length) {
+        for (const value of ids) {
+          const name = page.decorations.get(learnerApi.hash(value));
+          if (!name) continue;
+          const learnedName = decoApi.observeFlow(learning.decorations, {site: top, name, now});
+          if (learnedName) propose("param", learnedName, "T1", now);
+          saveLearner(false);
+        }
+      }
+    }
+    const cookie = partyCookieEvidence(party, now);
+    if (typeof cookie === "boolean") learnRecord(top, party, d.type, cookie, ids, url, now);
+    else cookie.then((found) => { if (learningOn()) learnRecord(top, party, d.type, found, ids, url, now); });
+    saveAggSoon();
   }
-  if (learnerApi && C.webRequest && C.webRequest.onBeforeSendHeaders) {
-    C.webRequest.onBeforeSendHeaders.addListener((d) => { learnerLoaded.then(() => learnFrom(d)).catch(() => {}); },
-      {urls: ["http://*/*", "https://*/*"]}, ["requestHeaders", "extraHeaders"]);
-    if (C.tabs && C.tabs.onRemoved) C.tabs.onRemoved.addListener((tabId) => tabTop.delete(tabId));
+  /** A request a rule blocked (Chrome reports it as net::ERR_BLOCKED_BY_CLIENT). */
+  function observeBlocked(d) {
+    if (d.error !== "net::ERR_BLOCKED_BY_CLIENT" || !Number.isInteger(d.tabId) || d.tabId < 0) return;
+    let url;
+    try { url = new URL(d.url); } catch { return; }
+    const party = siteOfHost(url.hostname);
+    if (!party || d.type === "main_frame") return;
+    const top = tabTop.get(d.tabId) || (d.initiator ? siteOfUrl(d.initiator) : null);
+    if (!top) return;
+    const now = Date.now(), category = matchedCategory.get(d.requestId) || "unknown";
+    matchedCategory.delete(d.requestId);
+    const page = pages.get(d.tabId);
+    if (page && page.blocks.length < 64) page.blocks.push({host: url.hostname, at: now});
+    let list = siteBlocks[top];
+    if (!list) {
+      list = siteBlocks[top] = [];
+      const sites = Object.keys(siteBlocks);
+      if (sites.length > MAX_BLOCK_SITES) for (const s of sites.slice(0, sites.length - MAX_BLOCK_SITES)) delete siteBlocks[s];
+    }
+    list.push({host: url.hostname, at: now});
+    if (list.length > MAX_SITE_BLOCKS) list.splice(0, list.length - MAX_SITE_BLOCKS);
+    if (top !== party) {
+      if (learning && learning.tiers.decisions[`party:${party}`] && (category === "learned" || category === "unknown")) fired(`party:${party}`, top, d.tabId, party, now);
+      const u = urlIndex.size ? learnedUrl(url, party) : null;
+      if (u) fired(u.key, top, d.tabId, party, now);
+      if (agg && learningOn()) telemetryApi.blocked(agg, {site: top, party, type: d.type, category, host: url.hostname, path: url.pathname, now});
+    }
+    saveAggSoon();
+  }
+  /** Blocks on `site` within BLOCK_WINDOW: the hosts a pause, Relaxed or exception there may be about. */
+  function recentBlocks(site, now = Date.now()) {
+    return (siteBlocks[site] || []).filter((b) => now - b.at <= BLOCK_WINDOW);
+  }
+  /**
+   * A breakage signal on `site`: reported to the store (one feedback event per host involved) and held against the learned
+   * decisions that fired there (core/tiers.js). Recompiles the policy when a decision stops acting somewhere.
+   */
+  function breakageSignal(site, signal, {hosts: involved = [], keys = null, detail = null} = {}) {
+    if (!site) return;
+    if (agg) {
+      for (const host of [...new Set(involved)].slice(0, 8)) telemetryApi.feedback(agg, {host, signal, site, detail});
+      saveAggSoon();
+    }
+    if (!tiersApi || !learning) return;
+    const changes = tiersApi.breakage(learning.tiers, {site, keys, signal});
+    if (!changes.length) return;
+    saveLearner(true);
+    const acting = changes.some((c) => c.action === "demote" ? c.from !== "T0" : c.tier !== "T0");
+    if (acting) sync().catch(() => {});
+  }
+  /** Send what has been collected to the local guard. Nobody answering (no proxy, an older guard) drops the batch. */
+  async function flushTelemetry(now = Date.now()) {
+    if (!agg) return {sent: 0};
+    await aggLoaded;
+    const old = agg;
+    if (telemetryApi.stale(agg, now)) agg = telemetryApi.create(now);
+    let sent = 0;
+    for (let i = 0; i < 8; i++) {
+      const body = telemetryApi.drain(old);
+      if (!body) break;
+      try {
+        const reply = await fetch(LEARN_URL, {method: "POST", body, credentials: "omit", cache: "no-store", redirect: "error",
+          headers: {"content-type": "application/json"}});
+        if (!reply.ok) break;
+        sent++;
+      } catch { break; }
+    }
+    // Whatever did not go out is dropped: the store is a convenience, never a queue that grows while the guard is away.
+    if (old === agg) { agg.rows.clear(); agg.feedback.length = 0; }
+    await C.storage.session.set({[AGG_KEY]: {schema: 1, agg: {day: agg.day, rows: [...agg.rows.values()], feedback: agg.feedback}, siteBlocks}}).catch(() => {});
+    return {sent};
+  }
+  /** The periodic pass: promote decisions that earned it, send telemetry, keep state small. */
+  async function learningTick(now = Date.now()) {
+    await learnerLoaded;
+    if (tiersApi && learning) {
+      const changes = tiersApi.tick(learning.tiers, now);
+      if (changes.length) { saveLearner(true); await sync().catch(() => {}); }
+    }
+    return flushTelemetry(now);
+  }
+  if (learnerApi && C.webRequest && C.webRequest.onSendHeaders) {
+    C.webRequest.onSendHeaders.addListener((d) => { if (learnerState) observeRequest(d); else learnerLoaded.then(() => observeRequest(d)).catch(() => {}); },
+      {urls: ["http://*/*", "https://*/*"]});
+    if (C.webRequest.onErrorOccurred) C.webRequest.onErrorOccurred.addListener((d) => {
+      if (learnerState) observeBlocked(d); else learnerLoaded.then(() => observeBlocked(d)).catch(() => {});
+    }, {urls: ["http://*/*", "https://*/*"]});
+    if (C.tabs && C.tabs.onRemoved) C.tabs.onRemoved.addListener((tabId) => { tabTop.delete(tabId); pages.delete(tabId); navFired.delete(tabId); });
+  }
+  if (C.webNavigation && (decoApi || tiersApi)) {
+    // The address a navigation started with, before Chrome's rules rewrote it: which learned decorations it carries.
+    if (C.webNavigation.onBeforeNavigate) C.webNavigation.onBeforeNavigate.addListener((d) => {
+      if (d.frameId !== 0 || !learning || !Number.isInteger(d.tabId) || d.tabId < 0) return;
+      let url;
+      try { url = new URL(d.url); } catch { return; }
+      if (!url.search) return;
+      const site = siteOfHost(url.hostname), now = Date.now(), keys = [];
+      for (const name of new Set(url.searchParams.keys())) {
+        const key = `param:${name}`;
+        if (learning.tiers.decisions[key] && fired(key, site, -1, site, now)) keys.push(key);
+      }
+      if (keys.length) navFired.set(d.tabId, keys);
+    }, {url: [{schemes: ["http", "https"]}]});
+    // A reload within RELOAD_WINDOW of a block on the page it reloads: the page probably broke.
+    if (C.webNavigation.onCommitted) C.webNavigation.onCommitted.addListener((d) => {
+      if (d.frameId !== 0 || d.transitionType !== "reload") return;
+      const page = pages.get(d.tabId), prev = page && page.prev;
+      if (!prev || !prev.site) return;
+      const now = Date.now(), recent = prev.blocks.filter((b) => now - b.at <= RELOAD_WINDOW);
+      page.prev = null;
+      if (!recent.length) return;
+      learnerLoaded.then(() => breakageSignal(prev.site, "reload_after_block", {hosts: recent.map((b) => b.host), keys: prev.fired.size ? [...prev.fired] : null,
+        detail: `reload ${Math.round((now - recent[recent.length - 1].at) / 100) / 10} s after a block`})).catch(() => {});
+    }, {url: [{schemes: ["http", "https"]}]});
+  }
+  if (C.alarms) {
+    C.alarms.get(LEARN_ALARM).then((existing) => {
+      if (!existing) C.alarms.create(LEARN_ALARM, {delayInMinutes: LEARN_MINUTES, periodInMinutes: LEARN_MINUTES});
+    }).catch(() => {});
+  }
+  /** Learned decisions for the popup, in plain states: watching (shadow), acting, stopped (demoted or undone). */
+  function decisionState(kind, subject) {
+    const d = tiersApi && learning ? tiersApi.get(learning.tiers, tiersApi.keyOf(kind, subject)) : null;
+    if (!d) return {state: "watching", tier: "T0", off: 0};
+    return {state: d.undone ? "allowed" : d.demoted ? "stopped" : d.tier === "T0" ? "watching" : "acting", tier: d.tier, off: d.off.length};
   }
 
   // ---- cookie consent: never more than what is necessary ----
@@ -141,6 +440,7 @@
         return {};
       case "optOutResult":
         await noteConsent(tabId, {state: msg.result ? "rejected" : "failed", ...(msg.result && msg.scheduleSelfTest ? {selfTestFrame: frameId} : {})});
+        consentOutcome(url, msg.result ? "rejected" : "reject_failed");
         return {};
       case "autoconsentDone": {
         const entry = (await tabConsent(tabId)) || {};
@@ -154,12 +454,20 @@
       case "eg-consent-veto": {
         const entry = (await tabConsent(tabId)) || {};
         await noteConsent(tabId, {vetoes: (entry.vetoes || 0) + 1});
+        consentOutcome(url, "accept_vetoed");
         return {};
       }
       default: return {};   // report, cmpDetected, visualDelay, optInResult
     }
   }
 
+  /** A consent outcome for the learning store, on the site's own row. */
+  function consentOutcome(url, outcome) {
+    const site = typeof url === "string" ? siteOfUrl(url) : null;
+    if (!site || !agg || !learningOn()) return;
+    telemetryApi.consent(agg, {site, outcome});
+    saveAggSoon();
+  }
   async function verifyConsent(tabId) {
     const entry = await tabConsent(tabId);
     if (!consentVerify || !entry || !hosts.hostOfUrl(entry.url)) return;
@@ -194,6 +502,7 @@
       }
     }
     await noteConsent(tabId, {verified: verdict.state, tools: verdict.tools.map((t) => `${t.tool}: ${t.state}`).slice(0, 6), fixed});
+    if (verdict.state === "accepted" || verdict.state === "rejected") consentOutcome(entry.url, verdict.state === "accepted" ? (fixed ? "stored_accept_fixed" : "stored_accept_left") : `stored_${verdict.state}`);
   }
 
   const store = new RuleStore({persist: {
@@ -216,6 +525,7 @@
   const MAX_MODE_SITES = 2000, MAX_ALLOWED_HOSTS = 50;
   let modes = {defaultMode: "standard", sites: {}, allowHosts: {}, cleanOff: [], scannedDirect: false};
   let modeKinds = {};               // dynamic rule id -> popup category (or null)
+  let decorationIds = new Set();    // dynamic rule ids that cut learned link decorations
   function cleanModes(value) {
     const out = {defaultMode: value && value.defaultMode === "strict" ? "strict" : "standard", sites: {}, allowHosts: {}, cleanOff: [], scannedDirect: false};
     // "Always open scanned links directly": off unless the user switched it on.
@@ -394,11 +704,22 @@
   const cookieRules = root.EGCookies;
   const cookieUrl = (c) => `http${c.secure ? "s" : ""}:\/\/${c.domain.replace(/^\./, "")}${c.path || "/"}`;
   async function onCookie(change) {
+    if (change && change.cookie && typeof change.cookie.domain === "string") partyCookie.delete(siteOfHost(change.cookie.domain.replace(/^\./, "")));
     if (!change || change.removed || !change.cookie || !cookieRules) return;
     const c = change.cookie;
-    const action = cookieRules.classify(c.name, c.domain);
-    if (!action) return;
+    let action = cookieRules.classify(c.name, c.domain);
     const site = hosts.siteOf(c.domain.replace(/^\./, ""));
+    if (!action && fpApi && site && !c.partitionKey) {
+      // CookieGraph-lite: index a script-readable first-party cookie; delete a learned tracking cookie once it acts.
+      if (!learning) await learnerLoaded;
+      // Only cookies of sites open in a tab are first party anywhere; third-party cookie churn must not evict them.
+      if (learningOn() && [...tabTop.values()].includes(site)) fpApi.noteCookie(fpMemory, {site, name: c.name, value: c.value, domain: c.domain, httpOnly: c.httpOnly});
+      if (fpApi.applies(learning.fpCookies, {name: c.name, site, httpOnly: c.httpOnly})) {
+        const tier = fired(tiersApi.keyOf("cookie", c.name), site, -1, (learning.fpCookies.names[c.name] || {}).party || site, Date.now());
+        if (tier && tier !== "T0") action = "remove";
+      }
+    }
+    if (!action) return;
     await ready;
     if (!cleaningOn(site)) return;
     const target = {url: cookieUrl(c), name: c.name, storeId: c.storeId, ...(c.partitionKey ? {partitionKey: c.partitionKey} : {})};
@@ -752,6 +1073,56 @@
     }
   }
 
+  /** Dynamic rules for learned decisions that act (core/tiers.js): parties, link decorations, lifted classifier addresses. */
+  async function compileLearned() {
+    const state = (await learnerLoaded) || learnerApi.createState();
+    if (!tiersApi || !learning) return learnerApi.compile(state, {firstId: LEARNED_BASE, priority: dnr.PRIORITY.learned});
+    const rules = learnerApi.compile(state, {firstId: LEARNED_BASE, priority: dnr.PRIORITY.learned, enforced: tiersApi.enforced(learning.tiers, "party")});
+    if (decoApi) rules.push(...decoApi.compile(tiersApi.enforced(learning.tiers, "param"), {firstId: DECORATION_BASE, priority: dnr.PRIORITY.params}));
+    // A classifier address lifted on some site cannot keep its static rule (static rules have no per-site exceptions):
+    // that rule is switched off and replaced by a dynamic one that skips those sites.
+    let id = URL_OVERRIDE_BASE;
+    for (const {subject, tier, off} of tiersApi.enforced(learning.tiers, "url")) {
+      const entry = urlIndex.get(subject);
+      if (!entry || !off.length || id >= URL_OVERRIDE_BASE + 5000) continue;
+      const [host, ...rest] = subject.split("/");
+      rules.push(dnr.compileLearnedUrl({host, path: rest.length ? `/${rest.join("/")}` : ""}, tier, {id: id++, priority: dnr.PRIORITY.learned, excludedTopDomains: off}));
+    }
+    return rules;
+  }
+  /**
+   * The classifier's addresses ship as two static rulesets (learned-browser-T1 strips cookies, learned-browser-T2 blocks),
+   * off by default. Each entry's rule is switched on only while core/tiers.js has it acting at that tier everywhere;
+   * every other rule is switched off before its ruleset is enabled, so nothing in shadow ever acts.
+   */
+  let learnedSetsApplied = null;    // the last state confirmed in Chrome; Chrome is asked again only when it changes
+  async function reconcileLearnedRulesets() {
+    const D = C.declarativeNetRequest, sets = LEARNED_URLS.rulesets || {};
+    if (!urlIndex.size || !D.updateStaticRules || !D.getDisabledRuleIds || !tiersApi || !learning) return;
+    const want = {T1: new Set(), T2: new Set()}, all = {T1: [], T2: []};
+    for (const [, entry] of urlIndex) {
+      all.T1.push(entry.id);
+      if (entry.max === "T2") all.T2.push(entry.id);
+      const d = tiersApi.get(learning.tiers, entry.key);
+      if (d && !d.undone && !d.demoted && !d.off.length && d.tier !== "T0") want[d.tier].add(entry.id);
+    }
+    const signature = `${[...want.T1].join(",")}|${[...want.T2].join(",")}`;
+    if (signature === learnedSetsApplied) return;
+    learnedSetsApplied = null;
+    const enabled = new Set(await D.getEnabledRulesets());
+    for (const tier of ["T1", "T2"]) {
+      const rulesetId = sets[tier];
+      if (!rulesetId || !all[tier].length) continue;
+      const disabled = new Set(await D.getDisabledRuleIds({rulesetId}));
+      const disableRuleIds = all[tier].filter((rid) => !want[tier].has(rid) && !disabled.has(rid));
+      const enableRuleIds = all[tier].filter((rid) => want[tier].has(rid) && disabled.has(rid));
+      if (disableRuleIds.length || enableRuleIds.length) await D.updateStaticRules({rulesetId, disableRuleIds, enableRuleIds});
+      const on = want[tier].size > 0;
+      if (on !== enabled.has(rulesetId)) await D.updateEnabledRulesets(on ? {enableRulesetIds: [rulesetId]} : {disableRulesetIds: [rulesetId]});
+    }
+    learnedSetsApplied = signature;
+  }
+
   async function reconcile() {
     const D = C.declarativeNetRequest;
     const now = Date.now(), rollback = now < lastWall - 1000;
@@ -830,8 +1201,8 @@
     }
     const siteModes = dnr.compileModes(requestedModes, {topSites});
     const hardeningRules = hardeningApi ? hardeningApi.compile({enabled: hardening.enabled, priority: dnr.PRIORITY.clientHints}) : [];
-    const learnedRules = learnerApi ? learnerApi.compile((await learnerLoaded) || learnerApi.createState(),
-      {firstId: LEARNED_BASE, priority: dnr.PRIORITY.learned}) : [];
+    const learnedRules = learnerApi ? await compileLearned() : [];
+    await reconcileLearnedRulesets();
     const wantedDynamic = [...compiled.rules, ...siteModes.rules, ...hardeningRules, ...learnedRules];
     const wantedSession = [...grants.flatMap(rulesForGrant), ...persistent.rules, ...endpointRules];
     const snapshot = {schema: 2, epoch: EPOCH, modes: clone(modes), effectiveModes: requestedModes, pauses: clone(pauses), rules: store.snapshot(), topSites,
@@ -857,7 +1228,8 @@
     policy.dynamicRevision = revision; policy.appliedRevision = null;
     policy.topPartyCoverage = siteModes.preparationHold ? "closed-until-prepared" : "explicit-top-sites";
     sources = compiled.sources; modeKinds = {...siteModes.kinds, ...Object.fromEntries(hardeningRules.map(rule => [rule.id, "client-hints"])),
-      ...Object.fromEntries(learnedRules.map((rule) => [rule.id, rule.action.type === "block" ? "learned" : null]))};
+      ...Object.fromEntries(learnedRules.map((rule) => [rule.id, rule.action.type !== "block" ? null : rule.id >= URL_OVERRIDE_BASE ? "learned-browser-T2" : "learned"]))};
+    decorationIds = new Set(learnedRules.filter((rule) => rule.id >= DECORATION_BASE && rule.id < URL_OVERRIDE_BASE).map((rule) => rule.id));
     allowIds = new Set(compiled.rules.filter((r) => r.action.type !== "block").map((r) => r.id));
 
     const intent = {schema: 2, epoch: EPOCH, phase: "intent", revision, observedAt: now, entries: clone(grants), endpoints: endpointGroups};
@@ -1012,8 +1384,13 @@
     const {request, rule} = info;
     if (!request || request.tabId === undefined || request.tabId < 0) return;
     // A cleaned navigation (parameters removed or a redirector unwrapped) counts as a cleaned link.
-    if (rule.rulesetId === "params" || rule.rulesetId === "links") bump("links", request.tabId);
+    if (rule.rulesetId === "params" || rule.rulesetId === "links" || (rule.rulesetId === "_dynamic" && decorationIds.has(rule.ruleId))) bump("links", request.tabId);
     const source = listOf(rule);
+    // The learning layer's block count names the list (onErrorOccurred does not say which rule blocked a request).
+    if (source && request.requestId) {
+      if (matchedCategory.size >= 1000) matchedCategory.clear();
+      matchedCategory.set(request.requestId, source.list);
+    }
     if (!source) return;
     let parsed;
     try { parsed = new URL(request.url); } catch { return; }
@@ -1152,6 +1529,7 @@
 
   C.alarms.onAlarm.addListener(async (alarm) => {
     if (alarm.name === REFRESH_ALARM) { await reloadIfRebuilt(); return; }
+    if (alarm.name === LEARN_ALARM) { await ready; await learningTick().catch(() => {}); return; }
     if (alarm.name !== ALARM && alarm.name !== RECOVERY_ALARM) return;
     await ready;
     const before = applied ? Object.keys(applied.pauses) : [];
@@ -1404,6 +1782,7 @@
           delete pauses[site];
         }
         await savePauses(); await apply(); await broadcastSite(site);
+        if (message.type === "pause-site") noteBreakage(site, "pause");
         return {ok: true, site, until: pausedUntil(site)};
       }
       case "set-scanned-direct": {
@@ -1421,6 +1800,7 @@
         else if (Object.keys(modes.sites).length >= MAX_MODE_SITES && !modes.sites[site]) return {error: "Too many sites have their own mode."};
         else modes.sites[site] = message.mode;
         await saveModes({clearPauseSite: message.mode === "isolated" ? site : null}); await apply();
+        if (message.mode === "relaxed") noteBreakage(site, "relax");
         // Rules cannot see what a service worker answers from its cache: clear the site's workers and caches.
         const mode = modeFor(site);
         const cleared = mode === "noscript" || mode === "strict" ? await clearWorkers(site).catch(() => ({ok: false, origins: []})) : null;
@@ -1445,13 +1825,18 @@
         else list.delete(target);
         if (list.size) modes.allowHosts[site] = [...list].sort(); else delete modes.allowHosts[site];
         await saveModes(); await apply();
+        if (message.type === "strict-allow") noteBreakage(site, "allow", target, {always: true});
         return {ok: true};
       }
       case "add-request-rule": {
         const host = hosts.hostOfUrl(message.tabUrl);
         if (!host) return {error: "Open a web page first."};
         const result = await attempt(() => store.addRule({kind: "request", site: hosts.siteOf(host), host: message.host, path: message.path, types: message.types, action: "block"}));
-        if (!result.error) await afterChange();
+        if (!result.error) {
+          await afterChange();
+          // A block the user chose is a positive label for the learning store, not breakage.
+          if (agg && learningOn() && hosts.normalizeHost(message.host)) { telemetryApi.feedback(agg, {host: hosts.normalizeHost(message.host), signal: "user_block", site: hosts.siteOf(host)}); saveAggSoon(); }
+        }
         return result;
       }
       case "learner-undo": {
@@ -1459,6 +1844,25 @@
         if (!learnerApi || !party) return {error: "Not a learned tracker."};
         await learnerLoaded;
         if (!learnerApi.undo(learnerState, party)) return {error: "Not a learned tracker."};
+        if (tiersApi && learning) tiersApi.undo(learning.tiers, tiersApi.keyOf("party", party));
+        noteUndo(party, message.tabUrl, "party");
+        saveLearner(true); await afterChange();
+        return {ok: true};
+      }
+      case "learned-undo": {
+        // A learned link decoration, first-party cookie or classifier address: never acts or is learned again.
+        if (!tiersApi || !["param", "cookie", "url"].includes(message.kind) || typeof message.subject !== "string") return {error: "Not a learned decision."};
+        await learnerLoaded;
+        const key = tiersApi.keyOf(message.kind, message.subject);
+        if (!tiersApi.get(learning.tiers, key)) return {error: "Not a learned decision."};
+        // Feedback names a host: the address's host, the cookie's recipient, or (a link parameter) the site it was undone on.
+        const undoHost = message.kind === "url" ? message.subject.split("/")[0]
+          : message.kind === "cookie" ? ((learning.fpCookies.names[message.subject] || {}).party || null)
+          : (typeof message.tabUrl === "string" ? siteOfUrl(message.tabUrl) : null);
+        tiersApi.undo(learning.tiers, key);
+        if (message.kind === "param" && decoApi) decoApi.undo(learning.decorations, message.subject);
+        if (message.kind === "cookie" && fpApi) fpApi.undo(learning.fpCookies, message.subject);
+        noteUndo(undoHost, message.tabUrl, `${message.kind} ${message.subject}`.slice(0, 120));
         saveLearner(true); await afterChange();
         return {ok: true};
       }
@@ -1513,6 +1917,7 @@
         if (!result.error) {
           await afterChange();
           if (!store.exceptions.some((exc) => exc.id === result.value.id)) return {error: "The source tab changed or the permission was revoked before it could be applied."};
+          noteBreakage(site, "exception", target);
         }
         return result;
       }
@@ -1564,10 +1969,30 @@
 
   async function afterChange() { await apply(); await broadcast(); }
 
+  /** A pause, Relaxed switch, timed exception or allow from the popup: breakage when it follows a block on that site. */
+  function noteBreakage(site, signal, host = null, {always = false} = {}) {
+    const recent = recentBlocks(site);
+    if (!recent.length && !always) return;
+    const involved = host ? [host] : recent.map((b) => b.host);
+    const ago = recent.length ? Math.round((Date.now() - recent[recent.length - 1].at) / 1000) : null;
+    learnerLoaded.then(() => breakageSignal(site, signal, {hosts: involved, detail: ago === null ? null : `${ago} s after a block`})).catch(() => {});
+  }
+  function noteUndo(host, tabUrl, kind) {
+    if (!agg || typeof host !== "string" || !host) return;
+    const site = typeof tabUrl === "string" ? siteOfUrl(tabUrl) : null;
+    telemetryApi.feedback(agg, {host, signal: "undo", site, detail: `learned ${kind}`.replace(/[^\x20-\x7e]/g, "?")});
+    saveAggSoon();
+  }
   async function learnerSummary() {
     if (!learnerApi) return null;
     const state = (await learnerLoaded) || learnerApi.createState();
-    return {on: !state.off, learned: learnerApi.learned(state).map(({party, action, sites, why}) => ({party, action, sites: sites.length, why}))};
+    const counts = tiersApi && learning ? tiersApi.counts(learning.tiers) : {shadow: 0, active: 0, demoted: 0, undone: 0};
+    return {on: !state.off, counts,
+      learned: learnerApi.learned(state).map(({party, action, sites, why}) => ({party, action, sites: sites.length, why, ...decisionState("party", party)})),
+      decorations: decoApi && learning ? decoApi.learned(learning.decorations).map(({name, sites, why}) => ({name, sites: sites.length, why, ...decisionState("param", name)})) : [],
+      cookies: fpApi && learning ? fpApi.learned(learning.fpCookies).map(({name, party, sites}) => ({name, party, sites: sites.length, ...decisionState("cookie", name)})) : [],
+      urls: [...urlIndex.keys()].map((subject) => ({subject, ...decisionState("url", subject)})).filter((u) => u.state === "acting" || u.state === "stopped").slice(0, 50),
+      urlCount: urlIndex.size};
   }
 
   // Chrome's onMessage needs sendResponse + `return true` for async replies.
@@ -1575,5 +2000,9 @@
     handle(message, sender).then(sendResponse, (error) => sendResponse({error: String(error && error.message || error)}));
     return true;
   });
-  root.__EGBackground = Object.freeze({store, ready, handle, sync, onMatched, tabLog, continues, reloadIfRebuilt, onCookie, copyClean, cleanLink, counts, get sources() { return sources; }, get pauses() { return {...pauses}; }, get policy() { return {...policy}; }, get grants() { return grants.map(clone); }});
+  // learning: for the real-Chrome check, which runs a tick at a chosen time (a week on) and sends telemetry at once.
+  const learningHooks = Object.freeze({tick: (now) => learningTick(now), flush: () => flushTelemetry(), loaded: () => learnerLoaded.then(() => true),
+    state: () => JSON.parse(JSON.stringify({tiers: learning && learning.tiers, decorations: learning && learning.decorations, fpCookies: learning && learning.fpCookies})),
+    age: (days) => learnerLoaded.then(() => { if (tiersApi && learning) tiersApi.age(learning.tiers, days * 86400000); return true; })});
+  root.__EGBackground = Object.freeze({store, ready, handle, sync, onMatched, tabLog, learning: learningHooks, continues, reloadIfRebuilt, onCookie, copyClean, cleanLink, counts, get sources() { return sources; }, get pauses() { return {...pauses}; }, get policy() { return {...policy}; }, get grants() { return grants.map(clone); }});
 })(globalThis);

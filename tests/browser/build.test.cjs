@@ -154,8 +154,10 @@ test("build emits Chrome and Firefox from shared sources; Chrome gets rulesets, 
     assert.deepEqual(trackers[0].condition.requestDomains, ["adserver.example", "tracker-fixture.test"], "subdomains folded into parents");
     const worker = fs.readFileSync(path.join(chrome, "background.js"), "utf8");
     assert.doesNotMatch(worker, /importScripts/);
-    assert.deepEqual(worker.match(/\bfetch\s*\([^)]*\)/g), ['fetch(OWN + "vendor/autoconsent/compact-rules.json")', "fetch(OWN + file)", 'fetch(OWN + "rules/build.json", {cache: "no-store"})', "fetch(WHY + encodeURIComponent(host)"],
-      "the worker reads only its own packaged files (consent rules, the threat ruleset and the build stamp) and asks the local guard why it refused a page");
+    assert.deepEqual(worker.match(/\bfetch\s*\([^)]*\)/g).map((call) => call.replace(/\s+/g, " ")), ['fetch(LEARN_URL, {method: "POST", body, credentials: "omit", cache: "no-store", redirect: "error", headers: {"content-type": "application/json"}})',
+      'fetch(OWN + "vendor/autoconsent/compact-rules.json")', "fetch(OWN + file)", 'fetch(OWN + "rules/build.json", {cache: "no-store"})', "fetch(WHY + encodeURIComponent(host)"],
+      "the worker reads only its own packaged files (consent rules, the threat ruleset and the build stamp), asks the local guard why it refused a page, and posts learning aggregates to the local guard");
+    assert.match(worker, /const LEARN_URL = "http:\/\/egress-guard\.invalid\/learn";/, "the learning batch goes only to the local guard's reserved name");
     const stamp = JSON.parse(fs.readFileSync(path.join(chrome, "rules/build.json"), "utf8"));
     assert.match(stamp.build, /^[0-9a-f]{32}$/);
     const protocolBody = fs.readFileSync(path.join(chrome, "tracking-protocols.json"));
@@ -298,4 +300,61 @@ test("hostile list lines: more unanchored exceptions than the cap stop the build
     assert.match(notice, /last modified: 21 Nov 2026 05:15 UTC.*sha256: a{64}/);
     assert.match(fs.readFileSync(path.join(root, "browser/popup.js"), "utf8"), /s\.sha256/);
   } finally { fs.rmSync(out, {recursive: true, force: true}); }
+});
+
+test("learned addresses: read from the learned-browser feeds, compiled to off-by-default exact host+path rulesets", async () => {
+  const {build, loadLists, loadLearnedFeeds, compileLearnedUrls} = await load();
+  const dir = tmp(), out = tmp();
+  try {
+    fs.writeFileSync(path.join(dir, "learned-browser-T2.txt"), "# learned-browser-T2: generated\n#\nT.Example.com/collect/v2\nwhole-host.example\n" +
+      "bad host!/x\ncom\nt.example.com/has space\nt.example.com/regex(.*)|\n");
+    fs.writeFileSync(path.join(dir, "learned-browser-T1.txt"), "# header\nt.example.com/collect/v2\nstrip.example/p\n");
+    const notes = [];
+    const learned = loadLearnedFeeds(dir, {log: (m) => notes.push(m)});
+    assert.deepEqual(learned.entries, [
+      {id: 1, host: "strip.example", path: "/p", max: "T1"},
+      {id: 2, host: "t.example.com", path: "/collect/v2", max: "T2"},
+      {id: 3, host: "whole-host.example", path: "", max: "T2"}]);
+    assert.equal(notes.length, 4, notes.join("; "));
+    const {rulesets, body} = compileLearnedUrls(learned);
+    assert.deepEqual(Object.keys(rulesets), ["learned-browser-T1", "learned-browser-T2"]);
+    assert.deepEqual(rulesets["learned-browser-T1"].map((r) => r.action.type), ["modifyHeaders", "modifyHeaders", "modifyHeaders"]);
+    assert.deepEqual(rulesets["learned-browser-T2"].map((r) => [r.id, r.action.type, r.condition.urlFilter]),
+      [[2, "block", "||t.example.com/collect/v2^"], [3, "block", "||whole-host.example^"]]);
+    for (const r of Object.values(rulesets).flat()) {
+      assert.equal(r.condition.regexFilter, undefined, "never regex");
+      assert.equal(r.condition.domainType, "thirdParty");
+      assert.equal(r.condition.resourceTypes.includes("main_frame"), false, "never a page navigation");
+    }
+    assert.match(body, /globalThis\.EGLearnedUrls = Object\.freeze\(/);
+    // The kill switch: every learned feed is ignored while feeds/OFF exists.
+    fs.writeFileSync(path.join(dir, "OFF"), "");
+    assert.deepEqual(loadLearnedFeeds(dir).entries, []);
+    assert.equal(loadLearnedFeeds(dir).off, true);
+    fs.rmSync(path.join(dir, "OFF"));
+    assert.deepEqual(loadLearnedFeeds(path.join(dir, "missing")).entries, []);
+    // In the package: both rulesets present and off, and the worker carries the same index.
+    const summary = build({out, lists: loadLists(FEEDS, {allowSmall: true, allowMissing: true}), learned});
+    assert.equal(summary.learned.entries, 3);
+    const chrome = path.join(out, "chrome");
+    const manifest = JSON.parse(fs.readFileSync(path.join(chrome, "manifest.json"), "utf8"));
+    const learnedSets = manifest.declarative_net_request.rule_resources.filter((r) => r.id.startsWith("learned-browser"));
+    assert.deepEqual(learnedSets, [{id: "learned-browser-T1", enabled: false, path: "rules/learned-browser-T1.json"},
+      {id: "learned-browser-T2", enabled: false, path: "rules/learned-browser-T2.json"}]);
+    assert.ok(manifest.declarative_net_request.rule_resources.filter((r) => !r.id.startsWith("learned-browser")).every((r) => r.enabled), "lists stay on");
+    const worker = fs.readFileSync(path.join(chrome, "background.js"), "utf8");
+    assert.ok(worker.includes(body.trim()), "the worker's index is the generated one");
+    assert.equal(fs.readFileSync(path.join(chrome, "core/learned-urls.js"), "utf8"), body);
+    // No feeds: no learned rulesets, and an empty index.
+    const plain = tmp();
+    try {
+      build({out: plain, lists: loadLists(FEEDS, {allowSmall: true, allowMissing: true})});
+      const m = JSON.parse(fs.readFileSync(path.join(plain, "chrome/manifest.json"), "utf8"));
+      assert.equal(m.declarative_net_request.rule_resources.some((r) => r.id.startsWith("learned-browser")), false);
+      assert.match(fs.readFileSync(path.join(plain, "chrome/core/learned-urls.js"), "utf8"), /"entries":\[\]/);
+    } finally { fs.rmSync(plain, {recursive: true, force: true}); }
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+    fs.rmSync(out, {recursive: true, force: true});
+  }
 });

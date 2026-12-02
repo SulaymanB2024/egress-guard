@@ -1,0 +1,2 @@
+# learned-browser-T1: fixture
+learned-url.test/strip-only

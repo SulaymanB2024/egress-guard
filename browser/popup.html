@@ -134,7 +134,8 @@
   <section class="group" id="learning-group" hidden>
     <h2><span>Learned trackers</span> <span class="num" id="learning-count"></span></h2>
     <label class="setting"><span>Learn trackers from what sites send</span><input class="switch" type="checkbox" id="learning-on" aria-describedby="learning-desc"></label>
-    <p id="learning-desc" class="note t-caption muted">A third party that receives an identifying cookie, or the same identifier from different sites, on three sites is blocked, or loses its cookies when pages need it. Sign-in, payments, fraud checks and consent tools are never learned. Allow undoes one for good.</p>
+    <p id="learning-desc" class="note t-caption muted">Learns from what sites send: third parties that receive an identifier on three sites, link parameters that carry your id from site to site, and site cookies whose values go to trackers. Each one is watched for a week before it acts, first by removing cookies or parameters, a week later by blocking; anything that breaks a page stops it. Sign-in, payments, fraud checks and consent tools are never learned. Allow undoes one for good.</p>
+    <p id="learning-tiers" class="note t-caption" hidden></p>
     <ul id="learned" class="list"></ul>
   </section>
   <section class="group provenance">
