@@ -11,7 +11,7 @@
   const $ = (id) => document.getElementById(id);
   const FORM_TYPES = ["beacon", "ping", "xmlhttprequest", "image", "script", "sub_frame"];
   const EXCEPTION_MINUTES = 15;
-  const LIST_LABELS = {threats: "Malware and phishing", trackers: "Ads and trackers", cname: "Disguised trackers", user: "Your rules", learned: "Learned trackers", "learned-browser-T2": "Learned tracker addresses"};
+  const LIST_LABELS = {threats: "Malware and phishing", trackers: "Ads and trackers", cname: "Disguised trackers", user: "Your rules", learned: "Learned on this Mac", "learned-browser-T2": "Learned on this Mac (addresses)"};
   const LIST_ORDER = ["threats", "trackers", "cname", "fp-trackers", "easyprivacy", "replay", "beacons", "easylist", "links", "surrogates", "preparation", "isolated", "strict", "noscript", "embeds", "user"];
   // Categories whose entries are a request you could let through for a while. Unwrapped links are navigations.
   const NO_EXCEPTION = new Set(["threats", "links", "preparation", "isolated"]);
@@ -354,6 +354,10 @@
     const ids = Object.keys(sums).sort((a, b) => LIST_ORDER.indexOf(a) - LIST_ORDER.indexOf(b));
     const sum = ids.reduce((n, id) => n + sums[id], 0);
     renderFocal(sum, sums.threats || 0, state.feedback);
+    // Same words as the Mac app and the dashboard: what the learning loop added on top of the lists, on this page.
+    const learnedHere = (sums.learned || 0) + (sums["learned-browser-T2"] || 0);
+    $("learned-line").hidden = !(learnedHere > 0) || state.feedback === "badge";
+    $("learned-line").textContent = learnedHere > 0 ? `${fmt(learnedHere)} of these ${learnedHere === 1 ? "was" : "were"} learned on this Mac, not from a list.` : "";
 
     // Packed build: counts by reason only.
     $("breakdown-group").hidden = !(counted && ids.length);
@@ -657,19 +661,42 @@
   function renderConsent(state) {
     const consent = state && state.consent;
     $("consent-group").hidden = !consent;
-    if (!consent) { $("consent-line").hidden = true; return; }
+    const line = $("consent-line");
+    if (!consent) { line.hidden = true; return; }
     $("consent-on").checked = consent.on === true;
     const tab = consent.tab;
     let text = null;
+    // A state word first, as on every other surface: Confirmed when reading back the site's saved choice matched,
+    // Corrected when an acceptance was changed, Not confirmed when it could not be.
+    let word = null, kind = "neutral";
     if (tab && consent.on) {
       text = CONSENT_TEXT[tab.state] || null;
-      if (tab.verified === "rejected") text = `${text || "Cookie consent"}: site saved necessary-only`;
-      else if (tab.verified === "accepted") text = tab.fixed ? `Cookie consent: the site had saved an acceptance; changed it (${tab.fixed})` : "Cookie consent: the site saved an acceptance that could not be changed";
+      if (tab.verified === "rejected") { word = "Confirmed"; kind = "protected"; text = `${text || "Cookie consent"}: the site saved necessary-only`; }
+      else if (tab.verified === "accepted" && tab.fixed) { word = "Corrected"; kind = "protected"; text = `The site had saved an acceptance; changed it (${tab.fixed})`; }
+      else if (tab.verified === "accepted") { word = "Not confirmed"; kind = "reduced"; text = "The site saved an acceptance that could not be changed"; }
+      else if (tab.state === "failed") { word = "Not confirmed"; kind = "reduced"; }
       if (text && tab.cmp) text += ` · ${tab.cmp}`;
       if (tab.vetoes) text += ` · stopped ${tab.vetoes} accept click${tab.vetoes === 1 ? "" : "s"}`;
     }
-    $("consent-line").textContent = text || "";
-    $("consent-line").hidden = !text;
+    line.dataset.state = kind;
+    const parts = [];
+    if (word) {
+      const dot = document.createElement("span");
+      dot.className = "dot";
+      dot.setAttribute("aria-hidden", "true");
+      const w = document.createElement("span");
+      w.className = "word";
+      w.textContent = word;
+      parts.push(dot, w);
+    }
+    if (text) {
+      const f = document.createElement("span");
+      f.className = "fact";
+      f.textContent = text;
+      parts.push(f);
+    }
+    line.replaceChildren(...parts);
+    line.hidden = !text;
   }
 
   /** Learned trackers (Settings): what the extension worked out from browsing, each with its evidence, its state and an undo. */
@@ -680,13 +707,26 @@
     $("learning-on").checked = learning.on === true;
     const parties = learning.learned || [], decorations = learning.decorations || [], cookies = learning.cookies || [], urls = learning.urls || [];
     $("learning-count").textContent = fmt(parties.length + decorations.length + cookies.length + urls.length);
-    // Plain words for the tiers: watching (shadow, nothing changes yet), acting, stopped (something broke, or you allowed it).
+    // The shared words (docs/design/DESIGN.md, "One grammar on every surface"): on trial (logged, not acting yet),
+    // blocking or removing, rolled back after a page broke, allowed by you.
     const c = learning.counts || {shadow: 0, active: 0, demoted: 0};
-    const parts = [c.shadow ? `${fmt(c.shadow)} being watched for a week before acting` : null, c.active ? `${fmt(c.active)} acting` : null,
-      c.demoted ? `${fmt(c.demoted)} stopped after a page broke` : null, c.undone ? `${fmt(c.undone)} allowed by you` : null].filter(Boolean);
-    $("learning-tiers").textContent = parts.length ? `${parts.join(" · ")}.` : "Nothing learned yet.";
-    $("learning-tiers").hidden = false;
-    const status = (x, acting) => x.state === "allowed" ? "Allowed by you" : x.state === "stopped" ? "Stopped after a page broke" : x.state === "watching" ? "Watching, not acting yet" :
+    const parts = [c.active ? `${fmt(c.active)} acting` : null, c.shadow ? `${fmt(c.shadow)} on trial` : null,
+      c.demoted ? `${fmt(c.demoted)} rolled back after a page broke` : null, c.undone ? `${fmt(c.undone)} allowed by you` : null].filter(Boolean);
+    const tiers = $("learning-tiers");
+    const [word, kind] = learning.on !== true ? ["Off", "neutral"] : c.active ? ["Learning", "protected"] : ["Collecting", "neutral"];
+    tiers.dataset.state = kind;
+    const dot = document.createElement("span");
+    dot.className = kind === "neutral" ? "dot hollow" : "dot";
+    dot.setAttribute("aria-hidden", "true");
+    const w = document.createElement("span");
+    w.className = "word";
+    w.textContent = word;
+    const fact = document.createElement("span");
+    fact.className = "fact";
+    fact.textContent = parts.length ? parts.join(" · ") : "Nothing learned yet. New finds go on trial for a week first.";
+    tiers.replaceChildren(dot, w, fact);
+    tiers.hidden = false;
+    const status = (x, acting) => x.state === "allowed" ? "Allowed by you" : x.state === "stopped" ? "Rolled back after a page broke" : x.state === "watching" ? "On trial, not acting yet" :
       `${acting}${x.off ? ` (not on ${fmt(x.off)} site${x.off === 1 ? "" : "s"} where it broke)` : ""}`;
     const why = (w) => w.includes("shared-id") && w.includes("cookie") ? "a cookie and a shared identifier" : w.includes("shared-id") ? "a shared identifier" : "an identifying cookie";
     const rows = [

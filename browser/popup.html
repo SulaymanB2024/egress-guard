@@ -32,13 +32,14 @@
       <span class="value t-display" id="blocked-count">0</span>
       <span class="label" id="blocked-unit">requests blocked on this page</span>
     </p>
+    <p id="learned-line" class="learned-line t-caption muted" hidden></p>
     <p id="threat-line" class="status threat-line" data-state="threat" hidden><span class="dot" aria-hidden="true"></span><span class="word" id="threat-count"></span></p>
     <div class="metric-row facts" id="facts">
       <p class="metric" id="fact-links"><span class="value" id="links-cleaned">0</span><span class="label" id="links-unit">links cleaned</span></p>
       <p class="metric" id="fact-cookies"><span class="value" id="cookies-removed">0</span><span class="label" id="cookies-unit">cookies removed</span></p>
       <p class="metric" id="fact-hidden"><span class="value" id="hidden-count">0</span><span class="label" id="hidden-unit">elements hidden</span></p>
     </div>
-    <p id="consent-line" class="note t-caption muted" role="status" hidden></p>
+    <p id="consent-line" class="status consent-line t-caption" role="status" data-state="neutral" hidden></p>
     <div id="rebuilt" class="callout" data-state="reduced" role="status" hidden>
       <p><strong class="state-text">Newer lists have been built.</strong> Reload Egress Guard in chrome://extensions to use them.</p>
     </div>
@@ -120,6 +121,16 @@
 </section>
 
 <section id="panel-settings" class="panel" role="tabpanel" aria-labelledby="tab-settings" hidden>
+  <section class="group" id="learning-group" hidden>
+    <h2><span>Getting better</span> <span class="num" id="learning-count"></span></h2>
+    <p id="learning-tiers" class="status learning-status" data-state="neutral" hidden></p>
+    <label class="setting"><span>Learn trackers from what sites send</span><input class="switch" type="checkbox" id="learning-on" aria-describedby="learning-desc"></label>
+    <details class="disclosure">
+      <summary>How a learned rule earns its place</summary>
+      <p id="learning-desc" class="note t-caption muted">Learns from what sites send: third parties that receive an identifier on three sites, link parameters that carry your id from site to site, and site cookies whose values go to trackers. Each one is on trial for a week before it acts, first by removing cookies or parameters, a week later by blocking; anything that breaks a page rolls it back. Sign-in, payments, fraud checks and consent tools are never learned. Allow undoes one for good.</p>
+    </details>
+    <ul id="learned" class="list"></ul>
+  </section>
   <section class="group" id="defaults-group">
     <h2 id="default-h">Default for other sites</h2>
     <div id="default-modes" class="seg" role="group" aria-labelledby="default-h"></div>
@@ -130,13 +141,6 @@
     <h2>Cookie consent</h2>
     <label class="setting"><span>Reject every cookie prompt</span><input class="switch" type="checkbox" id="consent-on" aria-describedby="consent-desc"></label>
     <p id="consent-desc" class="note t-caption muted">Answers consent prompts with Reject or necessary-only, never Accept, then checks what the site saved. A saved acceptance, including an old one or a site's default, is changed to necessary-only or cleared so the prompt is rejected next time. Paused sites are left alone.</p>
-  </section>
-  <section class="group" id="learning-group" hidden>
-    <h2><span>Learned trackers</span> <span class="num" id="learning-count"></span></h2>
-    <label class="setting"><span>Learn trackers from what sites send</span><input class="switch" type="checkbox" id="learning-on" aria-describedby="learning-desc"></label>
-    <p id="learning-desc" class="note t-caption muted">Learns from what sites send: third parties that receive an identifier on three sites, link parameters that carry your id from site to site, and site cookies whose values go to trackers. Each one is watched for a week before it acts, first by removing cookies or parameters, a week later by blocking; anything that breaks a page stops it. Sign-in, payments, fraud checks and consent tools are never learned. Allow undoes one for good.</p>
-    <p id="learning-tiers" class="note t-caption" hidden></p>
-    <ul id="learned" class="list"></ul>
   </section>
   <section class="group provenance">
     <h2>Block lists <span class="num">Updated</span></h2>
