@@ -530,7 +530,9 @@ try {
   learnStatus = 204;
   learnPosts.length = 0;
   const next = await swEval("__EGBackground.learning.flush()");
-  check("telemetry: a batch the guard does not take is dropped, never queued", refused.sent === 0 && next.sent === 0 && learnPosts.length === 0, JSON.stringify({refused, next}));
+  // Only the companion's own snapshot row may go out next; the refused rows never come back.
+  const resent = learnPosts.flatMap((p) => JSON.parse(p.body).observations).filter((o) => o.host !== "companion.invalid");
+  check("telemetry: a batch the guard does not take is dropped, never queued", refused.sent === 0 && resent.length === 0, JSON.stringify({refused, next, resent}).slice(0, 300));
 
   if (shots) {
     // Settings -> Learned trackers, as the popup shows it after the learning checks (360 px wide, light and dark).
@@ -587,6 +589,14 @@ try {
   check("email: an opaque SendGrid link stops on a page that says the click would be reported",
     await waitFor(async () => /tells SendGrid you clicked/.test(await bodyText()), 15000), (await bodyText()).split("\n").slice(0, 4).join(" | "));
   check("email: the opaque tracker received nothing", !hits.some((h) => h.host === "links.mail.test"));
+  learnPosts.length = 0;
+  await swEval("__EGBackground.learning.flush()");
+  const emailRows = learnPosts.flatMap((p) => JSON.parse(p.body).observations);
+  const emailOut = (outcome) => emailRows.some((o) => o.features.email && o.features.email[outcome] >= 1);
+  const snapshotRow = emailRows.find((o) => o.host === "companion.invalid");
+  check("telemetry: email links opened directly and stopped are reported, with the companion's decision snapshot",
+    emailOut("direct") && emailOut("stopped") && snapshotRow && Number.isInteger(snapshotRow.features.decisions_active_max),
+    JSON.stringify(emailRows.map((o) => [o.host, o.features.email || o.features.decisions_active_max])).slice(0, 300));
 
   // Fingerprinting: a web page cannot read the warning page at the fixed id (use_dynamic_url).
   await navigate(page, PAGE);
