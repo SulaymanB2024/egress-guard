@@ -60,10 +60,10 @@ half so that at most `fpr` of benign domains are ever flagged anywhere on the gr
 
 - `recall` at that FPR, per domain and per owner (`owner_recall`, one count per registrable domain), and for **new owners** (`novel_owner`: no host of that owner was ever on the target lists before D, which a sibling rule cannot reach);
 - `lead_days` (median, p10, p90): listing date minus first flag date, using the first snapshot that holds the domain, an upper bound on its add date;
-- `lead_days_conservative`: counted only when the flag came before the snapshot *before* that one, a lower bound. Quote this where snapshots are far apart;
-- `retracted_flag_rate`: how often the model flags domains the lists later removed (it repeats list errors).
+- `lead_days_conservative` and `recall_conservative`: counted only when the flag came before the snapshot *before* that one, a lower bound. Quote this pair where snapshots are far apart (the recall can be much lower than the plain recall; the median is over fewer, earlier flags);
+- `hard_negative_flag_rate`: how often the model flags `excepted` names (allowlist rules, few) and `retracted` names (listed on D, removed from a tracker/ad list by D+90; removals from threat feeds are expiry, not evidence of benign, so they are left out of hard negatives unless `removal_kinds` asks for them).
 
-Baselines, scored the same way on the same domains: `union_of_other_lists` (listed by any non-target list on that date), `same_owner_siblings`
+Baselines, scored the same way on the same domains: `union_of_other_lists` (listed by any non-target list on that date; a listing counts from just after the snapshot *before* the one that shows it, so the baseline gets the benefit of the doubt when the other lists are coarsely dated), `same_owner_siblings`
 (count of listed hosts under the same registrable domain on D) and `newly_registered_14d` (registered within 14 days; needs a table
 `registrations(domain, registered)` of ISO dates keyed by registrable domain, otherwise it is reported as unavailable). A model has earned a promotion
 only if it beats these at the same FPR, on `novel_owner` as well as overall, and behavioural evidence from this Mac agrees (lists as labels are circular).
