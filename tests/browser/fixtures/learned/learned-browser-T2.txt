@@ -1,0 +1,3 @@
+# learned-browser-T2: fixture for the real-Chrome check (learn/browser_classifier.py writes the real one)
+# exact party+path addresses the classifier is confident are trackers
+learned-url.test/collect/v9

@@ -1,0 +1,289 @@
+"""Offline URL classifier for the Chrome companion (AdFlush, Lee et al., WWW 2024, URL-only subset). Classical ML, no LLMs.
+
+What it learns from: the companion's telemetry (core/telemetry.js) in the learning store, one row per (top site, third
+party, day) with request types, the party's host names, up to eight paths seen and up to eight paths blocked and which
+list blocked them, plus identifier evidence. Optional extra rows come from batch files (`--batches`, one /learn batch per
+line, as tests/browser/telemetry-crawl.mjs writes them) while the owner's own telemetry builds up.
+
+Labels: a path is a tracker when a tracking list blocked it in the browser (EasyPrivacy, the tracker host lists, the
+companion's beacon and replay rules) or when EasyPrivacy itself (learn/abp.py) blocks the address; everything else seen is
+unlisted. Lists as labels are circular (they teach the model to copy the lists), so the model is used only to rank what the
+lists missed, and a candidate also needs behavioural evidence from this Mac: the party received an identifier or a beacon.
+
+Features are what both blocked and passed requests have (learning only from passed requests would leak the label): the
+path's and host's lexical shape (length, depth, digits, entropy, extension, tracking and content words), the party's
+request-type mix and on how many sites it was seen. Model: gradient-boosted trees (scikit-learn
+HistGradientBoostingClassifier), evaluated with out-of-fold predictions grouped by party; the threshold is the lowest score
+whose out-of-fold precision is at least --precision.
+
+Output: confident unlisted addresses as exact party+path lines in the learned-browser-T2 feed (learn/store.write_feed),
+which the companion build compiles into the off-by-default learned-browser-T1/T2 rulesets; in the browser each entry still
+starts in shadow (browser/core/tiers.js). Scores go to the store's predictions table, quality numbers to metrics, and a
+report to <learn dir>/reports/. Training needs scikit-learn: run it in the uv environment under learn/browser
+(`uv run --project learn/browser python -m learn.browser_classifier train`); the dataset and labelling need only the
+standard library.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import sys
+import time
+from collections import defaultdict
+from pathlib import Path
+
+from learn import abp, store
+
+MODEL = "browser-url-gbm"
+ROOT = Path(__file__).resolve().parent.parent
+# Lists whose blocks count as tracker labels (browser/core/dnr.js categories). Not "learned" (our own output), not modes.
+TRACKER_LISTS = {"trackers", "cname", "easyprivacy", "fp-trackers", "beacons", "replay", "easylist"}
+WORDS = ("track", "pixel", "collect", "beacon", "analytic", "event", "log", "stat", "metric", "ads", "adserv", "tag", "gtm",
+         "impression", "click", "sync", "match", "cookie", "visit", "telemetry", "measure", "rum", "insight", "conversion",
+         "px", "1x1", "count", "hit", "ping", "audience", "segment", "identify", "fingerprint", "fp", "uid", "user",
+         "api", "cdn", "static", "asset", "img", "image", "font", "css", "video", "embed", "widget", "player", "media", "upload")
+HOST_WORDS = ("ad", "ads", "track", "metric", "analytic", "stat", "pixel", "tag", "log", "collect", "event", "sync", "cdn",
+              "static", "img", "api", "media", "video", "font", "assets", "telemetry", "insight", "rum", "beacon")
+EXTENSIONS = {"js": 0, "gif": 1, "png": 1, "jpg": 1, "jpeg": 1, "webp": 1, "svg": 1, "ico": 1, "php": 2, "aspx": 2, "asp": 2,
+              "cgi": 2, "json": 3, "html": 4, "htm": 4, "css": 5, "woff": 6, "woff2": 6, "ttf": 6, "otf": 6, "mp4": 7, "m3u8": 7,
+              "webm": 7, "mp3": 7, "txt": 8, "xml": 8}
+TYPES = ("script", "image", "xmlhttprequest", "ping", "sub_frame", "stylesheet", "font", "media", "other", "websocket", "csp_report")
+SAFE_PATH = re.compile(r"^/[A-Za-z0-9._~%!$&'()+,;=:@/-]{0,200}$")
+
+
+def never_learn() -> set[str]:
+    """The companion's never-learned parties (sign-in, payments, fraud checks, consent tools), read from learner.js."""
+    text = (ROOT / "browser" / "core" / "learner.js").read_text(encoding="utf-8")
+    block = text[text.index("const NEVER_LEARN = new Set(["):]
+    block = block[:block.index("]);")]
+    return set(re.findall(r'"([a-z0-9.-]+\.[a-z]+)"', block))
+
+
+# ---- dataset -------------------------------------------------------------------------------------------------------
+
+def read_rows(db=None, days: int = 30, batches: list[Path] | None = None) -> list[dict]:
+    """Browser observations: {site, party, count, blocked, features}, from the store (last `days`) and batch files."""
+    rows = []
+    if db is not None:
+        since = time.strftime("%Y-%m-%d", time.localtime(time.time() - days * 86400))
+        for actor, host, count, blocked, features in db.execute(
+                "SELECT actor, host, count, blocked, features FROM observations WHERE layer='browser' AND day>=?", (since,)):
+            rows.append({"site": actor, "party": host, "count": count, "blocked": blocked, "features": json.loads(features or "{}")})
+    for file in batches or []:
+        for line in Path(file).read_text(encoding="utf-8").splitlines():
+            try:
+                batch = json.loads(line)
+            except ValueError:
+                continue
+            for o in batch.get("observations", []):
+                if o.get("layer") == "browser" and o.get("actor") and o.get("host"):
+                    rows.append({"site": o["actor"], "party": o["host"], "count": int(o.get("count", 0)),
+                                 "blocked": int(o.get("blocked", 0)), "features": o.get("features") or {}})
+    return rows
+
+
+def build_dataset(rows: list[dict], matcher: abp.Matcher | None = None) -> list[dict]:
+    """One sample per (party, path): label, the evidence behind it and everything the features need."""
+    party = defaultdict(lambda: {"sites": set(), "count": 0, "types": defaultdict(int), "hosts": defaultdict(int),
+                                 "id_query": 0, "id_cookie": 0, "beacon": 0})
+    paths = defaultdict(lambda: {"seen": 0, "blocked": 0, "listed": 0, "sites": set()})
+    for r in rows:
+        p, f = party[r["party"]], r["features"]
+        p["sites"].add(r["site"])
+        p["count"] += r["count"]
+        for t, n in (f.get("types") or {}).items():
+            p["types"][t] += n
+        for h, n in (f.get("hosts") or {}).items():
+            p["hosts"][h] += n
+        for k in ("id_query", "id_cookie", "beacon"):
+            p[k] += int(f.get(k) or 0)
+        listed = set((f.get("blocked_by") or {}).keys())
+        tracker_block = bool(listed) and listed <= TRACKER_LISTS
+        for path, n in (f.get("paths") or {}).items():
+            s = paths[(r["party"], path)]
+            s["seen"] += n
+            s["sites"].add(r["site"])
+        for path, n in (f.get("blocked_paths") or {}).items():
+            s = paths[(r["party"], path)]
+            s["blocked"] += n
+            s["sites"].add(r["site"])
+            if tracker_block:
+                s["listed"] += n
+    samples = []
+    for (name, path), s in paths.items():
+        if not SAFE_PATH.match(path):
+            continue
+        p = party[name]
+        hosts = sorted(p["hosts"], key=lambda h: -p["hosts"][h]) or [name]
+        label, why = 0, None
+        if s["listed"]:
+            label, why = 1, "blocked by a tracking list in the browser"
+        elif matcher is not None and not s["blocked"]:
+            site = next(iter(sorted(s["sites"])), None)
+            hit = next((m for m in (matcher.match(f"https://{h}{path}", site) for h in hosts[:3]) if m), None)
+            if hit is not None:
+                label, why = 1, f"EasyPrivacy: {hit.text[:80]}"
+        samples.append({"party": name, "path": path, "host": hosts[0], "label": label, "why": why, "passed": s["seen"],
+                        "blocked": s["blocked"], "path_sites": len(s["sites"]), "party_sites": len(p["sites"]),
+                        "count": p["count"], "types": dict(p["types"]), "evidence": p["id_query"] + p["id_cookie"] + p["beacon"]})
+    return samples
+
+
+# ---- features --------------------------------------------------------------------------------------------------------
+
+def entropy(text: str) -> float:
+    if not text:
+        return 0.0
+    counts = defaultdict(int)
+    for ch in text:
+        counts[ch] += 1
+    return -sum(n / len(text) * math.log2(n / len(text)) for n in counts.values())
+
+
+def features(s: dict) -> list[float]:
+    path, host = s["path"].lower(), s["host"].lower()
+    last = path.rsplit("/", 1)[-1]
+    ext = last.rsplit(".", 1)[-1] if "." in last else ""
+    ext_class = EXTENSIONS.get(ext, -1 if not ext else 9)
+    total = sum(s["types"].values()) or 1
+    out = [len(path), path.count("/"), sum(c.isdigit() for c in path), sum(c.isdigit() for c in path) / max(1, len(path)),
+           sum(c in "-_.~%" for c in path), entropy(path), len(last), float(ext_class),
+           len(host), host.count("."), sum(c.isdigit() for c in host), len(s["party"]),
+           math.log1p(s["party_sites"]), math.log1p(s["path_sites"]), math.log1p(s["passed"] + s["blocked"]),
+           math.log1p(s["count"] / max(1, s["party_sites"]))]
+    out += [float(w in path) for w in WORDS]
+    labels = re.split(r"[.-]", host[: -len(s["party"])] if host.endswith(s["party"]) else host)
+    out += [float(any(label == w or label.startswith(w) for label in labels if label)) for w in HOST_WORDS]
+    out += [s["types"].get(t, 0) / total for t in TYPES]
+    return out
+
+
+FEATURE_NAMES = (["path_len", "path_depth", "path_digits", "path_digit_ratio", "path_special", "path_entropy", "last_len", "ext_class",
+                  "host_len", "host_dots", "host_digits", "party_len", "log_party_sites", "log_path_sites", "log_path_requests",
+                  "log_requests_per_site"] + [f"word_{w}" for w in WORDS] + [f"host_{w}" for w in HOST_WORDS] + [f"type_{t}" for t in TYPES])
+
+
+# ---- training --------------------------------------------------------------------------------------------------------
+
+def choose_threshold(scores, labels, precision: float) -> tuple[float, dict]:
+    """The lowest score whose predictions at or above it reach `precision` (out of fold). 1.01 when none does."""
+    order = sorted(zip(scores, labels), key=lambda x: -x[0])
+    positives = sum(labels)
+    best, tp, stats = 1.01, 0, {"precision": None, "recall": 0.0}
+    for i, (score, label) in enumerate(order, 1):
+        tp += label
+        p = tp / i
+        if p >= precision and (i == len(order) or order[i][0] < score):
+            best, stats = score, {"precision": round(p, 4), "recall": round(tp / positives, 4) if positives else 0.0}
+    return best, stats
+
+
+def train(samples: list[dict], precision: float = 0.95, seed: int = 7) -> dict:
+    """Out-of-fold scores for every address, grouped by party: each party is scored by a model that never saw it, so an
+    unlisted address is not pushed down for having been a training negative. Returns {scores, threshold, metrics}.
+    Needs scikit-learn and numpy."""
+    import numpy as np
+    from sklearn.ensemble import HistGradientBoostingClassifier
+    from sklearn.metrics import roc_auc_score
+    from sklearn.model_selection import GroupKFold
+
+    X = np.array([features(s) for s in samples], dtype=float)
+    y = np.array([s["label"] for s in samples], dtype=int)
+    groups = np.array([s["party"] for s in samples])
+    make = lambda: HistGradientBoostingClassifier(max_iter=200, learning_rate=0.08, max_leaf_nodes=31, l2_regularization=1.0,  # noqa: E731
+                                                  class_weight="balanced", random_state=seed)
+    oof = np.zeros(len(y))
+    folds = min(5, len(set(groups)))
+    for train_idx, test_idx in GroupKFold(n_splits=folds).split(X, y, groups):
+        if len(set(y[train_idx])) < 2:
+            continue
+        model = make().fit(X[train_idx], y[train_idx])
+        oof[test_idx] = model.predict_proba(X[test_idx])[:, 1]
+    threshold, at = choose_threshold(oof.tolist(), y.tolist(), precision)
+    pred = oof >= 0.5
+    tp, fp, fn = int(((pred == 1) & (y == 1)).sum()), int(((pred == 1) & (y == 0)).sum()), int(((pred == 0) & (y == 1)).sum())
+    metrics = {"samples": int(len(y)), "positives": int(y.sum()), "parties": int(len(set(groups))), "folds": folds,
+               "auc": round(float(roc_auc_score(y, oof)), 4) if len(set(y)) > 1 else None,
+               "precision_at_0.5": round(tp / (tp + fp), 4) if tp + fp else None, "recall_at_0.5": round(tp / (tp + fn), 4) if tp + fn else None,
+               "threshold": round(float(threshold), 4), "precision_at_threshold": at["precision"], "recall_at_threshold": at["recall"]}
+    return {"scores": oof.tolist(), "threshold": float(threshold), "metrics": metrics}
+
+
+def candidates(samples: list[dict], scores: list[float], threshold: float, *, min_sites: int = 2, limit: int = 500) -> list[dict]:
+    """Unlisted addresses scored (out of fold) at or above the threshold, with behavioural evidence from this Mac."""
+    exempt = never_learn()
+    picked = [{**s, "score": float(score)} for s, score in zip(samples, scores)
+              if score >= threshold and s["label"] == 0 and not s["blocked"] and s["path"] not in ("/", "")
+              and s["party"] not in exempt and s["party_sites"] >= min_sites and s["evidence"] > 0]
+    picked.sort(key=lambda s: (-s["score"], s["party"], s["path"]))
+    return picked[:limit]
+
+
+def publish(db, picked: list[dict], metrics: dict, *, version: str, dry_run: bool = False) -> dict:
+    entries = [f"{s['party']}{s['path']}" for s in picked]
+    why = (f"AdFlush-style URL model; out-of-fold precision {metrics.get('precision_at_threshold')} at threshold {metrics['threshold']}; "
+           f"{metrics['samples']} samples, {metrics['positives']} list-labelled")
+    report = {"model": MODEL, "version": version, "metrics": metrics, "entries": [
+        {"address": e, "score": round(s["score"], 4), "sites": s["party_sites"]} for e, s in zip(entries, picked)]}
+    if dry_run:
+        return report
+    feed = store.write_feed("browser", "T2", entries, model=f"{MODEL} {version}", why=why)
+    now = time.time()
+    with db:
+        db.executemany("INSERT OR REPLACE INTO predictions(model, version, host, score, tier, reasons, created) VALUES(?,?,?,?,?,?,?)",
+                       [(MODEL, version, e, s["score"], "T2", json.dumps({"party_sites": s["party_sites"]}), now) for e, s in zip(entries, picked)])
+        day = store.today()
+        for name, value in (("browser_classifier_auc", metrics.get("auc")), ("browser_classifier_precision", metrics.get("precision_at_threshold")),
+                            ("browser_classifier_recall", metrics.get("recall_at_threshold")), ("browser_classifier_samples", metrics["samples"]),
+                            ("browser_classifier_candidates", len(entries))):
+            if value is not None:
+                db.execute("INSERT OR REPLACE INTO metrics(day, name, value) VALUES(?,?,?)", (day, name, float(value)))
+    reports = store.learn_dir() / "reports"
+    reports.mkdir(parents=True, exist_ok=True, mode=0o700)
+    (reports / f"browser-classifier-{store.today()}.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    report["feed"] = str(feed)
+    return report
+
+
+def default_easyprivacy() -> Path:
+    return Path("~/Library/Application Support/Egress Guard/data/browser-filters/easyprivacy.txt").expanduser()
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="learn.browser_classifier", description=__doc__.split("\n\n")[0])
+    ap.add_argument("command", choices=["dataset", "train"])
+    ap.add_argument("--batches", nargs="*", type=Path, default=[], help="extra /learn batch files (one JSON batch per line)")
+    ap.add_argument("--days", type=int, default=30)
+    ap.add_argument("--easyprivacy", type=Path, default=default_easyprivacy())
+    ap.add_argument("--precision", type=float, default=0.95)
+    ap.add_argument("--min-samples", type=int, default=200, help="train only with at least this many samples")
+    ap.add_argument("--min-positives", type=int, default=30)
+    ap.add_argument("--dry-run", action="store_true", help="report, but write no feed, predictions or metrics")
+    args = ap.parse_args(argv)
+
+    db = store.connect()
+    rows = read_rows(db, args.days, args.batches)
+    matcher = abp.Matcher.from_file(args.easyprivacy) if args.easyprivacy.exists() else None
+    samples = build_dataset(rows, matcher)
+    positives = sum(s["label"] for s in samples)
+    print(f"{len(rows)} observation rows -> {len(samples)} addresses, {positives} list-labelled"
+          f"{'' if matcher else ' (no EasyPrivacy file: browser blocks only)'}")
+    if args.command == "dataset":
+        return 0
+    if len(samples) < args.min_samples or positives < args.min_positives or positives == len(samples):
+        print(f"not enough data to train (need {args.min_samples} addresses and {args.min_positives} labelled); feed left as it is")
+        return 0
+    result = train(samples, precision=args.precision)
+    print("metrics:", json.dumps(result["metrics"]))
+    picked = candidates(samples, result["scores"], result["threshold"])
+    report = publish(db, picked, result["metrics"], version=time.strftime("%Y%m%d"), dry_run=args.dry_run)
+    print(f"{len(picked)} unlisted addresses at or above {result['threshold']:.3f}{' (dry run)' if args.dry_run else ' -> ' + report.get('feed', '')}")
+    for e in report["entries"][:20]:
+        print(f"  {e['score']:.3f}  {e['address']}  ({e['sites']} sites)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

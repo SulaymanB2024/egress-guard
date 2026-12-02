@@ -11,7 +11,7 @@
   const $ = (id) => document.getElementById(id);
   const FORM_TYPES = ["beacon", "ping", "xmlhttprequest", "image", "script", "sub_frame"];
   const EXCEPTION_MINUTES = 15;
-  const LIST_LABELS = {threats: "Malware and phishing", trackers: "Ads and trackers", cname: "Disguised trackers", user: "Your rules", learned: "Learned trackers"};
+  const LIST_LABELS = {threats: "Malware and phishing", trackers: "Ads and trackers", cname: "Disguised trackers", user: "Your rules", learned: "Learned trackers", "learned-browser-T2": "Learned tracker addresses"};
   const LIST_ORDER = ["threats", "trackers", "cname", "fp-trackers", "easyprivacy", "replay", "beacons", "easylist", "links", "surrogates", "preparation", "isolated", "strict", "noscript", "embeds", "user"];
   // Categories whose entries are a request you could let through for a while. Unwrapped links are navigations.
   const NO_EXCEPTION = new Set(["threats", "links", "preparation", "isolated"]);
@@ -372,6 +372,7 @@
       // Under Strict the repair is the whole host, for this site, until you remove it.
       if (list === "strict" && !isolationSelected(state)) buttons.unshift(["Allow host", () => act({type: "strict-allow", host: b.host}), `Allow ${b.host} on this site under Strict`]);
       if (list === "learned") buttons.unshift(["Allow", () => act({type: "learner-undo", host: b.host}), `Stop blocking ${b.host} everywhere and never learn it again`]);
+      if (list === "learned-browser-T2") buttons.unshift(["Allow", () => act({type: "learned-undo", kind: "url", subject: `${b.host}${b.path}`}), `Stop blocking ${b.host}${b.path} everywhere`]);
       return row({host: b.host, path: b.path, line2: `${typeName(b.type)}${b.count > 1 ? ` ×${fmt(b.count)}` : ""}`}, buttons);
     }), list === "threats" ? "threat" : null)));
 
@@ -671,17 +672,37 @@
     $("consent-line").hidden = !text;
   }
 
-  /** Learned trackers (Settings): what the extension worked out from browsing, each with its evidence and an undo. */
+  /** Learned trackers (Settings): what the extension worked out from browsing, each with its evidence, its state and an undo. */
   function renderLearning(state) {
     const learning = state && state.learning;
     $("learning-group").hidden = !learning;
     if (!learning) return;
     $("learning-on").checked = learning.on === true;
-    $("learning-count").textContent = fmt(learning.learned.length);
+    const parties = learning.learned || [], decorations = learning.decorations || [], cookies = learning.cookies || [], urls = learning.urls || [];
+    $("learning-count").textContent = fmt(parties.length + decorations.length + cookies.length + urls.length);
+    // Plain words for the tiers: watching (shadow, nothing changes yet), acting, stopped (something broke, or you allowed it).
+    const c = learning.counts || {shadow: 0, active: 0, demoted: 0};
+    const parts = [c.shadow ? `${fmt(c.shadow)} being watched for a week before acting` : null, c.active ? `${fmt(c.active)} acting` : null,
+      c.demoted ? `${fmt(c.demoted)} stopped after a page broke or you allowed it` : null].filter(Boolean);
+    $("learning-tiers").textContent = parts.length ? `${parts.join(" · ")}.` : "Nothing learned yet.";
+    $("learning-tiers").hidden = false;
+    const status = (x, acting) => x.state === "stopped" ? "Stopped" : x.state === "watching" ? "Watching, not acting yet" :
+      `${acting}${x.off ? ` (not on ${fmt(x.off)} site${x.off === 1 ? "" : "s"} where it broke)` : ""}`;
     const why = (w) => w.includes("shared-id") && w.includes("cookie") ? "a cookie and a shared identifier" : w.includes("shared-id") ? "a shared identifier" : "an identifying cookie";
-    $("learned").replaceChildren(...learning.learned.map((x) => row({host: x.party,
-      line2: `${x.action === "block" ? "Blocked" : "Cookies removed"} · ${why(x.why)} on ${fmt(x.sites)} sites`},
-      [["Allow", () => act({type: "learner-undo", host: x.party}), `Stop acting on ${x.party} and never learn it again`]])));
+    const rows = [
+      ...parties.map((x) => row({host: x.party,
+        line2: `${status(x, x.tier === "T2" ? "Blocked" : "Cookies removed")} · ${why(x.why)} on ${fmt(x.sites)} sites`},
+        [["Allow", () => act({type: "learner-undo", host: x.party}), `Stop acting on ${x.party} and never learn it again`]])),
+      ...decorations.map((x) => row({host: `?${x.name}=`,
+        line2: `${status(x, "Removed from links")} · link parameter carrying an id to ${fmt(x.sites)} sites`},
+        [["Allow", () => act({type: "learned-undo", kind: "param", subject: x.name}), `Keep the ${x.name} parameter in addresses and never learn it again`]])),
+      ...cookies.map((x) => row({host: x.name,
+        line2: `${status(x, "Deleted when set")} · site cookie sent to ${x.party} from ${fmt(x.sites)} sites`},
+        [["Allow", () => act({type: "learned-undo", kind: "cookie", subject: x.name}), `Keep the ${x.name} cookie and never learn it again`]])),
+      ...urls.map((x) => row({host: x.subject, line2: `${status(x, x.tier === "T2" ? "Blocked" : "Cookies removed")} · address flagged by the offline classifier`},
+        [["Allow", () => act({type: "learned-undo", kind: "url", subject: x.subject}), `Stop acting on ${x.subject}`]])),
+    ];
+    $("learned").replaceChildren(...rows);
   }
 
   async function act(message) {
