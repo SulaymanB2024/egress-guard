@@ -139,8 +139,9 @@ class BacktestTest(LearnCase):
     def test_baselines(self):
         result = self.run_bt()
         union = result["pooled"]["union_of_other_lists"]
-        # o1 lists late.other.test on 01-20; the first grid date on or after that is 01-22, ten days before t1 adds it on 02-01.
-        self.assertEqual((union["lead_days"]["n"], union["lead_days"]["median"]), (1, 10))
+        # o1 shows late.other.test on its 01-20 snapshot and had not on 01-01, so it may have listed it from 01-02: the baseline is credited
+        # from the first grid date after that (01-08), 24 days before t1 adds it on 02-01 (without the benefit of the doubt: 01-22, 10 days).
+        self.assertEqual((union["lead_days"]["n"], union["lead_days"]["median"]), (1, 24))
         self.assertEqual(union["fpr"], 0.0)
         siblings = result["pooled"]["same_owner_siblings"]
         # c.bad.example shares an owner with two listed hosts, so it is flagged on D itself, 14 days before its 01-15 listing.

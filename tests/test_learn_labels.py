@@ -56,6 +56,10 @@ class LabelsTest(LearnCase):
         self.assertFalse(idx.listed("nothing.example", "2026-03-01"))
         self.assertFalse(idx.listed("late.other.test", "2025-12-01"), "a source answers nothing before its baseline")
         self.assertEqual(idx.first_listed_after("late.other.test", "2026-01-01"), "2026-01-20")
+        # o1 shows the name on its 01-20 snapshot; its previous snapshot was 01-01, so it may have been listed any time after that
+        self.assertFalse(idx.listed_in("late.other.test", "2026-01-10"))
+        self.assertEqual(idx.listed_in("late.other.test", "2026-01-10", early=True), ["o1"])
+        self.assertFalse(idx.listed_in("late.other.test", "2026-01-01", early=True), "it began after the 01-01 snapshot, not on it")
 
     def test_hard_negatives_are_removals_and_exceptions_known_by_the_date(self):
         before = self.lab.hard_negatives("2026-01-31")

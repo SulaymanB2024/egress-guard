@@ -276,8 +276,8 @@ def render(db: sqlite3.Connection, data: dict, backtest: dict | None) -> str:
             ld, lc, nv = p["lead_days"], p["lead_days_conservative"], p["novel_owner"]
             pct = lambda x: "—" if x is None else f"{x:.1%}"  # noqa: E731
             rows.append(f"<tr><td>{e(name)}<td class=n>{p['test']:,}<td class=n>{pct(p['recall'])}<td class=n>{pct(p['fpr'])}<td class=n>{_n(ld['median'])} / {_n(ld['p10'])}"
-                        f"<td class=n>{_n(lc['median'])} / {_n(lc['p10'])}<td class=n>{pct(nv['recall'])}</tr>")
-        out.append("<div class=table><table><tr><th>Scorer<th class=n>New domains<th class=n>Recall<th class=n>FPR<th class=n>Lead median / p10<th class=n>Conservative<th class=n>New-owner recall</tr>"
+                        f"<td class=n>{pct(p['recall_conservative'])}<td class=n>{_n(lc['median'])} / {_n(lc['p10'])}<td class=n>{pct(nv['recall'])}</tr>")
+        out.append("<div class=table><table><tr><th>Scorer<th class=n>New domains<th class=n>Recall<th class=n>FPR<th class=n>Lead median / p10<th class=n>Conservative recall<th class=n>Conservative lead<th class=n>New-owner recall</tr>"
                    + "".join(rows) + "</table></div>")
         for item in backtest.get("unavailable", []):
             out.append(f"<p class=muted>Not available: {e(item)}</p>")

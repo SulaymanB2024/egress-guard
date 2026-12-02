@@ -21,7 +21,7 @@ counts from the first snapshot that holds the domain (an upper bound on its add 
 the snapshot before it (a lower bound; a domain only counts as early if it was flagged before that). Report both.
 
 Built-in baselines every model must beat, scored on the same domains and grid: `union_of_other_lists` (listed by any
-non-target list on that date), `same_owner_siblings` (number of listed hosts under the same registrable domain on D) and
+non-target list on that date; a listing counts from the snapshot before the one that shows it, the benefit of the doubt), `same_owner_siblings` (number of listed hosts under the same registrable domain on D) and
 `newly_registered_14d` (registered under 14 days before the date; needs a `registrations(domain, registered)` table or a
 `registered` callable, and is reported as unavailable otherwise).
 
@@ -126,7 +126,7 @@ class Baselines:
         self.registered = registered
 
     def union_of_other_lists(self, domain: str, as_of: str) -> float:
-        return 1.0 if self.other_index and self.other_index.listed(domain, as_of) else 0.0
+        return 1.0 if self.other_index and self.other_index.listed(domain, as_of, early=True) else 0.0
 
     def same_owner_siblings(self, domain: str, as_of: str) -> float:
         return float(self.siblings.get(names.registrable(domain), 0))
@@ -347,11 +347,11 @@ def format_report(result: dict) -> str:
     lines = [f"backtest of {', '.join(result['targets'])}: horizon {result['horizon_days']} d, FPR {result['fpr_target']:.1%} on benign set "
              f"{result['benign_set']}, grid every {result['step_days']} d, {len(result['dates'])} dates"]
     lines.append(f"visibility: {result['visibility']}")
-    lines.append(f"{'scorer':26s} {'new':>7s} {'recall':>7s} {'owners':>7s} {'FPR':>6s} {'lead med':>9s} {'p10':>5s} {'cons med':>9s} {'novel rec':>9s} {'novel lead':>10s}")
+    lines.append(f"{'scorer':26s} {'new':>7s} {'recall':>7s} {'owners':>7s} {'FPR':>6s} {'lead med':>9s} {'p10':>5s} {'cons rec':>8s} {'cons med':>8s} {'novel rec':>9s} {'novel lead':>10s}")
     for name, p in result["pooled"].items():
         f = lambda x, fmt: "-" if x is None else format(x, fmt)  # noqa: E731
         lines.append(f"{name:26s} {p['test']:>7,} {f(p['recall'], '.1%'):>7s} {f(p['owner_recall'], '.1%'):>7s} {f(p['fpr'], '.2%'):>6s} "
-                     f"{f(p['lead_days']['median'], '.0f'):>9s} {f(p['lead_days']['p10'], '.0f'):>5s} {f(p['lead_days_conservative']['median'], '.0f'):>9s} "
+                     f"{f(p['lead_days']['median'], '.0f'):>9s} {f(p['lead_days']['p10'], '.0f'):>5s} {f(p['recall_conservative'], '.1%'):>8s} {f(p['lead_days_conservative']['median'], '.0f'):>8s} "
                      f"{f(p['novel_owner']['recall'], '.1%'):>9s} {f(p['novel_owner']['lead_days']['median'], '.0f'):>10s}")
     for item in result["unavailable"]:
         lines.append(f"unavailable: {item}")
