@@ -3,7 +3,8 @@
 What it learns from: the companion's telemetry (core/telemetry.js) in the learning store, one row per (top site, third
 party, day) with request types, the party's host names, up to eight paths seen and up to eight paths blocked and which
 list blocked them, plus identifier evidence. Optional extra rows come from batch files (`--batches`, one /learn batch per
-line, as tests/browser/telemetry-crawl.mjs writes them) while the owner's own telemetry builds up.
+line, as tests/browser/telemetry-crawl.mjs writes them; files in <learn dir>/browser-batches/ are always read) while the
+owner's own telemetry builds up.
 
 Labels: a path is a tracker when a tracking list blocked it in the browser (EasyPrivacy, the tracker host lists, the
 companion's beacon and replay rules) or when EasyPrivacy itself (learn/abp.py) blocks the address; everything else seen is
@@ -300,7 +301,9 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     db = store.connect()
-    rows = read_rows(db, args.days, args.batches)
+    # Batch files kept next to the store (a training crawl, tests/browser/telemetry-crawl.mjs) count as extra data.
+    kept = sorted((store.learn_dir() / "browser-batches").glob("*.jsonl"))
+    rows = read_rows(db, args.days, [*kept, *args.batches])
     matcher = abp.Matcher.from_file(args.easyprivacy) if args.easyprivacy.exists() else None
     samples = build_dataset(rows, matcher)
     positives = sum(s["label"] for s in samples)
