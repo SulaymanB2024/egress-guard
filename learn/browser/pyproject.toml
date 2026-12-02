@@ -1,0 +1,11 @@
+# Training environment for learn/browser_classifier.py. Not part of the shipped egress-guard package:
+#   uv run --project learn/browser python -m learn.browser_classifier train
+[project]
+name = "egress-learn-browser"
+version = "0.1.0"
+description = "Offline training for the Egress Guard browser companion's URL classifier (classical ML, not shipped)."
+requires-python = ">=3.11"
+dependencies = ["scikit-learn>=1.5,<2", "numpy>=1.26,<3"]
+
+[tool.uv]
+package = false

@@ -81,6 +81,9 @@
     noscript: {label: "Scripts off for this site"},
     embeds: {label: "Embed held until clicked"},
     user: {label: "Your rules"},
+    learned: {label: "Learned trackers"},
+    "learned-browser-T2": {label: "Learned tracker address"},
+    "learned-browser-T1": {quiet: true},
     params: {quiet: true}, gpc: {quiet: true}, "client-hints": {quiet: true}, referrer: {quiet: true}, "filter-allow": {quiet: true}, cookies: {quiet: true}, bounce: {quiet: true},
   });
   const DEFAULT_CHUNK = 25000;
@@ -611,6 +614,23 @@
   }
 
   /** Popup category for a static ruleset id ("threats-2" -> "threats"), or null for rulesets that never block. */
+  /**
+   * A learned address (learned-browser feeds, from the offline classifier): third-party subresources at host + path
+   * (path "" for the whole host), never a page navigation. T1 strips cookies both ways, T2 blocks. Domain and path only,
+   * never regex. The build compiles these into the off-by-default learned-browser-T1 / -T2 rulesets; the worker uses the
+   * same shape for an address lifted on some sites (excludedTopDomains).
+   */
+  const LEARNED_PATH = /^(?:\/[A-Za-z0-9._~%!$&'()+,;=:@\/-]{0,200})?$/;
+  function compileLearnedUrl({host, path = ""}, tier, {id, priority = PRIORITY.learned, excludedTopDomains = []} = {}) {
+    if (!hosts.normalizeHost(host) || hosts.normalizeHost(host) !== host || hosts.isSuffixLike(host)) throw new Error(`bad learned host ${host}`);
+    if (!LEARNED_PATH.test(path)) throw new Error(`bad learned path ${path}`);
+    const condition = {urlFilter: `||${host}${path}^`, domainType: "thirdParty", resourceTypes: [...SUBRESOURCE_TYPES],
+      ...(excludedTopDomains.length ? {excludedTopDomains: [...excludedTopDomains].sort()} : {})};
+    return tier === "T2" ? {id, priority, action: {type: "block"}, condition}
+      : {id, priority, action: {type: "modifyHeaders", requestHeaders: [{header: "cookie", operation: "remove"}],
+        responseHeaders: [{header: "set-cookie", operation: "remove"}]}, condition};
+  }
+
   function categoryOf(rulesetId) {
     if (typeof rulesetId !== "string") return null;
     const id = rulesetId.replace(/-[0-9]+$/, "");
@@ -622,7 +642,7 @@
   const api = Object.freeze({PRIORITY, FILTER_PRIORITY, SUBRESOURCE_TYPES, TYPE_MAP, CHROME_TO_CORE, EXCEPTION_TYPE_MAP, ISOLATION_REQUEST_HEADERS, TRACKING_PARAMS, SCOPED_PARAMS, KEPT_PARAMS,
     LIST_KINDS, CATEGORIES, DEFAULT_CHUNK, FUNCTIONAL_HOSTS, TRACKER_COOKIE_HOSTS, BOUNCE_HOSTS, EMBEDS, SITE_MODES, MODE_BASE, HAND_FILTERS, SURROGATES,
     endpointRegex, minimize, compileList, compileParams, compileLinks, scannerPassRule, compilePrivacy, compileHand, compileSurrogates, compileModes, embedRule, compileUserState, continueRules,
-    parseWarning, extensionIdFromHex, categoryOf});
+    parseWarning, extensionIdFromHex, categoryOf, compileLearnedUrl, LEARNED_PATH});
   if (isNode) module.exports = api;
   else root.EGDnr = api;
 })(globalThis);
