@@ -172,11 +172,16 @@ def _owner_first_seen(lab: labels_mod.Labels, target: list[str]) -> dict[str, st
 def run(scorers: dict[str, object] | None = None, dates: list[str] | None = None, *, target: list[str], others: list[str] | None = None,
         horizon: int = 90, fpr: float = 0.01, step: int = 7, benign_set: str = "tranco-stable", max_test: int | None = 40_000,
         max_benign: int | None = 20_000, batch_max: float = 0.25, train_share: float = 0.6, seed: str = "bt1",
-        registered: Callable[[str], str | None] | None = None, db=None, log: Callable[[str], None] = lambda s: None) -> dict:
+        registered: Callable[[str], str | None] | None = None, visible: Callable[[str], str | None] | None = None, db=None,
+        log: Callable[[str], None] = lambda s: None) -> dict:
     """Backtest every scorer (plus the baselines) on each date. Returns a JSON-serialisable result.
 
     batch_max: adds on a snapshot that grew the list by more than this share are bulk imports, not discoveries, and are
     left out of the test set (counted in `excluded.bulk`). fpr: share of benign test domains that may ever be flagged.
+    visible(domain) -> ISO date: the first day a model could have scored the domain (its registration or first sighting);
+    flags before it are not allowed. Defaults to the registration date from the `registrations` table when there is one; with
+    neither, every domain is assumed visible from D and lead times of features that do not depend on first sight (name
+    shape) are upper bounds (result["visibility"] says which).
     """
     db = db or store.connect()
     lab = labels_mod.Labels(db)
@@ -194,6 +199,8 @@ def run(scorers: dict[str, object] | None = None, dates: list[str] | None = None
     if not benign_all:
         raise RuntimeError(f"benign set {benign_set!r} is empty: run python3 -B -m learn.benign build")
     registered = registered if registered is not None else registrations_lookup(db)
+    if visible is None and registered is not None:
+        visible = lambda d: registered(names.registrable(d))  # noqa: E731
     owners_seen = _owner_first_seen(lab, target)
     wrapped = [_wrap(obj, name) for name, obj in (scorers or {}).items()]
     out_dates, pooled = [], {}
@@ -243,21 +250,22 @@ def run(scorers: dict[str, object] | None = None, dates: list[str] | None = None
                   "test_owners": len(set(owner_test.values())), "novel_owner_test": len(novel), "benign_test": len(benign_test),
                   "benign_train": len(benign_train), "hard_negatives_known": len(hard_known), "hard_negatives_later_retracted": len(hard_names),
                   "resolution_days": {s: lab.resolution_days(s, D, end) for s in target}, "scorers": {}}
-        bgrid, tgrid = grid(D, end, step), None
+        bgrid = grid(D, end, step)
+        start_of = (lambda d: max(D, (visible(d) or D))) if visible else (lambda d: D)  # noqa: E731
         for name, score, fit in contenders:
             if fit:
                 fit(train)
-            bmax = [max(score(d, g) for g in bgrid) for d in benign_test]
+            bmax = [max((score(d, g) for g in bgrid if g >= start_of(d)), default=-math.inf) for d in benign_test]
             tau = threshold(bmax, fpr)
-            realized = sum(m > tau for m in bmax) / len(bmax) if bmax else None
+            realized = sum(m > tau for m in bmax) / len(bmax)
             lead, lead_c, flagged_dates = [], [], {}
             for domain, add in test.items():
                 low = max(add.after or D, D)
                 first_flag = None
-                for g in grid(D, add.date, step):
+                for g in bgrid:
                     if g >= add.date:
                         break
-                    if score(domain, g) > tau:
+                    if g >= start_of(domain) and score(domain, g) > tau:
                         first_flag = g
                         break
                 flagged_dates[domain] = first_flag
@@ -265,7 +273,7 @@ def run(scorers: dict[str, object] | None = None, dates: list[str] | None = None
                     lead.append(_days(add.date, first_flag))
                     if first_flag < low:
                         lead_c.append(_days(low, first_flag))
-            hard_flagged = sum(max(score(d, g) for g in bgrid) > tau for d in hard_names)
+            hard_flagged = sum(max((score(d, g) for g in bgrid if g >= start_of(d)), default=-math.inf) > tau for d in hard_names)
             flagged = [d for d, g in flagged_dates.items() if g]
             by_owner: dict[str, bool] = {}
             for d in test:
@@ -306,6 +314,7 @@ def run(scorers: dict[str, object] | None = None, dates: list[str] | None = None
                                          "lead_days": lead_summary(p["nov_lead"])}}
     unavailable = [] if registered else ["newly_registered_14d (no registrations table or NRD data yet)"]
     return {"created": datetime.now(timezone.utc).isoformat(timespec="seconds"), "targets": target, "others": others, "horizon_days": horizon,
+            "visibility": "registration dates" if visible else "assumed visible from D (lead times of name-shape features are upper bounds)",
             "fpr_target": fpr, "step_days": step, "benign_set": benign_set, "dates": out_dates, "pooled": summary, "unavailable": unavailable}
 
 
@@ -321,6 +330,7 @@ def auto_dates(first: str, latest: str, horizon: int, every: int = 30) -> list[s
 def format_report(result: dict) -> str:
     lines = [f"backtest of {', '.join(result['targets'])}: horizon {result['horizon_days']} d, FPR {result['fpr_target']:.1%} on benign set "
              f"{result['benign_set']}, grid every {result['step_days']} d, {len(result['dates'])} dates"]
+    lines.append(f"visibility: {result['visibility']}")
     lines.append(f"{'scorer':26s} {'new':>7s} {'recall':>7s} {'owners':>7s} {'FPR':>6s} {'lead med':>9s} {'p10':>5s} {'cons med':>9s} {'novel rec':>9s} {'novel lead':>10s}")
     for name, p in result["pooled"].items():
         f = lambda x, fmt: "-" if x is None else format(x, fmt)  # noqa: E731
@@ -351,9 +361,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--step", type=int, default=7)
     parser.add_argument("--max-test", type=int, default=40_000)
     parser.add_argument("--max-benign", type=int, default=20_000)
+    parser.add_argument("--lexical", action="store_true", help="also score the reference character n-gram model (learn/backtest_lexical.py)")
     parser.add_argument("--save", action="store_true", help="write the full result to <learn dir>/backtests/")
     args = parser.parse_args(argv)
-    result = run({}, args.dates.split(",") if args.dates else None, target=args.target.split(","),
+    scorers = {}
+    if args.lexical:
+        from learn.backtest_lexical import LexicalNB
+        scorers["lexical_nb"] = LexicalNB()
+    result = run(scorers, args.dates.split(",") if args.dates else None, target=args.target.split(","),
                  others=args.others.split(",") if args.others else None, horizon=args.horizon, fpr=args.fpr, step=args.step,
                  max_test=args.max_test, max_benign=args.max_benign, log=lambda s: print(s, file=sys.stderr, flush=True))
     print(format_report(result))
