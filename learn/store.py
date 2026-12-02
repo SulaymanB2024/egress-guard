@@ -104,11 +104,12 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     db.execute("PRAGMA synchronous=NORMAL")
     db.execute("PRAGMA busy_timeout=10000")
     db.executescript(SCHEMA)
-    with db:  # feeds recorded before list_snapshots existed: their baseline and last snapshot dates are known
-        db.execute("INSERT OR IGNORE INTO list_snapshots(source, date, entries) SELECT source, baseline_date, NULL FROM list_sources "
-                   "WHERE baseline_date IS NOT NULL")
-        db.execute("INSERT OR IGNORE INTO list_snapshots(source, date, entries) SELECT source, last_snapshot, entries FROM list_sources "
-                   "WHERE last_snapshot IS NOT NULL")
+    if db.execute("SELECT 1 FROM list_sources LIMIT 1").fetchone() and not db.execute("SELECT 1 FROM list_snapshots LIMIT 1").fetchone():
+        with db:  # feeds recorded before list_snapshots existed: their baseline and last snapshot dates are known (a write, so only once)
+            db.execute("INSERT OR IGNORE INTO list_snapshots(source, date, entries) SELECT source, baseline_date, NULL FROM list_sources "
+                       "WHERE baseline_date IS NOT NULL")
+            db.execute("INSERT OR IGNORE INTO list_snapshots(source, date, entries) SELECT source, last_snapshot, entries FROM list_sources "
+                       "WHERE last_snapshot IS NOT NULL")
     return db
 
 
