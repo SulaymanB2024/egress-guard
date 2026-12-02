@@ -157,3 +157,22 @@ test("every batch passes the live guard's /learn validation, even with hostile p
   }
   assert.ok(batches >= 2, "more than 2000 rows or 200 feedback events go out in several batches");
 });
+
+test("email outcomes go on the tracker's own row; the companion snapshot keeps the day's largest counts", () => {
+  const agg = T.create(NOW);
+  T.email(agg, {party: "awstrack.me", outcome: "direct", now: NOW});
+  T.email(agg, {party: "awstrack.me", outcome: "direct", now: NOW});
+  T.email(agg, {party: "sendgrid.net", outcome: "stopped", now: NOW});
+  T.email(agg, {party: "sendgrid.net", outcome: "bogus", now: NOW});
+  T.snapshot(agg, {shadow: 4, active: 2, demoted: 1, undone: 0}, NOW);
+  T.snapshot(agg, {shadow: 3, active: 5, demoted: 1, undone: 1}, NOW + 1000);
+  const body = T.drain(agg);
+  assert.equal(guardAccepts(body), true);
+  const rows = JSON.parse(body).observations;
+  assert.deepEqual(rows.find((o) => o.host === "awstrack.me").features.email, {direct: 2});
+  assert.deepEqual(rows.find((o) => o.host === "sendgrid.net").features.email, {stopped: 1});
+  const me = rows.find((o) => o.host === T.COMPANION);
+  assert.equal(me.actor, T.COMPANION);
+  assert.equal(me.count, 0);
+  assert.deepEqual([me.features.decisions_shadow_max, me.features.decisions_active_max, me.features.decisions_demoted_max, me.features.decisions_undone_max], [4, 5, 1, 1]);
+});

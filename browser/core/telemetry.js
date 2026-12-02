@@ -136,6 +136,28 @@
     if (r) add(sub(r, "consent"), outcome, n);
   }
 
+  /**
+   * An email click tracker the companion handled: "direct" (the destination opened without the tracker), "stopped" (the
+   * link stopped on the page that names the service), "opened" (the user went through anyway). On the tracker's own row.
+   */
+  function email(agg, {party, outcome, now = Date.now()}) {
+    const r = row(agg, party, party, now);
+    if (r && ["direct", "stopped", "opened"].includes(outcome)) add(sub(r, "email"), outcome);
+  }
+
+  // The companion's own row: a snapshot of its learned decisions by state, kept as the day's largest (the store keeps
+  // the maximum of keys ending _max rather than adding them).
+  const COMPANION = "companion.invalid";
+  function snapshot(agg, counts, now = Date.now()) {
+    const r = row(agg, COMPANION, COMPANION, now);
+    if (!r || !counts) return;
+    r.count = 0;
+    for (const state of ["shadow", "active", "demoted", "undone"]) {
+      const n = Number(counts[state]) || 0;
+      r.features[`decisions_${state}_max`] = Math.max(r.features[`decisions_${state}_max`] || 0, n);
+    }
+  }
+
   /** A feedback event. Unknown signals are refused (the store would refuse them too). */
   function feedback(agg, {host, signal, site = null, detail = null}) {
     if (!SIGNALS.includes(signal) || typeof host !== "string" || !HOST.test(host)) return false;
@@ -182,7 +204,7 @@
   /** A new day starts a new aggregate; the caller sends what the old one holds first. */
   const stale = (agg, now = Date.now()) => agg.day !== day(now);
 
-  const api = Object.freeze({SCHEMA, MAX_BYTES, BATCH_ROWS, BATCH_FEEDBACK, HOST, KEY, SIGNALS, encodeKey, decodeKey, create, request, blocked, decision, consent, feedback, drain, empty, stale, day});
+  const api = Object.freeze({SCHEMA, MAX_BYTES, BATCH_ROWS, BATCH_FEEDBACK, HOST, KEY, SIGNALS, COMPANION, encodeKey, decodeKey, email, snapshot, create, request, blocked, decision, consent, feedback, drain, empty, stale, day});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.EGTelemetry = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
