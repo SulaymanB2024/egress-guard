@@ -17,16 +17,19 @@ request-type mix and on how many sites it was seen. Model: gradient-boosted tree
 HistGradientBoostingClassifier), evaluated with out-of-fold predictions grouped by party; the threshold is the lowest score
 whose out-of-fold precision is at least --precision.
 
-Output: confident unlisted addresses as exact party+path lines in the learned-browser-T2 feed (learn/store.write_feed),
-which the companion build compiles into the off-by-default learned-browser-T1/T2 rulesets; in the browser each entry still
-starts in shadow (browser/core/tiers.js). Scores go to the store's predictions table, quality numbers to metrics, and a
-report to <learn dir>/reports/. Training needs scikit-learn: run it in the uv environment under learn/browser
+Output: confident unlisted addresses are recorded each night in the store's predictions table (the store-side shadow),
+tier T2 for a party that only receives beacons and pixels, T1 for one pages load content from. `publish` moves an address
+into the learned-browser-T1/T2 feeds (learn/store.write_feed) only after GATE_DAYS nights of predictions with no breakage
+feedback on its party; the companion build compiles the feeds into the off-by-default learned-browser-T1/T2 rulesets, and
+in the browser each entry starts in shadow again (browser/core/tiers.js). Quality numbers go to metrics, a report to
+<learn dir>/reports/. `rollup` writes the daily browser.* metrics the Mac dashboard reads. Training needs scikit-learn: run it in the uv environment under learn/browser
 (`uv run --project learn/browser python -m learn.browser_classifier train`); the dataset and labelling need only the
 standard library.
 """
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import math
 import re
@@ -38,6 +41,7 @@ from pathlib import Path
 from learn import abp, store
 
 MODEL = "browser-url-gbm"
+COMPANION_HOST = "companion.invalid"   # the companion's own snapshot row (browser/core/telemetry.js snapshot)
 ROOT = Path(__file__).resolve().parent.parent
 # Lists whose blocks count as tracker labels (browser/core/dnr.js categories). Not "learned" (our own output), not modes.
 TRACKER_LISTS = {"trackers", "cname", "easyprivacy", "fp-trackers", "beacons", "replay", "easylist"}
@@ -258,19 +262,26 @@ def candidates(samples: list[dict], scores: list[float], threshold: float, *, mi
     return picked[:limit]
 
 
-def publish(db, picked: list[dict], metrics: dict, *, version: str, dry_run: bool = False) -> dict:
+CONTENT_TYPES = ("script", "stylesheet", "font", "media", "sub_frame", "object")
+
+
+def tier_for(sample: dict) -> str:
+    """T2 (block) for a party that receives beacons and pixels; T1 (cookies stripped only) for one pages load content from."""
+    total = sum(sample["types"].values()) or 1
+    return "T1" if sum(sample["types"].get(t, 0) for t in CONTENT_TYPES) / total > 0.1 else "T2"
+
+
+def record(db, picked: list[dict], metrics: dict, *, version: str, dry_run: bool = False) -> dict:
+    """Tonight's predictions go to the store (the store-side shadow); `publish` decides what reaches the feeds."""
     entries = [f"{s['party']}{s['path']}" for s in picked]
-    why = (f"AdFlush-style URL model; out-of-fold precision {metrics.get('precision_at_threshold')} at threshold {metrics['threshold']}; "
-           f"{metrics['samples']} samples, {metrics['positives']} list-labelled")
     report = {"model": MODEL, "version": version, "metrics": metrics, "entries": [
-        {"address": e, "score": round(s["score"], 4), "sites": s["party_sites"]} for e, s in zip(entries, picked)]}
+        {"address": e, "score": round(s["score"], 4), "sites": s["party_sites"], "tier": tier_for(s)} for e, s in zip(entries, picked)]}
     if dry_run:
         return report
-    feed = store.write_feed("browser", "T2", entries, model=f"{MODEL} {version}", why=why)
     now = time.time()
     with db:
         db.executemany("INSERT OR REPLACE INTO predictions(model, version, host, score, tier, reasons, created) VALUES(?,?,?,?,?,?,?)",
-                       [(MODEL, version, e, s["score"], "T2", json.dumps({"party_sites": s["party_sites"]}), now) for e, s in zip(entries, picked)])
+                       [(MODEL, version, e, s["score"], tier_for(s), json.dumps({"party_sites": s["party_sites"]}), now) for e, s in zip(entries, picked)])
         day = store.today()
         for name, value in (("browser_classifier_auc", metrics.get("auc")), ("browser_classifier_precision", metrics.get("precision_at_threshold")),
                             ("browser_classifier_recall", metrics.get("recall_at_threshold")), ("browser_classifier_samples", metrics["samples"]),
@@ -280,8 +291,119 @@ def publish(db, picked: list[dict], metrics: dict, *, version: str, dry_run: boo
     reports = store.learn_dir() / "reports"
     reports.mkdir(parents=True, exist_ok=True, mode=0o700)
     (reports / f"browser-classifier-{store.today()}.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    report["feed"] = str(feed)
     return report
+
+
+# ---- store-side shadow gate and publication (standard library: runs in the nightly's own Python) -------------------------
+
+GATE_DAYS = 7          # an address is published only after this many nights as a prediction
+STALE_NIGHTS = 14      # and is dropped when it has not been predicted for this long
+BREAKAGE = ("allow", "undo", "pause", "relax", "exception", "reload_after_block")
+
+
+def _day(version: str) -> datetime.date:
+    return datetime.date(int(version[:4]), int(version[4:6]), int(version[6:8]))
+
+
+def feed_entries(tier: str) -> list[str]:
+    file = store.feeds_dir() / f"learned-browser-{tier}.txt"
+    if not file.exists():
+        return []
+    return [line.strip() for line in file.read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#")]
+
+
+def publish(db, *, today: datetime.date | None = None, gate_days: int = GATE_DAYS) -> dict:
+    """Write learned-browser-T1/T2 from the predictions that passed the shadow gate: predicted for `gate_days` nights or
+    more, predicted within the last STALE_NIGHTS, and no breakage feedback on the party since it was first predicted.
+    Records each entry that joins or leaves a feed in the promotions table. In the browser every entry starts in shadow
+    again (browser/core/tiers.js)."""
+    today = today or datetime.date.today()
+    seen: dict[str, dict] = {}
+    for version, host, tier in db.execute("SELECT version, host, tier FROM predictions WHERE model=? ORDER BY version", (MODEL,)):
+        try:
+            day = _day(version)
+        except ValueError:
+            continue
+        e = seen.setdefault(host, {"first": day, "last": day, "tier": tier})
+        e["first"], e["last"], e["tier"] = min(e["first"], day), max(e["last"], day), tier
+    marks = "?" * len(BREAKAGE)
+    broke = db.execute(f"SELECT ts, host FROM feedback WHERE layer='browser' AND signal IN ({','.join(marks)})", BREAKAGE).fetchall()
+    publishable = {"T1": [], "T2": []}
+    held = dropped_broken = stale = 0
+    for entry, e in sorted(seen.items()):
+        party = entry.split("/", 1)[0]
+        since = time.mktime(e["first"].timetuple())
+        if any(ts >= since and (h == party or h.endswith("." + party) or party.endswith("." + h)) for ts, h in broke):
+            dropped_broken += 1
+            continue
+        if (today - e["last"]).days > STALE_NIGHTS:
+            stale += 1
+            continue
+        if (today - e["first"]).days < gate_days:
+            held += 1
+            continue
+        publishable["T2" if e["tier"] == "T2" else "T1"].append(entry)
+    before = {tier: set(feed_entries(tier)) for tier in ("T1", "T2")}
+    now = time.time()
+    rows = []
+    for tier in ("T1", "T2"):
+        store.write_feed("browser", tier, publishable[tier], model=MODEL,
+                         why=f"store shadow gate: predicted {gate_days}+ nights, no breakage feedback")
+        for entry in sorted(set(publishable[tier]) - before[tier]):
+            rows.append((now, entry, "browser", tier, "promote", MODEL, f"predicted for {gate_days}+ nights with no breakage feedback"))
+        for entry in sorted(before[tier] - set(publishable[tier])):
+            rows.append((now, entry, "browser", tier, "demote", MODEL, "breakage feedback or no longer predicted"))
+    with db:
+        db.executemany("INSERT INTO promotions(ts, host, layer, tier, action, model, why) VALUES(?,?,?,?,?,?,?)", rows)
+    return {"T1": len(publishable["T1"]), "T2": len(publishable["T2"]), "held": held, "broken": dropped_broken, "stale": stale,
+            "changes": len(rows)}
+
+
+# ---- daily telemetry rollup (standard library) -------------------------------------------------------------------------
+
+def rollup(db, days: int = 2, *, today: datetime.date | None = None) -> dict:
+    """Daily `browser.*` numbers in the metrics table from the companion's telemetry, one row per local day and name.
+    The Mac dashboard reads browser.learned_trackers, browser.consent_rejected, browser.consent_verified,
+    browser.email_links_direct and browser.email_trackers_stopped."""
+    today = today or datetime.date.today()
+    out = {}
+    for back in range(days):
+        day = (today - datetime.timedelta(days=back)).isoformat()
+        m = defaultdict(float)
+        sites, parties = set(), set()
+        for actor, host, count, blocked, features in db.execute(
+                "SELECT actor, host, count, blocked, features FROM observations WHERE layer='browser' AND day=?", (day,)):
+            f = json.loads(features or "{}")
+            if host == COMPANION_HOST:
+                # The companion's own snapshot: how many learned decisions it holds in each state (largest that day).
+                for state in ("shadow", "active", "demoted", "undone"):
+                    m[f"browser.learned_{state}"] = max(m[f"browser.learned_{state}"], float(f.get(f"decisions_{state}_max") or 0))
+                continue
+            email = f.get("email") or {}
+            m["browser.email_links_direct"] += email.get("direct", 0)
+            m["browser.email_trackers_stopped"] += email.get("stopped", 0)
+            m["browser.email_opened_anyway"] += email.get("opened", 0)
+            if email:
+                continue
+            consent = f.get("consent") or {}
+            m["browser.consent_rejected"] += consent.get("rejected", 0)
+            m["browser.consent_verified"] += consent.get("stored_rejected", 0) + consent.get("stored_accept_fixed", 0)
+            m["browser.consent_fixed"] += consent.get("stored_accept_fixed", 0)
+            if actor != host:
+                sites.add(actor)
+                parties.add(host)
+                m["browser.requests"] += count
+                m["browser.blocked"] += blocked
+        m["browser.sites"], m["browser.third_parties"] = len(sites), len(parties)
+        # Acting learned decisions are the learned trackers the dashboard shows.
+        m["browser.learned_trackers"] = m["browser.learned_active"]
+        for signal, n in db.execute("SELECT signal, count(*) FROM feedback WHERE layer='browser' AND date(ts, 'unixepoch', 'localtime')=? "
+                                    "GROUP BY signal", (day,)):
+            m[f"browser.feedback_{signal}"] = n
+        with db:
+            db.executemany("INSERT OR REPLACE INTO metrics(day, name, value) VALUES(?,?,?)", [(day, k, float(v)) for k, v in sorted(m.items())])
+        out[day] = dict(m)
+    return out
 
 
 def default_easyprivacy() -> Path:
@@ -290,17 +412,27 @@ def default_easyprivacy() -> Path:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="learn.browser_classifier", description=__doc__.split("\n\n")[0])
-    ap.add_argument("command", choices=["dataset", "train"])
+    ap.add_argument("command", choices=["dataset", "train", "publish", "rollup"],
+                    help="train records predictions (needs scikit-learn); publish applies the shadow gate and writes the feeds; "
+                         "rollup writes the daily browser.* metrics")
     ap.add_argument("--batches", nargs="*", type=Path, default=[], help="extra /learn batch files (one JSON batch per line)")
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--easyprivacy", type=Path, default=default_easyprivacy())
     ap.add_argument("--precision", type=float, default=0.95)
     ap.add_argument("--min-samples", type=int, default=200, help="train only with at least this many samples")
     ap.add_argument("--min-positives", type=int, default=30)
-    ap.add_argument("--dry-run", action="store_true", help="report, but write no feed, predictions or metrics")
+    ap.add_argument("--gate-days", type=int, default=GATE_DAYS)
+    ap.add_argument("--dry-run", action="store_true", help="report, but write no predictions or metrics")
     args = ap.parse_args(argv)
 
     db = store.connect()
+    if args.command == "rollup":
+        for day, m in rollup(db).items():
+            print(f"{day}: " + ", ".join(f"{k.split('.', 1)[1]} {v:g}" for k, v in sorted(m.items()) if v))
+        return 0
+    if args.command == "publish":
+        print("published:", json.dumps(publish(db, gate_days=args.gate_days)))
+        return 0
     # Batch files kept next to the store (a training crawl, tests/browser/telemetry-crawl.mjs) count as extra data.
     kept = sorted((store.learn_dir() / "browser-batches").glob("*.jsonl"))
     rows = read_rows(db, args.days, [*kept, *args.batches])
@@ -312,15 +444,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "dataset":
         return 0
     if len(samples) < args.min_samples or positives < args.min_positives or positives == len(samples):
-        print(f"not enough data to train (need {args.min_samples} addresses and {args.min_positives} labelled); feed left as it is")
+        print(f"not enough data to train (need {args.min_samples} addresses and {args.min_positives} labelled); no predictions tonight")
         return 0
     result = train(samples, precision=args.precision)
     print("metrics:", json.dumps(result["metrics"]))
     picked = candidates(samples, result["scores"], result["threshold"])
-    report = publish(db, picked, result["metrics"], version=time.strftime("%Y%m%d"), dry_run=args.dry_run)
-    print(f"{len(picked)} unlisted addresses at or above {result['threshold']:.3f}{' (dry run)' if args.dry_run else ' -> ' + report.get('feed', '')}")
+    report = record(db, picked, result["metrics"], version=time.strftime("%Y%m%d"), dry_run=args.dry_run)
+    print(f"{len(picked)} unlisted addresses at or above {result['threshold']:.3f}{' (dry run)' if args.dry_run else ' recorded as predictions'}")
     for e in report["entries"][:20]:
-        print(f"  {e['score']:.3f}  {e['address']}  ({e['sites']} sites)")
+        print(f"  {e['score']:.3f}  {e['tier']}  {e['address']}  ({e['sites']} sites)")
     return 0
 
 

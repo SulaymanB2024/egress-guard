@@ -121,6 +121,71 @@ class DatasetTest(unittest.TestCase):
             self.assertIn(party, exempt)
 
 
+class NightlyTest(unittest.TestCase):
+    """The standard-library half that runs in the nightly's own Python: the store-side shadow gate and the rollup."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        env = patch.dict(os.environ, {"EGRESS_LEARN_DB": str(Path(self.dir.name) / "learn.sqlite3")})
+        env.start()
+        self.addCleanup(env.stop)
+        self.db = store.connect()
+        self.addCleanup(self.db.close)
+
+    def predict(self, day, entry, tier="T2"):
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO predictions(model, version, host, score, tier, reasons, created) VALUES(?,?,?,?,?,?,?)",
+                            (bc.MODEL, day.strftime("%Y%m%d"), entry, 0.99, tier, "{}", 0))
+
+    def test_only_addresses_predicted_for_a_week_without_breakage_are_published(self):
+        today = bc.datetime.date(2026, 12, 20)
+        day = lambda n: today - bc.datetime.timedelta(days=n)  # noqa: E731
+        for n in range(8):
+            self.predict(day(n), "beacon.example/collect")
+            self.predict(day(n), "widget.example/v1/event", tier="T1")
+            self.predict(day(n), "broke.example/px")
+        for n in range(3):
+            self.predict(day(n), "young.example/hit")
+        for n in range(20, 28):
+            self.predict(day(n), "old.example/gone")
+        store.add_feedback(self.db, "browser", "cdn.broke.example", "reload_after_block", site="a.example",
+                           ts=bc.time.mktime(day(2).timetuple()))
+        store.add_feedback(self.db, "browser", "beacon.example", "user_block", site="a.example", ts=bc.time.mktime(day(1).timetuple()))
+        result = bc.publish(self.db, today=today)
+        self.assertEqual(bc.feed_entries("T2"), ["beacon.example/collect"], "a user block is not breakage")
+        self.assertEqual(bc.feed_entries("T1"), ["widget.example/v1/event"])
+        self.assertEqual((result["held"], result["broken"], result["stale"]), (1, 1, 1))
+        promoted = self.db.execute("SELECT host, tier, action FROM promotions ORDER BY host").fetchall()
+        self.assertEqual(promoted, [("beacon.example/collect", "T2", "promote"), ("widget.example/v1/event", "T1", "promote")])
+        # Breakage after publication takes it out of the feed again, recorded as a demotion.
+        store.add_feedback(self.db, "browser", "beacon.example", "pause", site="b.example", ts=bc.time.mktime(today.timetuple()))
+        bc.publish(self.db, today=today)
+        self.assertEqual(bc.feed_entries("T2"), [])
+        self.assertEqual(self.db.execute("SELECT action FROM promotions WHERE host='beacon.example/collect' ORDER BY ts DESC").fetchone()[0], "demote")
+
+    def test_rollup_writes_the_dashboard_metrics(self):
+        today = store.today()
+        store.add_observations(self.db, [
+            {"day": today, "layer": "browser", "actor": "news.example", "host": "t.example", "count": 5, "blocked": 2, "features": {}},
+            {"day": today, "layer": "browser", "actor": "news.example", "host": "news.example", "count": 0, "blocked": 0,
+             "features": {"consent": {"rejected": 1, "stored_rejected": 2, "stored_accept_fixed": 1}}},
+            {"day": today, "layer": "browser", "actor": "awstrack.me", "host": "awstrack.me", "count": 0, "blocked": 0, "features": {"email": {"direct": 3}}},
+            {"day": today, "layer": "browser", "actor": "sendgrid.net", "host": "sendgrid.net", "count": 0, "blocked": 0, "features": {"email": {"stopped": 1, "opened": 1}}},
+            {"day": today, "layer": "browser", "actor": bc.COMPANION_HOST, "host": bc.COMPANION_HOST, "count": 0, "blocked": 0,
+             "features": {"decisions_shadow_max": 6, "decisions_active_max": 2, "decisions_demoted_max": 1}},
+            {"day": today, "layer": "proxy", "actor": "app", "host": "x.example", "count": 9, "features": {}},
+        ])
+        store.add_feedback(self.db, "browser", "t.example", "pause", site="news.example")
+        bc.rollup(self.db, days=1)
+        got = dict(self.db.execute("SELECT name, value FROM metrics WHERE day=? AND name LIKE 'browser.%'", (today,)).fetchall())
+        for name, value in {"browser.learned_trackers": 2, "browser.learned_shadow": 6, "browser.learned_demoted": 1,
+                            "browser.consent_rejected": 1, "browser.consent_verified": 3, "browser.email_links_direct": 3,
+                            "browser.email_trackers_stopped": 1, "browser.email_opened_anyway": 1, "browser.requests": 5,
+                            "browser.blocked": 2, "browser.sites": 1, "browser.third_parties": 1, "browser.feedback_pause": 1}.items():
+            self.assertEqual(got.get(name), value, name)
+
+
 @unittest.skipUnless(HAVE_SKLEARN, "scikit-learn lives in the uv environment under learn/browser")
 class TrainTest(unittest.TestCase):
     def setUp(self):
@@ -148,11 +213,11 @@ class TrainTest(unittest.TestCase):
         self.assertTrue(picked, "the unlisted beacon parties are ranked")
         self.assertTrue(all(p["party"].startswith("new") for p in picked), [p["party"] for p in picked])
         db = store.connect()
-        report = bc.publish(db, picked, result["metrics"], version="test")
-        feed = Path(report["feed"]).read_text().splitlines()
-        self.assertTrue(feed[0].startswith("# learned-browser-T2"))
-        self.assertIn("new0.example/collect", feed)
+        report = bc.record(db, picked, result["metrics"], version="20261201")
+        self.assertTrue(all(e["tier"] == "T2" for e in report["entries"]), "beacon-only parties may be blocked")
         self.assertEqual(db.execute("SELECT count(*) FROM predictions WHERE model=?", (bc.MODEL,)).fetchone()[0], len(picked))
+        self.assertEqual(bc.publish(db, today=bc.datetime.date(2026, 12, 3))["T2"], 0, "two nights are not enough")
+        self.assertEqual(bc.feed_entries("T2"), [])
         db.close()
 
 

@@ -51,6 +51,7 @@
   const URL_OVERRIDE_BASE = 820000; // classifier addresses lifted on some sites (their static rule is switched off)
   const COOKIE_TTL = 5 * 60000, JAR_TTL = 10 * 60000, MAX_MEMO = 4000;
   const LEARN_ALARM = "eg-learn", LEARN_MINUTES = 5;
+  const EMAIL_DIRECT = new Set(["ses", "substack", "mandrill"]);   // email click trackers that carry the destination
   // The local guard's learning endpoint: the reserved name only the system proxy answers (CSP connect-src names it).
   const LEARN_URL = "http://egress-guard.invalid/learn";
   const BLOCK_WINDOW = 10 * 60000, RELOAD_WINDOW = 5000, MAX_SITE_BLOCKS = 32, MAX_BLOCK_SITES = 300;
@@ -291,6 +292,7 @@
   async function flushTelemetry(now = Date.now()) {
     if (!agg) return {sent: 0};
     await aggLoaded;
+    if (tiersApi && learning && learningOn()) telemetryApi.snapshot(agg, tiersApi.counts(learning.tiers), now);
     const old = agg;
     if (telemetryApi.stale(agg, now)) agg = telemetryApi.create(now);
     let sent = 0;
@@ -1386,6 +1388,14 @@
     // A cleaned navigation (parameters removed or a redirector unwrapped) counts as a cleaned link.
     if (rule.rulesetId === "params" || rule.rulesetId === "links" || (rule.rulesetId === "_dynamic" && decorationIds.has(rule.ruleId))) bump("links", request.tabId);
     const source = listOf(rule);
+    // Email click trackers (core/links.js): a tracker carrying its destination opens it directly; an opaque one stops on
+    // the page that names the service.
+    if (rule.rulesetId === "links" && request.type === "main_frame" && agg && learningOn()) {
+      const L = root.EGLinks, scanner = L.scannerOf(request.url), wrapper = scanner ? null : L.wrapperOf(request.url);
+      const outcome = scanner && L.EMAIL_TRACKERS.includes(scanner) ? "stopped" : wrapper && EMAIL_DIRECT.has(wrapper.id) ? "direct" : null;
+      const party = outcome && siteOfUrl(request.url);
+      if (party) { telemetryApi.email(agg, {party, outcome}); saveAggSoon(); }
+    }
     // The learning layer's block count names the list (onErrorOccurred does not say which rule blocked a request).
     if (source && request.requestId) {
       if (matchedCategory.size >= 1000) matchedCategory.clear();
@@ -1681,6 +1691,11 @@
         if (!host) return {error: "Bad message."};
         await addScannerPass(host, sender.tab.id, shown);
         await schedule();
+        const scanner = root.EGLinks.scannerOf(shown);
+        if (agg && learningOn() && scanner && root.EGLinks.EMAIL_TRACKERS.includes(scanner) && siteOfUrl(shown)) {
+          telemetryApi.email(agg, {party: siteOfUrl(shown), outcome: "opened"});
+          saveAggSoon();
+        }
         return {ok: true};
       }
       case "links-cleaned": {
