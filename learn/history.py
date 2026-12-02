@@ -319,7 +319,9 @@ def migrate(db, log=print) -> dict:
         db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         db.execute("BEGIN IMMEDIATE")  # one atomic step: no other process ever sees the table missing
         try:
-            db.execute("CREATE TABLE list_changes_keep AS SELECT date, source, domain, change FROM list_changes WHERE source NOT LIKE 'hist:%'")
+            live = [r[0] for r in db.execute("SELECT source FROM list_sources WHERE source NOT LIKE 'hist:%'")]
+            marks = ",".join("?" * len(live))  # by source, so the index answers it without scanning every history row while writers wait
+            db.execute(f"CREATE TABLE list_changes_keep AS SELECT date, source, domain, change FROM list_changes WHERE source IN ({marks})", live)
             db.execute("DROP TABLE list_changes")
             db.execute("CREATE TABLE list_changes(date TEXT NOT NULL, source TEXT NOT NULL, domain TEXT NOT NULL, "
                        "change TEXT NOT NULL CHECK(change IN ('add', 'remove')), PRIMARY KEY(source, domain, date, change))")
