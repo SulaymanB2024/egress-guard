@@ -127,7 +127,8 @@ def main(argv: list[str] | None = None) -> int:
             except Exception as exc:  # noqa: BLE001 - stale reference data is better than no run
                 print(f"{step.__name__} failed: {exc}", flush=True)
     hosts = domain_sources.collect_hosts(copy, domain_sources.dns_log_paths(), db, side)
-    copy.unlink(missing_ok=True)
+    for leftover in (copy, copy.with_name(copy.name + "-wal"), copy.with_name(copy.name + "-shm")):
+        leftover.unlink(missing_ok=True)  # the copy keeps the ledger's WAL mode, so reading it leaves side files
     sample = malware_sample(db, hosts, now)
     if not args.no_network:
         print("resolve:", domain_infra.resolve_batch(side, list(hosts) + sample, limit=args.resolve_limit, log=None),
