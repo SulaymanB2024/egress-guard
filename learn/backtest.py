@@ -159,22 +159,6 @@ def _wrap(obj, name: str | None) -> tuple[str, Score, Callable | None]:
     return name or getattr(obj, "name", None) or getattr(obj, "__name__", None) or type(obj).__name__, score, getattr(obj, "fit", None)
 
 
-def _owner_first_seen(lab: labels_mod.Labels, target: list[str]) -> dict[str, str]:
-    """owner -> earliest date any target list carried a host of that owner (baseline members count as their baseline date)."""
-    seen: dict[str, str] = {}
-    for source in target:
-        start = lab.baseline_date(source) or ""
-        for host in lab.baseline(source):
-            o = names.registrable(host)
-            if o not in seen or start < seen[o]:
-                seen[o] = start
-        for host, day in lab.db.execute("SELECT domain, min(date) FROM list_changes WHERE source=? AND change='add' GROUP BY domain", (source,)):
-            o = names.registrable(host)
-            if o not in seen or day < seen[o]:
-                seen[o] = day
-    return seen
-
-
 def run(scorers: dict[str, object] | None = None, dates: list[str] | None = None, *, target: list[str], others: list[str] | None = None,
         horizon: int = 90, fpr: float = 0.01, step: int = 7, benign_set: str = "tranco-stable", max_test: int | None = 40_000,
         max_benign: int | None = 20_000, batch_max: float = 0.25, train_share: float = 0.6, seed: str = "bt1",
@@ -189,7 +173,7 @@ def run(scorers: dict[str, object] | None = None, dates: list[str] | None = None
     neither, every domain is assumed visible from D and lead times of features that do not depend on first sight (name
     shape) are upper bounds (result["visibility"] says which).
     """
-    db = db or store.connect()
+    db = db or store.connect_readonly()
     lab = labels_mod.Labels(db)
     target = list(target)
     for s in target:
@@ -207,7 +191,7 @@ def run(scorers: dict[str, object] | None = None, dates: list[str] | None = None
     registered = registered if registered is not None else registrations_lookup(db)
     if visible is None and registered is not None:
         visible = lambda d: registered(names.registrable(d))  # noqa: E731
-    owners_seen = _owner_first_seen(lab, target)
+    owners_seen = lab.owner_first_seen(target)
     wrapped = [_wrap(obj, name) for name, obj in (scorers or {}).items()]
     out_dates, pooled = [], {}
     for D in dates:
@@ -230,7 +214,6 @@ def run(scorers: dict[str, object] | None = None, dates: list[str] | None = None
                 excluded["bulk"] += 1
             else:
                 test[domain] = add
-        relisted = sum(a.relisted for a in test.values())
         names_test = _sample(test, max_test, seed + D)
         test = {d: test[d] for d in names_test}
         benign_names = [d for d in benign_all if d not in positives]
@@ -254,7 +237,7 @@ def run(scorers: dict[str, object] | None = None, dates: list[str] | None = None
         if registered:
             contenders.append(("newly_registered_14d", base.newly_registered_14d, None))
         result = {"date": D, "window_end": end, "horizon_days": horizon, "targets": target, "positives_at_D": len(positives),
-                  "added_in_window": len(adds), "excluded": dict(excluded), "relisted_in_test": relisted, "test": len(test),
+                  "added_in_window": len(adds), "excluded": dict(excluded), "test": len(test),
                   "test_owners": len(set(owner_test.values())), "novel_owner_test": len(novel), "benign_test": len(benign_test),
                   "benign_train": len(benign_train), "hard_negatives": {"excepted": len(excepted), "retracted": len(retracted)},
                   "resolution_days": {s: lab.resolution_days(s, D, end) for s in target}, "scorers": {}}

@@ -54,7 +54,7 @@ class BacktestTest(LearnCase):
 
     def run_bt(self, scorers=None, **kw):
         kw.setdefault("dates", ["2026-01-01"])
-        return backtest.run(scorers or {}, target=["t1"], horizon=90, step=7, **kw)
+        return backtest.run(scorers or {}, target=[self.t1], horizon=90, step=7, **kw)
 
     def test_test_set_is_what_the_target_added_after_D_minus_bulk_imports(self):
         result = self.run_bt()
@@ -176,7 +176,12 @@ class BacktestTest(LearnCase):
         self.assertIn("oracle", text)
         self.assertIn("union_of_other_lists", text)
         path = backtest.save(result, self.dir.name)
-        self.assertEqual(__import__("json").loads(path.read_text())["targets"], ["t1"])
+        self.assertEqual(__import__("json").loads(path.read_text())["targets"], [self.t1])
+
+
+class BacktestHistoryTest(BacktestTest):
+    """The same scenarios with the sources kept as snapshot files."""
+    P = "hist:"
 
 
 if __name__ == "__main__":

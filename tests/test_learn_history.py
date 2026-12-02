@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from learn_support import LearnCase
-from learn import history, labels, store
+from learn import history, labels, snapshots, store
 
 ADBLOCK_1 = "||ads.example^\n||tp.example^$third-party\n@@||fine.example^\n||path.example/x.js\n"
 ADBLOCK_2 = ADBLOCK_1 + "||new.example^\n@@||fresh.example^\n"
@@ -53,12 +53,12 @@ class GitBackfillTest(LearnCase):
         with patch.object(history, "github", self.fake_github({"2026-01-01": "a1b2c3d", "2026-02-01": "e4f5a6b"}, texts)), patch.object(history, "http_get", http_get):
             refs = history.backfill_git(self.db, self.feed(), [date(2026, 1, 1), date(2026, 1, 15), date(2026, 2, 1)], Path(self.dir.name) / "cache", lambda s: None)
         self.assertEqual([r["date"] for r in refs], ["2026-01-01", "2026-02-01"])  # 01-15 maps to the same commit: skipped
-        self.assertEqual(store.baseline("hist:easyx"), {"ads.example", "tp.example"})
-        rows = self.db.execute("SELECT date, domain, change FROM list_changes WHERE source='hist:easyx'").fetchall()
-        self.assertEqual(rows, [("2026-02-01", "new.example", "add")])
-        self.assertEqual(store.baseline("hist:easyx-allow"), {"fine.example"})
-        allow = self.db.execute("SELECT domain, change FROM list_changes WHERE source='hist:easyx-allow'").fetchall()
-        self.assertEqual(allow, [("fresh.example", "add")])
+        lab = labels.Labels(self.db)
+        self.assertEqual(set(lab.baseline("hist:easyx")), {"ads.example", "tp.example"})
+        self.assertEqual(set(lab.adds(["hist:easyx"], "2026-01-01", "2026-02-01")), {"new.example"})
+        self.assertEqual(set(lab.baseline("hist:easyx-allow")), {"fine.example"})
+        self.assertEqual(set(lab.adds(["hist:easyx-allow"], "2026-01-01", "2026-02-01")), {"fresh.example"})
+        self.assertEqual(self.db.execute("SELECT count(*) FROM list_changes").fetchone()[0], 0, "history is files, not rows")
         self.assertEqual(self.db.execute("SELECT kind FROM list_sources WHERE source='hist:easyx-allow'").fetchone()[0], "benign")
         self.assertFalse(any("hide" in u for u in fetched), "cosmetic filter files are never fetched")
         self.assertEqual(len(fetched), 2, "each distinct file is fetched once")
@@ -98,10 +98,11 @@ class WaybackBackfillTest(LearnCase):
             refs = history.backfill_wayback(self.db, self.FEED, date(2025, 12, 1), date(2026, 3, 15), log.append)
         self.assertEqual([r["date"] for r in refs], ["2026-01-01", "2026-02-01", "2026-03-15"])
         self.assertTrue(any("truncated" in line for line in log))
-        self.assertEqual(len(store.baseline("hist:wb")), 1500)
-        adds = self.db.execute("SELECT date, domain FROM list_changes WHERE source='hist:wb' AND change='add' ORDER BY date, domain").fetchall()
-        self.assertEqual(adds, [("2026-02-01", "new.example"), ("2026-03-15", "live.example")])
-        self.assertEqual(labels.Labels(self.db).previous_snapshot("hist:wb", "2026-03-15"), "2026-02-01")
+        lab = labels.Labels(self.db)
+        self.assertEqual(len(lab.baseline("hist:wb")), 1500)
+        adds = {d: a.date for d, a in lab.adds(["hist:wb"], "2026-01-01", "2026-03-15").items()}
+        self.assertEqual(adds, {"new.example": "2026-02-01", "live.example": "2026-03-15"})
+        self.assertEqual(lab.previous_snapshot("hist:wb", "2026-03-15"), "2026-02-01")
 
     def test_http_get_retries_and_decompresses(self):
         class Resp:
@@ -123,6 +124,44 @@ class WaybackBackfillTest(LearnCase):
             with self.assertRaises(urllib.error.HTTPError) as caught:
                 history.http_get("https://x.example/missing")
             caught.exception.close()
+
+    def test_migrate_turns_old_rows_into_files_and_drops_them(self):
+        import gzip
+        snaps = store.learn_dir() / "snapshots"
+        snaps.mkdir(parents=True, exist_ok=True)
+        write = lambda name, names: (snaps / name).write_bytes(gzip.compress("\n".join(sorted(names)).encode()))  # noqa: E731
+        write("hist_old.baseline.txt.gz", ["a.example", "b.example"])
+        write("hist_old.txt.gz", ["a.example", "c.example", "d.example"])
+        with self.db:
+            self.db.execute("INSERT INTO list_sources(source, kind, baseline_date, last_snapshot, entries) VALUES('hist:old', 'ad', '2026-01-01', '2026-03-01', 3)")
+            self.db.executemany("INSERT INTO list_snapshots VALUES('hist:old', ?, ?)", [("2026-01-01", 2), ("2026-02-01", 3), ("2026-03-01", 3)])
+            self.db.executemany("INSERT INTO list_changes VALUES(?, 'hist:old', ?, ?)", [
+                ("2026-02-01", "c.example", "add"), ("2026-02-01", "b.example", "remove"), ("2026-03-01", "d.example", "add")])
+        self.snap("live", "tracker", "2026-01-01", ["z.example"])
+        self.snap("live", "tracker", "2026-01-02", ["z.example", "y.example"])
+        report = history.migrate(self.db, log=lambda s: None)
+        self.assertEqual(report["hist:old"]["snapshots"], 3)
+        series = snapshots.Series("hist:old")
+        self.assertEqual(series.names("2026-01-01"), {"a.example", "b.example"})
+        self.assertEqual(series.names("2026-02-01"), {"a.example", "c.example"})
+        self.assertEqual(series.names("2026-03-01"), {"a.example", "c.example", "d.example"})
+        self.assertEqual(self.db.execute("SELECT count(*) FROM list_changes WHERE source LIKE 'hist:%'").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT domain FROM list_changes WHERE source='live'").fetchall(), [("y.example",)], "live rows survive")
+        self.assertFalse((snaps / "hist_old.txt.gz").exists())
+        self.assertEqual(history.migrate(self.db, log=lambda s: None), {}, "a second run has nothing left to do")
+
+    def test_migrate_refuses_when_the_replay_does_not_match_what_was_kept(self):
+        import gzip
+        snaps = store.learn_dir() / "snapshots"
+        snaps.mkdir(parents=True, exist_ok=True)
+        (snaps / "hist_bad.baseline.txt.gz").write_bytes(gzip.compress(b"a.example"))
+        (snaps / "hist_bad.txt.gz").write_bytes(gzip.compress(b"a.example\nsurprise.example"))
+        with self.db:
+            self.db.execute("INSERT INTO list_sources(source, kind, baseline_date, last_snapshot, entries) VALUES('hist:bad', 'ad', '2026-01-01', '2026-02-01', 2)")
+            self.db.executemany("INSERT INTO list_snapshots VALUES('hist:bad', ?, ?)", [("2026-01-01", 1), ("2026-02-01", 2)])
+        with self.assertRaises(RuntimeError):
+            history.migrate(self.db, log=lambda s: None)
+        self.assertTrue((snaps / "hist_bad.txt.gz").exists(), "nothing is deleted on a mismatch")
 
     def test_status_summarises_gaps(self):
         self.snap("hist:s", "ad", "2026-01-01", ["a.example"])

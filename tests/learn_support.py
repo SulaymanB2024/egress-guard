@@ -20,7 +20,15 @@ class LearnCase(unittest.TestCase):
         self.db = store.connect()
         self.addCleanup(self.db.close)
 
+    P = ""  # "hist:" runs the same scenario on file-backed history instead of rows
+
+    t1 = property(lambda self: f"{self.P}t1")
+    o1 = property(lambda self: f"{self.P}o1")
+    allow = property(lambda self: f"{self.P}t1-allow")
+
     def snap(self, source, kind, day, domains):
+        if source.startswith("hist:"):
+            return store.record_history(self.db, source, kind, domains, date=day)
         return store.record_snapshot(self.db, source, kind, domains, date=day)
 
     def add_benign(self, domains, mixed=(), set_name="tranco-stable"):
@@ -36,16 +44,16 @@ class LearnCase(unittest.TestCase):
         o1 adds late.other.test on 01-20, twelve days before t1 does. The allowlist excepts fine.allow.test, then ok.allow.test.
         """
         base = ["a1.bad.example", "b1.bad.example"] + [f"f{i}.filler.example" for i in range(8)]
-        self.snap("t1", "mixed", "2026-01-01", base)
-        self.snap("t1", "mixed", "2026-01-15", base + ["c.bad.example", "x1abc.newowner.test"])
+        self.snap(self.t1, "mixed", "2026-01-01", base)
+        self.snap(self.t1, "mixed", "2026-01-15", base + ["c.bad.example", "x1abc.newowner.test"])
         second = [d for d in base if d != "f0.filler.example"] + ["c.bad.example", "x1abc.newowner.test", "late.other.test"]
-        self.snap("t1", "mixed", "2026-02-01", second)
+        self.snap(self.t1, "mixed", "2026-02-01", second)
         bulk = [f"bulk{i}.imp.test" for i in range(5)]
-        self.snap("t1", "mixed", "2026-03-01", second + bulk)
-        self.snap("t1", "mixed", "2026-04-01", second + bulk)
-        self.snap("o1", "tracker", "2026-01-01", ["old.other.test"])
-        self.snap("o1", "tracker", "2026-01-20", ["old.other.test", "late.other.test"])
-        self.snap("o1", "tracker", "2026-04-01", ["old.other.test", "late.other.test"])
-        self.snap("t1-allow", "benign", "2026-01-01", ["fine.allow.test"])
-        self.snap("t1-allow", "benign", "2026-02-10", ["fine.allow.test", "ok.allow.test"])
+        self.snap(self.t1, "mixed", "2026-03-01", second + bulk)
+        self.snap(self.t1, "mixed", "2026-04-01", second + bulk)
+        self.snap(self.o1, "tracker", "2026-01-01", ["old.other.test"])
+        self.snap(self.o1, "tracker", "2026-01-20", ["old.other.test", "late.other.test"])
+        self.snap(self.o1, "tracker", "2026-04-01", ["old.other.test", "late.other.test"])
+        self.snap(self.allow, "benign", "2026-01-01", ["fine.allow.test"])
+        self.snap(self.allow, "benign", "2026-02-10", ["fine.allow.test", "ok.allow.test"])
         self.add_benign([f"b{i}.benign{i}.test" for i in range(400)])  # one owner each, so the owner split has two sides
