@@ -273,31 +273,19 @@ def label_sources(db: sqlite3.Connection) -> dict[str, str]:
 
 
 def snapshot_file(snapshots: Path, source: str, suffix: str = ".txt.gz") -> Path:
-    """A feed's snapshot file; history sources ("hist:easylist") are stored with ":" and "/" as "_"."""
-    plain = snapshots / f"{source}{suffix}"
-    return plain if plain.exists() else snapshots / (source.replace(":", "_").replace("/", "_") + suffix)
+    """A live feed's current snapshot file (store.snapshot_name: "hist:easylist" -> "hist_easylist")."""
+    return snapshots / f"{store.snapshot_name(source)}{suffix}"
 
 
 def history_membership(db: sqlite3.Connection, source: str, wanted: set[str], dates: Iterable[str],
-                       snapshots: Path | None = None) -> dict[str, set[str]]:
-    """Which wanted names a feed listed on each date: its baseline, then every recorded change up to that date."""
-    snapshots = Path(snapshots) if snapshots else store.learn_dir() / "snapshots"
-    dates = sorted(set(dates))
-    path = snapshot_file(snapshots, source, ".baseline.txt.gz")
-    current = set()
-    if path.exists():
-        with gzip.open(path, "rt") as handle:
-            current = {line.rstrip("\n") for line in handle if line.rstrip("\n") in wanted}
-    out: dict[str, set[str]] = {}
-    pending = list(dates)
-    for date, domain, change in db.execute("SELECT date, domain, change FROM list_changes WHERE source=? AND date<=? "
-                                           "ORDER BY date", (source, dates[-1])):
-        while pending and date > pending[0]:
-            out[pending.pop(0)] = set(current)
-        if domain in wanted:
-            (current.add if change == "add" else current.discard)(domain)
-    for d in pending:
-        out[d] = set(current)
+                       labels=None) -> dict[str, set[str]]:
+    """Which wanted names a feed listed on each date, read through learn/labels.py (live feeds: baseline plus change
+    rows; hist: feeds: dated snapshot files). Dates before the feed's history began read as empty."""
+    from learn import labels as labels_mod
+    lab = labels or labels_mod.Labels(db)
+    out = {}
+    for d in sorted(set(dates)):
+        out[d] = set(lab.membership(source, d) & wanted) if lab.known_at(source, d) else set()
     return out
 
 
@@ -311,6 +299,7 @@ class ListIndex:
         self.hosts = set(hosts)
         wanted = {a for h in self.hosts for a in ancestors(h)} | self.hosts
         snapshots = Path(snapshots) if snapshots else store.learn_dir() / "snapshots"
+        self._labels = None
         self.found: dict[str, set[str]] = {}
         for source in sources:
             names = self._names(source, snapshots, wanted, as_of, db)
@@ -325,9 +314,16 @@ class ListIndex:
             return {line.rstrip("\n") for line in handle if line.rstrip("\n") in wanted}
 
     def _names(self, source: str, snapshots: Path, wanted: set[str], as_of: str | None, db) -> set[str]:
-        if as_of is None or db is None:
+        if as_of is None and not source.startswith("hist:"):
             return self._stream(snapshot_file(snapshots, source), wanted)
-        return history_membership(db, source, wanted, [as_of], snapshots)[as_of]
+        # A past date, or a backfilled hist: feed (kept as dated files): read through learn/labels.py.
+        from learn import labels as labels_mod
+        if self._labels is None:
+            self._labels = labels_mod.Labels(db)
+        date = as_of or (self._labels.snapshot_dates(source) or [None])[-1]
+        if not date:
+            return set()
+        return history_membership(db, source, wanted, [date], self._labels)[date]
 
     def listed_by(self, host: str) -> set[str]:
         out = set(self.found.get(host, ()))
