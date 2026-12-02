@@ -120,8 +120,9 @@ class WaybackBackfillTest(LearnCase):
             self.assertEqual(history.http_get("https://x.example/f"), b"payload")
         self.assertEqual(len(attempts), 2)
         with patch("urllib.request.urlopen", lambda req, timeout=0: (_ for _ in ()).throw(urllib.error.HTTPError(req.full_url, 404, "nf", {}, __import__("io").BytesIO()))):
-            with self.assertRaises(urllib.error.HTTPError):
+            with self.assertRaises(urllib.error.HTTPError) as caught:
                 history.http_get("https://x.example/missing")
+            caught.exception.close()
 
     def test_status_summarises_gaps(self):
         self.snap("hist:s", "ad", "2026-01-01", ["a.example"])

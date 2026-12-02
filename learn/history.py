@@ -153,6 +153,10 @@ def _blob(feed: Feed, sha: str, path: str, blob: str, cache: Path) -> str:
     return text
 
 
+def _checkpoint(db) -> None:
+    db.execute("PRAGMA wal_checkpoint(PASSIVE)")
+
+
 def backfill_git(db, feed: Feed, dates: list[date], cache: Path, log) -> list[dict]:
     cache.mkdir(parents=True, exist_ok=True, mode=0o700)
     allow_source = feed.source + "-allow"
@@ -176,6 +180,7 @@ def backfill_git(db, feed: Feed, dates: list[date], cache: Path, log) -> list[di
             allows |= a
         r = store.record_snapshot(db, feed.source, feed.kind, blocks, date=day.isoformat(), url=feed.url, license=feed.license)
         store.record_snapshot(db, allow_source, "benign", allows, date=day.isoformat(), url=feed.url, license=feed.license)
+        _checkpoint(db)
         refs.append({"date": day.isoformat(), "ref": sha, "committed": committed, "entries": r["entries"], "allowed": len(allows)})
         log(f"{feed.source:24s} {day}  {sha[:8]}  {r['entries']:>8,}  " + ("baseline" if r["baseline"] else f"+{r['added']} -{r['removed']}")
             + f"   allow {len(allows):,}")
@@ -217,6 +222,7 @@ def backfill_wayback(db, feed: Feed, since: date, today: date, log, min_ratio: f
             continue
         r = store.record_snapshot(db, feed.source, feed.kind, domains, date=day, url=feed.url, license=feed.license)
         previous_entries = entries
+        _checkpoint(db)
         refs.append({"date": day, "ref": ts, "entries": entries})
         log(f"{feed.source:24s} {day}  {ts:>14s}  {entries:>9,}  " + ("baseline" if r["baseline"] else f"+{r['added']} -{r['removed']}"))
     return refs
@@ -227,6 +233,7 @@ def backfill_wayback(db, feed: Feed, since: date, today: date, log, min_ratio: f
 def backfill(feed: Feed, *, today: date, months: int, weekly_weeks: int, cache: Path, log=print) -> int:
     db = store.connect()
     db.execute("PRAGMA busy_timeout=900000")  # feeds record in parallel; a large feed's transaction can hold the lock a while
+    db.execute("PRAGMA journal_size_limit=268435456")  # a million-row snapshot must not leave a multi-GB write-ahead log on disk
     try:
         since = schedule(today, months, 0)[0]
         if feed.method == "git":
@@ -268,7 +275,7 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--sources", default=",".join(FEED_BY_NAME), help="comma list of: " + ", ".join(FEED_BY_NAME))
     b.add_argument("--months", type=int, default=24)
     b.add_argument("--weekly-weeks", type=int, default=26, help="git feeds also get a snapshot every Monday of these last weeks")
-    b.add_argument("--jobs", type=int, default=3, help="feeds fetched at once")
+    b.add_argument("--jobs", type=int, default=2, help="feeds fetched at once")
     b.add_argument("--cache", type=Path, help="where unchanged git files are kept (default: <learn dir>/history-cache)")
     sub.add_parser("status", help="show what has been backfilled")
     args = parser.parse_args(argv)

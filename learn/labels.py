@@ -79,6 +79,7 @@ class Labels:
         self.snapshots = Path(snapshots) if snapshots else None
         self._baseline: dict[str, set[str]] = {}
         self._membership: OrderedDict[tuple[str, str], frozenset[str]] = OrderedDict()
+        self._previous: dict[tuple[str, str], str | None] = {}
 
     # -- sources and dates --------------------------------------------------------------------------------------
     def sources(self, *, prefix: str | None = None, kinds: tuple[str, ...] | None = None, exclude_kinds: tuple[str, ...] = ()) -> list[str]:
@@ -93,8 +94,10 @@ class Labels:
         return store.snapshot_dates(self.db, source)
 
     def previous_snapshot(self, source: str, date: str) -> str | None:
-        row = self.db.execute("SELECT max(date) FROM list_snapshots WHERE source=? AND date<?", (source, date)).fetchone()
-        return row[0]
+        key = (source, date)
+        if key not in self._previous:
+            self._previous[key] = self.db.execute("SELECT max(date) FROM list_snapshots WHERE source=? AND date<?", (source, date)).fetchone()[0]
+        return self._previous[key]
 
     def known_at(self, source: str, as_of: str) -> bool:
         start = self.baseline_date(source)
@@ -186,31 +189,57 @@ class Labels:
             out[domain] = Add(domain, date, source, self.previous_snapshot(source, date), domain in removed_before, batches.get((source, date), 0.0))
         return out
 
-    def hard_negatives(self, as_of: str, *, exclude_listed_in: list[str] | None = None) -> dict[str, HardNegative]:
-        """Domains a list removed, or an allowlist excepts, on or before as_of, that no list carries on as_of.
-
-        Removals include names that merely expired (a dead malware domain leaves the list), so they overstate how often a
-        model is wrong about them; exceptions are the stronger negative. `reason` says which.
-        """
-        block = exclude_listed_in or self.sources(exclude_kinds=("benign",))
+    def excepted(self, as_of: str) -> dict[str, HardNegative]:
+        """Hosts an allowlist rule (@@||host^) names on or before as_of: the strongest hard negatives."""
         out: dict[str, HardNegative] = {}
-        for source in self.sources(exclude_kinds=("benign",)):
-            for domain, date in self.db.execute(
-                    "SELECT domain, min(date) FROM list_changes WHERE source=? AND change='remove' AND date<=? GROUP BY domain", (source, as_of)):
-                out.setdefault(domain, HardNegative(domain, date, "removed", source))
         for source in self.sources(kinds=("benign",)):
             start = self.baseline_date(source)
             if not start or start > as_of:
                 continue
             for domain in self.baseline(source):
-                out[domain] = HardNegative(domain, start, "excepted", source)  # an exception outranks a removal
+                out[domain] = HardNegative(domain, start, "excepted", source)
             for domain, date in self.db.execute(
                     "SELECT domain, min(date) FROM list_changes WHERE source=? AND change='add' AND date<=? GROUP BY domain", (source, as_of)):
-                out[domain] = HardNegative(domain, date, "excepted", source)
-        if out and block:
-            idx = self.index(out, [s for s in block if self.known_at(s, as_of)])
-            out = {d: h for d, h in out.items() if not idx.listed(d, as_of)}
+                out.setdefault(domain, HardNegative(domain, date, "excepted", source))
         return out
+
+    def hard_negatives(self, as_of: str, *, removal_kinds: tuple[str, ...] = ("tracker", "ad", "mixed")) -> dict[str, HardNegative]:
+        """Domains a list removed, or an allowlist excepts, on or before as_of, that no list carries on as_of.
+
+        Removals are taken from the kinds in removal_kinds only: a name leaving a tracker or ad list is weak evidence it is
+        benign, but a name leaving a malware or phishing feed has mostly expired or gone offline, which says nothing about
+        whether it was ever safe. Pass removal_kinds=("tracker", "ad", "mixed", "malware", "phishing") to take them all.
+        Exceptions outrank removals. `reason` says which a name is.
+        """
+        out: dict[str, HardNegative] = {}
+        for source in self.sources(kinds=removal_kinds):
+            if not self.known_at(source, as_of):
+                continue
+            for domain, date in self.db.execute(
+                    "SELECT domain, min(date) FROM list_changes WHERE source=? AND change='remove' AND date<=? GROUP BY domain", (source, as_of)):
+                if domain not in out or date < out[domain].date:
+                    out[domain] = HardNegative(domain, date, "removed", source)
+        if out:  # drop what any list still carries on as_of: same-kind lists by membership, the rest by lookup
+            same = [s for s in self.sources(kinds=removal_kinds) if self.known_at(s, as_of)]
+            listed = self.union_membership(same, as_of)
+            out = {d: h for d, h in out.items() if d not in listed}
+            rest = [s for s in self.sources(exclude_kinds=("benign",) + tuple(removal_kinds)) if self.known_at(s, as_of)]
+            if out and rest:
+                idx = self.index(out, rest)
+                out = {d: h for d, h in out.items() if not idx.listed(d, as_of)}
+        out.update(self.excepted(as_of))
+        return out
+
+    def retracted(self, sources: list[str], start: str, end: str, listed_at_start) -> dict[str, str]:
+        """Domains the sources carried on `start` and removed in (start, end] without re-adding them by `end`: domain -> removal date."""
+        marks = ",".join("?" * len(sources))
+        gone = {d: date for d, date in self.db.execute(
+            f"SELECT domain, min(date) FROM list_changes WHERE source IN ({marks}) AND change='remove' AND date>? AND date<=? GROUP BY domain",
+            [*sources, start, end]) if d in listed_at_start}
+        if gone:
+            idx = self.index(gone, sources)
+            gone = {d: date for d, date in gone.items() if not idx.listed(d, end)}
+        return gone
 
     # -- benign ---------------------------------------------------------------------------------------------------
     def benign(self, set_name: str = "tranco-stable") -> dict[str, tuple[float | None, bool]]:

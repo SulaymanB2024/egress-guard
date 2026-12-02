@@ -54,9 +54,15 @@ class Train:
     as_of: str
     positives: frozenset[str]                       # listed by the target lists on as_of
     benign: list[str]                               # benign domains (train half), none listed on as_of
-    hard_negatives: dict[str, labels_mod.HardNegative]  # removed or excepted by as_of and not listed on as_of
     labels: labels_mod.Labels = field(repr=False)
-    owners: Callable[[str], str] = field(default=names.registrable, repr=False)
+    _hard: dict | None = field(default=None, repr=False)
+
+    @property
+    def hard_negatives(self) -> dict[str, labels_mod.HardNegative]:
+        """Removed from a tracker/ad list or excepted by an allowlist by as_of, and not listed on as_of (computed on first use)."""
+        if self._hard is None:
+            self._hard = self.labels.hard_negatives(self.as_of)
+        return self._hard
 
 
 # --- small helpers -----------------------------------------------------------------------------------------------
@@ -234,13 +240,15 @@ def run(scorers: dict[str, object] | None = None, dates: list[str] | None = None
         if not benign_test:
             raise ValueError(f"{D}: no benign test domains (benign set {benign_set!r} has {len(benign_names)} usable names in "
                              f"{len({owner_of[d] for d in benign_names})} owners); rebuild it with python3 -B -m learn.benign build")
-        hard_known = lab.hard_negatives(D)
-        hard_future = {d: h for d, h in lab.hard_negatives(end).items() if h.date > D and d in positives}
-        hard_names = _sample(hard_future, 5_000, seed + D)
-        train = Train(D, positives, benign_train, hard_known, lab)
+        excepted = {d: h for d, h in lab.excepted(end).items() if d not in positives}
+        target_kinds = {r[0] for r in db.execute("SELECT kind FROM list_sources WHERE source IN (%s)" % ",".join("?" * len(target)), target)}
+        retracted = lab.retracted(target, D, end, positives) if target_kinds <= {"tracker", "ad", "mixed"} else {}
+        excepted_names = _sample(excepted, 5_000, seed + D)
+        retracted_names = _sample(retracted, 5_000, seed + D)
+        train = Train(D, positives, benign_train, lab)
         owner_test = {d: names.registrable(d) for d in test}
         novel = {d for d in test if owners_seen.get(owner_test[d], "9999") > D}
-        base = Baselines(lab, target, others, D, positives, [*test, *benign_test, *hard_names], registered)
+        base = Baselines(lab, target, others, D, positives, [*test, *benign_test, *excepted_names, *retracted_names], registered)
         contenders = [(n, s, f) for n, s, f in wrapped]
         contenders += [("union_of_other_lists", base.union_of_other_lists, None), ("same_owner_siblings", base.same_owner_siblings, None)]
         if registered:
@@ -248,7 +256,7 @@ def run(scorers: dict[str, object] | None = None, dates: list[str] | None = None
         result = {"date": D, "window_end": end, "horizon_days": horizon, "targets": target, "positives_at_D": len(positives),
                   "added_in_window": len(adds), "excluded": dict(excluded), "relisted_in_test": relisted, "test": len(test),
                   "test_owners": len(set(owner_test.values())), "novel_owner_test": len(novel), "benign_test": len(benign_test),
-                  "benign_train": len(benign_train), "hard_negatives_known": len(hard_known), "hard_negatives_later_retracted": len(hard_names),
+                  "benign_train": len(benign_train), "hard_negatives": {"excepted": len(excepted), "retracted": len(retracted)},
                   "resolution_days": {s: lab.resolution_days(s, D, end) for s in target}, "scorers": {}}
         bgrid = grid(D, end, step)
         start_of = (lambda d: max(D, (visible(d) or D))) if visible else (lambda d: D)  # noqa: E731
@@ -273,7 +281,8 @@ def run(scorers: dict[str, object] | None = None, dates: list[str] | None = None
                     lead.append(_days(add.date, first_flag))
                     if first_flag < low:
                         lead_c.append(_days(low, first_flag))
-            hard_flagged = sum(max((score(d, g) for g in bgrid if g >= start_of(d)), default=-math.inf) > tau for d in hard_names)
+            flag_rate = lambda group: (round(sum(max((score(d, g) for g in bgrid if g >= start_of(d)), default=-math.inf) > tau for d in group) / len(group), 4)  # noqa: E731
+                                       if group else None)
             flagged = [d for d, g in flagged_dates.items() if g]
             by_owner: dict[str, bool] = {}
             for d in test:
@@ -287,7 +296,7 @@ def run(scorers: dict[str, object] | None = None, dates: list[str] | None = None
                 "owner_recall": round(sum(by_owner.values()) / len(by_owner), 4) if by_owner else None,
                 "lead_days": lead_summary(lead), "lead_days_conservative": lead_summary(lead_c),
                 "novel_owner": {"n": len(novel), "recall": round(len(nov_flag) / len(novel), 4) if novel else None, "lead_days": lead_summary(nov_lead)},
-                "retracted_flag_rate": round(hard_flagged / len(hard_names), 4) if hard_names else None}
+                "hard_negative_flag_rate": {"excepted": flag_rate(excepted_names), "retracted": flag_rate(retracted_names)}}
             p = pooled.setdefault(name, {"test": 0, "flagged": 0, "lead": [], "lead_c": [], "novel": 0, "novel_flagged": 0, "nov_lead": [],
                                          "owners": 0, "owners_flagged": 0, "benign": 0, "benign_flagged": 0})
             p["test"] += len(test)
