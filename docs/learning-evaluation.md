@@ -1,0 +1,84 @@
+# Learning system: labels and evaluation
+
+How any model in the learning system is measured: **in days, how far ahead of the public block lists is it, at what false-positive rate?**
+Everything here lives in `learn/` and reads or writes the one local store (`learn/store.py`). Standard library only; no numpy or
+pandas is needed, so there is no extra environment to maintain. If a model workstream needs numpy, scikit-learn or LightGBM, keep it in
+a `uv`-managed environment outside the shipped package (`uv venv ~/.venvs/egress-learn`, `uv pip install ...`) and call the harness
+from there; the harness itself imports nothing outside the standard library.
+
+## Label history
+
+| Source | What it is | How it is dated |
+| --- | --- | --- |
+| live feeds (`oisd-big`, `easyprivacy`, `hagezi-tif-full`, ...) | what each feed carries, recorded nightly by `learn.record_labels` | to the day, from the day recording began (Dec 1, 2026) |
+| `hist:easyprivacy`, `hist:easylist` | EasyList / EasyPrivacy host rules (`\|\|host^`, with `$third-party` or `$important`) from github.com/easylist/easylist git history | monthly snapshots for 24 months, weekly for the last 26 weeks; the repository at each date |
+| `hist:easyprivacy-allow`, `hist:easylist-allow` | whole-host exception rules (`@@\|\|host^`), kind `benign`: hard negatives | same snapshots |
+| `hist:hagezi-pro.plus`, `hist:hagezi-tif`, `hist:hagezi-popupads` | HaGeZi `wildcard/*-onlydomains.txt` | **Internet Archive captures** of the upstream raw files (about one per month, up to 70 days apart), plus today's file |
+
+**HaGeZi has no git history to backfill from.** `hagezi/dns-blocklists` is squashed regularly (two commits, the oldest from Dec 1, 2026,
+and the forks checked keep about 20), so the "monthly snapshots from git" the plan assumed do not exist. The Wayback Machine holds
+captures of the same raw files, which is what `learn.history` uses. Consequence: a HaGeZi add is dated only to the gap between two captures.
+Every lead time is therefore reported twice (below), and the easylist sources, which have exact history, carry the weight where the dates matter.
+
+Backfill: `python3 -B -m learn.history backfill` (resumable, sparse single-file fetches, about 15 minutes), `python3 -B -m learn.history status`.
+The first snapshot of a source is its baseline (no lead is claimed on what was already listed); `list_snapshots` records every snapshot date.
+`hist:` sources never mix with live feeds.
+
+Read it through `learn.labels.Labels`: `membership(source, as_of)`, `index(domains, sources).listed(domain, as_of)`,
+`adds(sources, start, end)` (each with the snapshot before it, a lower bound on the real date), `hard_negatives(as_of)`, `benign()`.
+A date before a source's baseline is unknown, not "unlisted".
+
+## Benign set
+
+`python3 -B -m learn.benign build`: domains in the Tranco top 100,000 (tranco-list.eu) in **all of the last 12 monthly lists**, minus any domain
+that any source we hold has ever listed, or whose parent has been listed. Domains with listed hosts underneath (an owner that also runs
+trackers) stay, marked `mixed`. The Tranco list IDs and counts are in `datasets` (name `tranco-stable`). Popular domains are an easy negative class, so a
+false-positive rate measured on them is a floor; the backtest also reports the flag rate on the hard negatives (names lists removed or excepted).
+
+## Backtest
+
+```python
+from learn import backtest
+
+class MyScorer:
+    name = "domain-gbm@1"
+    def fit(self, train):                 # optional; called once per date D. train.positives, train.benign, train.hard_negatives, train.as_of
+        ...
+    def __call__(self, domain, as_of):    # score >= 0, higher = more likely listed; use only what existed on as_of
+        ...
+
+result = backtest.run({"mine": MyScorer()}, target=["hist:hagezi-pro.plus"], horizon=90, fpr=0.01)
+print(backtest.format_report(result)); backtest.save(result)
+```
+
+Command line (baselines only): `python3 -B -m learn.backtest --target hist:hagezi-pro.plus --save`.
+
+For each date D: train on labels as of D; the test set is the domains the target lists **add in (D, D+90 days]** that were not listed on D
+(bulk imports, snapshots that grew a list by more than 25%, are excluded). Splits are by time, and by owner (registrable domain) for the benign train and
+test halves. The scorer is called on a weekly grid D, D+7, ...; a domain is **flagged** the first time its score exceeds a threshold set on the held-out benign
+half so that at most `fpr` of benign domains are ever flagged anywhere on the grid. Reported per date and pooled:
+
+- `recall` at that FPR, per domain and per owner (`owner_recall`, one count per registrable domain), and for **new owners** (`novel_owner`: no host of that owner was ever on the target lists before D, which a sibling rule cannot reach);
+- `lead_days` (median, p10, p90): listing date minus first flag date, using the first snapshot that holds the domain, an upper bound on its add date;
+- `lead_days_conservative`: counted only when the flag came before the snapshot *before* that one, a lower bound. Quote this where snapshots are far apart;
+- `retracted_flag_rate`: how often the model flags domains the lists later removed (it repeats list errors).
+
+Baselines, scored the same way on the same domains: `union_of_other_lists` (listed by any non-target list on that date), `same_owner_siblings`
+(count of listed hosts under the same registrable domain on D) and `newly_registered_14d` (registered within 14 days; needs a table
+`registrations(domain, registered)` of ISO dates keyed by registrable domain, otherwise it is reported as unavailable). A model has earned a promotion
+only if it beats these at the same FPR, on `novel_owner` as well as overall, and behavioural evidence from this Mac agrees (lists as labels are circular).
+
+## Weekly metrics and the report
+
+`learn.metrics` (nightly, after `learn.record_labels`, see `learn/nightly.py`) writes rolling seven-day numbers into the `metrics` table and renders
+`~/Library/Application Support/egress-guard/learn/report.html` (self-contained, no scripts, no network):
+
+| Metric | Meaning |
+| --- | --- |
+| `weekly.unlisted_identifier_hosts`, `.._requests` | hosts no current list covers that received requests carrying an identifier (from `observations`; features under `cookie_id`, `ids`, `id_params`, `identifiers`, `shared_id`, `uid`, `id_*` or `*_id`) |
+| `weekly.blocks.<layer>`, `weekly.requests.<layer>` | blocked and total requests by layer |
+| `weekly.feedback.<signal>` | breakage and user signals |
+| `weekly.promoted.*` | promoted hosts, how many lists added later, already listed (no lead claimed), median lead days |
+| `labels.<feed>.entries / .added_7d / .removed_7d` | label growth per live feed |
+
+The report also shows the latest saved backtest. Layers that write observations must use one of the identifier keys above for a request that carried an identifier.

@@ -80,6 +80,16 @@ class BacktestTest(LearnCase):
         self.assertEqual(p["fpr"], 0.0)
         self.assertEqual(result["dates"][0]["scorers"]["oracle"]["retracted_flag_rate"], 0.0)
 
+    def test_a_domain_cannot_be_flagged_before_it_is_visible(self):
+        oracle = Oracle({"x1abc.newowner.test": "2026-01-02", "late.other.test": "2026-01-02"})
+        free = self.run_bt({"oracle": oracle})
+        self.assertEqual(free["pooled"]["oracle"]["lead_days"]["n"], 2)
+        self.assertIn("assumed visible", free["visibility"])
+        late = self.run_bt({"oracle": oracle}, visible=lambda d: "2026-01-10" if d.startswith("x1abc") else None)
+        p = late["pooled"]["oracle"]
+        self.assertEqual(p["lead_days"]["n"], 1)  # x1abc is only visible from 01-10 and listed on 01-15: no grid date in between
+        self.assertEqual(late["visibility"], "registration dates")
+
     def test_fit_sees_only_labels_known_on_D(self):
         oracle = Oracle({})
         self.run_bt({"oracle": oracle}, dates=["2026-01-15", "2026-02-01"])
