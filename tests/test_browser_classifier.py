@@ -178,6 +178,10 @@ class NightlyTest(unittest.TestCase):
         with patch.object(bc.time, "sleep"), self.assertRaises(bc.sqlite3.OperationalError):
             bc.write(self.db, lambda c: (_ for _ in ()).throw(bc.sqlite3.OperationalError("no such table: x")))
 
+    def test_rollup_writes_nothing_for_a_day_without_telemetry(self):
+        bc.rollup(self.db, days=2)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM metrics WHERE name LIKE 'browser.%'").fetchone()[0], 0)
+
     def test_rollup_writes_the_dashboard_metrics(self):
         today = store.today()
         store.add_observations(self.db, [
