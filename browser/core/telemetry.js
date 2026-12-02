@@ -19,18 +19,61 @@
   const SCHEMA = 1;
   const MAX_BYTES = 256 * 1024;
   const MAX_ROWS = 6000, MAX_FEEDBACK = 500, MAX_PATHS = 8, MAX_QNAMES = 16, MAX_KEYS = 24;
+  // The guard's /learn endpoint refuses a whole batch for one entry outside these (guard.py parse_learn_batch).
+  const BATCH_ROWS = 2000, BATCH_FEEDBACK = 200;
+  const HOST = /^(?=.{1,253}$)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{1,63}$/;
+  const KEY = /^[A-Za-z0-9_.:-]{1,64}$/;
   // learn/store.py SIGNALS (tests/browser/telemetry.test.cjs keeps them in step).
   const SIGNALS = Object.freeze(["allow", "undo", "pause", "relax", "exception", "user_block", "retry_storm", "reload_after_block",
     "blocked_still_working"]);
   const BEACON_TYPES = new Set(["ping", "csp_report"]);
   const NAME = /^[A-Za-z0-9_.~!$'()*+\[\]:@-]{1,64}$/;
 
+  /**
+   * Feature keys may hold only letters, digits and _.:- (at most 64). Paths and parameter names are written reversibly:
+   * "/" becomes ":", "_" becomes "__", any other byte "_hh" (hex). A key cut to fit ends in "_zz" (never a hex pair).
+   * learn/browser_classifier.py decode_key reads them back.
+   */
+  function encodeKey(text) {
+    if (typeof text !== "string" || !text) return null;
+    const pieces = [];
+    let size = 0, cut = false;
+    for (const byte of new TextEncoder().encode(text)) {
+      const ch = String.fromCharCode(byte);
+      const piece = ch === "/" ? ":" : ch === "_" ? "__" : /[A-Za-z0-9.-]/.test(ch) ? ch : `_${byte.toString(16).padStart(2, "0")}`;
+      pieces.push(piece);
+      size += piece.length;
+    }
+    if (size > 64) {
+      // Whole pieces only, so an escape is never split, then the cut mark.
+      cut = true;
+      size = 0;
+      let keep = 0;
+      while (keep < pieces.length && size + pieces[keep].length <= 61) size += pieces[keep++].length;
+      pieces.length = keep;
+    }
+    return pieces.join("") + (cut ? "_zz" : "");
+  }
+  function decodeKey(key) {
+    if (typeof key !== "string") return null;
+    const bytes = [];
+    for (let i = 0; i < key.length; i++) {
+      const ch = key[i];
+      if (ch === ":") bytes.push(0x2f);
+      else if (ch !== "_") bytes.push(ch.charCodeAt(0));
+      else if (key[i + 1] === "_") { bytes.push(0x5f); i++; }
+      else if (key.slice(i + 1, i + 3) === "zz") return {text: new TextDecoder().decode(new Uint8Array(bytes)), truncated: true};
+      else { bytes.push(parseInt(key.slice(i + 1, i + 3), 16)); i += 2; }
+    }
+    return {text: new TextDecoder().decode(new Uint8Array(bytes)), truncated: false};
+  }
+
   const day = (now) => new Date(now).toISOString().slice(0, 10);
 
   function create(now = Date.now()) { return {day: day(now), rows: new Map(), feedback: [], dropped: 0}; }
 
   function row(agg, site, party, now) {
-    if (typeof site !== "string" || !site || typeof party !== "string" || !party) return null;
+    if (typeof site !== "string" || !HOST.test(site) || typeof party !== "string" || !HOST.test(party)) return null;
     const key = `${site}\u0000${party}`;
     let r = agg.rows.get(key);
     if (!r) {
@@ -42,12 +85,12 @@
     return r;
   }
   function add(obj, key, n = 1, max = MAX_KEYS) {
-    if (typeof key !== "string" || !key) return;
+    if (typeof key !== "string" || !KEY.test(key)) return;
     if (!(key in obj) && Object.keys(obj).length >= max) return;
     obj[key] = (obj[key] || 0) + n;
   }
   const sub = (r, name) => r.features[name] || (r.features[name] = {});
-  const cleanPath = (path) => (typeof path === "string" && path.startsWith("/") ? path.slice(0, 96) : null);
+  const cleanPath = (path) => (typeof path === "string" && path.startsWith("/") ? encodeKey(path.slice(0, 200)) : null);
 
   /**
    * A request that left the browser. {site, party, type, path, qnames (parameter names), ids (identifier-like values
@@ -65,7 +108,7 @@
     const p = cleanPath(path);
     if (p) add(sub(r, "paths"), p, 1, MAX_PATHS);
     if (typeof host === "string" && host) add(sub(r, "hosts"), host.slice(0, 253), 1, MAX_PATHS);
-    for (const name of qnames.slice(0, MAX_QNAMES)) if (NAME.test(name)) add(sub(r, "qnames"), name, 1, MAX_QNAMES);
+    for (const name of qnames.slice(0, MAX_QNAMES)) if (NAME.test(name)) add(sub(r, "qnames"), encodeKey(name), 1, MAX_QNAMES);
   }
 
   /** A request a rule blocked. category: the list or "learned"; "unknown" when Chrome does not say. */
@@ -95,10 +138,10 @@
 
   /** A feedback event. Unknown signals are refused (the store would refuse them too). */
   function feedback(agg, {host, signal, site = null, detail = null}) {
-    if (!SIGNALS.includes(signal) || typeof host !== "string" || !host) return false;
+    if (!SIGNALS.includes(signal) || typeof host !== "string" || !HOST.test(host)) return false;
     if (agg.feedback.length >= MAX_FEEDBACK) { agg.dropped++; return false; }
-    agg.feedback.push({host: host.slice(0, 253), signal, site: typeof site === "string" ? site.slice(0, 253) : null,
-      detail: typeof detail === "string" ? detail.slice(0, 200) : null});
+    agg.feedback.push({host, signal, site: typeof site === "string" && HOST.test(site) ? site : null,
+      detail: typeof detail === "string" && detail ? detail.replace(/[^\x20-\x7e]/g, "?").slice(0, 200) : null});
     return true;
   }
 
@@ -114,12 +157,13 @@
     let size = head.length + mid.length + tail.length;
     const obs = [], fb = [];
     for (const [key, r] of agg.rows) {
+      if (obs.length >= BATCH_ROWS) break;
       const text = JSON.stringify({layer: "browser", actor: r.site, host: r.party, count: r.count, blocked: r.blocked, features: r.features});
       if (size + text.length + 1 > maxBytes) break;
       obs.push(text); size += text.length + 1;
       agg.rows.delete(key);
     }
-    while (agg.feedback.length) {
+    while (agg.feedback.length && fb.length < BATCH_FEEDBACK) {
       const text = JSON.stringify(agg.feedback[0]);
       if (size + text.length + 1 > maxBytes) break;
       fb.push(text); size += text.length + 1;
@@ -138,7 +182,7 @@
   /** A new day starts a new aggregate; the caller sends what the old one holds first. */
   const stale = (agg, now = Date.now()) => agg.day !== day(now);
 
-  const api = Object.freeze({SCHEMA, MAX_BYTES, SIGNALS, create, request, blocked, decision, consent, feedback, drain, empty, stale, day});
+  const api = Object.freeze({SCHEMA, MAX_BYTES, BATCH_ROWS, BATCH_FEEDBACK, HOST, KEY, SIGNALS, encodeKey, decodeKey, create, request, blocked, decision, consent, feedback, drain, empty, stale, day});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.EGTelemetry = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

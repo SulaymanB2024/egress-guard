@@ -94,6 +94,19 @@ class DatasetTest(unittest.TestCase):
         for s in samples.values():
             self.assertEqual(len(bc.features(s)), len(bc.FEATURE_NAMES))
 
+    def test_feature_keys_decode_like_the_companion_writes_them(self):
+        self.assertEqual(bc.decode_key(":collect:v2"), ("/collect/v2", False))
+        self.assertEqual(bc.decode_key(":a__b:c_3ad"), ("/a_b/c:d", False))
+        self.assertEqual(bc.decode_key(":x_20y:_c3_bc_3f"), ("/x y/\u00fc?", False))
+        self.assertEqual(bc.decode_key(":long:pa_zz"), ("/long/pa", True))
+        self.assertEqual(bc.decode_key("/raw/path"), ("/raw/path", False), "keys written before the encoding")
+        self.assertEqual(bc.decode_key(":bad_g"), (None, False))
+        rows = [{"site": "a.example", "party": "t.example", "count": 1, "blocked": 0,
+                 "features": {"paths": {":collect": 1, ":very:long_zz": 1}, "types": {"ping": 1}, "beacon": 1}}]
+        samples = {s["path"]: s for s in bc.build_dataset(rows)}
+        self.assertEqual(samples["/collect"]["cut"], False)
+        self.assertEqual(samples["/very/long"]["cut"], True, "a cut path is never published as an exact address")
+
     def test_threshold_is_the_lowest_score_reaching_the_precision(self):
         scores = [0.99, 0.95, 0.9, 0.8, 0.7, 0.2]
         labels = [1, 1, 1, 0, 1, 0]
