@@ -250,11 +250,14 @@
     matchedCategory.delete(d.requestId);
     const page = pages.get(d.tabId);
     if (page && page.blocks.length < 64) page.blocks.push({host: url.hostname, at: now});
-    const list = siteBlocks[top] || (siteBlocks[top] = []);
+    let list = siteBlocks[top];
+    if (!list) {
+      list = siteBlocks[top] = [];
+      const sites = Object.keys(siteBlocks);
+      if (sites.length > MAX_BLOCK_SITES) for (const s of sites.slice(0, sites.length - MAX_BLOCK_SITES)) delete siteBlocks[s];
+    }
     list.push({host: url.hostname, at: now});
     if (list.length > MAX_SITE_BLOCKS) list.splice(0, list.length - MAX_SITE_BLOCKS);
-    const sites = Object.keys(siteBlocks);
-    if (sites.length > MAX_BLOCK_SITES) for (const s of sites.slice(0, sites.length - MAX_BLOCK_SITES)) delete siteBlocks[s];
     if (top !== party) {
       if (learning && learning.tiers.decisions[`party:${party}`] && (category === "learned" || category === "unknown")) fired(`party:${party}`, top, d.tabId, party, now);
       const u = urlIndex.size ? learnedUrl(url, party) : null;
@@ -709,7 +712,8 @@
     if (!action && fpApi && site && !c.partitionKey) {
       // CookieGraph-lite: index a script-readable first-party cookie; delete a learned tracking cookie once it acts.
       if (!learning) await learnerLoaded;
-      if (learningOn()) fpApi.noteCookie(fpMemory, {site, name: c.name, value: c.value, domain: c.domain, httpOnly: c.httpOnly});
+      // Only cookies of sites open in a tab are first party anywhere; third-party cookie churn must not evict them.
+      if (learningOn() && [...tabTop.values()].includes(site)) fpApi.noteCookie(fpMemory, {site, name: c.name, value: c.value, domain: c.domain, httpOnly: c.httpOnly});
       if (fpApi.applies(learning.fpCookies, {name: c.name, site, httpOnly: c.httpOnly})) {
         const tier = fired(tiersApi.keyOf("cookie", c.name), site, -1, (learning.fpCookies.names[c.name] || {}).party || site, Date.now());
         if (tier && tier !== "T0") action = "remove";
