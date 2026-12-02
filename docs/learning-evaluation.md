@@ -20,9 +20,17 @@ and the forks checked keep about 20), so the "monthly snapshots from git" the pl
 captures of the same raw files, which is what `learn.history` uses. Consequence: a HaGeZi add is dated only to the gap between two captures.
 Every lead time is therefore reported twice (below), and the easylist sources, which have exact history, carry the weight where the dates matter.
 
-Backfill: `python3 -B -m learn.history backfill` (resumable, sparse single-file fetches, about 15 minutes), `python3 -B -m learn.history status`.
+Backfill: `python3 -B -m learn.history backfill` (resumable, sparse single-file fetches, one writer, feeds in sequence), `python3 -B -m learn.history status`.
 The first snapshot of a source is its baseline (no lead is claimed on what was already listed); `list_snapshots` records every snapshot date.
 `hist:` sources never mix with live feeds.
+
+**Storage.** Backfilled history is kept as snapshots plus diffs *derived from them*, never as database rows: each feed is
+`snapshots/hist/<feed>/<date>.txt.gz` (255 MB for all seven feeds and 24 months), and the label reader takes membership from the newest snapshot on or before a date and adds
+and removes from the difference of consecutive snapshots. (The first version wrote one row per add or remove; HaGeZi's lists swap millions of names between captures, so that
+reached 14.9 M rows, a 2.7 GB database and a 10 GB write-ahead log. `python3 -B -m learn.history migrate` converted it: the live database is now about 3 MB.) Safety rails:
+`journal_size_limit` (256 MB) on every connection, `record_snapshot` commits in 50k-row chunks, `learn.history backfill` refuses to start with under `--min-free-gb` (30) free
+and writes from one process only, and backtests and reports read through `store.connect_readonly()` (read-only, autocommit, so they never pin the write-ahead log).
+A backtest on `hist:hagezi-tif` peaks at about 2.4 GB of memory.
 
 Read it through `learn.labels.Labels`: `membership(source, as_of)`, `index(domains, sources).listed(domain, as_of)`,
 `adds(sources, start, end)` (each with the snapshot before it, a lower bound on the real date), `hard_negatives(as_of)`, `benign()`.
