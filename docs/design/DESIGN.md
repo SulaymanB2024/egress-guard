@@ -266,6 +266,24 @@ Toolbar: title with count, All/Blocked/Allowed segmented control, search. Table:
 
 ---
 
+### One grammar on every surface (Dec 1, 2026)
+
+The local web dashboard (Mac Protection, `127.0.0.1:17983`), the Mac app and the companion popup answer the same three questions in the same order and the same words: what protects this Mac right now, what it blocked today and why, and what the learning system is improving.
+
+| Thing | Words | State |
+|---|---|---|
+| Overall | Protected · Reduced · Paused · Unprotected · Not checked | protected · reduced · reduced · unprotected · hollow |
+| A layer | On · Partial · Paused · Stale · Off · Not checked | protected · reduced · reduced · reduced · unprotected · hollow |
+| A learning step | Recording · Running · Watching · In force · Starting · Being built · Empty · None yet · Failed · Switched off | protected for the first four, hollow for the next four, unprotected, reduced |
+| A learned rule | On trial (logged, not blocked) · Blocking · Rolled back | words only |
+
+- **Status** is the dot, the word and one sentence naming the cause ("The browser companion is missing in 11 of 12 Chrome profiles you use."), then the count of threats stopped today when it is above zero.
+- **The Path** draws the layers in traffic order with the wall grammar above (solid on, dashed partial, gap off, hollow not checked). Each wall carries its name, its word, one number with its label and one detail line. The web Path runs horizontally at desktop width and vertically on a phone (This Mac on top, the internet at the bottom).
+- **Today** is one focal number, "blocked today", which counts the proxy's refused connections (one per app and host, since the guard logs a refused handshake at both TLS and connect) plus every lookup the DNS filter refused, from the filter's own log. The Mac app and the dashboard read the same rows, so they show the same number. Its reasons, in this order: Malware and phishing · Ads and trackers (public lists) · Disguised trackers (CNAME) · Learned on this Mac · Your rules · DNS filter lists. Learned on this Mac shows at zero ("None yet"); the others hide at zero. Bars are ink share-of-total, never state colour.
+- **Getting better** is the learning loop as five steps in a row (Watch: what this Mac contacts · Label: public list history · Learn: names scored · Trial: watched, not blocked · On: learned rules in force), each with a count, a state word and one sentence, separated by chevrons. Under it, one line on rollbacks and breakage signals. Then: In Chrome (learned trackers, cookie prompts rejected with read-back confirmations, email links opened directly, email click trackers stopped), Ahead of the public lists (median lead in days, or "Not measured yet" with when it will be), the nightly run's steps, and the cost to browsing. A value nothing has reported yet says "Not reported yet" or "Not measured yet", never 0.
+- **Where it shows:** the dashboard's Overview (summary sentence and the five steps) and its Getting better page; the Mac app's Overview (same block under the hour strip), its Getting better section (⌘2) and one popover line ("Getting better · Collecting", then what it has done); the companion popup's Settings tab ("Getting better" group) and the Blocked tab's reasons.
+- **Sources:** `learn/learn.sqlite3` (list history, observations, predictions, promotions, feedback, metrics), `learn/feeds/learned-<layer>-<tier>.txt` (T1 to T3 are in force, T0 is trial, `feeds/OFF` switches them all off) and `learn/nightly.log`. The companion's counts arrive as daily `metrics` rows named `browser.learned_trackers`, `browser.consent_rejected`, `browser.consent_verified`, `browser.email_links_direct`, `browser.email_trackers_stopped`.
+
 ## 13. Do / don't
 
 [`do-dont.html`](do-dont.html) shows each crop of the current UI with numbered annotations next to the redesigned equivalent. Summary:
