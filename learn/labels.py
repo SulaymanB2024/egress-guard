@@ -43,31 +43,33 @@ class HardNegative:
 class ListingIndex:
     """listed(domain, as_of) for a fixed set of domains over some sources, without holding whole lists per date."""
 
-    def __init__(self, baselines: dict[str, set[str]], baseline_dates: dict[str, str], events: dict[str, dict[str, list[tuple[str, int]]]]):
+    def __init__(self, baselines: dict[str, set[str]], baseline_dates: dict[str, str], events: dict[str, dict[str, list[tuple[str, int, str]]]]):
         self._baselines, self._start, self._events = baselines, baseline_dates, events
 
-    def listed_in(self, domain: str, as_of: str) -> list[str]:
+    def listed_in(self, domain: str, as_of: str, early: bool = False) -> list[str]:
+        """Sources listing the domain on as_of. A listing dated on a snapshot really began some time after the snapshot
+        before it; early=True counts it from there (the benefit of the doubt, for baselines a model must beat)."""
         out = []
         for source, start in self._start.items():
             if as_of < start:
                 continue
             state = domain in self._baselines[source]
-            for date, change in self._events[source].get(domain, ()):
-                if date > as_of:
+            for date, change, lo in self._events[source].get(domain, ()):
+                if (lo >= as_of) if early and change > 0 else (date > as_of):  # an early listing began after the snapshot before
                     break
                 state = change > 0
             if state:
                 out.append(source)
         return out
 
-    def listed(self, domain: str, as_of: str) -> bool:
-        return bool(self.listed_in(domain, as_of))
+    def listed(self, domain: str, as_of: str, early: bool = False) -> bool:
+        return bool(self.listed_in(domain, as_of, early))
 
     def first_listed_after(self, domain: str, after: str) -> str | None:
         """Earliest date > after on which the domain is added to any of the sources."""
         best = None
         for events in self._events.values():
-            for date, change in events.get(domain, ()):
+            for date, change, _ in events.get(domain, ()):
                 if change > 0 and date > after and (best is None or date < best):
                     best = date
         return best
@@ -147,11 +149,11 @@ class Labels:
         db.execute("DELETE FROM _q")
         db.executemany("INSERT OR IGNORE INTO _q(domain) VALUES(?)", ((d,) for d in domains))
         marks = ",".join("?" * len(sources))
-        events: dict[str, dict[str, list[tuple[str, int]]]] = {s: {} for s in sources}
+        events: dict[str, dict[str, list[tuple[str, int, str]]]] = {s: {} for s in sources}
         for source, domain, date, change in db.execute(
                 f"SELECT c.source, c.domain, c.date, c.change FROM list_changes c JOIN _q q ON q.domain=c.domain "
                 f"WHERE c.source IN ({marks}) ORDER BY c.date, c.change DESC", sources):
-            events[source].setdefault(domain, []).append((date, 1 if change == "add" else -1))
+            events[source].setdefault(domain, []).append((date, 1 if change == "add" else -1, self.previous_snapshot(source, date) or date))
         known = [s for s in sources if self.baseline_date(s)]
         return ListingIndex({s: self.baseline(s) for s in known}, {s: self.baseline_date(s) for s in known},
                             {s: events[s] for s in known})
