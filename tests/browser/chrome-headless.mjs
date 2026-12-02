@@ -1,5 +1,5 @@
 // Optional real-Chrome check. Not part of `node --test`; run it explicitly:
-//   node tests/browser/chrome-headless.mjs [--chrome PATH] [--feeds DIR] [--shots DIR]
+//   node tests/browser/chrome-headless.mjs [--chrome PATH] [--feeds DIR] [--shots DIR] [--learn-dump FILE.jsonl]
 // Builds the Chrome extension into a throwaway folder under .cache/ with the fixture lists in
 // tests/browser/fixtures/feeds (plus, with --feeds, the full lists from a proxy feed cache, to prove
 // Chrome indexes the real rulesets). Launches headless Chrome with a throwaway --user-data-dir (never
@@ -505,6 +505,7 @@ try {
   // ---- telemetry to the local learning store -----------------------------------------------------------------------
   // Every periodic pass (the week ticks above) already posted a batch; read them all.
   const flushed = await swEval("__EGBackground.learning.flush()");
+  if (opt("--learn-dump")) fs.writeFileSync(opt("--learn-dump"), learnPosts.map((p) => p.body.replace(/\n/g, " ")).join("\n") + "\n");
   const batches = learnPosts.map((p) => JSON.parse(p.body));
   const observations = batches.flatMap((b) => b.observations), feedbackEvents = batches.flatMap((b) => b.feedback);
   const signals = feedbackEvents.map((f) => `${f.signal}:${f.host}`);

@@ -53,6 +53,34 @@ TYPES = ("script", "image", "xmlhttprequest", "ping", "sub_frame", "stylesheet",
 SAFE_PATH = re.compile(r"^/[A-Za-z0-9._~%!$&'()+,;=:@/-]{0,200}$")
 
 
+def decode_key(key: str) -> tuple[str | None, bool]:
+    """A telemetry feature key back to its path or name (browser/core/telemetry.js encodeKey): ":" is "/", "__" is "_",
+    "_hh" a byte, a trailing "_zz" marks a cut. Keys written before the encoding (raw paths starting "/") pass through.
+    Returns (text, truncated); (None, False) for a malformed key."""
+    if key.startswith("/"):
+        return key, False
+    out, i = bytearray(), 0
+    while i < len(key):
+        ch = key[i]
+        if ch == ":":
+            out.append(0x2F)
+        elif ch != "_":
+            out.extend(ch.encode())
+        elif key[i + 1:i + 2] == "_":
+            out.append(0x5F)
+            i += 1
+        elif key[i + 1:i + 3] == "zz":
+            return out.decode("utf-8", errors="replace"), True
+        else:
+            try:
+                out.append(int(key[i + 1:i + 3], 16))
+            except ValueError:
+                return None, False
+            i += 2
+        i += 1
+    return out.decode("utf-8", errors="replace"), False
+
+
 def never_learn() -> set[str]:
     """The companion's never-learned parties (sign-in, payments, fraud checks, consent tools), read from learner.js."""
     text = (ROOT / "browser" / "core" / "learner.js").read_text(encoding="utf-8")
@@ -88,7 +116,7 @@ def build_dataset(rows: list[dict], matcher: abp.Matcher | None = None) -> list[
     """One sample per (party, path): label, the evidence behind it and everything the features need."""
     party = defaultdict(lambda: {"sites": set(), "count": 0, "types": defaultdict(int), "hosts": defaultdict(int),
                                  "id_query": 0, "id_cookie": 0, "beacon": 0})
-    paths = defaultdict(lambda: {"seen": 0, "blocked": 0, "listed": 0, "sites": set()})
+    paths = defaultdict(lambda: {"seen": 0, "blocked": 0, "listed": 0, "sites": set(), "cut": False})
     for r in rows:
         p, f = party[r["party"]], r["features"]
         p["sites"].add(r["site"])
@@ -101,12 +129,20 @@ def build_dataset(rows: list[dict], matcher: abp.Matcher | None = None) -> list[
             p[k] += int(f.get(k) or 0)
         listed = set((f.get("blocked_by") or {}).keys())
         tracker_block = bool(listed) and listed <= TRACKER_LISTS
-        for path, n in (f.get("paths") or {}).items():
+        for key, n in (f.get("paths") or {}).items():
+            path, cut = decode_key(key)
+            if not path:
+                continue
             s = paths[(r["party"], path)]
             s["seen"] += n
+            s["cut"] |= cut
             s["sites"].add(r["site"])
-        for path, n in (f.get("blocked_paths") or {}).items():
+        for key, n in (f.get("blocked_paths") or {}).items():
+            path, cut = decode_key(key)
+            if not path:
+                continue
             s = paths[(r["party"], path)]
+            s["cut"] |= cut
             s["blocked"] += n
             s["sites"].add(r["site"])
             if tracker_block:
@@ -125,7 +161,7 @@ def build_dataset(rows: list[dict], matcher: abp.Matcher | None = None) -> list[
             hit = next((m for m in (matcher.match(f"https://{h}{path}", site) for h in hosts[:3]) if m), None)
             if hit is not None:
                 label, why = 1, f"EasyPrivacy: {hit.text[:80]}"
-        samples.append({"party": name, "path": path, "host": hosts[0], "label": label, "why": why, "passed": s["seen"],
+        samples.append({"party": name, "path": path, "cut": s["cut"], "host": hosts[0], "label": label, "why": why, "passed": s["seen"],
                         "blocked": s["blocked"], "path_sites": len(s["sites"]), "party_sites": len(p["sites"]),
                         "count": p["count"], "types": dict(p["types"]), "evidence": p["id_query"] + p["id_cookie"] + p["beacon"]})
     return samples
@@ -215,7 +251,7 @@ def candidates(samples: list[dict], scores: list[float], threshold: float, *, mi
     """Unlisted addresses scored (out of fold) at or above the threshold, with behavioural evidence from this Mac."""
     exempt = never_learn()
     picked = [{**s, "score": float(score)} for s, score in zip(samples, scores)
-              if score >= threshold and s["label"] == 0 and not s["blocked"] and s["path"] not in ("/", "")
+              if score >= threshold and s["label"] == 0 and not s["blocked"] and not s["cut"] and s["path"] not in ("/", "")
               and s["party"] not in exempt and s["party_sites"] >= min_sites and s["evidence"] > 0]
     picked.sort(key=lambda s: (-s["score"], s["party"], s["path"]))
     return picked[:limit]

@@ -1855,10 +1855,14 @@
         await learnerLoaded;
         const key = tiersApi.keyOf(message.kind, message.subject);
         if (!tiersApi.get(learning.tiers, key)) return {error: "Not a learned decision."};
+        // Feedback names a host: the address's host, the cookie's recipient, or (a link parameter) the site it was undone on.
+        const undoHost = message.kind === "url" ? message.subject.split("/")[0]
+          : message.kind === "cookie" ? ((learning.fpCookies.names[message.subject] || {}).party || null)
+          : (typeof message.tabUrl === "string" ? siteOfUrl(message.tabUrl) : null);
         tiersApi.undo(learning.tiers, key);
         if (message.kind === "param" && decoApi) decoApi.undo(learning.decorations, message.subject);
         if (message.kind === "cookie" && fpApi) fpApi.undo(learning.fpCookies, message.subject);
-        noteUndo(message.kind === "url" ? message.subject.split("/")[0] : message.subject, message.tabUrl, message.kind);
+        noteUndo(undoHost, message.tabUrl, `${message.kind} ${message.subject}`.slice(0, 120));
         saveLearner(true); await afterChange();
         return {ok: true};
       }
@@ -1976,7 +1980,7 @@
   function noteUndo(host, tabUrl, kind) {
     if (!agg || typeof host !== "string" || !host) return;
     const site = typeof tabUrl === "string" ? siteOfUrl(tabUrl) : null;
-    telemetryApi.feedback(agg, {host, signal: "undo", site, detail: `learned ${kind}`});
+    telemetryApi.feedback(agg, {host, signal: "undo", site, detail: `learned ${kind}`.replace(/[^\x20-\x7e]/g, "?")});
     saveAggSoon();
   }
   async function learnerSummary() {
