@@ -3,8 +3,8 @@
  * Lists name the trackers someone already found. This module finds the rest from what Chrome actually sends: a third
  * party (another registrable domain, not the same company as the page) that receives an identifier on THRESHOLD
  * distinct sites is following the user across sites, whatever its name or how new it is. Two kinds of evidence count:
- *   cookie     the request carries a cookie whose value looks like an identifier (the party set it earlier and can now
- *              recognise this browser on every site that loads it);
+ *   cookie     the party holds a cookie that Chrome sends in third-party requests and whose value looks like an
+ *              identifier (it set it earlier and can now recognise this browser on every site that loads it);
  *   shared-id  the same identifier-like query value goes to the same party from two different sites (a synced id, a
  *              fingerprint hash or a device id passed in the URL). Only hashes of values are kept.
  * This is Privacy Badger's three-site rule applied to observed identifiers instead of cookie presence alone.
@@ -106,10 +106,12 @@
     return entropy(v) >= 3.2;
   }
 
-  /** Identifier-like values from a query string (names that carry versions, sizes or page state are skipped). */
+  /** Identifier-like values from a query string (names that carry versions, sizes or page state are skipped).
+   * Takes a URL string or an already parsed URL. */
   function queryIdentifiers(url) {
-    let parsed;
-    try { parsed = new URL(url); } catch { return []; }
+    let parsed = url;
+    if (!(typeof URL !== "undefined" && url instanceof URL)) { try { parsed = new URL(url); } catch { return []; } }
+    if (!parsed.search) return [];
     const out = [];
     for (const [name, value] of parsed.searchParams) {
       if (out.length >= MAX_VALUES) break;
@@ -130,6 +132,22 @@
     return false;
   }
   function decodeURIComponentSafe(s) { try { return decodeURIComponent(s); } catch { return s; } }
+
+  /**
+   * The same test against Chrome's cookie store (chrome.cookies.getAll for the party's registrable domain), so the
+   * worker need not read every request's Cookie header. Counts only cookies Chrome sends in a third-party request:
+   * SameSite=None (which Chrome requires to be Secure) and unpartitioned (a partitioned cookie is keyed to one top
+   * site and cannot follow the user across sites).
+   */
+  function cookiesIdentify(cookies) {
+    if (!Array.isArray(cookies)) return false;
+    for (const c of cookies.slice(0, 200)) {
+      if (!c || typeof c.name !== "string" || typeof c.value !== "string" || c.partitionKey) continue;
+      if (c.sameSite !== "no_restriction" || !c.secure) continue;
+      if (!CHOICE_COOKIE.test(c.name) && identifierLike(decodeURIComponentSafe(c.value))) return true;
+    }
+    return false;
+  }
 
   // FNV-1a, 32 bits: enough to match the same value across sites without keeping it.
   function hash(value) {
@@ -233,22 +251,30 @@
   /**
    * DNR rules for the learned parties: one block rule and one cookie-stripping rule per company group, so requests between
    * a party and its own company's sites stay first party. Third-party requests only; never a top-level navigation.
+   * `enforced` ([{subject, tier, off}] from core/tiers.js) says which parties act and how far: T1 strips cookies, T2 blocks
+   * (only a party whose own action is block), and `off` lists sites where it was lifted after breakage. Without it every
+   * learned party acts at its own action.
    */
-  function compile(state, {firstId, priority}) {
+  function compile(state, {firstId, priority, enforced = null}) {
     if (!Number.isSafeInteger(firstId) || !Number.isSafeInteger(priority)) throw new Error("learner rules need an id and a priority");
+    const acting = enforced
+      ? enforced.filter((e) => { const p = state.parties[e.subject]; return p && p.learnedAt && !p.undone; })
+        .map((e) => ({party: e.subject, action: e.tier === "T2" && state.parties[e.subject].action === "block" ? "block" : "strip", off: e.off || []}))
+      : learned(state).map(({party, action}) => ({party, action, off: []}));
     const groups = new Map();
-    for (const {party, action} of learned(state)) {
+    for (const {party, action, off} of acting) {
       const entity = entityOf(party);
-      const key = `${action}:${entity === null ? "-" : entity}`;
-      if (!groups.has(key)) groups.set(key, {action, entity, domains: []});
+      const key = `${action}:${entity === null ? "-" : entity}:${[...off].sort().join(",")}`;
+      if (!groups.has(key)) groups.set(key, {action, entity, off: [...off].sort(), domains: []});
       groups.get(key).domains.push(party);
     }
     const rules = [];
     let id = firstId;
     for (const key of [...groups.keys()].sort()) {
-      const {action, entity, domains} = groups.get(key);
+      const {action, entity, off, domains} = groups.get(key);
       const condition = {requestDomains: domains.sort(), domainType: "thirdParty", resourceTypes: [...SUBRESOURCE_TYPES]};
       if (entity !== null) condition.excludedInitiatorDomains = [...ENTITIES[entity]].sort();
+      if (off.length) condition.excludedTopDomains = off;
       rules.push(action === "block"
         ? {id: id++, priority, action: {type: "block"}, condition}
         : {id: id++, priority, action: {type: "modifyHeaders", requestHeaders: [{header: "cookie", operation: "remove"}],
@@ -257,7 +283,7 @@
     return rules;
   }
 
-  const api = {THRESHOLD, NEVER_LEARN, ENTITIES, createState, validState, identifierLike, queryIdentifiers, cookieIdentifies, hash,
+  const api = {THRESHOLD, NEVER_LEARN, ENTITIES, SUBRESOURCE_TYPES, createState, validState, identifierLike, queryIdentifiers, cookieIdentifies, cookiesIdentify, hash,
     related, learnable, observe, prune, undo, learned, compile};
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.EGLearner = api;

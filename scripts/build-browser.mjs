@@ -524,8 +524,8 @@ const AUTOCONSENT_FILES = ["vendor/autoconsent/content.bundle.js", "vendor/autoc
 // The worker uses the library's evalSnippets and filterCompactRules. The CommonJS file is wrapped, not edited.
 const autoconsentWorker = () => "globalThis.EGAutoconsent = (function () { const module = {exports: {}}; const exports = module.exports;\n" +
   fs.readFileSync(path.join(SRC, "vendor/autoconsent/autoconsent.cjs.js"), "utf8") + "\nreturn module.exports; })();\n";
-const CHROME_ONLY = ["warning.html", "warning.css", "warning.js", "refused.html", "refused.js", "unwrap.html", "unwrap.css", "unwrap.js", "page-gpc.js", "page-guard.js", "offscreen.html", "offscreen.js", "core/cookies.js", "core/tracking-protocols.js", "semantic.html", "semantic.css", "semantic.js", "core/local-model.js", "privacy.html", "privacy.css", "privacy.js", "core/browser-privacy.js", "core/privacy-hardening.js", "core/learner.js", "core/consent-verify.js", "consent-guard.js", ...AUTOCONSENT_FILES, ...SURROGATE_FILES];
-const CHROME_WORKER = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/store.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/cookies.js", "core/privacy-hardening.js", "core/learner.js", "core/consent-verify.js", "core/dnr.js", "core/cosmetic-selectors.js", "core/cosmetic.js", "core/browser-privacy.js"];
+const CHROME_ONLY = ["warning.html", "warning.css", "warning.js", "refused.html", "refused.js", "unwrap.html", "unwrap.css", "unwrap.js", "page-gpc.js", "page-guard.js", "offscreen.html", "offscreen.js", "core/cookies.js", "core/tracking-protocols.js", "semantic.html", "semantic.css", "semantic.js", "core/local-model.js", "privacy.html", "privacy.css", "privacy.js", "core/browser-privacy.js", "core/privacy-hardening.js", "core/learner.js", "core/tiers.js", "core/telemetry.js", "core/decorations.js", "core/fp-cookies.js", "core/consent-verify.js", "consent-guard.js", ...AUTOCONSENT_FILES, ...SURROGATE_FILES];
+const CHROME_WORKER = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/store.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/cookies.js", "core/privacy-hardening.js", "core/learner.js", "core/tiers.js", "core/telemetry.js", "core/decorations.js", "core/fp-cookies.js", "core/learned-urls.js", "core/consent-verify.js", "core/dnr.js", "core/cosmetic-selectors.js", "core/cosmetic.js", "core/browser-privacy.js"];
 export const GUARANTEED_STATIC_RULES = 30000;   // Chrome's GUARANTEED_MINIMUM_STATIC_RULES
 export const MAX_STATIC_REGEX_RULES = 1000;     // Chrome's MAX_NUMBER_OF_REGEX_RULES
 
@@ -658,7 +658,58 @@ export function buildCoverage(lists, filters, compilation = null, cosmeticData =
     compiler: "egress-guard-0.10"};
 }
 
-export function build({out = path.join(ROOT, "dist-browser"), lists = null, filters = null, requireComplete = false,
+// ---- learned addresses (docs/learning-system.md) -------------------------------------------------------------------
+// The learning store publishes learned-browser-T1 (strip) and learned-browser-T2 (block) feeds: one entry per line, a host
+// or host/path, after "#" header lines (learn/store.py write_feed). The offline URL classifier
+// (learn/browser_classifier.py) writes them. Every learned feed is ignored while feeds/OFF exists.
+export const MAX_LEARNED_URLS = 1000;
+export function defaultLearnedFeedsDir() {
+  const db = process.env.EGRESS_LEARN_DB;
+  return db ? path.join(path.dirname(db), "feeds") : path.join(os.homedir(), "Library", "Application Support", "egress-guard", "learn", "feeds");
+}
+/** Read the learned-browser feeds: {entries: [{id, host, path, max}], sources: [{file, entries}], off}. */
+export function loadLearnedFeeds(dir, {log = () => {}} = {}) {
+  const out = {entries: [], sources: [], off: false};
+  if (!dir || !fs.existsSync(dir)) return out;
+  if (fs.existsSync(path.join(dir, "OFF"))) { out.off = true; log(`learned feeds are switched off (${path.join(dir, "OFF")})`); return out; }
+  const byKey = new Map();
+  for (const tier of ["T1", "T2"]) {
+    const file = path.join(dir, `learned-browser-${tier}.txt`);
+    if (!fs.existsSync(file)) continue;
+    let n = 0;
+    for (const raw of fs.readFileSync(file, "utf8").split("\n")) {
+      const line = raw.trim();
+      if (!line || line.startsWith("#")) continue;
+      const slash = line.indexOf("/");
+      const host = (slash < 0 ? line : line.slice(0, slash)).toLowerCase(), urlPath = slash < 0 ? "" : line.slice(slash);
+      try { dnr.compileLearnedUrl({host, path: urlPath}, tier, {id: 1}); } catch { log(`learned ${tier}: skipped ${line.slice(0, 80)}`); continue; }
+      const key = host + urlPath, known = byKey.get(key);
+      byKey.set(key, {host, path: urlPath, max: known && known.max === "T2" ? "T2" : tier});
+      n++;
+    }
+    out.sources.push({file: path.basename(file), entries: n});
+  }
+  const entries = [...byKey.values()].sort((a, b) => (a.host + a.path).localeCompare(b.host + b.path));
+  if (entries.length > MAX_LEARNED_URLS) log(`learned feeds hold ${entries.length} addresses; the first ${MAX_LEARNED_URLS} are used`);
+  out.entries = entries.slice(0, MAX_LEARNED_URLS).map((e, i) => ({id: i + 1, ...e}));
+  return out;
+}
+/** The off-by-default rulesets for the learned addresses and the worker's index of them (core/learned-urls.js). */
+export function compileLearnedUrls(learned) {
+  const entries = learned && Array.isArray(learned.entries) ? learned.entries : [];
+  const rulesets = {};
+  if (entries.length) {
+    rulesets["learned-browser-T1"] = entries.map((e) => dnr.compileLearnedUrl(e, "T1", {id: e.id}));
+    const blocks = entries.filter((e) => e.max === "T2").map((e) => dnr.compileLearnedUrl(e, "T2", {id: e.id}));
+    if (blocks.length) rulesets["learned-browser-T2"] = blocks;
+  }
+  const body = "/* Generated from the learned-browser feeds (learn/browser_classifier.py); see core/tiers.js for when each acts. */\n" +
+    "globalThis.EGLearnedUrls = Object.freeze(" + JSON.stringify({schema: 1, rulesets: {T1: "learned-browser-T1", T2: "learned-browser-T2"},
+      entries: entries.map(({id, host, path: p, max}) => ({id, host, path: p, max}))}) + ");\n";
+  return {rulesets, body};
+}
+
+export function build({out = path.join(ROOT, "dist-browser"), lists = null, filters = null, requireComplete = false, learned = null,
   allowParameterQuarantine = [], chunk = dnr.DEFAULT_CHUNK, maxRulesetBytes = MAX_RULESET_BYTES,
   optimizeRegex = false, re2Python = "python3"} = {}) {
   if (typeof optimizeRegex !== "boolean" || typeof re2Python !== "string" || !re2Python || re2Python.length > 4096 || re2Python.includes("\0")) {
@@ -710,6 +761,8 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
     fs.writeFileSync(path.join(chrome, "core/cosmetic-data.js"), cosmeticBody);
     const parameterBody = "/* Generated from verified filter data; see NOTICE.txt. */\nglobalThis.EGParamData = Object.freeze(" + JSON.stringify(compiledParams.data) + ");\n";
     fs.writeFileSync(path.join(chrome, "core/param-data.js"), parameterBody);
+    const learnedUrls = compileLearnedUrls(learned);
+    fs.writeFileSync(path.join(chrome, "core/learned-urls.js"), learnedUrls.body);
     summary.cosmetics = cosmeticData.stats;
     summary.parameters = compiledParams.stats;
     const protocolBody = JSON.stringify({schema: 1, ...compiledFilters.protocols,
@@ -758,6 +811,13 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
       resources.push({id: rid, enabled: true, path: `rules/${rid}.json`});
       summary.rulesets[rid] = rules.length;
     }
+    // Learned addresses: off until the worker switches single entries on as core/tiers.js promotes them.
+    for (const [rid, rules] of Object.entries(learnedUrls.rulesets)) {
+      fs.writeFileSync(path.join(chrome, "rules", `${rid}.json`), JSON.stringify(rules));
+      resources.push({id: rid, enabled: false, path: `rules/${rid}.json`});
+      summary.rulesets[rid] = rules.length;
+    }
+    summary.learned = {entries: (learned && learned.entries || []).length, sources: learned && learned.sources || [], off: Boolean(learned && learned.off)};
     if (resources.length > MAX_ENABLED_RULESETS) throw new Error(`${resources.length} rulesets exceed Chrome's limit of ${MAX_ENABLED_RULESETS} enabled rulesets`);
     chromeManifest.declarative_net_request.rule_resources = resources;
     fs.writeFileSync(path.join(chrome, "manifest.json"), JSON.stringify(chromeManifest, null, 2) + "\n");
@@ -813,7 +873,7 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
       parameter_policy_sha256: crypto.createHash("sha256").update(parameterBody).digest("hex"),
       psl_sha256: crypto.createHash("sha256").update(fs.readFileSync(path.join(SRC, "core/psl-data.js"))).digest("hex")}));
     summary.build = buildId;
-    const worker = [...CHROME_WORKER.map((f) => `// ---- ${f}\n${f === "core/param-data.js" ? parameterBody : fs.readFileSync(path.join(SRC, f), "utf8")}`),
+    const worker = [...CHROME_WORKER.map((f) => `// ---- ${f}\n${f === "core/param-data.js" ? parameterBody : f === "core/learned-urls.js" ? learnedUrls.body : fs.readFileSync(path.join(SRC, f), "utf8")}`),
       `// ---- vendor/autoconsent/autoconsent.cjs.js (MPL-2.0, unmodified, wrapped)\n${autoconsentWorker()}`,
       `// ---- lists (generated)\nglobalThis.EGLists = Object.freeze(${JSON.stringify({extensionId: id, build: buildId, lists: meta, coverage})});\n`,
       `// ---- background-chrome.js\n${fs.readFileSync(path.join(SRC, "background-chrome.js"), "utf8")}`].join("\n");
@@ -855,8 +915,10 @@ function parseArgs(argv) {
     else if (a === "--filters") args.filtersDir = path.resolve(next());
     else if (a === "--offline") args.offline = true;
     else if (a === "--no-filters") args.noFilters = true;
+    else if (a === "--learned-feeds") args.learnedFeeds = path.resolve(next());
+    else if (a === "--no-learned") args.noLearned = true;
     else if (a === "--accept-list-change") (args.acceptChange = args.acceptChange || []).push(next());
-    else if (a === "-h" || a === "--help") { console.log("usage: node scripts/build-browser.mjs [--feeds DIR] [--tier pro|pro.plus|ultimate] [--threat-tier full|medium] [--out DIR] [--no-lists] [--allow-missing] [--allow-parameter-quarantine NAME] [--filters DIR] [--offline] [--no-filters] [--accept-list-change ID] [--optimize-regex [--re2-python PATH]]"); process.exit(0); }
+    else if (a === "-h" || a === "--help") { console.log("usage: node scripts/build-browser.mjs [--feeds DIR] [--tier pro|pro.plus|ultimate] [--threat-tier full|medium] [--out DIR] [--no-lists] [--allow-missing] [--allow-parameter-quarantine NAME] [--filters DIR] [--offline] [--no-filters] [--learned-feeds DIR | --no-learned] [--accept-list-change ID] [--optimize-regex [--re2-python PATH]]"); process.exit(0); }
     else throw new Error(`unknown argument ${a}`);
   }
   if (args.re2Python && !args.optimizeRegex) throw new Error("--re2-python requires --optimize-regex");
@@ -884,7 +946,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       filters = await loadFilters(args.filtersDir || (args.feeds ? path.join(args.feeds, "browser-filters") : defaultFiltersDir()),
         {offline: Boolean(args.offline), allowMissing: Boolean(args.allowMissing), acceptChange: args.acceptChange || [], log: (m) => console.warn(`warning: ${m}`)});
     }
-    const summary = build({out: args.out, lists, filters, chunk: args.chunk, allowParameterQuarantine: args.allowParameterQuarantine || [],
+    const learned = args.noLearned ? null : loadLearnedFeeds(args.learnedFeeds || defaultLearnedFeedsDir(), {log: (m) => console.warn(`warning: ${m}`)});
+    const summary = build({out: args.out, lists, filters, learned, chunk: args.chunk, allowParameterQuarantine: args.allowParameterQuarantine || [],
       requireComplete: args.lists && !args.noFilters && !args.allowMissing, optimizeRegex: Boolean(args.optimizeRegex), re2Python: args.re2Python || "python3"});
     const reductions = [...summary.coverage.missing.map(id => "missing " + id), ...summary.coverage.ineffective.map(id => "ineffective " + id),
       ...(summary.coverage.development ? ["development feed-size override"] : []),
@@ -901,6 +964,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       console.log(`  ${fid.padEnd(12)} ${st.network} network filters: ${st.converted} converted into ${st.rules} rules, ${dropped} dropped (${st.suspicious} unanchored exceptions or $important)`);
     }
     console.log(`  rulesets: ${Object.entries(summary.rulesets).map(([k, v]) => `${k} ${v}`).join(", ")}`);
+    console.log(`  learned addresses: ${summary.learned.entries}${summary.learned.off ? " (learned feeds switched off)" : ""}, off until promoted`);
     console.log(`  ${summary.staticRules} static rules of ${GUARANTEED_STATIC_RULES} guaranteed, ${summary.regexRules} regex rules of ${MAX_STATIC_REGEX_RULES}`);
     if (summary.regexOptimization.enabled) console.log(`  regex optimization: ${summary.regexOptimization.saved} slots saved; complete pinned RE2 audit; native Chrome NOT COVERED`);
     console.log(`Firefox: ${path.join(summary.out, "firefox")}`);

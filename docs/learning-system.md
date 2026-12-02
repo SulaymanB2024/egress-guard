@@ -69,6 +69,13 @@ circular (they teach a model to copy the lists), so promotion also requires beha
 Already in place: cross-site tracker learning in the companion (`browser/core/learner.js`), consent rejection with
 read-back, email click-tracker handling, and CNAME-target matching in the DNS filter.
 
+Browser intelligence (Dec 1, 2026): the companion reports per-site aggregates and feedback to `/learn`
+(`browser/core/telemetry.js`), runs every learned decision through shadow, T1 and T2 with per-site and global demotion
+(`browser/core/tiers.js`), learns link decorations (`browser/core/decorations.js`) and first-party tracking cookies
+(`browser/core/fp-cookies.js`), and enforces the offline URL classifier's addresses (`learn/browser_classifier.py`, uv
+environment `learn/browser`) through the off-by-default `learned-browser-T1/T2` rulesets. The learned-browser feeds hold a
+host or an exact host/path per line. Page-load cost is measured by `tests/browser/learner-perf.mjs`.
+
 ## Research basis
 
 See [learning-research-2026-12.md](learning-research-2026-12.md): the 2026 SoK on tracker detection, PURL (USENIX

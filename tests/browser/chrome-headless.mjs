@@ -1,5 +1,5 @@
 // Optional real-Chrome check. Not part of `node --test`; run it explicitly:
-//   node tests/browser/chrome-headless.mjs [--chrome PATH] [--feeds DIR] [--shots DIR]
+//   node tests/browser/chrome-headless.mjs [--chrome PATH] [--feeds DIR] [--shots DIR] [--learn-dump FILE.jsonl]
 // Builds the Chrome extension into a throwaway folder under .cache/ with the fixture lists in
 // tests/browser/fixtures/feeds (plus, with --feeds, the full lists from a proxy feed cache, to prove
 // Chrome indexes the real rulesets). Launches headless Chrome with a throwaway --user-data-dir (never
@@ -12,7 +12,7 @@ import http from "node:http";
 import path from "node:path";
 import {spawn} from "node:child_process";
 import {fileURLToPath} from "node:url";
-import {build, loadLists} from "../../scripts/build-browser.mjs";
+import {build, loadLists, loadLearnedFeeds} from "../../scripts/build-browser.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
@@ -39,17 +39,26 @@ if (realFeeds) {
   }
 }
 const t0 = Date.now();
-const built = build({out: path.join(work, "dist"), lists});
+// Learned addresses: a fixture feed standing in for learn/browser_classifier.py's output.
+const built = build({out: path.join(work, "dist"), lists, learned: loadLearnedFeeds(path.join(here, "fixtures/learned"))});
 const ext = path.join(work, "dist", "chrome");
 console.log(`built in ${Date.now() - t0} ms: ${Object.entries(built.lists).map(([k, v]) => `${k} ${v.domains}`).join(", ")}`);
 
 // ---- fixture server ------------------------------------------------------------------
 const hits = [];
+const learnPosts = [];      // bodies the worker posted to the local guard's /learn
+let learnStatus = 204;
 let port = 0;
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://fixture");
   const host = (req.headers.host || "").replace(/:\d+$/, "");
   hits.push({host, path: url.pathname, query: url.search});
+  if (host === "egress-guard.invalid" && url.pathname === "/learn" && req.method === "POST") {
+    let body = "";
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", () => { learnPosts.push({bytes: Buffer.byteLength(body), type: req.headers["content-type"], body}); res.writeHead(learnStatus); res.end(); });
+    return;
+  }
   const send = (code, type, body) => { res.writeHead(code, {"content-type": type, "cache-control": "no-store"}); res.end(body); };
   if (host === "malware-fixture.test" && url.pathname === "/landing") {
     return send(200, "text/html; charset=utf-8", `<!doctype html><title>Landing</title><p id="landing">landing</p>
@@ -63,6 +72,20 @@ const server = http.createServer((req, res) => {
   if (url.pathname === "/collect") return send(204, "text/plain", "");
   if (url.pathname === "/learn-page") {
     return send(200, "text/html; charset=utf-8", `<!doctype html><title>Learn</title><p>${host}</p><img id="lp" src="http://learnme-tracker.test:${port}/p.gif?uid=a8F3kQ29xZ7mP4wL1vR6&v=1">`);
+  }
+  if (url.pathname === "/fp-page") {
+    // A third-party script stores its id on the site's own domain, then sends it home (a first-party tracking cookie).
+    return send(200, "text/html; charset=utf-8", `<!doctype html><title>FP</title><p>${host}</p><script src="http://fp-tracker.test:${port}/fp.js"></script>`);
+  }
+  if (host === "fp-tracker.test" && url.pathname === "/fp.js") {
+    return send(200, "text/javascript", `(function () { var m = document.cookie.match(/(?:^|; )_egfp=([^;]+)/);
+var v = m ? m[1] : "egfp." + Math.random().toString(36).slice(2, 12) + "Z" + Date.now().toString(36) + "Q9x";
+document.cookie = "_egfp=" + v + "; path=/; max-age=31536000";
+setTimeout(function () { var i = new Image(); i.id = "fp-sent"; i.src = "http://fp-tracker.test:${port}/c.gif?fp=" + encodeURIComponent(v); document.body.appendChild(i); }, 400); })();`);
+  }
+  if (url.pathname === "/url-page") {
+    // An address only the (fixture) classifier knows, and a control on the same host it does not name.
+    return send(200, "text/html; charset=utf-8", `<!doctype html><title>URL</title><p>${host}</p><img id="lu" src="http://learned-url.test/collect/v9?e=1"><img id="lc" src="http://learned-url.test/control.gif">`);
   }
   if (url.pathname === "/consent-accepted") {
     res.writeHead(200, {"content-type": "text/html; charset=utf-8", "cache-control": "no-store",
@@ -88,7 +111,11 @@ await new Promise((r) => server.listen(0, "127.0.0.1", r));
 port = server.address().port;
 const FIXTURE_HOSTS = ["publisher.example", "metrics.publisher.example", "tracker-fixture.test", "pixel.tracker-fixture.test",
   "malware-fixture.test", "clean-fixture.test", "phish.example", "site-a.test", "site-b.test", "site-c.test", "site-d.test",
-  "learnme-tracker.test", "consent.test"];
+  "learnme-tracker.test", "consent.test", "site-e.test", "dest-1.test", "dest-2.test", "dest-3.test", "dest-4.test",
+  "fp-a.test", "fp-b.test", "fp-c.test", "fp-d.test", "fp-e.test", "fp-tracker.test", "url-a.test", "url-b.test", "url-c.test"];
+// Served on the fixture port under their portless addresses and expected to be reached: the local guard's learning
+// endpoint, and a host whose learned address rules (exact host and path) are tested.
+const PORT_FIXTURES = ["egress-guard.invalid", "learned-url.test"];
 // Email click-tracker hosts are served on the fixture port under their real (portless) addresses. None may be reached.
 const PORT_MAPPED = ["r1.us-east-2.awstrack.me", "links.mail.test", "news.substack.com"];
 
@@ -101,7 +128,7 @@ const child = spawn(chromeBin, [
   "--disable-sync", "--disable-domain-reliability", "--disable-client-side-phishing-detection", "--no-pings",
   "--metrics-recording-only", "--disable-breakpad", "--no-proxy-server", "--password-store=basic", "--use-mock-keychain",
   "--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,OptimizationHints,MediaRouter,Translate",
-  `--host-resolver-rules=${PORT_MAPPED.map((h) => `MAP ${h} 127.0.0.1:${port}`).join(", ")}, ${FIXTURE_HOSTS.map((h) => `MAP ${h} 127.0.0.1`).join(", ")}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`,
+  `--host-resolver-rules=${[...PORT_MAPPED, ...PORT_FIXTURES].map((h) => `MAP ${h} 127.0.0.1:${port}`).join(", ")}, ${FIXTURE_HOSTS.map((h) => `MAP ${h} 127.0.0.1`).join(", ")}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`,
   "--window-size=1280,900", "about:blank",
 ], {stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], detached: true});
 let stderr = "";
@@ -342,27 +369,190 @@ try {
   check("continue once: returning later is blocked again", again && !hits.some((h) => h.host === "malware-fixture.test"));
 
   // ---- cross-site tracker learning: no list names learnme-tracker.test; its behaviour does --------------------------
+  // Every learned decision starts in shadow and earns each tier with a clean week (core/tiers.js). The check moves the
+  // learning clock with __EGBackground.learning.age(days) and runs the periodic pass (tick) instead of waiting a week.
+  const POPUP = `{id: chrome.runtime.id, url: "chrome-extension://" + chrome.runtime.id + "/popup.html"}`;
+  const week = () => swEval("__EGBackground.learning.age(8).then(() => __EGBackground.learning.tick())");
+  const decision = (key) => swEval(`__EGBackground.learning.state().tiers.decisions[${JSON.stringify(key)}] || null`);
+  const visit = async (url, settle = 600) => { await navigate(page, url); await sleep(settle); };
+  const reached = (host, pathPart = "") => hits.some((h) => h.host === host && h.path.includes(pathPart));
+  await swEval("__EGBackground.learning.loaded()");
   hits.length = 0;
   for (const site of ["site-a.test", "site-b.test", "site-c.test"]) {
     await navigate(page, `http://${site}:${port}/learn-page`);
     await until(page, "document.getElementById('lp') && document.getElementById('lp').complete", `learn page on ${site}`);
   }
   check("learner: an unlisted tracker is reached from the first three sites", hits.filter((h) => h.host === "learnme-tracker.test").length === 3, hitPaths().join(" "));
-  const learnedRules = () => swEval(`chrome.declarativeNetRequest.getDynamicRules().then((r) => r.filter((x) => x.id >= 800000).flatMap((x) => x.condition.requestDomains || []))`);
-  check("learner: the same identifier from three sites becomes a dynamic block rule",
-    await waitFor(async () => (await learnedRules()).includes("learnme-tracker.test"), 15000), JSON.stringify(await learnedRules()));
+  const learnedRules = () => swEval(`chrome.declarativeNetRequest.getDynamicRules().then((r) => r.filter((x) => x.id >= 800000 && x.id < 810000).map((x) => x.action.type + ":" + (x.condition.requestDomains || []).join("+")))`);
+  await waitFor(async () => Boolean(await decision("party:learnme-tracker.test")), 15000);
   hits.length = 0;
-  await navigate(page, `http://site-d.test:${port}/learn-page`);
-  await sleep(600);
-  check("learner: the learned tracker is blocked on a fourth site", hits.some((h) => h.host === "site-d.test") && !hits.some((h) => h.host === "learnme-tracker.test"), hitPaths().join(" "));
+  await visit(`http://site-d.test:${port}/learn-page`);
+  const shadowParty = await decision("party:learnme-tracker.test");
+  check("tiers: a newly learned tracker starts in shadow: no rule, it still loads on a fourth site, and the shadow firing is counted",
+    shadowParty && shadowParty.tier === "T0" && (shadowParty.hits.T0 || 0) >= 1 && (await learnedRules()).length === 0 && reached("learnme-tracker.test"),
+    JSON.stringify({tier: shadowParty && shadowParty.tier, hits: shadowParty && shadowParty.hits, rules: await learnedRules()}));
+  await week();
+  check("tiers: after a clean week in shadow it only loses its cookies (T1)",
+    await waitFor(async () => JSON.stringify(await learnedRules()) === JSON.stringify(["modifyHeaders:learnme-tracker.test"]), 10000), JSON.stringify(await learnedRules()));
+  await visit(`http://site-e.test:${port}/learn-page`);
+  await week();
+  check("learner: the same identifier from three sites becomes a dynamic block rule",
+    await waitFor(async () => (await learnedRules()).includes("block:learnme-tracker.test"), 15000), JSON.stringify(await learnedRules()));
+  hits.length = 0;
+  await visit(`http://site-d.test:${port}/learn-page`);
+  check("learner: the learned tracker is blocked on a fourth site", hits.some((h) => h.host === "site-d.test") && !reached("learnme-tracker.test"), hitPaths().join(" "));
+  // The user reloads the page within five seconds of that block: the page probably broke, so the rule lifts there at once.
+  await cdp("Page.reload", {}, page);
+  await sleep(300);
+  await until(page, "document.readyState === 'complete'", "reload on site-d");
+  const lifted = await waitFor(async () => (await swEval(`chrome.declarativeNetRequest.getDynamicRules().then((r) => r.filter((x) => x.id >= 800000 && x.id < 810000 && x.action.type === "block").flatMap((x) => x.condition.excludedTopDomains || []))`)).includes("site-d.test"), 10000);
+  hits.length = 0;
+  await visit(`http://site-d.test:${port}/learn-page?after-reload=1`);
+  const onD = reached("learnme-tracker.test");
+  hits.length = 0;
+  await visit(`http://site-e.test:${port}/learn-page?after-reload=1`);
+  check("tiers: a reload within 5 s of a block lifts the learned rule on that site at once; it keeps acting elsewhere",
+    lifted && onD && !reached("learnme-tracker.test"), JSON.stringify({lifted, onD, onE: reached("learnme-tracker.test")}));
   // Only the popup may undo a learned tracker (a page gets "Not allowed from a page.").
   const fromPage = await swEval(`__EGBackground.handle({type: "learner-undo", host: "learnme-tracker.test"}, {id: chrome.runtime.id})`);
   check("learner: a page cannot undo a learned tracker", /Not allowed/.test(fromPage && fromPage.error || ""), JSON.stringify(fromPage));
-  const undone = await swEval(`__EGBackground.handle({type: "learner-undo", host: "learnme-tracker.test"}, {id: chrome.runtime.id, url: "chrome-extension://" + chrome.runtime.id + "/popup.html"})`);
+  const undone = await swEval(`__EGBackground.handle({type: "learner-undo", host: "learnme-tracker.test"}, ${POPUP})`);
   hits.length = 0;
-  await navigate(page, `http://site-d.test:${port}/learn-page?again=1`);
-  await sleep(600);
-  check("learner: Allow undoes it for good", Boolean(undone && undone.ok) && hits.some((h) => h.host === "learnme-tracker.test"), JSON.stringify(undone));
+  await visit(`http://site-e.test:${port}/learn-page?again=1`);
+  check("learner: Allow undoes it for good", Boolean(undone && undone.ok) && reached("learnme-tracker.test"), JSON.stringify(undone));
+
+  // ---- learned link decorations (PURL): an id that follows the user to three sites ----------------------------------
+  const XID = "Qx7Lm2Pz9Rk4Tw8Vb3Nc";
+  for (const dest of ["dest-1.test", "dest-2.test", "dest-3.test"]) await visit(`http://${dest}:${port}/landing?ck_xtid=${XID}&id=7`, 300);
+  await waitFor(async () => Boolean(await decision("param:ck_xtid")), 10000);
+  hits.length = 0;
+  await visit(`http://dest-4.test:${port}/landing?ck_xtid=${XID}&id=7`, 300);
+  const shadowHit = hits.find((h) => h.host === "dest-4.test");
+  check("decorations: a parameter carrying the same id to three sites is learned, in shadow (the address keeps it)",
+    (await decision("param:ck_xtid")) && shadowHit && shadowHit.query.includes("ck_xtid="), JSON.stringify({hit: shadowHit, d: await decision("param:ck_xtid")}));
+  await week();
+  const decoRules = await waitFor(async () => (await swEval(`chrome.declarativeNetRequest.getDynamicRules().then((r) => r.filter((x) => x.id >= 810000 && x.id < 820000).length)`)) === 2, 10000);
+  hits.length = 0;
+  await visit(`http://dest-4.test:${port}/landing?ck_xtid=${XID}&id=7&utm_source=mail`, 300);
+  const cleaned = hits.find((h) => h.host === "dest-4.test");
+  const decoRule = await swEval(`chrome.declarativeNetRequest.getDynamicRules().then((r) => r.find((x) => x.id === 810000))`);
+  check("decorations: after a clean week the learned parameter is removed before the request by a removeParams rule (no regex), other parameters kept",
+    decoRules && cleaned && cleaned.query === "?id=7" && !decoRule.condition.regexFilter && decoRule.action.redirect.transform.queryTransform.removeParams.includes("ck_xtid"),
+    JSON.stringify({query: cleaned && cleaned.query, rule: decoRule && decoRule.condition}));
+
+  // ---- first-party tracking cookies (CookieGraph-lite) ---------------------------------------------------------------
+  const fpCookie = (site) => swEval(`chrome.cookies.getAll({domain: ${JSON.stringify(site)}}).then((j) => j.filter((c) => c.name === "_egfp").length)`);
+  for (const site of ["fp-a.test", "fp-b.test", "fp-c.test"]) {
+    await navigate(page, `http://${site}:${port}/fp-page`);
+    await until(page, "document.getElementById('fp-sent') && document.getElementById('fp-sent').complete", `fp page on ${site}`);
+  }
+  await waitFor(async () => Boolean(await decision("cookie:_egfp")), 10000);
+  await navigate(page, `http://fp-d.test:${port}/fp-page`);
+  await until(page, "document.getElementById('fp-sent') && document.getElementById('fp-sent').complete", "fp page on fp-d");
+  await sleep(500);
+  const kept = await fpCookie("fp-d.test");
+  check("first-party cookies: a cookie a third-party script sets on three sites and sends home is learned, in shadow (kept)",
+    (await decision("cookie:_egfp")) && kept === 1, JSON.stringify({kept, d: await decision("cookie:_egfp")}));
+  await week();
+  await navigate(page, `http://fp-e.test:${port}/fp-page`);
+  await until(page, "document.getElementById('fp-sent') && document.getElementById('fp-sent').complete", "fp page on fp-e");
+  const gone = await waitFor(async () => (await fpCookie("fp-e.test")) === 0, 5000);
+  check("first-party cookies: after a clean week it is deleted as soon as the script sets it (T1), and nothing is blocked",
+    gone && (await evaluate(page, "document.getElementById('fp-sent').naturalWidth")) === 1, `cookie left: ${await fpCookie("fp-e.test")}`);
+
+  // ---- learned addresses (offline classifier, compiled at build time into off-by-default rulesets) --------------------
+  const loadUrlPage = async (site) => {
+    await navigate(page, `http://${site}:${port}/url-page`);
+    await until(page, "['lu', 'lc'].every((id) => document.getElementById(id).complete)", `url page on ${site}`);
+  };
+  const learnedSets = () => swEval(`Promise.all([chrome.declarativeNetRequest.getEnabledRulesets(), chrome.declarativeNetRequest.getDisabledRuleIds({rulesetId: "learned-browser-T2"})]).then(([on, off]) => ({on: on.filter((r) => r.startsWith("learned")), off}))`);
+  const urlBefore = await learnedSets();
+  hits.length = 0;
+  await loadUrlPage("url-a.test");
+  check("classifier: a learned address ships off and starts in shadow (it loads)",
+    urlBefore.on.length === 0 && reached("learned-url.test", "/collect/v9") && (await decision("url:learned-url.test/collect/v9")).hits.T0 >= 1, JSON.stringify(urlBefore));
+  await week();
+  await loadUrlPage("url-a.test");
+  await week();
+  const promoted = await learnedSets();
+  hits.length = 0;
+  await loadUrlPage("url-b.test");
+  check("classifier: after two clean weeks its static rule is switched on alone (T2) and blocks the exact address; the host's other paths load",
+    promoted.on.includes("learned-browser-T2") && !promoted.off.includes(1) && !reached("learned-url.test", "/collect/v9") && reached("learned-url.test", "/control.gif"),
+    JSON.stringify({promoted, hits: hitPaths()}));
+  // Two breakage signals within a week (a reload right after the block on one site, a pause on another) demote it everywhere.
+  await loadUrlPage("url-a.test");
+  await cdp("Page.reload", {}, page);
+  await sleep(300);
+  await until(page, "document.readyState === 'complete'", "reload on url-a");
+  await waitFor(async () => ((await decision("url:learned-url.test/collect/v9")).off || []).includes("url-a.test"), 8000);
+  await loadUrlPage("url-b.test");
+  await sleep(300);
+  await swEval(`__EGBackground.handle({type: "pause-site", tabUrl: "http://url-b.test:${port}/url-page"}, ${POPUP})`);
+  const demoted = await waitFor(async () => Boolean((await decision("url:learned-url.test/collect/v9")).demoted), 8000);
+  hits.length = 0;
+  await sleep(500);
+  await loadUrlPage("url-c.test");
+  const urlAfter = await learnedSets();
+  check("tiers: two breakage signals in a week demote a decision everywhere (its rule is off again)",
+    demoted && reached("learned-url.test", "/collect/v9") && urlAfter.on.length === 0, JSON.stringify({demoted, urlAfter}));
+  await swEval(`__EGBackground.handle({type: "resume-site", tabUrl: "http://url-b.test:${port}/url-page"}, ${POPUP})`);
+  const summary = await swEval(`__EGBackground.handle({type: "popup-state", tabUrl: "http://url-c.test:${port}/url-page", tabId: -1}, ${POPUP}).then((s) => s.learning)`);
+  check("popup: learned decisions are counted as watching, acting, stopped and allowed",
+    summary && summary.counts && summary.counts.active >= 2 && summary.counts.demoted >= 1 && summary.counts.undone >= 1 && summary.counts.shadow >= 1,
+    JSON.stringify(summary && summary.counts));
+
+  // ---- telemetry to the local learning store -----------------------------------------------------------------------
+  // Every periodic pass (the week ticks above) already posted a batch; read them all.
+  const flushed = await swEval("__EGBackground.learning.flush()");
+  if (opt("--learn-dump")) fs.writeFileSync(opt("--learn-dump"), learnPosts.map((p) => p.body.replace(/\n/g, " ")).join("\n") + "\n");
+  const batches = learnPosts.map((p) => JSON.parse(p.body));
+  const observations = batches.flatMap((b) => b.observations), feedbackEvents = batches.flatMap((b) => b.feedback);
+  const signals = feedbackEvents.map((f) => `${f.signal}:${f.host}`);
+  const row = observations.find((o) => o.host === "learnme-tracker.test" && o.actor === "site-a.test");
+  check("telemetry: batches posted to egress-guard.invalid/learn in the store's contract, each under 256 KB",
+    learnPosts.length >= 1 && batches.every((b) => b.schema === 1 && Object.keys(b).join() === "schema,observations,feedback") &&
+    learnPosts.every((p) => p.bytes <= 256 * 1024 && p.type === "application/json") &&
+    row && row.layer === "browser" && row.count >= 1 && row.features.types && row.features.id_query >= 1 &&
+    observations.every((o) => o.layer === "browser" && typeof o.actor === "string" && typeof o.host === "string" && Number.isInteger(o.count) && Number.isInteger(o.blocked)),
+    JSON.stringify({flushed, posts: learnPosts.length, row}).slice(0, 400));
+  const allowed = new Set(["allow", "undo", "pause", "relax", "exception", "user_block", "retry_storm", "reload_after_block", "blocked_still_working"]);
+  check("telemetry: feedback carries the reload, pause and undo signals, all store signals",
+    signals.includes("reload_after_block:learnme-tracker.test") && signals.includes("undo:learnme-tracker.test") && signals.some((x) => x.startsWith("pause:learned-url.test")) &&
+    feedbackEvents.every((f) => allowed.has(f.signal)), signals.join(" "));
+  const blockedRow = observations.find((o) => o.host === "learnme-tracker.test" && o.blocked >= 1 && o.features.blocked_by);
+  const decided = observations.find((o) => o.features.learned && Object.keys(o.features.learned).some((k) => /_T[12]$/.test(k)));
+  check("telemetry: blocks are counted by category, decisions by tier", Boolean(blockedRow && decided),
+    String(JSON.stringify({blocked: blockedRow && blockedRow.features.blocked_by, learned: decided && decided.features.learned})).slice(0, 300));
+  learnStatus = 503;
+  await visit(`http://site-a.test:${port}/learn-page?late=1`, 300);
+  const refused = await swEval("__EGBackground.learning.flush()");
+  learnStatus = 204;
+  learnPosts.length = 0;
+  const next = await swEval("__EGBackground.learning.flush()");
+  check("telemetry: a batch the guard does not take is dropped, never queued", refused.sent === 0 && next.sent === 0 && learnPosts.length === 0, JSON.stringify({refused, next}));
+
+  if (shots) {
+    // Settings -> Learned trackers, as the popup shows it after the learning checks (360 px wide, light and dark).
+    const pop = (await cdp("Target.attachToTarget", {targetId: (await cdp("Target.createTarget", {url: "about:blank"})).targetId, flatten: true})).sessionId;
+    await cdp("Page.enable", {}, pop);
+    for (const scheme of ["light", "dark"]) {
+      await cdp("Emulation.setEmulatedMedia", {features: [{name: "prefers-color-scheme", value: scheme}]}, pop);
+      await cdp("Emulation.setDeviceMetricsOverride", {width: 360, height: 600, deviceScaleFactor: 2, mobile: false}, pop);
+      await navigate(pop, `chrome-extension://${id}/popup.html`);
+      await evaluate(pop, "document.getElementById('tab-settings').click()");
+      await until(pop, "!document.getElementById('learning-group').hidden", "popup learning section rendered");
+      await sleep(300);
+      // The popup scrolls inside a fixed height, as Chrome shows it: scroll the section to the top and take the viewport.
+      await evaluate(pop, "document.getElementById('learning-group').scrollIntoView({block: 'start'})");
+      await sleep(200);
+      const {data} = await cdp("Page.captureScreenshot", {format: "png"}, pop);
+      fs.writeFileSync(path.join(shots, `learning-${scheme}.png`), Buffer.from(data, "base64"));
+      console.log(`screenshot ${path.join(shots, `learning-${scheme}.png`)}`);
+    }
+    // Close it again: a second open tab takes focus from the page the consent checks click in.
+    await cdp("Target.closeTarget", {targetId: (await cdp("Target.getTargets")).targetInfos.find((t) => t.url.includes("popup.html")).targetId});
+  }
 
   // ---- cookie consent: reject, read back, never accept by script ---------------------------------------------------
   await navigate(page, `http://consent.test:${port}/consent-accepted`);
@@ -403,7 +593,7 @@ try {
   const probe = await evaluate(page, `fetch("chrome-extension://${id}/warning.html").then(() => "readable", () => "refused")`);
   check("fingerprint: a site cannot fetch warning.html at the fixed extension id", probe === "refused", probe);
 
-  const external = hits.filter((h) => !FIXTURE_HOSTS.includes(h.host) && h.host !== "127.0.0.1");
+  const external = hits.filter((h) => !FIXTURE_HOSTS.includes(h.host) && !PORT_FIXTURES.includes(h.host) && h.host !== "127.0.0.1");
   check("no unexpected hosts reached the fixture server", external.length === 0, JSON.stringify(external));
 } catch (error) {
   check("harness", false, error.stack || String(error));
