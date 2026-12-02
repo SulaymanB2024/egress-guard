@@ -42,6 +42,9 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(backtest.grid("2026-01-01", "2026-01-15", 7), ["2026-01-01", "2026-01-08", "2026-01-15"])
         self.assertEqual(backtest.auto_dates("2026-01-01", "2026-04-15", 90), ["2026-01-01"])
         self.assertEqual(backtest.auto_dates("2026-01-01", "2026-06-01", 60), ["2026-01-01", "2026-01-31", "2026-03-02", "2026-04-01"])
+        snaps = ["2026-01-01", "2026-01-20", "2026-02-15", "2026-04-01", "2026-06-01"]
+        # nominal dates 01-01, 01-31, 03-02: each moves to the next snapshot, and none repeats
+        self.assertEqual(backtest.auto_dates("2026-01-01", "2026-06-01", 60, 30, snaps), ["2026-01-01", "2026-02-15", "2026-04-01"])
 
 
 class BacktestTest(LearnCase):
