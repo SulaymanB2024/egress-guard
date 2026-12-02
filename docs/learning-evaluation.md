@@ -68,6 +68,28 @@ Baselines, scored the same way on the same domains: `union_of_other_lists` (list
 `registrations(domain, registered)` of ISO dates keyed by registrable domain, otherwise it is reported as unavailable). A model has earned a promotion
 only if it beats these at the same FPR, on `novel_owner` as well as overall, and behavioural evidence from this Mac agrees (lists as labels are circular).
 
+### Baseline numbers (Dec 1, 2026)
+
+`python3 -B -m learn.backtest --target <list> --every <days> --lexical --save --max-test 20000 --max-benign 10000`; horizon 90 days, 1% false positives on 10,000 held-out
+Tranco-stable domains, weekly scoring grid. Dates overlap (a 90-day window every 30 to 90 days), so counts are domain-windows, not distinct domains. "Cons." is the conservative pair.
+
+| Target (dates) | Scorer | Recall | Cons. recall | Lead median / p10 | Cons. lead median / p10 |
+| --- | --- | --- | --- | --- | --- |
+| `hist:easylist` + `hist:easyprivacy` (22 dates, weekly snapshots, 290,361 new) | union of other lists | 67.6% | 35.2% | 31 / 10 days | 21 / 3 |
+| | same-owner siblings | 0.1% | 0.0% | 59 / 30 | 31 / 28 |
+| | `lexical_nb` (reference, lead is an upper bound) | 41.7% | 30.5% | 59 / 28 | 35 / 21 |
+| `hist:hagezi-pro.plus` (8 dates, 145,741 new) | union of other lists | 75.8% | 23.2% | 21 / 5 | 20 / 3 |
+| | same-owner siblings | 1.6% | 1.2% | 32 / 2 | 32 / 6 |
+| | `lexical_nb` | 35.1% | 25.9% | 43 / 12 | 38 / 6 |
+| `hist:hagezi-tif` (7 dates, 120,000 new) | union of other lists | 19.9% | 5.6% | 30 / 9 | 26 / 5 |
+| | same-owner siblings | 2.5% | 2.1% | 38 / 9 | 34 / 9 |
+| | `lexical_nb` | 26.6% | 18.7% | 38 / 4 | 30 / 4 |
+
+What it says: the lists already lead each other (a median of three to four weeks, and most new ad and tracker names were on another list first), so a model's value is the
+share that **no other list has yet**; almost every new name is a new owner (siblings catch under 3%), so same-owner rules are no answer. A name-shape model alone reaches
+about 27 to 42% recall at 1% false positives, which is the floor richer features (registration age, infrastructure, behaviour) have to beat. `newly_registered_14d` is not
+measured yet: it needs the `registrations` table. The HaGeZi rows are dated by Wayback captures (median gap 23 days, up to 145), so quote the conservative columns for them.
+
 ## Weekly metrics and the report
 
 `learn.metrics` (nightly, after `learn.record_labels`, see `learn/nightly.py`) writes rolling seven-day numbers into the `metrics` table and renders
