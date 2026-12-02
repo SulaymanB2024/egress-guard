@@ -25,7 +25,7 @@ class LexicalTest(LearnCase):
 
     def test_it_plugs_into_the_backtest(self):
         self.build_history()
-        result = backtest.run({"lexical_nb": backtest_lexical.LexicalNB()}, ["2026-01-01"], target=["t1"], horizon=90)
+        result = backtest.run({"lexical_nb": backtest_lexical.LexicalNB()}, ["2026-01-01"], target=[self.t1], horizon=90)
         self.assertIn("lexical_nb", result["pooled"])
         self.assertEqual(result["pooled"]["lexical_nb"]["test"], 3)
 
