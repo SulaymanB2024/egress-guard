@@ -384,8 +384,10 @@ def rollup(db, days: int = 2, *, today: datetime.date | None = None) -> dict:
         day = (today - datetime.timedelta(days=back)).isoformat()
         m = defaultdict(float)
         sites, parties = set(), set()
+        reported = False
         for actor, host, count, blocked, features in db.execute(
-                "SELECT actor, host, count, blocked, features FROM observations WHERE layer='browser' AND day=?", (day,)):
+                "SELECT actor, host, count, blocked, features FROM observations WHERE layer='browser' AND day=?", (day,)).fetchall():
+            reported = True
             f = json.loads(features or "{}")
             if host == COMPANION_HOST:
                 # The companion's own snapshot: how many learned decisions it holds in each state (largest that day).
@@ -407,6 +409,10 @@ def rollup(db, days: int = 2, *, today: datetime.date | None = None) -> dict:
                 parties.add(host)
                 m["browser.requests"] += count
                 m["browser.blocked"] += blocked
+        if not reported:
+            # No telemetry that day (extension not loaded, learning off, guard away): write nothing, so the dashboard
+            # says "not reported" instead of showing zeros.
+            continue
         m["browser.sites"], m["browser.third_parties"] = len(sites), len(parties)
         # Acting learned decisions are the learned trackers the dashboard shows.
         m["browser.learned_trackers"] = m["browser.learned_active"]
