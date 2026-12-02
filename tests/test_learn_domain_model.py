@@ -72,6 +72,23 @@ class ModelTests(unittest.TestCase):
             self.assertEqual(len(scores), 800)
             self.assertTrue(all("p" in v["tracker"] for v in scores.values()))
 
+    def test_backtest_scores_names_the_list_added_later(self):
+        import tempfile
+        rows = synthetic(800)
+        for r in rows[::5][:40]:  # some trackers the list only added later: unlisted "then"
+            r["y_tracker"], r["y_later"] = 0, 1
+        for r in rows:
+            r.setdefault("y_later", r["y_tracker"])
+            r["other_lists"] = []
+        with tempfile.TemporaryDirectory() as d:
+            from learn.domain_features import write_rows
+            path = write_rows(rows, Path(d) / "b.jsonl.gz")
+            ns = type("A", (), {"features": path, "out": Path(d), "before_date": "1970-01-02", "after_date": "1970-01-20"})
+            report = m.cmd_backtest(ns)
+        self.assertEqual(report["added_between"], 40)
+        self.assertGreater(report["model"]["scores"]["roc_auc"], 0.9)  # the added names look like the listed ones
+        self.assertEqual(report["baselines"]["union_of_other_lists_by_later_date"]["recall"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

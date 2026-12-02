@@ -300,6 +300,68 @@ def per_list(rows: list[dict], cutoff: float, names: list[str], channel: str | N
     return out
 
 
+def cmd_backtest(args) -> dict:
+    """Rows built by learn/domain_backtest.py: labels as of the earlier list date, y_later as of the later one. The
+    hosts the list added in between, among those it did not list before, are what the model should have caught."""
+    rows = read_rows(args.features)
+    X, names = matrix(rows)
+    T = HASHER.transform(texts(rows))
+    head = "tracker"
+    _, raw = cross_fit(rows, head, X, T)
+    y = np.array([r[f"y_{head}"] for r in rows])
+    later = np.array([r.get("y_later", 0) for r in rows])
+    iso = calibrate(raw, y)
+    p = iso.predict(raw)
+    thr = threshold_for(p, y)
+    unl = y == 0
+    added = later[unl]
+    pu = p[unl]
+    urows = [r for r in rows if r[f"y_{head}"] == 0]
+    col = {n: i for i, n in enumerate(names)}
+    Xu = X[unl]
+
+    def day(value, default):
+        return time.mktime(time.strptime(value or default, "%Y-%m-%d"))
+
+    # A nightly run flags a host the night after this Mac first sees it; the list's add date lies between the last
+    # snapshot without the name (lo) and the first with it (hi).
+    flag_day = np.array([r["first_seen"] + 86400 for r in urows])
+    add_hi = np.array([day(r.get("added_hi"), args.after_date) for r in urows])
+    add_lo = np.array([day(r.get("added_lo"), args.before_date) for r in urows])
+
+    def leads(flag):
+        sel = flag & (added == 1)
+        hi = sorted(((add_hi[sel] - flag_day[sel]) / 86400).tolist())
+        lo = sorted(((add_lo[sel] - flag_day[sel]) / 86400).tolist())
+        mid = lambda v: round(v[len(v) // 2], 1) if v else None  # noqa: E731
+        return {"caught": len(hi), "median_lead_days": mid(hi), "median_lead_days_conservative": mid(lo),
+                "p10_lead_days_conservative": round(lo[len(lo) // 10], 1) if lo else None}
+
+    neg = np.sort(pu[added == 0])[::-1]
+    cut1 = neg[int(0.01 * len(neg))] if len(neg) else 1.0
+    model = {"threshold": None if thr is None else {"score": thr[0], "precision_vs_labels_then": thr[1]},
+             "scores": score_metrics(pu, added),
+             "at_fpr_1%": {**flag_metrics(pu > cut1, added), **leads(pu > cut1)}}
+    if thr is not None:
+        model["at_threshold"] = {**flag_metrics(pu >= thr[0], added), **leads(pu >= thr[0])}
+    others = np.array([bool(r.get("other_lists")) for r in rows])[unl]
+    base = {"union_of_other_lists_by_later_date": {**flag_metrics(others, added), **leads(others)},
+            "nrd_under_14_days": flag_metrics(np.nan_to_num(Xu[:, col["nrd_age"]], nan=1e9) < 14, added),
+            "same_owner_sibling_listed": flag_metrics(np.nan_to_num(Xu[:, col["sib_any_tracker"]]) > 0, added)}
+    only = added.astype(bool) & ~others
+    report = {"before": args.before_date, "after": args.after_date, "hosts": len(rows), "listed_then": int(y.sum()),
+              "unlisted_then": int(unl.sum()), "added_between": int(added.sum()),
+              "added_no_other_list": int(only.sum()),
+              "model_recall_on_added_no_other_list_at_fpr_1%": float((pu[only] > cut1).mean()) if only.any() else None,
+              "model": model, "baselines": base,
+              "flagged_added_examples": sorted(r["host"] for r, f, a in zip(urows, pu > cut1, added) if f and a)[:40],
+              "flagged_not_added_examples": sorted(r["host"] for r, f, a in zip(urows, pu > cut1, added)
+                                                   if f and not a)[:40]}
+    args.out.mkdir(parents=True, exist_ok=True)
+    (args.out / f"backtest-{args.before_date}-{args.after_date}.json").write_text(json.dumps(report, indent=1))
+    return report
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -312,8 +374,13 @@ def main(argv=None) -> int:
     e.add_argument("--out", type=Path, required=True)
     e.add_argument("--per-list", action="store_true")
     e.add_argument("--test-channel", default="ledger", help="only test on hosts this source saw ('' for all)")
+    b = sub.add_parser("backtest")
+    b.add_argument("--features", type=Path, required=True)
+    b.add_argument("--before-date", required=True)
+    b.add_argument("--after-date", required=True)
+    b.add_argument("--out", type=Path, required=True)
     args = ap.parse_args(argv)
-    report = cmd_score(args) if args.cmd == "score" else cmd_evaluate(args)
+    report = {"score": cmd_score, "evaluate": cmd_evaluate, "backtest": cmd_backtest}[args.cmd](args)
     print(json.dumps(report, indent=1, default=str)[:6000])
     return 0
 

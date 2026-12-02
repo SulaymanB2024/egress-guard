@@ -267,7 +267,38 @@ def collect_hosts(ledger_copy: Path | None, dns_logs: Iterable[Path], db: sqlite
 # ---------------------------------------------------------------- what the lists say
 
 def label_sources(db: sqlite3.Connection) -> dict[str, str]:
-    return {s: k for s, k in db.execute("SELECT source, kind FROM list_sources")}
+    """Label feeds that name trackers, ads, malware or phishing (benign and allow sets are not labels here)."""
+    return {s: k for s, k in db.execute("SELECT source, kind FROM list_sources")
+            if k in TRACKER_KINDS + MALWARE_KINDS}
+
+
+def snapshot_file(snapshots: Path, source: str, suffix: str = ".txt.gz") -> Path:
+    """A feed's snapshot file; history sources ("hist:easylist") are stored with ":" and "/" as "_"."""
+    plain = snapshots / f"{source}{suffix}"
+    return plain if plain.exists() else snapshots / (source.replace(":", "_").replace("/", "_") + suffix)
+
+
+def history_membership(db: sqlite3.Connection, source: str, wanted: set[str], dates: Iterable[str],
+                       snapshots: Path | None = None) -> dict[str, set[str]]:
+    """Which wanted names a feed listed on each date: its baseline, then every recorded change up to that date."""
+    snapshots = Path(snapshots) if snapshots else store.learn_dir() / "snapshots"
+    dates = sorted(set(dates))
+    path = snapshot_file(snapshots, source, ".baseline.txt.gz")
+    current = set()
+    if path.exists():
+        with gzip.open(path, "rt") as handle:
+            current = {line.rstrip("\n") for line in handle if line.rstrip("\n") in wanted}
+    out: dict[str, set[str]] = {}
+    pending = list(dates)
+    for date, domain, change in db.execute("SELECT date, domain, change FROM list_changes WHERE source=? AND date<=? "
+                                           "ORDER BY date", (source, dates[-1])):
+        while pending and date > pending[0]:
+            out[pending.pop(0)] = set(current)
+        if domain in wanted:
+            (current.add if change == "add" else current.discard)(domain)
+    for d in pending:
+        out[d] = set(current)
+    return out
 
 
 class ListIndex:
@@ -295,14 +326,8 @@ class ListIndex:
 
     def _names(self, source: str, snapshots: Path, wanted: set[str], as_of: str | None, db) -> set[str]:
         if as_of is None or db is None:
-            return self._stream(snapshots / f"{source}.txt.gz", wanted)
-        # Membership on a past date: the baseline, then every recorded change up to that date, in order.
-        names = self._stream(snapshots / f"{source}.baseline.txt.gz", wanted)
-        for domain, change in db.execute("SELECT domain, change FROM list_changes WHERE source=? AND date<=? "
-                                         "ORDER BY date", (source, as_of)):
-            if domain in wanted:
-                (names.add if change == "add" else names.discard)(domain)
-        return names
+            return self._stream(snapshot_file(snapshots, source), wanted)
+        return history_membership(db, source, wanted, [as_of], snapshots)[as_of]
 
     def listed_by(self, host: str) -> set[str]:
         out = set(self.found.get(host, ()))
