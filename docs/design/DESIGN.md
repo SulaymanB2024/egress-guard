@@ -252,7 +252,7 @@ Stopping someone before a threat-listed site is the most consequential moment in
 *Why:* eleven rows that share one value edge and one state column can be scanned in ten seconds; paragraphs under each KPI could not.
 
 ### Mac popover (340 pt)
-**Decision:** status (dot, word, one cause) → three numbers (Blocked today, Threats stopped, Trackers saw you) → four layer rows in traffic order, each **two lines**: name · state word, then the detail on its own line (so "Chicago, USA · lockdown on · us-chi-wg-307" and "Missing in Work 2 and Guest" never clip) → menu actions (Open ⌘O, Refresh ⌘R | Restore internet…, Quit ⌘Q). Restore internet confirms inline with **Cancel** as the primary. Loading uses skeletons at real widths. The mini Perimeter is removed.
+**Decision:** status (dot, word, one cause) → three numbers (Blocked today, Threats stopped, Trackers saw you) → four layer rows in traffic order, each **two lines**: name · state word, then the detail on its own line (so "Chicago, USA · lockdown on · us-chi-wg-307" and "Missing in Work 2 and Guest" never clip) → one Getting better line in the same two-line grammar (added Dec 1, 2026) → menu actions (Open ⌘O, Refresh ⌘R | Restore internet…, Quit ⌘Q). Restore internet confirms inline with **Cancel** as the primary. Loading uses skeletons at real widths. The mini Perimeter is removed.
 
 ### Mac main window, Overview
 **Decision:** one focal element, the **Path**: This Mac on the left edge, the internet on the right edge, and the four walls between them in the order traffic crosses them (Chrome companion, Filtering proxy, DNS filter, Mullvad tunnel). A wall that is up is a solid bar; a reduced wall is dashed; a wall that is down has a hole in the middle. Each wall is labelled with its name, state word and one detail. Below a single rule: three numbers in headline, then today's blocked-per-hour strip with any threat hour marked and named in the strip's head.
@@ -265,6 +265,24 @@ The Perimeter fails the two-second test for three measurable reasons: (1) concen
 Toolbar: title with count, All/Blocked/Allowed segmented control, search. Table: Time (tabular) · Decision (Blocked 600 / Allowed muted) · Host (mono, `fitHost`) · Reason (muted, ends truncate). Threat rows use the threat colour on decision and reason only. Selection uses `--select`.
 
 ---
+
+### One grammar on every surface (Dec 1, 2026)
+
+The local web dashboard (Mac Protection, `127.0.0.1:17983`), the Mac app and the companion popup answer the same three questions in the same order and the same words: what protects this Mac right now, what it blocked today and why, and what the learning system is improving.
+
+| Thing | Words | State |
+|---|---|---|
+| Overall | Protected · Reduced · Paused · Unprotected · Not checked | protected · reduced · reduced · unprotected · hollow |
+| A layer | On · Partial · Paused · Stale · Off · Not checked | protected · reduced · reduced · reduced · unprotected · hollow |
+| A learning step | Recording · Running · Watching · In force · Starting · Being built · Empty · None yet · Failed · Switched off | protected for the first four, hollow for the next four, unprotected, reduced |
+| A learned rule | On trial (logged, not blocked) · Blocking · Rolled back | words only |
+
+- **Status** is the dot, the word and one sentence naming the cause ("The browser companion is missing in 11 of 12 Chrome profiles you use."), then the count of threats stopped today when it is above zero.
+- **The Path** draws the layers in traffic order with the wall grammar above (solid on, dashed partial, gap off, hollow not checked). Each wall carries its name, its word, one number with its label and one detail line. The web Path runs horizontally at desktop width and vertically on a phone (This Mac on top, the internet at the bottom).
+- **Today** is one focal number, "blocked today", which counts the proxy's refused connections (one per app and host, since the guard logs a refused handshake at both TLS and connect) plus every lookup the DNS filter refused, from the filter's own log. The Mac app and the dashboard read the same rows, so they show the same number. Its reasons, in this order: Malware and phishing · Ads and trackers (public lists) · Disguised trackers (CNAME) · Learned on this Mac · Your rules · DNS filter lists. Learned on this Mac shows at zero ("None yet"); the others hide at zero. Bars are ink share-of-total, never state colour.
+- **Getting better** is the learning loop as five steps in a row (Watch: what this Mac contacts · Label: public list history · Learn: names scored · Trial: watched, not blocked · On: learned rules in force), each with a count, a state word and one sentence, separated by chevrons. Under it, one line on rollbacks and breakage signals. Then: In Chrome (learned trackers, cookie prompts rejected with read-back confirmations, email links opened directly, email click trackers stopped), Ahead of the public lists (median lead in days, or "Not measured yet" with when it will be), the nightly run's steps, and the cost to browsing. A value nothing has reported yet says "Not reported yet" or "Not measured yet", never 0.
+- **Where it shows:** the dashboard's Overview (summary sentence and the five steps) and its Getting better page; the Mac app's Overview (same block under the hour strip), its Getting better section (⌘2) and one popover line ("Getting better · Collecting", then what it has done); the companion popup's Settings tab ("Getting better" group) and the Blocked tab's reasons.
+- **Sources:** `learn/learn.sqlite3` (list history, observations, predictions, promotions, feedback, metrics), `learn/feeds/learned-<layer>-<tier>.txt` (T1 to T3 are in force, T0 is trial, `feeds/OFF` switches them all off) and `learn/nightly.log`. The companion's counts arrive as daily `metrics` rows named `browser.learned_trackers`, `browser.consent_rejected`, `browser.consent_verified`, `browser.email_links_direct`, `browser.email_trackers_stopped`.
 
 ## 13. Do / don't
 
