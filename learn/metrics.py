@@ -213,9 +213,9 @@ CSS = """
 main{max-width:960px;margin:0 auto;padding:24px 16px 48px}
 .eyebrow{font:12px/16px var(--mono);letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin:0 0 4px}
 h1{font-size:24px;line-height:30px;margin:0 0 4px}h3{font-size:14px;line-height:20px;margin:16px 0 0}h2{font-size:16px;line-height:22px;margin:32px 0 4px}p{margin:4px 0}.muted{color:var(--muted)}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:20px 0 0}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:20px 0 0}
 .card{background:var(--raised);border-radius:10px;padding:14px 16px;box-shadow:0 0 0 .5px var(--line)}
-.card b{display:block;font-size:30px;line-height:36px;font-weight:600}.card span{color:var(--muted)}
+.card b{display:block;font-size:28px;line-height:36px;font-weight:600}.card span{color:var(--muted)}
 .table{overflow-x:auto;margin-top:8px}table{border-collapse:collapse;width:100%;min-width:520px}
 th,td{text-align:left;padding:6px 10px 6px 0;border-bottom:1px solid var(--line);vertical-align:top}th{font-weight:600;color:var(--muted);font-size:12px}
 td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.host{font-family:var(--mono);font-size:13px;word-break:break-all}
