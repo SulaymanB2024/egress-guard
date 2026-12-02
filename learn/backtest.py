@@ -365,6 +365,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--target", default="hist:hagezi-pro.plus", help="comma list of the list sources a model must beat")
     parser.add_argument("--others", help="comma list for the union baseline (default: the other lists of the same family)")
     parser.add_argument("--dates", help="comma list of dates D (default: monthly from the first snapshot)")
+    parser.add_argument("--every", type=int, default=30, help="days between automatic dates D")
     parser.add_argument("--horizon", type=int, default=90)
     parser.add_argument("--fpr", type=float, default=0.01)
     parser.add_argument("--step", type=int, default=7)
@@ -377,7 +378,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.lexical:
         from learn.backtest_lexical import LexicalNB
         scorers["lexical_nb"] = LexicalNB()
-    result = run(scorers, args.dates.split(",") if args.dates else None, target=args.target.split(","),
+    dates = args.dates.split(",") if args.dates else None
+    if dates is None:
+        lab = labels_mod.Labels()
+        targets = args.target.split(",")
+        dates = auto_dates(max(lab.baseline_date(t) for t in targets), min(lab.snapshot_dates(t)[-1] for t in targets), args.horizon, args.every)
+    result = run(scorers, dates, target=args.target.split(","),
                  others=args.others.split(",") if args.others else None, horizon=args.horizon, fpr=args.fpr, step=args.step,
                  max_test=args.max_test, max_benign=args.max_benign, log=lambda s: print(s, file=sys.stderr, flush=True))
     print(format_report(result))
