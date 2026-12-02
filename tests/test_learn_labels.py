@@ -19,6 +19,14 @@ class LabelsTest(LearnCase):
         with self.assertRaises(ValueError):
             self.snap("hist:x", "ad", "2025-12-01", ["a.example"])  # history is recorded in order
 
+    def test_stores_recorded_before_snapshot_dates_get_them_on_connect(self):
+        with self.db:
+            self.db.execute("DELETE FROM list_snapshots")
+        db = store.connect()
+        self.addCleanup(db.close)
+        self.assertEqual(store.snapshot_dates(db, "t1"), ["2026-01-01", "2026-04-01"])  # the baseline and the last snapshot are all that was kept
+        self.assertEqual(db.execute("SELECT entries FROM list_snapshots WHERE source='t1' AND date='2026-04-01'").fetchone()[0], 17)
+
     def test_membership_replays_changes_up_to_the_date(self):
         self.assertEqual(len(self.lab.membership("t1", "2026-01-01")), 10)
         self.assertIn("c.bad.example", self.lab.membership("t1", "2026-01-15"))
