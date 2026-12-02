@@ -683,10 +683,10 @@
     // Plain words for the tiers: watching (shadow, nothing changes yet), acting, stopped (something broke, or you allowed it).
     const c = learning.counts || {shadow: 0, active: 0, demoted: 0};
     const parts = [c.shadow ? `${fmt(c.shadow)} being watched for a week before acting` : null, c.active ? `${fmt(c.active)} acting` : null,
-      c.demoted ? `${fmt(c.demoted)} stopped after a page broke or you allowed it` : null].filter(Boolean);
+      c.demoted ? `${fmt(c.demoted)} stopped after a page broke` : null, c.undone ? `${fmt(c.undone)} allowed by you` : null].filter(Boolean);
     $("learning-tiers").textContent = parts.length ? `${parts.join(" · ")}.` : "Nothing learned yet.";
     $("learning-tiers").hidden = false;
-    const status = (x, acting) => x.state === "stopped" ? "Stopped" : x.state === "watching" ? "Watching, not acting yet" :
+    const status = (x, acting) => x.state === "allowed" ? "Allowed by you" : x.state === "stopped" ? "Stopped after a page broke" : x.state === "watching" ? "Watching, not acting yet" :
       `${acting}${x.off ? ` (not on ${fmt(x.off)} site${x.off === 1 ? "" : "s"} where it broke)` : ""}`;
     const why = (w) => w.includes("shared-id") && w.includes("cookie") ? "a cookie and a shared identifier" : w.includes("shared-id") ? "a shared identifier" : "an identifying cookie";
     const rows = [

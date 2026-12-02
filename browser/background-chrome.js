@@ -358,7 +358,7 @@
   function decisionState(kind, subject) {
     const d = tiersApi && learning ? tiersApi.get(learning.tiers, tiersApi.keyOf(kind, subject)) : null;
     if (!d) return {state: "watching", tier: "T0", off: 0};
-    return {state: d.undone || d.demoted ? "stopped" : d.tier === "T0" ? "watching" : "acting", tier: d.tier, off: d.off.length};
+    return {state: d.undone ? "allowed" : d.demoted ? "stopped" : d.tier === "T0" ? "watching" : "acting", tier: d.tier, off: d.off.length};
   }
 
   // ---- cookie consent: never more than what is necessary ----
@@ -1978,12 +1978,12 @@
   async function learnerSummary() {
     if (!learnerApi) return null;
     const state = (await learnerLoaded) || learnerApi.createState();
-    const counts = tiersApi && learning ? tiersApi.counts(learning.tiers) : {shadow: 0, active: 0, demoted: 0};
+    const counts = tiersApi && learning ? tiersApi.counts(learning.tiers) : {shadow: 0, active: 0, demoted: 0, undone: 0};
     return {on: !state.off, counts,
       learned: learnerApi.learned(state).map(({party, action, sites, why}) => ({party, action, sites: sites.length, why, ...decisionState("party", party)})),
       decorations: decoApi && learning ? decoApi.learned(learning.decorations).map(({name, sites, why}) => ({name, sites: sites.length, why, ...decisionState("param", name)})) : [],
       cookies: fpApi && learning ? fpApi.learned(learning.fpCookies).map(({name, party, sites}) => ({name, party, sites: sites.length, ...decisionState("cookie", name)})) : [],
-      urls: [...urlIndex.keys()].map((subject) => ({subject, ...decisionState("url", subject)})).filter((u) => u.state !== "watching" || u.tier !== "T0").slice(0, 50),
+      urls: [...urlIndex.keys()].map((subject) => ({subject, ...decisionState("url", subject)})).filter((u) => u.state === "acting" || u.state === "stopped").slice(0, 50),
       urlCount: urlIndex.size};
   }
 
