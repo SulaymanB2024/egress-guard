@@ -164,6 +164,20 @@ class NightlyTest(unittest.TestCase):
         self.assertEqual(bc.feed_entries("T2"), [])
         self.assertEqual(self.db.execute("SELECT action FROM promotions WHERE host='beacon.example/collect' ORDER BY ts DESC").fetchone()[0], "demote")
 
+    def test_writes_wait_for_a_busy_store(self):
+        calls = []
+
+        def flaky(c):
+            calls.append(1)
+            if len(calls) < 3:
+                raise bc.sqlite3.OperationalError("database is locked")
+            return "done"
+        with patch.object(bc.time, "sleep") as slept:
+            self.assertEqual(bc.write(self.db, flaky), "done")
+        self.assertEqual((len(calls), slept.call_count), (3, 2))
+        with patch.object(bc.time, "sleep"), self.assertRaises(bc.sqlite3.OperationalError):
+            bc.write(self.db, lambda c: (_ for _ in ()).throw(bc.sqlite3.OperationalError("no such table: x")))
+
     def test_rollup_writes_the_dashboard_metrics(self):
         today = store.today()
         store.add_observations(self.db, [
