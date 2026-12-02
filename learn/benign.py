@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from datetime import date, datetime, timezone
@@ -45,6 +46,8 @@ def fetch_lists(dates: list[date], top: int, get=history.http_get) -> tuple[list
         info = json.loads(get(API.format(day.isoformat())))
         if not info.get("available"):
             continue
+        if not re.fullmatch(r"[A-Za-z0-9]{3,12}", str(info.get("list_id", ""))):
+            raise ValueError(f"unexpected Tranco list id {info.get('list_id')!r}")
         body = get(DOWNLOAD.format(info["list_id"], top)).decode("utf-8", errors="replace")
         ranking = {}
         for line in body.splitlines():

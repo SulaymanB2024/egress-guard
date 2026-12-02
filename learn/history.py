@@ -129,6 +129,8 @@ def _commit_before(repo: str, day: date) -> tuple[str, str]:
     rows = github(f"repos/{repo}/commits?until={day.isoformat()}T23:59:59Z&per_page=1")
     if not rows:
         raise FileNotFoundError(f"{repo} has no commit on or before {day}")
+    if not _HEX.fullmatch(rows[0]["sha"]):
+        raise ValueError(f"unexpected commit id {rows[0]['sha']!r}")
     return rows[0]["sha"], rows[0]["commit"]["committer"]["date"]
 
 

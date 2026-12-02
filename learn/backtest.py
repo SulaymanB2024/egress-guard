@@ -327,11 +327,18 @@ def run(scorers: dict[str, object] | None = None, dates: list[str] | None = None
             "fpr_target": fpr, "step_days": step, "benign_set": benign_set, "dates": out_dates, "pooled": summary, "unavailable": unavailable}
 
 
-def auto_dates(first: str, latest: str, horizon: int, every: int = 30) -> list[str]:
-    """First snapshot date, then every `every` days while a full horizon is still observed."""
+def auto_dates(first: str, latest: str, horizon: int, every: int = 30, snapshots: list[str] | None = None) -> list[str]:
+    """First snapshot date, then roughly every `every` days while a full horizon is still observed. With the snapshot dates
+    of the target lists, each date moves to the next real snapshot, so two dates never see the same window."""
     out, d = [], date.fromisoformat(first)
     while (d + timedelta(days=horizon)).isoformat() <= latest:
-        out.append(d.isoformat())
+        pick = d.isoformat()
+        if snapshots:
+            pick = next((s for s in snapshots if s >= pick), None)
+            if pick is None or (pick in out) or (date.fromisoformat(pick) + timedelta(days=horizon)).isoformat() > latest:
+                d += timedelta(days=every)
+                continue
+        out.append(pick)
         d += timedelta(days=every)
     return out or [first]
 
@@ -382,7 +389,8 @@ def main(argv: list[str] | None = None) -> int:
     if dates is None:
         lab = labels_mod.Labels()
         targets = args.target.split(",")
-        dates = auto_dates(max(lab.baseline_date(t) for t in targets), min(lab.snapshot_dates(t)[-1] for t in targets), args.horizon, args.every)
+        snaps = sorted({d for t in targets for d in lab.snapshot_dates(t)})
+        dates = auto_dates(max(lab.baseline_date(t) for t in targets), min(lab.snapshot_dates(t)[-1] for t in targets), args.horizon, args.every, snaps)
     result = run(scorers, dates, target=args.target.split(","),
                  others=args.others.split(",") if args.others else None, horizon=args.horizon, fpr=args.fpr, step=args.step,
                  max_test=args.max_test, max_benign=args.max_benign, log=lambda s: print(s, file=sys.stderr, flush=True))
