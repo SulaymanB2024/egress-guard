@@ -14,6 +14,11 @@ class NamesTest(unittest.TestCase):
         for host, expected in cases.items():
             self.assertEqual(names.registrable(host), expected, host)
 
+    def test_rule_label_limit_covers_every_rule(self):
+        exact, wild, exceptions = names._rules()
+        longest = max(r.count(".") + 1 for r in exact | exceptions | {w + ".x" for w in wild})
+        self.assertLessEqual(longest, names._MAX_LABELS)
+
     def test_parents(self):
         self.assertEqual(names.parents("a.b.example.com"), ["a.b.example.com", "b.example.com", "example.com"])
         self.assertEqual(names.parents("example.com"), ["example.com"])

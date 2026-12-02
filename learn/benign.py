@@ -22,7 +22,7 @@ import sys
 import time
 from datetime import date, datetime, timezone
 
-from learn import history, labels, names, store
+from learn import history, labels, store
 
 SET_NAME = "tranco-stable"
 API = "https://tranco-list.eu/api/lists/date/{}"
@@ -70,24 +70,6 @@ def stable(ranks: list[dict[str, int]], min_present: int) -> dict[str, float]:
     return {d: sum(r) / len(r) for d, r in seen.items() if len(r) >= min_present}
 
 
-def screen(candidates: set[str], listed: set[str]) -> tuple[set[str], set[str]]:
-    """(clean, mixed): candidates with no listed name at or above them, and of those, the ones with listed hosts below."""
-    blocked, mixed = set(), set()
-    for host in listed:
-        if host in candidates:
-            blocked.add(host)
-        labels_ = host.split(".")
-        for i in range(1, len(labels_) - 1):
-            parent = ".".join(labels_[i:])
-            if parent in candidates:
-                mixed.add(parent)
-    # a candidate whose own parent is listed is blocked too (a listed registrable domain blocks its subdomains)
-    for domain in candidates:
-        if domain not in blocked and any(p in listed for p in names.parents(domain)[1:]):
-            blocked.add(domain)
-    return candidates - blocked, mixed - blocked
-
-
 def build(db, *, months: int = 12, top: int = 100_000, min_present: int | None = None, end: date | None = None, get=history.http_get) -> dict:
     end = end or date.today()
     meta, ranks = fetch_lists(month_starts(end, months), top, get)
@@ -95,15 +77,13 @@ def build(db, *, months: int = 12, top: int = 100_000, min_present: int | None =
         raise RuntimeError("no Tranco list was available")
     need = min(min_present or len(ranks), len(ranks))
     candidates = stable(ranks, need)
-    listed = labels.Labels(db).ever_listed()
-    clean, mixed = screen(set(candidates), listed)
+    clean, mixed = labels.Labels(db).screen(set(candidates))
     with db:
         db.execute("DELETE FROM benign WHERE set_name=?", (SET_NAME,))
         db.executemany("INSERT INTO benign(set_name, domain, rank, mixed) VALUES(?,?,?,?)",
                        [(SET_NAME, d, candidates[d], int(d in mixed)) for d in sorted(clean)])
         detail = {"source": "https://tranco-list.eu", "top": top, "lists": meta, "min_present": need,
                   "stable": len(candidates), "listed_excluded": len(candidates) - len(clean), "kept": len(clean), "mixed": len(mixed),
-                  "listed_hosts_checked": len(listed),
                   "note": "benign = in the Tranco top N in at least min_present monthly lists and never listed (itself or a parent) by any source held"}
         db.execute("INSERT OR REPLACE INTO datasets(name, kind, created, detail) VALUES(?,?,?,?)",
                    (SET_NAME, "benign", datetime.now(timezone.utc).isoformat(timespec="seconds"), json.dumps(detail, separators=(",", ":"))))

@@ -15,6 +15,7 @@ from pathlib import Path
 
 PSL_FILE = Path(__file__).resolve().parents[1] / "browser" / "vendor" / "public_suffix_list.dat"
 
+_MAX_LABELS = 8  # no rule in the list has more labels than this (checked by the tests)
 HOST = re.compile(r"^(?=.{1,253}$)[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?)+$")
 # ||host^ with the options that still mean "block this whole host": $important and, when third_party is allowed,
 # $third-party / $3p. Anything else (path, $domain=, resource types) is not a host-wide rule.
@@ -52,13 +53,15 @@ def public_suffix(host: str) -> str:
     """The longest public suffix of host (the prevailing rule of the PSL algorithm, "*" when nothing matches)."""
     exact, wild, exceptions = _rules()
     labels = host.split(".")
-    for i in range(len(labels)):
-        candidate = ".".join(labels[i:])
+    n = len(labels)
+    best = 1  # the default rule "*": the last label
+    for k in range(1, min(n, _MAX_LABELS) + 1):
+        candidate = ".".join(labels[-k:])
         if candidate in exceptions:
-            return ".".join(labels[i + 1:])
-        if candidate in exact or (i + 1 < len(labels) and ".".join(labels[i + 1:]) in wild):
-            return candidate
-    return labels[-1]
+            return ".".join(labels[-(k - 1):]) if k > 1 else labels[-1]
+        if candidate in exact or (k > 1 and ".".join(labels[-(k - 1):]) in wild):
+            best = k
+    return ".".join(labels[-best:])
 
 
 def registrable(host: str) -> str:

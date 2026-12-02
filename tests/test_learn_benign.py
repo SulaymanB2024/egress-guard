@@ -29,12 +29,6 @@ class BenignTest(LearnCase):
         sleeper.start()
         self.addCleanup(sleeper.stop)
 
-    def test_screen_drops_listed_and_flags_mixed(self):
-        clean, mixed = benign.screen({"good.example", "ads.example", "mixed.example", "child.listed.example", "other.example"},
-                                     {"ads.example", "t.mixed.example", "listed.example", "x.y.other.example"})
-        self.assertEqual(clean, {"good.example", "mixed.example", "other.example"})  # child.listed.example sits under a listed parent
-        self.assertEqual(mixed, {"mixed.example", "other.example"})
-
     def test_stable_needs_presence_in_enough_lists(self):
         ranks = [{"a.example": 1, "b.example": 2}, {"a.example": 3}, {"a.example": 2, "b.example": 5}]
         self.assertEqual(benign.stable(ranks, 3), {"a.example": 2.0})
