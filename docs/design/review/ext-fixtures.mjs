@@ -46,6 +46,18 @@ const LONG_HOST = "accounts.internal-billing-portal.eu-west1.cdn.example-enterpr
 const IDN_HOST = "xn--pypal-4ve.com";
 const many = (n) => Array.from({length: n}, (_, i) => ({host: `ads${i}.tracker-network-${i}.example`, path: `/v${i}/pixel/${"a".repeat(i % 7 + 3)}/collect.gif`, type: i % 3 ? "image" : "script", list: i % 4 ? "trackers" : "cname", count: 1 + (i % 3)}));
 
+/** The learning loop at work: two learned blocks on this page, a confirmed consent rejection, and a mix of tiers. */
+const LEARNING = {...BASE,
+  blocked: [...BLOCKED, {host: "sync.cross-site-fixture.test", path: "/id/match", type: "image", list: "learned", count: 2}],
+  consent: {on: true, tab: {state: "rejected", verified: "rejected", cmp: "OneTrust"}},
+  learning: {on: true, counts: {shadow: 2, active: 3, demoted: 1, undone: 0},
+    learned: [{party: "sync.cross-site-fixture.test", tier: "T2", state: "acting", why: ["shared-id"], sites: 5},
+      {party: "pixel.retarget-fixture.test", tier: "T1", state: "acting", why: ["cookie"], sites: 3},
+      {party: "cdn.widget-fixture.test", tier: "T1", state: "stopped", why: ["cookie"], sites: 4}],
+    decorations: [{name: "mc_eid", state: "watching", sites: 4}, {name: "_hsenc", state: "acting", sites: 6}],
+    cookies: [{name: "_uetvid", party: "bat.bing.com", state: "watching", sites: 3}], urls: []},
+};
+
 /** Popup scenarios: [name, state, page status, url, setup JS run after render]. */
 export const POPUP = [
   ["main", BASE, PAGE, "https://publisher.example/article/2026/council-plan"],
@@ -72,6 +84,8 @@ export const POPUP = [
   ["reduced", {...BASE, rebuilt: true}, PAGE, null],
   ["paused", {...BASE, mode: "relaxed", resumeMode: "standard", paused: Date.UTC(2026, 10, 20, 21, 42)}, {...PAGE, hidden: 0, generic: {available: true, on: false, wanted: false, slots: 0}}, null],
   ["hiding-restored", BASE, {...PAGE, paused: true, reason: "Restored for this page load."}, null, "tab:rules"],
+  ["learning", LEARNING, PAGE, "https://publisher.example/article/2026/council-plan"],
+  ["learning-settings", null, null, null, "same:learning;tab:settings"],
   ["unsupported", {site: null, lists: LISTS}, null, "chrome://newtab/"],
   ["firefox", {host: "publisher.example", site: "publisher.example", requestRules: [], cosmeticRules: [], exceptions: [], blocked: BLOCKED.slice(0, 3), types: TYPES}, PAGE, null],
 ];

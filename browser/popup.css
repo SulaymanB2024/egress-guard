@@ -87,3 +87,11 @@ button.row .line1, button.row .line2 { display: block; }
 .hashes .name { font-size: var(--t-caption); line-height: var(--lh-caption); }
 .disclosure { margin-top: var(--s2); }
 #hero-note { margin-top: var(--s4); }
+
+/* Learning and consent lines use the status grammar: dot and state word, the fact beneath, indented to the word. */
+.consent-line, .learning-status { display: grid; grid-template-columns: 8px minmax(0, 1fr); column-gap: var(--s2); row-gap: 2px; align-items: center; }
+.consent-line .fact, .learning-status .fact { grid-column: 2; }
+.consent-line > .fact:first-child { grid-column: 1 / -1; }
+.consent-line { margin-top: var(--s3); }
+.learning-status { margin-bottom: var(--s1); font-size: var(--t-caption); line-height: var(--lh-caption); }
+.learned-line { margin-top: var(--s1); }
