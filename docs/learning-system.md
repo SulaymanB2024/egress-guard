@@ -56,12 +56,14 @@ did it cost (latency, CPU). Lead time is measured by backtest: train on the list
 features, score the domains the lists added after D, and record how many days earlier the score crossed the threshold.
 Baselines to beat: the union of lists, "newly registered under 14 days", and same-owner siblings. Lists as labels are
 circular (they teach a model to copy the lists), so promotion also requires behavioural evidence from this Mac.
+The label history, benign set, backtest harness (`learn/backtest.py`), baselines and weekly metrics are described in
+[learning-evaluation.md](learning-evaluation.md).
 
 ## Workstreams
 
 | Workstream | Builds | Owns |
 | --- | --- | --- |
-| Labels and evaluation | Daily label history, backfill from list git history, benign set (Tranco), backtest harness, weekly metrics | `learn/store.py`, `learn/record_labels.py`, `learn/backtest*` |
+| Labels and evaluation | Daily label history, backfill from public list history, benign set (Tranco), backtest harness, weekly metrics ([details](learning-evaluation.md)) | `learn/store.py`, `learn/record_labels.py`, `learn/labels.py`, `learn/history.py`, `learn/benign.py`, `learn/backtest.py`, `learn/metrics.py`, `learn/names.py` |
 | Domain risk and malware early warning | Lexical, registration-age (NRD), DGA, look-alike (dnstwist permutations plus Unicode confusables) and infrastructure (IP, ASN, CNAME) features; calibrated model; DNS learned feed | `learn/domain*`, DNS builder integration |
 | Browser intelligence | Companion telemetry to the store, shadow/tiers/demotion in the extension, learned link-decoration stripping (PURL), offline URL classifier compiled to rules (AdFlush, URL-only), first-party tracking-cookie stripping (CookieGraph-lite) | `browser/` |
 | App telemetry (proxy) | Per-app connection features, explainable rules, proxy learned feed, the companion telemetry endpoint | live `guard.py` |
