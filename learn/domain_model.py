@@ -216,7 +216,7 @@ def cmd_score(args) -> dict:
         for i, w in zip(np.where(ok)[0], why):
             scores[rows[i]["host"]][head] = {"p": round(float(p[i]), 5), "raw": round(float(raw[i]), 5), "why": w}
         report["heads"][head] = {
-            "oof": score_metrics(p[ok], y[ok]),
+            "oof": score_metrics(raw[ok], y[ok]),  # ranking metrics on raw scores: calibration ties them in steps
             "threshold": None if thr is None else {"score": thr[0], "precision": thr[1], "tp": thr[2], "fp": thr[3]},
             "top_features": [[k, round(float(v), 1)] for k, v in imp],
         }
@@ -249,7 +249,7 @@ def cmd_evaluate(args) -> dict:
         thr = threshold_for(*held_out)  # chosen on the training side, applied to the test side
         at = flag_metrics(p >= thr[0], y) if thr else None
         report["heads"][head] = {
-            "model": score_metrics(p, y), "name_model_only": score_metrics(name_only, y),
+            "model": score_metrics(raw, y), "name_model_only": score_metrics(name_only, y),
             "threshold_from_train": None if thr is None else {"score": thr[0], "train_precision": thr[1]},
             "at_threshold_on_test": at, "baselines": baselines(test, head, y, names, Xte),
         }
@@ -257,6 +257,12 @@ def cmd_evaluate(args) -> dict:
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / f"evaluate-{args.cutoff}.json").write_text(json.dumps(report, indent=1))
     return report
+
+
+def family(source: str) -> str:
+    """One name per list across today's feed and its history copy (hist:hagezi-tif is hagezi-tif-full)."""
+    base = source.split(":", 1)[1] if source.startswith("hist:") else source
+    return {"hagezi-tif": "hagezi-tif-full"}.get(base, base)
 
 
 def per_list(rows: list[dict], cutoff: float, names: list[str], channel: str | None = None) -> dict:
@@ -269,8 +275,12 @@ def per_list(rows: list[dict], cutoff: float, names: list[str], channel: str | N
         if not r["sample"]:
             for s in r["sources"]:
                 counts[s] = counts.get(s, 0) + 1
+    seen_families = set()
     for source in [s for s, n in sorted(counts.items(), key=lambda t: -t[1]) if n >= 50]:
-        head = "malware" if source in ("hagezi-tif-full", "phishing-army", "urlhaus") else "tracker"
+        if family(source) in seen_families:
+            continue  # "hist:easyprivacy" and "easyprivacy" are one list
+        seen_families.add(family(source))
+        head = "malware" if family(source) in ("hagezi-tif-full", "phishing-army", "urlhaus") else "tracker"
         def relabel(r):
             r = dict(r)
             r[f"y_{head}"] = int(source in r["sources"])
@@ -283,10 +293,11 @@ def per_list(rows: list[dict], cutoff: float, names: list[str], channel: str | N
         Xtr, _ = matrix(train, names)
         Xte, _ = matrix(test, names)
         models, _ = fit_full(train, head, Xtr, HASHER.transform(texts(train)))
-        _, p = predict(models, Xte, HASHER.transform(texts(test)))
+        p, _ = predict(models, Xte, HASHER.transform(texts(test)))  # raw scores: ranks without calibration ties
         y = np.array([r[f"y_{head}"] for r in test])
-        others = np.array([bool(set(r["sources"]) - {source}) for r in test])
-        only = np.array([source in r["sources"] and len(r["sources"]) == 1 for r in test])
+        fam = family(source)
+        others = np.array([any(family(s) != fam for s in r["sources"]) for r in test])
+        only = np.array([source in r["sources"] and all(family(s) == fam for s in r["sources"]) for r in test])
         base = flag_metrics(others, y)
         # model recall at the same false-positive rate the union of other lists has
         neg = np.sort(p[y == 0])[::-1]

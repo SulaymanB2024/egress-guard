@@ -203,6 +203,7 @@ def build_rows(hosts: dict, sample: Iterable[str], *, db, side, tranco: dict[str
                    "cname_hop_malware": nb.get("cname_hop_listed_malware", 0),
                    "ip_listed_tracker": nb.get("ip_listed_tracker"), "ip_listed_malware": nb.get("ip_listed_malware"),
                    "ip_peers": nb.get("ip_peers", 0), "asn": nb.get("asn", 0), "sinkholed": nb.get("sinkholed", 0),
+                   "rcode": nb.get("rcode"),
                    "tranco_rank": rank or 0})
         rows.append({
             "host": h, "reg": reg, "first_seen": seen, "sample": rec is None,

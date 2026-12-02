@@ -81,6 +81,52 @@ python3 -B -m learn.domain_nightly --evaluate 2026-11-20  # plus the time-split 
 uv run --project learn/env python -B -m unittest tests.test_learn_domain_model
 ```
 
-## Results
+## Results (December 1, 2026)
 
-Filled in by the first evaluation; see the latest `model-<date>/evaluate-<cutoff>.json` in the learning folder.
+Recall is at a fixed false-positive rate (FPR); "listed" means listed by the feeds as recorded in the store.
+
+**Time split on this Mac's hosts** (train: first seen before Nov 20, 28,348 rows incl. the malware sample; test: the
+32,122 hosts the guard ledger first saw on or after Nov 20; neighbour and sibling labels from training hosts only):
+
+| Head | Positives | Recall @ 0.1% FPR | Recall @ 1% FPR | Name model only (0.1% / 1%) | NRD < 14 days | Same-owner siblings |
+| --- | --- | --- | --- | --- | --- | --- |
+| Tracker/ad | 353 | 32.9% | 51.6% | 15.9% / 39.4% | 0.3% at 0.09% FPR | 12.7% at 7.3% FPR |
+| Malware/phishing | 35 | 42.9% | 62.9% | 20.0% / 51.4% | 14.3% at 0.07% FPR | 0% |
+
+At the tracker threshold chosen on the training side (0.953), the test set gave 94% precision at 23% recall
+(86 flagged, 0.016% FPR). Against the union of the other lists, per target list on the same test hosts:
+
+| Target list | New positives | Only this list | Union of other lists | Model at the same FPR | Model on this-list-only names |
+| --- | --- | --- | --- | --- | --- |
+| HaGeZi Pro++ | 293 | 102 | 65% at 0.26% FPR | 39% | 39% |
+| EasyPrivacy | 155 | 13 | 92% at 0.69% FPR | 50% | 54% |
+| HaGeZi TIF (malware) | 33 | 21 | 36% at 1.1% FPR | 61% | 71% |
+
+The lists overlap heavily on trackers, so the model does not replace them there; it adds names a single list has and
+the others miss, and on new malware hosts it beats the union of the other lists.
+
+**Lead time on list history** (the labels workstream's harness, `learn/backtest.py` on its branch; name-level part
+of the model only, since its test domains were never seen here; 90-day horizon, 1% FPR on the stable-Tranco benign
+set; leads are upper bounds because a name counts as visible from the date it is scored):
+
+| Target | New names | Model recall | Reference n-gram NB | Union of other lists | Siblings | Model lead (median / conservative) | Other lists' lead |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| EasyPrivacy (8 dates) | 2,837 | 53.1% | 40.3% | 43.4% | 1.3% | 61 / 31 days | 30 days |
+| HaGeZi Pro++ (6 dates) | 179,833 | 42.7% | 35.7% | 74.8% | 1.2% | 68 / 43 days | 19 days |
+
+On owners no list had before, the model caught 47.6% (EasyPrivacy) and 40.0% (Pro++). **On this Mac's own hosts** the
+lists added only 3 new names between Nov 16 and Dec 1 (EasyPrivacy, EasyList and a Nov 15 HaGeZi Pro copy); the model
+caught none of them at 1% FPR, too few to measure. Lead time on this Mac's traffic accrues from now on: every night's
+T0 scores are kept, and `domain_<head>_median_lead_days` is recorded once lists add names the model flagged.
+
+**Policy outcome on the first run:** the tracker threshold for 99% held-out precision was 0.981 (742 listed hosts and
+3 unlisted above it); the malware head reached no 99% threshold, so it promotes nothing yet. 835 candidates were
+shadowed (T0), one passed every gate and was promoted after a hand check (an ad-exchange tag host whose CNAME chain
+already ended at a listed name). Behaviour evidence (sites, beacons) starts once the browser and proxy layers write
+observations, which is where most second signals are expected to come from.
+
+**DNS filter cost** (local resolver, 3,000 queries per class, feed on vs off back to back): blocked names p50 64 vs
+72 µs, cached normal names 72 vs 78 µs, i.e. unchanged within noise. The learned name itself answered in 65 µs from
+its own entry instead of 31 ms through an upstream CNAME check. The kill switch (`feeds/OFF`) republished the list
+without the learned names in 53 s with the list agent idle and within one agent run (about 3 minutes) when it landed
+mid-run.

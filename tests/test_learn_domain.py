@@ -386,7 +386,8 @@ class PolicyTests(TempStore):
                 row("ocsp.newca.example", ev=strong), row("t.mybank.example", ev=strong),
                 row("t.popular.example", ev={**strong, "tranco_rank": 500}), row("t.allowed.example", ev=strong),
                 row("t.feedback.example", ev=strong), row("t.demoted.example", ev=strong),
-                row("listed.example", ev=strong, sources=["pro"]), row("threatmetrix.example", ev=strong)]
+                row("listed.example", ev=strong, sources=["pro"]), row("threatmetrix.example", ev=strong),
+                row("gone.newnet.example", ev={**strong, "rcode": 3})]
         scores = {r["host"]: {"tracker": {"p": 0.99}} for r in rows}
         d = self.decide(rows, scores, brands={"mybank.example"}, allow={"allowed.example"},
                         feedback={"t.feedback.example"}, demoted={"t.demoted.example"})
@@ -401,6 +402,7 @@ class PolicyTests(TempStore):
         self.assertEqual(d["held"]["t.allowed.example"], "allowed")
         self.assertEqual(d["held"]["t.feedback.example"], "user feedback")
         self.assertEqual(d["held"]["t.demoted.example"], "demoted before")
+        self.assertTrue(d["held"]["gone.newnet.example"].startswith("no longer resolves"))
 
     def test_hysteresis_and_drops(self):
         rows = [row("kept.newnet.example", ev={"sites": 3}), row("gone.newnet.example", ev={"sites": 3}),
