@@ -80,25 +80,27 @@ class MetricsTest(LearnCase):
         self.assertIn("tracker.example", page)
 
     def test_report_shows_a_saved_backtest_with_both_lead_bounds(self):
-        result = {"targets": ["hist:x"], "horizon_days": 90, "fpr_target": 0.01, "dates": [1, 2], "_file": "bt.json", "unavailable": ["newly_registered_14d (no data)"],
+        result = {"targets": ["hist:x"], "horizon_days": 90, "fpr_target": 0.01, "benign_set": "tranco-stable", "dates": [1, 2], "_file": "bt.json", "unavailable": ["newly_registered_14d (no data)"],
                   "pooled": {"union_of_other_lists": {"test": 120, "recall": 0.25, "recall_conservative": 0.08, "fpr": 0.0, "owner_recall": 0.2,
                                                        "lead_days": {"median": 31.5, "p10": 7, "n": 30}, "lead_days_conservative": {"median": 14, "p10": 2, "n": 10},
                                                        "novel_owner": {"n": 40, "recall": 0.1, "lead_days": {"median": None}}}}}
-        page = metrics.render(self.db, metrics.collect(self.db, DAY), result)
+        page = metrics.render(self.db, metrics.collect(self.db, DAY), [result])
         self.assertIn("union_of_other_lists", page)
         self.assertIn("32 / 7", page)  # lead median / p10, whole days
         self.assertIn("14 / 2", page)  # the conservative bound beside it
         self.assertIn("8.0%", page)  # and the share of domains it still counts
         self.assertIn("Not available: newly_registered_14d", page)
 
-    def test_latest_backtest_picks_the_newest_readable_file(self):
+    def test_latest_backtests_pick_the_newest_readable_file_per_target(self):
         directory = Path(self.dir.name) / "backtests"
         directory.mkdir()
         (directory / "20260101T000000-a.json").write_text(json.dumps({"targets": ["old"]}))
-        (directory / "20260201T000000-b.json").write_text(json.dumps({"targets": ["new"]}))
+        (directory / "20260201T000000-b.json").write_text(json.dumps({"targets": ["old"], "n": 2}))
+        (directory / "20260202T000000-d.json").write_text(json.dumps({"targets": ["other"]}))
         (directory / "20260301T000000-c.json").write_text("not json")
-        self.assertEqual(metrics.latest_backtest(directory)["targets"], ["new"])
-        self.assertIsNone(metrics.latest_backtest(Path(self.dir.name) / "missing"))
+        found = metrics.latest_backtests(directory)
+        self.assertEqual([(r["targets"], r.get("n")) for r in found], [(["other"], None), (["old"], 2)])
+        self.assertEqual(metrics.latest_backtests(Path(self.dir.name) / "missing"), [])
 
     def test_main_writes_metrics_and_report_and_runs_empty(self):
         report = Path(self.dir.name) / "out" / "report.html"

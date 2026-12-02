@@ -16,7 +16,7 @@ docs/learning-system.md:
                    any list added them; hosts a list already carried when promoted claim no lead
   label history    labels.<source>.entries / .added_7d / .removed_7d for each live feed
 
-and the latest saved backtest (python3 -B -m learn.backtest --save) is shown in the report with its caveats. Lead time of
+and the latest saved backtests (python3 -B -m learn.backtest --save) are shown in the report with its caveats. Lead time of
 a model against the lists comes from the backtest; the promoted-feed numbers are the live, forward-looking version of it
 and fill in as promotions accumulate. Standard library only.
 """
@@ -187,15 +187,20 @@ def trend(db: sqlite3.Connection, name: str, day: str, weeks: int = 8) -> list[t
     return out
 
 
-def latest_backtest(directory: Path | None = None) -> dict | None:
+def latest_backtests(directory: Path | None = None) -> list[dict]:
+    """The newest readable saved backtest for each target set, newest first."""
     directory = directory or store.learn_dir() / "backtests"
-    files = sorted(directory.glob("*.json")) if directory.is_dir() else []
-    for path in reversed(files):
+    out, seen = [], set()
+    for path in sorted(directory.glob("*.json"), reverse=True) if directory.is_dir() else []:
         try:
-            return {**json.loads(path.read_text()), "_file": path.name}
+            result = {**json.loads(path.read_text()), "_file": path.name}
         except (OSError, ValueError):
             continue
-    return None
+        key = tuple(result.get("targets", ()))
+        if key not in seen:
+            seen.add(key)
+            out.append(result)
+    return out
 
 
 # --- the page ----------------------------------------------------------------------------------------------------
@@ -207,7 +212,7 @@ CSS = """
 *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:14px/20px var(--sans)}
 main{max-width:960px;margin:0 auto;padding:24px 16px 48px}
 .eyebrow{font:12px/16px var(--mono);letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin:0 0 4px}
-h1{font-size:24px;line-height:30px;margin:0 0 4px}h2{font-size:16px;line-height:22px;margin:32px 0 4px}p{margin:4px 0}.muted{color:var(--muted)}
+h1{font-size:24px;line-height:30px;margin:0 0 4px}h3{font-size:14px;line-height:20px;margin:16px 0 0}h2{font-size:16px;line-height:22px;margin:32px 0 4px}p{margin:4px 0}.muted{color:var(--muted)}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:20px 0 0}
 .card{background:var(--raised);border-radius:10px;padding:14px 16px;box-shadow:0 0 0 .5px var(--line)}
 .card b{display:block;font-size:30px;line-height:36px;font-weight:600}.card span{color:var(--muted)}
@@ -222,7 +227,7 @@ def _n(value, digits: int = 0) -> str:
     return "—" if value is None else f"{value:,.{digits}f}"
 
 
-def render(db: sqlite3.Connection, data: dict, backtest: dict | None) -> str:
+def render(db: sqlite3.Connection, data: dict, backtests: list[dict] | None) -> str:
     e = html.escape
     day, through, lead = data["day"], data["through"], data["lead"]
     blocks = sum(v["blocks"] for v in data["layers"].values())
@@ -266,11 +271,14 @@ def render(db: sqlite3.Connection, data: dict, backtest: dict | None) -> str:
     else:
         out.append("<p>No host has been promoted yet. This fills in as shadow decisions are promoted to the learned feeds.</p>")
 
-    if backtest:
-        out.append(f"<h2>Backtest lead time</h2><p class=muted>{e(', '.join(backtest['targets']))}, horizon {backtest['horizon_days']} days, "
-                   f"{backtest['fpr_target']:.1%} false positives on the benign set, {len(backtest['dates'])} dates ({e(backtest['_file'])}). "
-                   "Lead is days between the first flag and the list adding the domain; the conservative column counts only flags before the previous snapshot, "
-                   "so it is the safer claim where snapshots are far apart.</p>")
+    backtests = backtests or []
+    if backtests:
+        out.append("<h2>Backtest lead time</h2><p class=muted>Lead is days between the first flag and the list adding the domain, over domains a list added "
+                   "in the 90 days after each date (overlapping windows). The conservative pair counts only flags made before the snapshot preceding the "
+                   "add, so it is the safer claim where snapshots are far apart.</p>")
+    for backtest in backtests:
+        out.append(f"<h3>{e(', '.join(backtest['targets']))}</h3><p class=muted>{backtest['fpr_target']:.1%} false positives on the benign set "
+                   f"{e(backtest['benign_set'])}, {len(backtest['dates'])} dates, {e(backtest['_file'])}. Visibility: {e(backtest.get('visibility', ''))}.</p>")
         rows = []
         for name, p in backtest["pooled"].items():
             ld, lc, nv = p["lead_days"], p["lead_days_conservative"], p["novel_owner"]
@@ -281,7 +289,7 @@ def render(db: sqlite3.Connection, data: dict, backtest: dict | None) -> str:
                    + "".join(rows) + "</table></div>")
         for item in backtest.get("unavailable", []):
             out.append(f"<p class=muted>Not available: {e(item)}</p>")
-    else:
+    if not backtests:
         out.append("<h2>Backtest lead time</h2><p>No backtest saved yet: <code>python3 -B -m learn.backtest --save</code>.</p>")
 
     out.append("<h2>Label history</h2><div class=table><table><tr><th>Feed<th>Kind<th class=n>Entries<th class=n>Added 7 d<th class=n>Removed 7 d<th>Since</tr>" + "".join(
@@ -316,7 +324,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"metrics {args.day}: {len(data['values'])} values; unlisted hosts with identifiers {data['through']['hosts']}, "
           f"blocks {sum(v['blocks'] for v in data['layers'].values())}, feedback {sum(data['feedback'].values())}, promoted {data['lead']['hosts']}")
     if not args.no_report:
-        print(write_report(args.report or store.learn_dir() / "report.html", render(db, data, latest_backtest())))
+        print(write_report(args.report or store.learn_dir() / "report.html", render(db, data, latest_backtests())))
     return 0
 
 
