@@ -16,7 +16,7 @@ class LexicalTest(LearnCase):
     def test_gibberish_scores_above_words_after_fit(self):
         gibberish = [f"{c}{i}q{c}z{i}x7.cfd" for i in range(300) for c in "kqxz"]
         words = [f"{w}{s}.com" for w in ("shop", "news", "mail", "travel", "market", "garden", "music", "health") for s in ("", "online", "world", "hub", "daily")]
-        train = backtest.Train("2026-01-01", frozenset(gibberish), words * 5, {}, labels.Labels(self.db))
+        train = backtest.Train("2026-01-01", frozenset(gibberish), words * 5, labels.Labels(self.db))
         model = backtest_lexical.LexicalNB()
         model.fit(train)
         self.assertGreater(model("k9qkz9x7.cfd", "2026-02-01"), model("travelmarket.com", "2026-02-01"))

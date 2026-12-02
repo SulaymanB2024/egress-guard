@@ -60,7 +60,7 @@ class BacktestTest(LearnCase):
         self.assertEqual(d["excluded"], {"bulk": 5})
         self.assertEqual((d["test_owners"], d["novel_owner_test"]), (3, 2))  # bad.example already had listed hosts
         self.assertEqual(d["window_end"], "2026-04-01")
-        self.assertEqual(d["hard_negatives_later_retracted"], 1)  # f0 was listed on D and dropped on 02-01
+        self.assertEqual(d["hard_negatives"], {"excepted": 2, "retracted": 1})  # f0 was listed on D and dropped on 02-01; two allowlist exceptions
         self.assertEqual(set(result["pooled"]), {"union_of_other_lists", "same_owner_siblings"})
         self.assertIn("newly_registered_14d (no registrations table or NRD data yet)", result["unavailable"][0])
 
@@ -78,7 +78,7 @@ class BacktestTest(LearnCase):
         self.assertEqual(p["owner_recall"], round(2 / 3, 4))
         self.assertEqual(p["novel_owner"]["recall"], 1.0)
         self.assertEqual(p["fpr"], 0.0)
-        self.assertEqual(result["dates"][0]["scorers"]["oracle"]["retracted_flag_rate"], 0.0)
+        self.assertEqual(result["dates"][0]["scorers"]["oracle"]["hard_negative_flag_rate"], {"excepted": 0.0, "retracted": 0.0})
 
     def test_a_domain_cannot_be_flagged_before_it_is_visible(self):
         oracle = Oracle({"x1abc.newowner.test": "2026-01-02", "late.other.test": "2026-01-02"})

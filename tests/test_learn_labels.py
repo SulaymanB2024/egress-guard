@@ -64,15 +64,27 @@ class LabelsTest(LearnCase):
         self.assertEqual({d: h.reason for d, h in later.items()},
                          {"f0.filler.example": "removed", "fine.allow.test": "excepted", "ok.allow.test": "excepted"})
         self.assertEqual(later["f0.filler.example"].date, "2026-02-01")
-        self.snap("t1", "malware", "2026-05-01", ["f0.filler.example"])  # relisted: no longer a negative
+        self.snap("t1", "mixed", "2026-05-01", ["f0.filler.example"])  # relisted: no longer a negative
         self.assertNotIn("f0.filler.example", labels.Labels(self.db).hard_negatives("2026-05-01"))
+
+    def test_removals_from_threat_feeds_are_not_negatives_unless_asked(self):
+        self.snap("m1", "malware", "2026-01-01", ["dead.threat.test", "alive.threat.test"])
+        self.snap("m1", "malware", "2026-02-01", ["alive.threat.test"])
+        lab = labels.Labels(self.db)
+        self.assertNotIn("dead.threat.test", lab.hard_negatives("2026-03-01"))
+        self.assertIn("dead.threat.test", lab.hard_negatives("2026-03-01", removal_kinds=("tracker", "ad", "mixed", "malware")))
+
+    def test_retracted_are_names_a_list_carried_on_a_date_and_dropped_for_good(self):
+        start = self.lab.membership("t1", "2026-01-01")
+        self.assertEqual(self.lab.retracted(["t1"], "2026-01-01", "2026-04-01", start), {"f0.filler.example": "2026-02-01"})
+        self.assertEqual(self.lab.retracted(["t1"], "2026-02-01", "2026-04-01", start), {})
 
     def test_benign_set_and_resolution(self):
         benign = self.lab.benign()
         self.assertEqual(len(benign), 400)
         self.assertEqual(benign["b0.benign0.test"], (1.0, False))
         self.assertEqual(self.lab.resolution_days("t1"), 22.5)  # gaps of 14, 17, 28 and 31 days
-        self.assertIn("t1", self.lab.sources(kinds=("malware",)))
+        self.assertIn("t1", self.lab.sources(kinds=("mixed",)))
         self.assertNotIn("t1-allow", self.lab.sources(exclude_kinds=("benign",)))
         self.assertIn("late.other.test", self.lab.ever_listed(["o1"]))
 
