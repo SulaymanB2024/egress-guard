@@ -157,13 +157,13 @@
       .sort((a, b) => a.subject.localeCompare(b.subject));
   }
 
-  /** Plain counts for the popup: shadow (watching), active (acting), demoted (stopped after breakage or undone). */
+  /** Plain counts for the popup: shadow (watching), active (acting), demoted (stopped after breakage), undone (allowed). */
   function counts(state) {
-    const out = {shadow: 0, active: 0, demoted: 0, byKind: {}};
+    const out = {shadow: 0, active: 0, demoted: 0, undone: 0, byKind: {}};
     for (const d of Object.values(state.decisions)) {
-      const bucket = d.undone || d.demoted ? "demoted" : d.tier === "T0" ? "shadow" : "active";
+      const bucket = d.undone ? "undone" : d.demoted ? "demoted" : d.tier === "T0" ? "shadow" : "active";
       out[bucket]++;
-      const k = out.byKind[d.kind] || (out.byKind[d.kind] = {shadow: 0, active: 0, demoted: 0});
+      const k = out.byKind[d.kind] || (out.byKind[d.kind] = {shadow: 0, active: 0, demoted: 0, undone: 0});
       k[bucket]++;
     }
     return out;

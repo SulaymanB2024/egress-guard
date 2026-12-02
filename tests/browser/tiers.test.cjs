@@ -12,7 +12,7 @@ test("a learned decision starts in shadow and acts nowhere", () => {
   assert.equal(d.tier, "T0");
   assert.equal(T.fire(s, "party:t.example", "a.example", NOW), "T0", "it fires in shadow");
   assert.deepEqual(T.enforced(s, "party"), []);
-  assert.deepEqual(T.counts(s), {shadow: 1, active: 0, demoted: 0, byKind: {party: {shadow: 1, active: 0, demoted: 0}}});
+  assert.deepEqual(T.counts(s), {shadow: 1, active: 0, demoted: 0, undone: 0, byKind: {party: {shadow: 1, active: 0, demoted: 0, undone: 0}}});
   assert.equal(T.propose(s, {kind: "nope", subject: "x", now: NOW}), null);
   assert.equal(T.propose(s, {kind: "party", subject: "x.example", max: "T0", now: NOW}), null, "a ceiling of shadow is no decision");
 });
@@ -66,7 +66,7 @@ test("one breakage signal lifts the decision on that site at once and restarts i
   assert.deepEqual(T.enforced(s, "party"), [], "demoted everywhere");
   T.fire(s, "party:t.example", "c.example", NOW + 10 * DAY);
   assert.deepEqual(T.tick(s, NOW + 30 * DAY), [], "a demoted decision is never promoted again");
-  assert.deepEqual(T.counts(s), {shadow: 0, active: 0, demoted: 1, byKind: {party: {shadow: 0, active: 0, demoted: 1}}});
+  assert.deepEqual(T.counts(s), {shadow: 0, active: 0, demoted: 1, undone: 0, byKind: {party: {shadow: 0, active: 0, demoted: 1, undone: 0}}});
 });
 
 test("breakage implicates only decisions that fired on that site recently; signals a week apart do not add up", () => {
@@ -93,6 +93,7 @@ test("undo drops a decision for good; shadow decisions that stop firing are forg
   T.fire(s, "cookie:_xid", "a.example", NOW);
   assert.equal(T.undo(s, "cookie:_xid", NOW + MIN), true);
   assert.equal(T.isUndone(s, "cookie:_xid"), true);
+  assert.equal(T.counts(s).undone, 1, "an allowed decision is not counted as stopped by breakage");
   assert.equal(T.fire(s, "cookie:_xid", "a.example", NOW + 2 * MIN), null, "an undone decision never fires");
   assert.equal(T.undo(s, "cookie:missing"), false);
   T.propose(s, {kind: "url", subject: "t.example/p", max: "T2", now: NOW});

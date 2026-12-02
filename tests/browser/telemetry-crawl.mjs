@@ -1,5 +1,5 @@
 // Opt-in training crawl for the offline URL classifier. NOT part of `node --test`; it contacts the public sites below.
-//   node tests/browser/telemetry-crawl.mjs [--feeds DIR] [--chrome PATH] [--out FILE.jsonl] [--settle MS] [--sites N]
+//   node tests/browser/telemetry-crawl.mjs [--feeds DIR] [--chrome PATH] [--out FILE.jsonl] [--settle MS] [--sites N] [--from I]
 //
 // Builds the Chrome companion with the full lists, then visits each site once in headless Chrome with a throwaway
 // profile and no proxy, the way real-sites.mjs does: read-only, it never clicks, types, signs in or accepts anything.
@@ -64,36 +64,48 @@ const sink = http.createServer((req, res) => {
 await new Promise((r) => sink.listen(0, "127.0.0.1", r));
 const port = sink.address().port;
 
-let browser = null;
+let browser = null, build0 = null;
+const from = Number(opt("--from", "0"));
+async function start() {
+  const profile = fs.mkdtempSync(path.join(work, "profile-"));
+  browser = launch({bin: chromeBin, profile, timeout: 45000, args: ["--no-proxy-server", `--host-resolver-rules=MAP egress-guard.invalid 127.0.0.1:${port}`,
+    "--disable-features=HttpsFirstBalancedModeAutoEnable,OptimizationHints,MediaRouter,Translate", "--window-size=1280,900"]});
+  await browser.cdp("Browser.getVersion");
+  const loaded = await browser.cdp("Extensions.loadUnpacked", {path: path.join(work, "dist", "chrome")});
+  if (loaded.id !== build0.extensionId) throw new Error(`unexpected extension id ${loaded.id}`);
+  const sw = await attachWorker(browser.cdp, loaded.id);
+  await browser.evaluate(sw.sessionId, "__EGBackground.ready.then(() => __EGBackground.learning.loaded())");
+  return loaded.id;
+}
+async function flush(extId) {
+  const worker = await attachWorker(browser.cdp, extId, {tries: 10}).catch(() => null);
+  if (worker) await Promise.race([browser.evaluate(worker.sessionId, "__EGBackground.learning.flush()").catch(() => {}), sleep(15000)]);
+}
 try {
   const lists = loadLists(feeds, {log: (m) => console.log(`note: ${m}`)});
   const filters = await loadFilters(defaultFiltersDir(), {offline: true, log: (m) => console.log(`note: ${m}`)});
-  const built = build({out: path.join(work, "dist"), lists, filters});
-  const profile = path.join(work, "profile");
-  fs.mkdirSync(profile);
-  browser = launch({bin: chromeBin, profile, args: ["--no-proxy-server", `--host-resolver-rules=MAP egress-guard.invalid 127.0.0.1:${port}`,
-    "--disable-features=HttpsFirstBalancedModeAutoEnable,OptimizationHints,MediaRouter,Translate", "--window-size=1280,900"]});
-  const {cdp, evaluate} = browser;
-  await cdp("Browser.getVersion");
-  const loaded = await cdp("Extensions.loadUnpacked", {path: path.join(work, "dist", "chrome")});
-  if (loaded.id !== built.extensionId) throw new Error(`unexpected extension id ${loaded.id}`);
-  const sw = await attachWorker(cdp, loaded.id);
-  await evaluate(sw.sessionId, "__EGBackground.ready.then(() => __EGBackground.learning.loaded())");
-  console.log(`crawling ${urls.length} sites; batches -> ${out}`);
-  for (const [i, url] of urls.entries()) {
-    const {targetId} = await cdp("Target.createTarget", {url: "about:blank"});
-    const {sessionId} = await cdp("Target.attachToTarget", {targetId, flatten: true});
+  build0 = build({out: path.join(work, "dist"), lists, filters});
+  let extId = await start();
+  console.log(`crawling ${urls.length - from} sites; batches -> ${out}`);
+  for (let i = from; i < urls.length; i++) {
+    const url = urls[i];
     try {
-      await Promise.race([cdp("Page.navigate", {url}, sessionId), sleep(20000)]);
+      const {targetId} = await browser.cdp("Target.createTarget", {url: "about:blank"});
+      const {sessionId} = await browser.cdp("Target.attachToTarget", {targetId, flatten: true});
+      await Promise.race([browser.cdp("Page.navigate", {url}, sessionId), sleep(20000)]);
       await sleep(settle);
-      await Promise.race([evaluate(sessionId, "window.scrollTo(0, document.body.scrollHeight / 2)").catch(() => {}), sleep(2000)]);
+      await Promise.race([browser.evaluate(sessionId, "window.scrollTo(0, document.body.scrollHeight / 2)").catch(() => {}), sleep(2000)]);
       await sleep(1500);
-    } catch (error) { console.log(`  ${url}: ${error.message.split("\n")[0]}`); }
-    await cdp("Target.closeTarget", {targetId}).catch(() => {});
+      await Promise.race([browser.cdp("Target.closeTarget", {targetId}).catch(() => {}), sleep(5000)]);
+    } catch (error) {
+      // A hung browser: keep what it collected if it still answers, then start a fresh one and go on.
+      console.log(`  ${url}: ${error.message.split("\n")[0]}; restarting Chrome`);
+      await flush(extId).catch(() => {});
+      await browser.close();
+      extId = await start();
+    }
     if (i % 10 === 9 || i === urls.length - 1) {
-      // Re-attach if the worker was restarted, then send what it collected.
-      const worker = await attachWorker(cdp, loaded.id).catch(() => null);
-      if (worker) await evaluate(worker.sessionId, "__EGBackground.learning.flush()").catch(() => {});
+      await flush(extId);
       console.log(`  ${i + 1}/${urls.length} sites, ${batches} batches`);
     }
   }

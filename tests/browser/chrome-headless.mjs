@@ -498,8 +498,8 @@ try {
     demoted && reached("learned-url.test", "/collect/v9") && urlAfter.on.length === 0, JSON.stringify({demoted, urlAfter}));
   await swEval(`__EGBackground.handle({type: "resume-site", tabUrl: "http://url-b.test:${port}/url-page"}, ${POPUP})`);
   const summary = await swEval(`__EGBackground.handle({type: "popup-state", tabUrl: "http://url-c.test:${port}/url-page", tabId: -1}, ${POPUP}).then((s) => s.learning)`);
-  check("popup: learned decisions are counted as watching, acting and stopped",
-    summary && summary.counts && summary.counts.active >= 2 && summary.counts.demoted >= 2 && Number.isInteger(summary.counts.shadow),
+  check("popup: learned decisions are counted as watching, acting, stopped and allowed",
+    summary && summary.counts && summary.counts.active >= 2 && summary.counts.demoted >= 1 && summary.counts.undone >= 1 && summary.counts.shadow >= 1,
     JSON.stringify(summary && summary.counts));
 
   // ---- telemetry to the local learning store -----------------------------------------------------------------------
@@ -530,6 +530,28 @@ try {
   learnPosts.length = 0;
   const next = await swEval("__EGBackground.learning.flush()");
   check("telemetry: a batch the guard does not take is dropped, never queued", refused.sent === 0 && next.sent === 0 && learnPosts.length === 0, JSON.stringify({refused, next}));
+
+  if (shots) {
+    // Settings -> Learned trackers, as the popup shows it after the learning checks (360 px wide, light and dark).
+    const pop = (await cdp("Target.attachToTarget", {targetId: (await cdp("Target.createTarget", {url: "about:blank"})).targetId, flatten: true})).sessionId;
+    await cdp("Page.enable", {}, pop);
+    for (const scheme of ["light", "dark"]) {
+      await cdp("Emulation.setEmulatedMedia", {features: [{name: "prefers-color-scheme", value: scheme}]}, pop);
+      await cdp("Emulation.setDeviceMetricsOverride", {width: 360, height: 600, deviceScaleFactor: 2, mobile: false}, pop);
+      await navigate(pop, `chrome-extension://${id}/popup.html`);
+      await evaluate(pop, "document.getElementById('tab-settings').click()");
+      await until(pop, "!document.getElementById('learning-group').hidden", "popup learning section rendered");
+      await sleep(300);
+      // The popup scrolls inside a fixed height, as Chrome shows it: scroll the section to the top and take the viewport.
+      await evaluate(pop, "document.getElementById('learning-group').scrollIntoView({block: 'start'})");
+      await sleep(200);
+      const {data} = await cdp("Page.captureScreenshot", {format: "png"}, pop);
+      fs.writeFileSync(path.join(shots, `learning-${scheme}.png`), Buffer.from(data, "base64"));
+      console.log(`screenshot ${path.join(shots, `learning-${scheme}.png`)}`);
+    }
+    // Close it again: a second open tab takes focus from the page the consent checks click in.
+    await cdp("Target.closeTarget", {targetId: (await cdp("Target.getTargets")).targetInfos.find((t) => t.url.includes("popup.html")).targetId});
+  }
 
   // ---- cookie consent: reject, read back, never accept by script ---------------------------------------------------
   await navigate(page, `http://consent.test:${port}/consent-accepted`);
