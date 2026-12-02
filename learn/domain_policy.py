@@ -40,7 +40,9 @@ SENSITIVE = re.compile(
     r"braintree|adyen|klarna|affirm|afterpay|plaid|update|updates|swupdate|softwareupdate|upgrade|download|dl|"
     r"ocsp\d?|crl\d?|pki|certs?|acme|captcha|recaptcha|hcaptcha|turnstile|challenges?|arkoselabs|funcaptcha|"
     r"perimeterx|px-cdn|px-cloud|datadome|kount|sift|siftscience|forter|riskified|signifyd|threatmetrix|"
-    r"online-metrix|iovation|seon|fraud|antifraud|risk|riskid|fingerprintjs|bot-?detect\w*)(?:$|[.\-_\d])")
+    r"online-metrix|iovation|seon|fraud|antifraud|risk|riskid|fingerprintjs|bot-?detect\w*|px-client|humansecurity|"
+    r"consent|cmp|cookielaw|onetrust|cookiebot|cookieyes|trustarc|didomi|usercentrics|privacy-mgmt|sourcepoint|"
+    r"osano|termly|hs-banner|privacy)(?:$|[.\-_\d])")
 SENSITIVE_REGISTRABLES = frozenset("""
 apple.com icloud.com mzstatic.com cdn-apple.com apple-cloudkit.com microsoft.com windowsupdate.com live.com
 microsoftonline.com msftauth.net msauth.net office.com google.com gstatic.com googleapis.com gvt1.com gvt2.com
@@ -49,6 +51,8 @@ usertrust.com comodoca.com godaddy.com pki.goog amazontrust.com stripe.com strip
 braintreegateway.com adyen.com klarna.com plaid.com okta.com auth0.com duosecurity.com onelogin.com 1password.com
 hcaptcha.com recaptcha.net arkoselabs.com funcaptcha.com perimeterx.net px-cloud.net datadome.co kount.net sift.com
 forter.com riskified.com signifyd.com online-metrix.net iovation.com seon.io cloudflare.com challenges.cloudflare.com
+px-client.net px-cdn.net perimeterx.com humansecurity.com cookielaw.org onetrust.com cookiebot.com trustarc.com
+consensu.org privacy-mgmt.com usercentrics.eu didomi.io
 """.split())
 
 
@@ -171,6 +175,8 @@ def decide(rows: list[dict], scores: dict, report: dict, *, brands: set[str], al
             reason = "first-party infrastructure of a site this Mac uses"
         elif 0 < row["ev"].get("tranco_rank", 0) <= POPULAR_RANK:
             reason = "popular registrable domain"
+        elif row["ev"].get("rcode") == 3:
+            reason = "no longer resolves (nothing to block)"
         signal = second_signal(head, row["ev"])
         if reason is None and signal is None:
             reason = "no second signal"
