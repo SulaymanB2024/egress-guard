@@ -18,6 +18,13 @@ Tables
                  subresources, T3 DNS sinkhole).
   promotions     every tier change of a learned host, with the reason. Demotions keep a host out of later promotion.
   metrics        daily numbers for the weekly report.
+  list_snapshots every date a feed was snapshotted (live runs and backfilled history). The gap between two dates is how
+                 precisely an add is dated: a domain first seen on a snapshot was added some time after the one before.
+  datasets       provenance of derived sets (a Tranco list ID, the months used), one row per named set.
+  benign         domains known not to be trackers or threats, by named set (see learn/benign.py).
+
+Sources named hist:<feed> are backfilled from public history (learn/history.py); live feeds keep their plain names, so
+live and backfilled history never mix. Both are read through learn/labels.py.
 
 Learned feeds (the only thing enforcement reads): FEEDS_DIR / f"learned-{layer}-{tier}.txt", one host per line after
 "#" header lines. Consumers ignore every learned feed while FEEDS_DIR / "OFF" exists (kill switch).
@@ -67,6 +74,10 @@ CREATE TABLE IF NOT EXISTS promotions(
   action TEXT NOT NULL CHECK(action IN ('promote', 'demote', 'hold')), model TEXT, why TEXT);
 CREATE INDEX IF NOT EXISTS promotions_host ON promotions(host);
 CREATE TABLE IF NOT EXISTS metrics(day TEXT NOT NULL, name TEXT NOT NULL, value REAL NOT NULL, PRIMARY KEY(day, name));
+CREATE TABLE IF NOT EXISTS list_snapshots(source TEXT NOT NULL, date TEXT NOT NULL, entries INTEGER, PRIMARY KEY(source, date));
+CREATE TABLE IF NOT EXISTS datasets(name TEXT PRIMARY KEY, kind TEXT NOT NULL, created TEXT NOT NULL, detail TEXT);
+CREATE TABLE IF NOT EXISTS benign(
+  set_name TEXT NOT NULL, domain TEXT NOT NULL, rank REAL, mixed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(set_name, domain)) WITHOUT ROWID;
 """
 
 
@@ -93,6 +104,12 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     db.execute("PRAGMA synchronous=NORMAL")
     db.execute("PRAGMA busy_timeout=10000")
     db.executescript(SCHEMA)
+    if db.execute("SELECT 1 FROM list_sources LIMIT 1").fetchone() and not db.execute("SELECT 1 FROM list_snapshots LIMIT 1").fetchone():
+        with db:  # feeds recorded before list_snapshots existed: their baseline and last snapshot dates are known (a write, so only once)
+            db.execute("INSERT OR IGNORE INTO list_snapshots(source, date, entries) SELECT source, baseline_date, NULL FROM list_sources "
+                       "WHERE baseline_date IS NOT NULL")
+            db.execute("INSERT OR IGNORE INTO list_snapshots(source, date, entries) SELECT source, last_snapshot, entries FROM list_sources "
+                       "WHERE last_snapshot IS NOT NULL")
     return db
 
 
@@ -151,6 +168,16 @@ def add_feedback(db: sqlite3.Connection, layer: str, host: str, signal: str, sit
                    (ts or time.time(), layer, site, host.lower(), signal, detail))
 
 
+def snapshot_name(source: str) -> str:
+    """File stem for a source's snapshot files ("hist:hagezi-tif" -> "hist_hagezi-tif"); plain names are unchanged."""
+    return source.replace(":", "_").replace("/", "_")
+
+
+def snapshot_dates(db: sqlite3.Connection, source: str) -> list[str]:
+    """Every date this source was snapshotted, oldest first."""
+    return [r[0] for r in db.execute("SELECT date FROM list_snapshots WHERE source=? ORDER BY date", (source,))]
+
+
 def record_snapshot(db: sqlite3.Connection, source: str, kind: str, domains: Iterable[str], *, date: str | None = None,
                     url: str | None = None, license: str | None = None, snapshots: Path | None = None) -> dict:
     """Diff today's feed against the last snapshot kept for it and record adds and removes in list_changes.
@@ -163,13 +190,16 @@ def record_snapshot(db: sqlite3.Connection, source: str, kind: str, domains: Ite
     snapshots = Path(snapshots) if snapshots else learn_dir() / "snapshots"
     snapshots.mkdir(parents=True, exist_ok=True, mode=0o700)
     current = {d.strip().lower().rstrip(".") for d in domains if d and d.strip() and not d.startswith("#")}
-    file = snapshots / f"{source}.txt.gz"
+    file = snapshots / f"{snapshot_name(source)}.txt.gz"
     first = not file.exists()
+    last = None if first else db.execute("SELECT last_snapshot FROM list_sources WHERE source=?", (source,)).fetchone()
+    if last and last[0] and date < last[0]:
+        raise ValueError(f"{source}: snapshot dated {date} is older than the last one ({last[0]}); history is recorded in order")
     previous = set() if first else set(gzip.decompress(file.read_bytes()).decode().split("\n")) - {""}
     added, removed = (set(), set()) if first else (current - previous, previous - current)
     body = gzip.compress("\n".join(sorted(current)).encode(), mtime=0)
     if first:
-        (snapshots / f"{source}.baseline.txt.gz").write_bytes(body)
+        (snapshots / f"{snapshot_name(source)}.baseline.txt.gz").write_bytes(body)
     with db:
         db.executemany("INSERT OR IGNORE INTO list_changes(date, source, domain, change) VALUES(?,?,?,?)",
                        [(date, source, d, "add") for d in sorted(added)] + [(date, source, d, "remove") for d in sorted(removed)])
@@ -177,6 +207,7 @@ def record_snapshot(db: sqlite3.Connection, source: str, kind: str, domains: Ite
                    "ON CONFLICT(source) DO UPDATE SET kind=excluded.kind, url=coalesce(excluded.url, url), "
                    "license=coalesce(excluded.license, license), last_snapshot=excluded.last_snapshot, entries=excluded.entries",
                    (source, kind, url, license, date, date, len(current)))
+        db.execute("INSERT OR REPLACE INTO list_snapshots(source, date, entries) VALUES(?,?,?)", (source, date, len(current)))
     tmp = file.with_suffix(".tmp")
     tmp.write_bytes(body)
     os.replace(tmp, file)
@@ -186,7 +217,7 @@ def record_snapshot(db: sqlite3.Connection, source: str, kind: str, domains: Ite
 def baseline(source: str, snapshots: Path | None = None) -> set[str]:
     """Domains a feed listed when observation began (no lead time can be claimed on these)."""
     snapshots = Path(snapshots) if snapshots else learn_dir() / "snapshots"
-    file = snapshots / f"{source}.baseline.txt.gz"
+    file = snapshots / f"{snapshot_name(source)}.baseline.txt.gz"
     return set(gzip.decompress(file.read_bytes()).decode().split("\n")) - {""} if file.exists() else set()
 
 
