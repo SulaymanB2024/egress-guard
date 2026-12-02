@@ -159,6 +159,14 @@ class SourceTests(TempStore):
         now = domain_sources.ListIndex({"pro": "mixed"}, hosts, as_of="2026-11-10", db=self.db)
         self.assertEqual(past.listed_by("ok.example"), set())
         self.assertEqual(now.listed_by("ok.example"), {"pro"})
+        # backfilled history is kept as dated files and read through learn/labels.py
+        store.record_history(self.db, "hist:ep", "tracker", ["old.example"], date="2026-10-01")
+        store.record_history(self.db, "hist:ep", "tracker", ["old.example", "ok.example"], date="2026-11-08")
+        hist = {"hist:ep": "tracker"}
+        self.assertEqual(domain_sources.ListIndex(hist, hosts, as_of="2026-11-05", db=self.db).listed_by("ok.example"), set())
+        self.assertEqual(domain_sources.ListIndex(hist, hosts, db=self.db).listed_by("ok.example"), {"hist:ep"})
+        self.assertEqual(domain_sources.history_membership(self.db, "hist:ep", {"ok.example"}, ["2026-09-01", "2026-11-09"]),
+                         {"2026-09-01": set(), "2026-11-09": {"ok.example"}})
 
     def test_compiled_list_syntax(self):
         path = self.tmp / "blocked-names.txt"

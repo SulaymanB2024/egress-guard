@@ -31,9 +31,7 @@ def file_names(path: Path) -> set[str]:
 
 
 def snapshot_dates(db, source: str, after: str, end: str) -> list[str]:
-    return [d for (d,) in db.execute("SELECT date FROM list_snapshots WHERE source=? AND date>? AND date<=? "
-                                     "ORDER BY date", (source, after, end))] if db.execute(
-        "SELECT name FROM sqlite_master WHERE name='list_snapshots'").fetchone() else [end]
+    return [d for d in store.snapshot_dates(db, source) if after < d <= end]
 
 
 def listed(host: str, names: set[str]) -> bool:

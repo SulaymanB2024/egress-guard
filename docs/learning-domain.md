@@ -125,8 +125,9 @@ shadowed (T0), one passed every gate and was promoted after a hand check (an ad-
 already ended at a listed name). Behaviour evidence (sites, beacons) starts once the browser and proxy layers write
 observations, which is where most second signals are expected to come from.
 
-**DNS filter cost** (local resolver, 3,000 queries per class, feed on vs off back to back): blocked names p50 64 vs
-72 µs, cached normal names 72 vs 78 µs, i.e. unchanged within noise. The learned name itself answered in 65 µs from
-its own entry instead of 31 ms through an upstream CNAME check. The kill switch (`feeds/OFF`) republished the list
+**DNS filter cost** (local resolver, 3,000 queries per class, two on/off cycles back to back under the same load):
+blocked names p50 64–71 µs with the learned feed vs 71–72 µs without, cached normal names 72–80 vs 78–79 µs, i.e.
+unchanged within noise. The learned name itself answered in 65–70 µs from its own entry instead of 31–71 ms through an
+upstream CNAME check. The kill switch (`feeds/OFF`) republished the list
 without the learned names in 53 s with the list agent idle and within one agent run (about 3 minutes) when it landed
 mid-run.
