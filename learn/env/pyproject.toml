@@ -1,0 +1,13 @@
+[project]
+name = "egress-guard-learn"
+version = "0.1.0"
+description = "Offline training environment for Egress Guard's learning loop. Not part of the shipped package."
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "numpy>=2.0",
+    "scikit-learn>=1.5",
+    "lightgbm>=4.5",
+]
+
+[tool.uv]
+package = false

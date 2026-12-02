@@ -42,3 +42,17 @@ The optional on-device classifier uses Chrome's Prompt API. Model weights are ma
 SponsorBlock timing data is not bundled. Its noncommercial, attribution and share-alike terms apply separately from this application's MIT code license. Exports retain the provider, license link, retrieval time and description of format changes. Preserve that information when sharing exports; the code license does not relicense community data.
 
 The reference screenshots under `docs/design/references` illustrate AdGuard, Objective-See and Mullvad interfaces for design review. Their copyrights remain with those upstream owners; the application's MIT license does not apply to those images. Sources and uses are listed in [DESIGN_REFERENCES.md](DESIGN_REFERENCES.md).
+
+## Learning loop (local, offline)
+
+The domain learner (`learn/domain_*.py`, see `docs/learning-domain.md`) downloads reference data into the local learning folder at night and uses it only on this machine; none of it is bundled, committed or redistributed, except the small Unicode table below. Its training environment (`learn/env`, managed by uv) is never part of the shipped package.
+
+| Component | Role | License/source |
+| --- | --- | --- |
+| Unicode confusables (UTS #39, 18.0.0) | Subset vendored in `learn/data/confusables-ascii.json`: single code points whose prototype is ASCII, for look-alike skeletons | [Unicode License v3](https://www.unicode.org/license.txt); [source](https://www.unicode.org/Public/security/latest/confusables.txt) |
+| HaGeZi NRD lists (base data Stamus Labs) | Newly registered domains, kept as dated local snapshots for registration age | [GPL-3.0](https://github.com/hagezi/nrd/blob/main/LICENSE) |
+| Tranco top 1M | Popularity prior and a never-promote guard for popular registrable domains | [Tranco](https://tranco-list.eu/); its input rankings carry their own terms (CC BY, CC BY-SA, CC BY-NC); local use only |
+| iptoasn.com ip2asn | Address-to-ASN table for infrastructure neighbours | [PDDL 1.0](https://opendatacommons.org/licenses/pddl/1.0/) |
+| numpy, SciPy, scikit-learn, LightGBM | Training environment only | BSD-3-Clause (numpy, SciPy, scikit-learn), [MIT](https://github.com/microsoft/LightGBM/blob/master/LICENSE) (LightGBM) |
+
+Look-alike permutations are first-party code written from dnstwist's published fuzzer descriptions; no dnstwist code is included.
