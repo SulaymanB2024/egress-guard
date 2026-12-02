@@ -2,11 +2,14 @@
 
     python3 -B -m learn.history backfill [--sources NAME,...] [--months 24] [--weekly-weeks 26]
     python3 -B -m learn.history status
+    python3 -B -m learn.history migrate     (one-off: turn hist:* rows written by an earlier version into snapshot files)
 
-Each feed is written into list_changes under a hist:<feed> source (live feeds keep their plain names, so live and
-backfilled history never mix) by the same store.record_snapshot the nightly recorder uses: the oldest snapshot is the
-baseline, every later one records the domains added and removed. Two ways to get the snapshots, both sparse (single
-files, no clones) and both treated as data only:
+Each feed is kept as snapshot files under snapshots/hist/<feed>/<date>.txt.gz (learn/snapshots.py) with a hist:<feed>
+source in list_sources / list_snapshots (live feeds keep their plain names, so live and backfilled history never mix): the
+oldest snapshot is the baseline and the label reader derives every change from consecutive snapshots. Nothing is bulk-loaded
+into the database. One writer, feeds one after another (downloads of the next snapshot overlap with recording the current),
+and the job refuses to start when the disk has less than --min-free-gb free. Two ways to get the snapshots, both sparse
+(single files, no clones) and both treated as data only:
 
   git      EasyList / EasyPrivacy (github.com/easylist/easylist, full history): monthly snapshots plus weekly ones for the
            recent weeks, each the repository at that date, host rules only. Allowlist rules (@@||host^) go to
@@ -155,10 +158,6 @@ def _blob(feed: Feed, sha: str, path: str, blob: str, cache: Path) -> str:
     return text
 
 
-def _checkpoint(db) -> None:
-    db.execute("PRAGMA wal_checkpoint(PASSIVE)")
-
-
 def backfill_git(db, feed: Feed, dates: list[date], cache: Path, log) -> list[dict]:
     cache.mkdir(parents=True, exist_ok=True, mode=0o700)
     allow_source = feed.source + "-allow"
@@ -180,9 +179,8 @@ def backfill_git(db, feed: Feed, dates: list[date], cache: Path, log) -> list[di
             b, a = names.parse_adblock(text)
             blocks |= b
             allows |= a
-        r = store.record_snapshot(db, feed.source, feed.kind, blocks, date=day.isoformat(), url=feed.url, license=feed.license)
-        store.record_snapshot(db, allow_source, "benign", allows, date=day.isoformat(), url=feed.url, license=feed.license)
-        _checkpoint(db)
+        r = store.record_history(db, feed.source, feed.kind, blocks, date=day.isoformat(), url=feed.url, license=feed.license)
+        store.record_history(db, allow_source, "benign", allows, date=day.isoformat(), url=feed.url, license=feed.license)
         refs.append({"date": day.isoformat(), "ref": sha, "committed": committed, "entries": r["entries"], "allowed": len(allows)})
         log(f"{feed.source:24s} {day}  {sha[:8]}  {r['entries']:>8,}  " + ("baseline" if r["baseline"] else f"+{r['added']} -{r['removed']}")
             + f"   allow {len(allows):,}")
@@ -205,28 +203,40 @@ def wayback_captures(url: str, since: date) -> list[tuple[str, str]]:
 def backfill_wayback(db, feed: Feed, since: date, today: date, log, min_ratio: float = 0.2) -> list[dict]:
     last = db.execute("SELECT last_snapshot FROM list_sources WHERE source=?", (feed.source,)).fetchone()
     last = last[0] if last else ""
-    captures = [(ts, d) for ts, d in wayback_captures(feed.url, since)]
-    refs, previous_entries, previous_digest = [], None, None
+    captures = wayback_captures(feed.url, since)
     jobs = [(f"{ts[:4]}-{ts[4:6]}-{ts[6:8]}", ts, d) for ts, d in captures] + [(today.isoformat(), "live", "")]
+    todo, previous_digest = [], None
     for day, ts, digest in jobs:
         if day <= last or digest and digest == previous_digest:
             continue
         previous_digest = digest or previous_digest
+        todo.append((day, ts))
+
+    def fetch(job):
+        day, ts = job
         url = feed.url if ts == "live" else f"https://web.archive.org/web/{ts}id_/{feed.url}"
         try:
-            domains = names.parse_plain(http_get(url).decode("utf-8", errors="replace"))
+            return names.parse_plain(http_get(url).decode("utf-8", errors="replace")), None
         except (RuntimeError, urllib.error.HTTPError, ValueError) as exc:
-            log(f"{feed.source:24s} {day}  skipped: {exc}")
-            continue
-        entries = len(domains)
-        if entries < 1000 or (previous_entries and entries < previous_entries * min_ratio):
-            log(f"{feed.source:24s} {day}  skipped: {entries:,} entries looks like a truncated capture (was {previous_entries})")
-            continue
-        r = store.record_snapshot(db, feed.source, feed.kind, domains, date=day, url=feed.url, license=feed.license)
-        previous_entries = entries
-        _checkpoint(db)
-        refs.append({"date": day, "ref": ts, "entries": entries})
-        log(f"{feed.source:24s} {day}  {ts:>14s}  {entries:>9,}  " + ("baseline" if r["baseline"] else f"+{r['added']} -{r['removed']}"))
+            return None, exc
+
+    refs, previous_entries = [], None
+    with ThreadPoolExecutor(1) as pool:  # the next download overlaps with recording the current snapshot; recording stays single-threaded
+        pending = pool.submit(fetch, todo[0]) if todo else None
+        for i, (day, ts) in enumerate(todo):
+            domains, exc = pending.result()
+            pending = pool.submit(fetch, todo[i + 1]) if i + 1 < len(todo) else None
+            if exc:
+                log(f"{feed.source:24s} {day}  skipped: {exc}")
+                continue
+            entries = len(domains)
+            if entries < 1000 or (previous_entries and entries < previous_entries * min_ratio):
+                log(f"{feed.source:24s} {day}  skipped: {entries:,} entries looks like a truncated capture (was {previous_entries})")
+                continue
+            r = store.record_history(db, feed.source, feed.kind, domains, date=day, url=feed.url, license=feed.license)
+            previous_entries = entries
+            refs.append({"date": day, "ref": ts, "entries": entries})
+            log(f"{feed.source:24s} {day}  {ts:>14s}  {entries:>9,}  " + ("baseline" if r["baseline"] else f"+{r['added']} -{r['removed']}"))
     return refs
 
 
@@ -234,8 +244,6 @@ def backfill_wayback(db, feed: Feed, since: date, today: date, log, min_ratio: f
 
 def backfill(feed: Feed, *, today: date, months: int, weekly_weeks: int, cache: Path, log=print) -> int:
     db = store.connect()
-    db.execute("PRAGMA busy_timeout=900000")  # feeds record in parallel; a large feed's transaction can hold the lock a while
-    db.execute("PRAGMA journal_size_limit=268435456")  # a million-row snapshot must not leave a multi-GB write-ahead log on disk
     try:
         since = schedule(today, months, 0)[0]
         if feed.method == "git":
@@ -257,17 +265,81 @@ def backfill(feed: Feed, *, today: date, months: int, weekly_weeks: int, cache: 
 
 
 def status(db) -> None:
+    from learn import snapshots
     rows = db.execute("SELECT source, kind, baseline_date, last_snapshot, entries FROM list_sources WHERE source LIKE 'hist:%' ORDER BY source").fetchall()
     for source, kind, first, last, entries in rows:
-        gaps = []
         dates = store.snapshot_dates(db, source)
-        for a, b in zip(dates, dates[1:]):
-            gaps.append((date.fromisoformat(b) - date.fromisoformat(a)).days)
-        adds, removes = (db.execute("SELECT sum(change='add'), sum(change='remove') FROM list_changes WHERE source=?", (source,)).fetchone())
+        gaps = [(date.fromisoformat(b) - date.fromisoformat(a)).days for a, b in zip(dates, dates[1:])]
+        mb = snapshots.Series(source).size() / 1e6
         print(f"{source:28s} {kind:8s} {first}..{last}  {len(dates):>3} snapshots  max gap {max(gaps, default=0):>3} d  "
-              f"{entries or 0:>9,} entries  +{adds or 0:,} -{removes or 0:,}")
+              f"{entries or 0:>9,} entries  {mb:,.0f} MB")
     if not rows:
         print("no backfilled history yet: python3 -B -m learn.history backfill")
+
+
+def migrate(db, log=print) -> dict:
+    """Turn hist:* rows written by an earlier version (baseline file + one row per add/remove) into snapshot files, check each
+    result against the last snapshot that version kept, then drop the rows. Needs no network. Dropping and recreating the
+    table frees the space in one cheap step (a million-row DELETE would write a multi-GB write-ahead log); `VACUUM` then
+    returns the pages to the disk."""
+    import gzip
+    from learn import snapshots
+    store.require_free(5, "history migration")
+    sources = [r[0] for r in db.execute("SELECT DISTINCT source FROM list_changes WHERE source LIKE 'hist:%' ORDER BY source")]
+    sources += [s for (s,) in db.execute("SELECT source FROM list_sources WHERE source LIKE 'hist:%'") if s not in sources]
+    snap_dir = store.learn_dir() / "snapshots"
+    report = {}
+    for source in sources:
+        series = snapshots.Series(source)
+        if series.exists():
+            log(f"{source}: already files, skipped")
+            continue
+        base_file = snap_dir / f"{store.snapshot_name(source)}.baseline.txt.gz"
+        members = set(gzip.decompress(base_file.read_bytes()).decode().split("\n")) - {""}
+        dates = store.snapshot_dates(db, source)
+        base_date = dates[0]
+        series.write(base_date, members)
+        for date_ in dates[1:]:  # one date's rows at a time: a feed can hold millions of rows in all
+            for domain, change in db.execute("SELECT domain, change FROM list_changes WHERE date=? AND source=?", (date_, source)).fetchall():
+                members.add(domain) if change == "add" else members.discard(domain)
+            series.write(date_, members)
+        extra = db.execute("SELECT count(*) FROM list_changes WHERE source=? AND date>?", (source, dates[-1])).fetchone()[0]
+        if extra:
+            raise RuntimeError(f"{source}: {extra} change rows are dated after its last snapshot; nothing was dropped")
+        last_file = snap_dir / f"{store.snapshot_name(source)}.txt.gz"
+        if last_file.exists():
+            kept = set(gzip.decompress(last_file.read_bytes()).decode().split("\n")) - {""}
+            if kept != members:
+                raise RuntimeError(f"{source}: replaying the rows gives {len(members):,} names but the last snapshot kept has {len(kept):,}; nothing was dropped")
+        report[source] = {"snapshots": len(series.dates()), "entries": len(members), "mb": round(series.size() / 1e6, 1)}
+        log(f"{source}: {len(series.dates())} snapshot files, {len(members):,} names at {dates[-1]}, {series.size() / 1e6:,.0f} MB")
+    rows = db.execute("SELECT count(*) FROM list_changes WHERE source LIKE 'hist:%'").fetchone()[0]
+    if rows:
+        log(f"dropping {rows:,} hist change rows")
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        db.execute("BEGIN IMMEDIATE")  # one atomic step: no other process ever sees the table missing
+        try:
+            db.execute("CREATE TABLE list_changes_keep AS SELECT date, source, domain, change FROM list_changes WHERE source NOT LIKE 'hist:%'")
+            db.execute("DROP TABLE list_changes")
+            db.execute("CREATE TABLE list_changes(date TEXT NOT NULL, source TEXT NOT NULL, domain TEXT NOT NULL, "
+                       "change TEXT NOT NULL CHECK(change IN ('add', 'remove')), PRIMARY KEY(source, domain, date, change))")
+            db.execute("INSERT INTO list_changes SELECT date, source, domain, change FROM list_changes_keep")
+            db.execute("DROP TABLE list_changes_keep")
+            db.execute("CREATE INDEX list_changes_domain ON list_changes(domain)")
+            db.execute("CREATE INDEX list_changes_date ON list_changes(date)")
+            db.execute("COMMIT")
+        except Exception:
+            db.execute("ROLLBACK")
+            raise
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    for source in report:
+        for suffix in (".baseline.txt.gz", ".txt.gz"):
+            (snap_dir / f"{store.snapshot_name(source)}{suffix}").unlink(missing_ok=True)
+    log("vacuum")
+    store.require_free(2, "VACUUM")
+    db.execute("VACUUM")
+    db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    return report
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -277,36 +349,34 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--sources", default=",".join(FEED_BY_NAME), help="comma list of: " + ", ".join(FEED_BY_NAME))
     b.add_argument("--months", type=int, default=24)
     b.add_argument("--weekly-weeks", type=int, default=26, help="git feeds also get a snapshot every Monday of these last weeks")
-    b.add_argument("--jobs", type=int, default=2, help="feeds fetched at once")
+    b.add_argument("--min-free-gb", type=float, default=30.0, help="refuse to start with less free disk than this")
     b.add_argument("--cache", type=Path, help="where unchanged git files are kept (default: <learn dir>/history-cache)")
     sub.add_parser("status", help="show what has been backfilled")
+    sub.add_parser("migrate", help="convert hist:* rows from an earlier version into snapshot files, then drop the rows and VACUUM")
     args = parser.parse_args(argv)
     if args.command == "status":
-        db = store.connect()
-        status(db)
+        status(store.connect_readonly())
+        return 0
+    if args.command == "migrate":
+        migrate(store.connect())
+        status(store.connect_readonly())
         return 0
     chosen = []
     for name in (n.strip() for n in args.sources.split(",") if n.strip()):
         if name not in FEED_BY_NAME:
             parser.error(f"unknown source {name!r}")
         chosen.append(FEED_BY_NAME[name])
+    store.require_free(args.min_free_gb, "label history backfill")
     cache = args.cache or store.learn_dir() / "history-cache"
     today = date.today()
     failed = 0
-
-    def run(feed: Feed) -> int:
+    for feed in chosen:  # one writer, one feed at a time
         try:
-            return backfill(feed, today=today, months=args.months, weekly_weeks=args.weekly_weeks, cache=cache,
-                            log=lambda s: print(s, flush=True))
+            backfill(feed, today=today, months=args.months, weekly_weeks=args.weekly_weeks, cache=cache, log=lambda s: print(s, flush=True))
         except Exception as exc:  # one feed failing must not stop the others
             print(f"{feed.source}: FAILED {type(exc).__name__}: {exc}", flush=True)
-            return -1
-
-    with ThreadPoolExecutor(max(1, args.jobs)) as pool:
-        for feed, n in zip(chosen, pool.map(run, chosen)):
-            failed += n < 0
-    db = store.connect()
-    status(db)
+            failed += 1
+    status(store.connect_readonly())
     return 1 if failed else 0
 
 
