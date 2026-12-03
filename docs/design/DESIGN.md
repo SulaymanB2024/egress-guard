@@ -1,5 +1,7 @@
 # Egress Guard design system
 
+December 3 direction: neutral macOS grounds, charcoal typography and controls; hue only for state. The latest user direction supersedes the former forest palette.
+
 One system for every surface: the Chrome extension popup, the extension's full pages (threat warning, scanner-link interstitial, click-to-load placeholder), the web dashboard, the KPI scorecard and the native Mac app. Every rule below can be checked by measurement or by a yes/no question. If a rule and a mockup disagree, the rule wins and the mockup is a bug.
 
 | File | What it is |
@@ -81,22 +83,22 @@ Contrast is WCAG 2.x relative luminance, against `--paper` unless stated; also c
 
 | Token | Light | Ratio | Dark | Ratio | Role |
 |---|---|---|---|---|---|
-| `--paper` | `#f5f5ef` | — | `#0f1713` | — | Page ground |
-| `--raised` | `#fbfbf7` | — | `#17221d` | — | Controls, the popover body |
-| `--sunken` | `#ebebe3` | — | `#0a110e` | — | Segmented track, placeholder, skeleton |
-| `--ink` | `#182721` | 14.2 | `#e6e8df` | 14.7 | Text |
-| `--muted` | `#56645d` | 5.7 (5.2 on sunken) | `#9aa69f` | 7.2 (6.5 on raised) | Secondary text |
-| `--faint` | `#7d8882` | 3.4 | `#76827b` | 4.6 | Graphics only (non-current bars, ticks). Never text. |
-| `--line` | `#dcddd3` | 1.25 | `#26332d` | 1.4 | Decorative hairline between list rows; carries no meaning |
-| `--edge` | `#7c8780` | 3.4 | `#64726b` | 3.6 | Boundary of an interactive control (≥ 3:1) |
-| `--fill-primary` | `#19382e` forest | on-primary 12.3 | `#cfe3d6` | on-primary 13.6 | The single primary button; brand mark |
-| `--focus` | `#2f6f58` | 5.4 | `#8fc9ac` | 9.7 | Focus ring |
+| `--paper` | `#f5f5f7` | — | `#18181a` | — | Page ground |
+| `--raised` | `#ffffff` | — | `#242426` | — | Controls, the popover body |
+| `--sunken` | `#eaeaed` | — | `#111113` | — | Segmented track, placeholder, skeleton |
+| `--ink` | `#202022` | 14.9 | `#ededee` | 15.2 | Text |
+| `--muted` | `#626269` | 5.6 | `#aaaab0` | 7.7 | Secondary text |
+| `--faint` | `#929299` | 2.8 | `#7c7c83` | 4.3 | Graphics only (non-current bars, ticks). Never text. |
+| `--line` | `#dddde2` | 1.2 | `#353539` | 1.5 | Decorative hairline between list rows; carries no meaning |
+| `--edge` | `#85858d` | 3.4 | `#777780` | 4.0 | Boundary of an interactive control (≥ 3:1) |
+| `--fill-primary` | `#242426` charcoal | on-primary 15.5 | `#ededee` | on-primary 15.2 | The single primary button; brand mark |
+| `--focus` | `#585860` | 6.5 | `#c7c7cd` | 10.5 | Focus ring |
 | `--select` | ink at 7% | ink on it 12.8 | ink at 8% | — | Hovered or selected row |
-| `--protected` | `#235843` | 7.5 | `#7fb89c` | 8.0 | State |
-| `--reduced` | `#82521d` | 6.1 | `#d6a25f` | 8.0 | State |
-| `--unprotected` | `#913f37` | 6.5 | `#e08a7f` | 7.0 | State |
+| `--protected` | `#235843` | 7.6 | `#7fb89c` | 7.8 | State |
+| `--reduced` | `#82521d` | 6.1 | `#d6a25f` | 7.8 | State |
+| `--unprotected` | `#913f37` | 6.5 | `#e08a7f` | 6.8 | State |
 | `--threat` | = unprotected | | = unprotected | | State |
-| `--protected-tint` / `--reduced-tint` / `--threat-tint` | `#e3eee6` / `#f4ead9` / `#f5e6e2` | state text on tint 6.9 / 5.6 / 5.8 | `#16271f` / `#2b2216` / `#2e1b18` | 6.9 / 6.8 / 6.3 | Callout ground only |
+| `--protected-tint` / `--reduced-tint` / `--threat-tint` | `#e3eee6` / `#f4ead9` / `#f5e6e2` | 1.1 | `#16271f` / `#2b2216` / `#2e1b18` | 1.1 | Callout ground only |
 
 All text pairs pass 4.5:1; all control boundaries and meaningful graphics pass 3:1. `--line` deliberately does not: a hairline between rows is decoration, never the only cue that something is interactive.
 
@@ -336,12 +338,12 @@ One token set. The app's `Theme.swift` palette maps one to one:
 | App (`Palette`) | This system | Change |
 |---|---|---|
 | paper `#F5F5EF` / `#0F1713` | `--paper` | none |
-| surface `#FBFBF7` / `#16211C` | `--raised` `#fbfbf7` / `#17221d` | dark +1 step so muted text keeps 6.5:1 on it |
-| ink `#182721` / `#E6E8DF` | `--ink` | none |
-| muted `#5B6A63` / `#97A39D` | `--muted` `#56645d` / `#9aa69f` | light darkened: 4.75 → 5.2 on sunken |
+| surface `#FBFBF7` / `#16211C` | `--raised` `#ffffff` / `#242426` | dark +1 step so muted text keeps 6.5:1 on it |
+| ink `#202022` / `#E6E8DF` | `--ink` | none |
+| muted `#5B6A63` / `#97A39D` | `--muted` `#626269` / `#aaaab0` | light darkened: 4.75 → 5.2 on sunken |
 | line `#DCDDD3` / `#26332D` | `--line` | none |
-| faint `#E9EAE1` / `#1E2B25` | `--sunken` `#ebebe3` / `#0a110e` | renamed; dark sunken goes below paper so tracks read as recessed |
-| forest `#19382E` | `--fill-primary` | light only; dark uses `#cfe3d6` so the primary button stays the brightest control |
+| faint `#E9EAE1` / `#1E2B25` | `--sunken` `#eaeaed` / `#111113` | renamed; dark sunken goes below paper so tracks read as recessed |
+| forest `#19382E` | `--fill-primary` | light only; dark uses `#ededee` so the primary button stays the brightest control |
 | accent `#235843` / `#7FB89C` | `--protected` | renamed: it is a state, not an accent |
 | warn `#82521D` / `#D6A25F` | `--reduced` | renamed |
 | bad `#913F37` / `#E08A7F` | `--unprotected`, `--threat` | renamed |
@@ -356,5 +358,5 @@ Type changes for the app: Display 72 mono → 44 SF Pro semibold with monospaced
 1. **Popup tabs on top or a details view?** Tabs on top are specified (fast, always visible). A bottom bar (uBlock-style) saves no height and was rejected; a "Details ›" drill-in would hide the counts.
 2. **Pause vs Relaxed.** The spec keeps four levels plus a quiet Pause. Folding Pause into the control as "Off" would make it one choice of five, too wide at 360.
 3. **Path direction.** This Mac on the left, Internet on the right (traffic flows outward). If you read the walls as "keeping the internet out", the reverse may feel better.
-4. **Primary fill in dark mode** is pale (`#cfe3d6`), not forest, so it stays the brightest control. Confirm you prefer this over a dark forest button.
+4. **Primary fill in dark mode** is pale (`#ededee`), not forest, so it stays the brightest control. Confirm you prefer this over a dark forest button.
 5. **Scorecard focal number** counts off-target KPIs (an alarm count). The alternative is "5 of 11 on target" (a progress count).

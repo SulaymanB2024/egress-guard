@@ -181,6 +181,10 @@ class Application:
         except (sqlite3.Error, ValueError, OSError):
             return {"history": None, "message": "Local history is temporarily unavailable"}
 
+    def evaluations(self):
+        from .evaluation_status import read_evaluations
+        return read_evaluations(self.state)
+
     def domain(self, host):
         host = self._host(host)
         policy = self.policy()

@@ -7,15 +7,18 @@ hit the guard's write locks.
 from __future__ import annotations
 
 import calendar
+from contextlib import closing
 import gzip
 import io
 import json
 import os
 import re
 import sqlite3
+import tempfile
 import time
 import urllib.error
 import urllib.request
+import urllib.parse
 import zipfile
 from pathlib import Path
 from typing import Iterable
@@ -74,13 +77,35 @@ def side_connect(path: Path | None = None) -> sqlite3.Connection:
 # ---------------------------------------------------------------- hosts this Mac contacted
 
 def backup_sqlite(src: Path, dst: Path) -> Path:
-    """Consistent copy of a live WAL database without holding its write lock for long."""
+    """Publish a self-contained snapshot; close both handles before another process can read it.
+
+    SQLite connection context managers commit, but do not close. Leaving the backup
+    open in WAL mode made later reads depend on temporary side files. Build a new
+    snapshot beside the destination, checkpoint it to DELETE mode, then replace the
+    last good snapshot only after the copy has completed. Never alter the live DB.
+    """
     dst.parent.mkdir(parents=True, exist_ok=True)
-    if dst.exists():
-        dst.unlink()
-    with sqlite3.connect(f"file:{src}?mode=ro", uri=True, timeout=30) as live, sqlite3.connect(dst) as copy:
-        live.backup(copy, pages=4096, sleep=0.01)
-    os.chmod(dst, 0o600)
+    descriptor, name = tempfile.mkstemp(prefix=".ledger-snapshot-", suffix=".sqlite3", dir=dst.parent)
+    os.close(descriptor)
+    pending = Path(name)
+    deadline = time.monotonic() + 30
+
+    def progress(_status, _remaining, _total):
+        if time.monotonic() > deadline:
+            raise TimeoutError("Ledger snapshot exceeded its deadline")
+
+    try:
+        uri = "file:" + urllib.parse.quote(str(src.resolve())) + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=30)) as live:
+            with closing(sqlite3.connect(pending)) as copy:
+                live.backup(copy, pages=4096, sleep=0.01, progress=progress)
+                copy.execute("PRAGMA journal_mode=DELETE")
+        os.chmod(pending, 0o600)
+        os.replace(pending, dst)
+    finally:
+        # Only the new temporary files belong to this attempted snapshot.
+        for path in (pending, Path(name + "-wal"), Path(name + "-shm"), Path(name + "-journal")):
+            path.unlink(missing_ok=True)
     return dst
 
 
@@ -108,7 +133,14 @@ BEACON_PATH = re.compile(r"(?:^|[/_.\-?=&])(?:collect|track(?:ing)?|pixel|beacon
 
 def read_ledger(path: Path, hosts: dict) -> int:
     """Hosts from the guard ledger copy: destinations, blocks, per-window domain counts and plain-HTTP requests."""
-    db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    # The published copy is immutable and contains every committed page. In
+    # particular a leftover side file from an older run must never be consulted.
+    uri = "file:" + urllib.parse.quote(str(path.resolve())) + "?mode=ro&immutable=1"
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        return _read_ledger(db, hosts)
+
+
+def _read_ledger(db: sqlite3.Connection, hosts: dict) -> int:
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     n = 0
 
@@ -156,7 +188,6 @@ def read_ledger(path: Path, hosts: dict) -> int:
             http["tiny"] += resp_bytes is not None and 0 <= resp_bytes < 100
             http["s204"] += status == 204
             n += 1
-    db.close()
     return n
 
 

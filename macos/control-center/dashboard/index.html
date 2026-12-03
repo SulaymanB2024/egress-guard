@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <title>Egress Guard</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <div class="app-shell">
+    <header class="sidebar">
+      <div class="brand"><span class="mark" aria-hidden="true"></span>Egress Guard</div>
+      <nav id="dashboard-nav" aria-label="Dashboard" hidden>
+        <a href="#overview" aria-current="page"><span class="nav-icon icon-overview" aria-hidden="true"></span>Overview</a>
+        <a href="#learning"><span class="nav-icon icon-learning" aria-hidden="true"></span><span class="nav-long">Learning</span><span class="nav-short">Learning</span></a>
+        <a href="#activity"><span class="nav-icon icon-activity" aria-hidden="true"></span>Activity</a>
+        <a href="#rules"><span class="nav-icon icon-rules" aria-hidden="true"></span>Rules</a>
+        <a href="#checks"><span class="nav-icon icon-system" aria-hidden="true"></span>System</a>
+      </nav>
+      <p class="local"><span class="dot" data-state="neutral" aria-hidden="true"></span>Runs on this Mac only</p>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <header class="topbar">
+        <h1 id="page-title" tabindex="-1">Overview</h1>
+        <div class="snapshot" id="snapshot" hidden>
+          <span id="checked-at" class="muted num">Checking…</span>
+          <button id="refresh" type="button" class="btn" hidden>Refresh</button>
+        </div>
+      </header>
+      <noscript><p class="notice">Turn on JavaScript to read the local protection service.</p></noscript>
+      <div id="connection" class="notice" role="status">Connecting to the local protection service…</div>
+      <p id="notification" class="notice toastline" role="status" hidden></p>
+
+      <div id="dashboard" hidden>
+
+        <!-- ============ Overview ============ -->
+        <section id="overview" class="view" aria-label="Overview">
+          <div class="status-block" id="status-block" data-state="neutral">
+            <div class="status-main">
+              <p class="status-line"><span class="dot hollow" aria-hidden="true"></span><span class="word" id="status-word">Checking…</span></p>
+              <p class="status-fact" id="status-fact">Reading each protection layer.</p>
+              <p class="status-fact" id="protection-expiry" hidden></p>
+            </div>
+            <div class="status-actions">
+              <button id="pause" class="btn" type="button" hidden>Pause ad blocking…</button>
+              <button id="resume" class="btn primary" type="button" hidden>Resume ad blocking</button>
+            </div>
+          </div>
+
+
+          <section id="exposure" class="block exposure-block" aria-labelledby="exposure-title">
+            <div class="exposure-head">
+              <div><h2 id="exposure-title">What is getting through</h2><p id="exposure-period" class="muted caption">Reading recorded proxy decisions…</p></div>
+              <label class="sr-only" for="exposure-hours">Exposure period</label>
+              <select id="exposure-hours" class="field"><option value="1">1 hour</option><option value="24" selected>24 hours</option><option value="168">7 days</option></select>
+            </div>
+            <div id="exposure-content" role="status"><p class="empty-line">Checking passed connections to listed tracker destinations…</p></div>
+            <p class="exposure-detail muted caption">Hostname decisions from the filtering proxy. A passed connection is an exposure signal; encrypted content and identity transfer are not inspected.</p>
+          </section>
+
+          <section class="block path-block" aria-labelledby="path-title">
+            <div class="block-head">
+              <h2 id="path-title" class="t-title">Protection layers</h2>
+              <p class="muted caption">Coverage and freshness for each layer</p>
+            </div>
+            <div id="path" class="path" role="group" aria-label="Protection layers">
+              <div class="path-end path-mac"><svg viewBox="0 0 32 24" aria-hidden="true"><rect x="5" y="3" width="22" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2 20h28" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>This Mac</span></div>
+              <ol id="path-layers" class="path-layers">
+                <li class="wall skeleton-wall"><span class="wall-bar" aria-hidden="true"></span><div class="wall-text"><span class="sk w60"></span><span class="sk w40"></span></div></li>
+                <li class="wall skeleton-wall"><span class="wall-bar" aria-hidden="true"></span><div class="wall-text"><span class="sk w60"></span><span class="sk w40"></span></div></li>
+                <li class="wall skeleton-wall"><span class="wall-bar" aria-hidden="true"></span><div class="wall-text"><span class="sk w60"></span><span class="sk w40"></span></div></li>
+              </ol>
+              <div class="path-end path-net"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2 12h20M12 2c3 3 4 6.5 4 10s-1 7-4 10c-3-3-4-6.5-4-10s1-7 4-10z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Internet</span></div>
+            </div>
+          </section>
+
+          <section class="block today-block" aria-labelledby="today-title">
+            <div class="block-head">
+              <h2 id="today-title" class="t-title">Today</h2>
+              <a href="#activity" class="text-link" id="view-blocked">Recent activity <span aria-hidden="true">→</span></a>
+            </div>
+            <div class="today-grid">
+              <div class="focal">
+                <p class="t-display num" id="today-total">—</p>
+                <p class="focal-label">blocked today</p>
+                <p class="muted" id="today-change"></p>
+                <p class="muted caption" id="today-split"></p>
+              </div>
+              <div class="why">
+                <h3 class="subhead">Why</h3>
+                <ul id="today-reasons" class="share-list" aria-live="off"></ul>
+              </div>
+              <div class="apps">
+                <h3 class="subhead">Blocked by the proxy for</h3>
+                <ul id="today-apps" class="list compact-list"></ul>
+              </div>
+            </div>
+          </section>
+
+          <section class="block better-block" aria-labelledby="better-title">
+            <div class="block-head">
+              <h2 id="better-title" class="t-title">Learning</h2>
+              <a href="#learning" class="text-link">How it learns <span aria-hidden="true">→</span></a>
+            </div>
+            <p class="lede" id="better-summary">Reading the learning store…</p>
+            <ol class="loop" id="loop-overview" aria-label="Learning steps"></ol>
+          </section>
+
+          <div class="split">
+            <section class="block attention" aria-labelledby="attention-title">
+              <div class="block-head">
+                <h2 id="attention-title" class="t-title">Needs your attention</h2>
+                <a href="#checks" class="text-link">System <span aria-hidden="true">→</span></a>
+              </div>
+              <ul id="attention-list" class="list"></ul>
+              <a id="canary-summary" href="#canary-check" class="canary-summary" hidden></a>
+            </section>
+            <section class="block quick" aria-labelledby="quick-title">
+              <h2 id="quick-title" class="t-title">Check a domain</h2>
+              <p id="quick-help" class="muted">See which rule applies to a hostname right now.</p>
+              <form id="quick-lookup" class="lookup-form">
+                <label class="sr-only" for="quick-hostname">Hostname to check</label>
+                <input id="quick-hostname" class="field" type="text" placeholder="Domain" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="253" required aria-describedby="quick-help">
+                <button class="btn" type="submit">Check</button>
+              </form>
+            </section>
+          </div>
+        </section>
+
+        <!-- ============ Getting better ============ -->
+        <section id="learning" class="view" aria-label="Getting better" hidden>
+          <div class="status-block" id="learn-status" data-state="neutral">
+            <div class="status-main">
+              <p class="status-line"><span class="dot" aria-hidden="true"></span><span class="word" id="learn-word">Checking…</span></p>
+              <p class="status-fact" id="learn-fact">Reading the learning store.</p>
+            </div>
+          </div>
+          <p id="kill-switch" class="callout" data-state="reduced" hidden>Learned rules are switched off. Everything learned stays in trial until the switch is removed.</p>
+
+          <section class="block" aria-labelledby="loop-title">
+            <div class="block-head">
+              <h2 id="loop-title" class="t-title" tabindex="-1">How a new rule earns its place</h2>
+              <p class="muted caption">Nothing is blocked on a model's say-so alone</p>
+            </div>
+            <ol class="loop loop-full" id="loop-full"></ol>
+            <p class="loop-back" id="loop-back"></p>
+          </section>
+
+          <div class="split">
+            <section class="block" aria-labelledby="browser-title">
+              <div class="block-head">
+                <h2 id="browser-title" class="t-title">In Chrome</h2>
+                <p class="muted caption">Last 7 days, from the browser companion</p>
+              </div>
+              <ul class="facts" id="browser-facts"></ul>
+            </section>
+            <section class="block" aria-labelledby="lead-title">
+              <div class="block-head">
+                <h2 id="lead-title" class="t-title">Ahead of the public lists</h2>
+              </div>
+              <div id="lead-content"></div>
+            </section>
+          </div>
+
+          <div class="split">
+            <section class="block" aria-labelledby="nightly-title">
+              <div class="block-head">
+                <h2 id="nightly-title" class="t-title">Nightly learning run</h2>
+                <p class="muted caption num" id="nightly-when"></p>
+              </div>
+              <ul class="list" id="nightly-steps"></ul>
+            </section>
+            <section class="block" aria-labelledby="cost-title">
+              <div class="block-head">
+                <h2 id="cost-title" class="t-title">Cost to browsing</h2>
+              </div>
+              <div id="cost-content"><p class="muted">Reading proxy timing…</p></div>
+            </section>
+          </div>
+        </section>
+
+        <!-- ============ Activity ============ -->
+        <section id="activity" class="view" aria-label="Activity" hidden>
+          <nav class="tabs" aria-label="Activity views">
+            <a href="#activity" id="tab-recent" aria-current="page">Recent decisions</a>
+            <a href="#insight-trackers" id="tab-trackers">Tracker owners</a>
+          </nav>
+          <div id="activity-recent" class="tab-panel">
+            <div class="activity-controls">
+              <label class="sr-only" for="activity-host">Filter hostnames</label>
+              <input id="activity-host" class="field" type="search" placeholder="Search hostnames" autocomplete="off" spellcheck="false">
+              <div class="seg" role="group" aria-label="Decision" id="activity-seg">
+                <button type="button" data-value="all" aria-pressed="true">All</button>
+                <button type="button" data-value="blocked" aria-pressed="false">Blocked</button>
+                <button type="button" data-value="allowed" aria-pressed="false">Allowed</button>
+                <button type="button" data-value="observed" aria-pressed="false">Seen</button>
+              </div>
+              <select id="activity-decision" hidden tabindex="-1" aria-hidden="true">
+                <option value="all">All</option><option value="blocked">Blocked</option>
+                <option value="allowed">Allowed</option><option value="observed">Seen</option>
+              </select>
+            </div>
+            <p id="activity-summary" class="muted caption">Reading recent proxy records…</p>
+            <a href="#insight-trackers" id="return-to-insights" class="text-link back-link" hidden><span aria-hidden="true">←</span> Back to tracker owners</a>
+            <p id="activity-message" class="empty-line" hidden></p>
+            <div class="table-wrap">
+              <table id="activity-table" aria-describedby="activity-summary" hidden>
+                <thead><tr><th scope="col" class="col-time desktop-column">Time</th><th scope="col" class="col-decision">Decision</th><th scope="col">Domain</th><th scope="col" class="desktop-column">Reason</th></tr></thead>
+                <tbody id="activity-rows"></tbody>
+              </table>
+            </div>
+            <div class="page-controls" id="activity-pages" hidden>
+              <span id="activity-range" class="muted num" role="status"></span>
+              <div class="button-group">
+                <button class="btn" id="activity-prev" type="button">Previous</button>
+                <button class="btn" id="activity-next" type="button">Next</button>
+              </div>
+            </div>
+            <p class="muted caption footnote">Select a domain to see the rule that applies now. Seen means the proxy recorded the destination without a block or allow decision.</p>
+          </div>
+
+          <section id="insight-trackers" class="tab-panel" aria-labelledby="tracker-title" hidden>
+            <div class="block-head">
+              <h2 id="tracker-title" class="t-title" tabindex="-1">Tracker owners in recorded traffic</h2>
+              <div class="tracker-scope">
+                <p class="muted caption" id="tracker-period" role="status">Reading recent tracker matches…</p>
+                <label class="sr-only" for="tracker-hours">Period</label>
+                <select id="tracker-hours" class="field">
+                  <option value="1">Past hour</option>
+                  <option value="24" selected>Past 24 hours</option>
+                  <option value="168">Past 7 days</option>
+                </select>
+              </div>
+            </div>
+            <div id="tracker-content"></div>
+            <details class="disclosure method" id="tracker-method">
+              <summary>How matches work</summary>
+              <p class="muted">Matches come from tracker reference data for hostnames the proxy saw. The app, page and encrypted contents stay unknown.</p>
+              <p class="muted">Counts are recorded TLS and plain HTTP filtering decisions. Passed means this check allowed the connection.</p>
+            </details>
+          </section>
+        </section>
+
+        <!-- ============ Rules ============ -->
+        <section id="rules" class="view" aria-label="Rules" hidden>
+          <div class="work-grid">
+            <section id="domain" class="block lookup" aria-labelledby="domain-title">
+              <a href="#activity" id="return-to-activity" class="text-link back-link" hidden><span aria-hidden="true">←</span> Back to activity</a>
+              <h2 id="domain-title" class="t-title">Check a domain</h2>
+              <p id="domain-help" class="muted">Reads the local rules. Nothing is sent to the site.</p>
+              <form id="lookup" class="lookup-form">
+                <label class="sr-only" for="hostname">Hostname to check</label>
+                <input id="hostname" class="field" name="host" type="text" placeholder="Domain" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="253" required aria-describedby="domain-help">
+                <button class="btn primary" type="submit">Check</button>
+              </form>
+              <div id="event-context" class="event-context" hidden></div>
+              <div id="lookup-result" class="lookup-result" role="status" hidden></div>
+              <div id="lookup-actions" class="button-group" hidden>
+                <button id="allow" class="btn" type="button" hidden>Allow for a while…</button>
+                <button id="block" class="btn" type="button" hidden>Block this domain…</button>
+                <button id="unblock" class="btn" type="button" hidden>Remove my block…</button>
+              </div>
+            </section>
+
+            <div class="rule-groups">
+              <section id="exceptions" class="block" aria-labelledby="exceptions-title">
+                <h2 id="exceptions-title" class="t-title" tabindex="-1">Temporary allows</h2>
+                <p class="muted caption">One hostname each. They end on their own.</p>
+                <ul class="list" id="temporary-allows"></ul>
+              </section>
+              <section id="manual-rules" class="block" aria-labelledby="manual-title" hidden>
+                <h2 id="manual-title" class="t-title" tabindex="-1">Your blocks</h2>
+                <p class="muted caption">Each covers the domain and its subdomains until you remove it.</p>
+                <ul class="list" id="manual-blocks"></ul>
+              </section>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ System ============ -->
+        <section id="checks" class="view" aria-label="System" hidden>
+          <div class="system-grid">
+            <div class="system-column">
+              <section id="proxy-check" class="block" aria-labelledby="proxy-title">
+                <div class="block-head"><h2 id="proxy-title" class="t-title" tabindex="-1">Proxy</h2></div>
+                <ul class="list check-list" id="proxies"></ul>
+              </section>
+              <section id="feed-check" class="block" aria-labelledby="feed-title">
+                <div class="block-head"><h2 id="feed-title" class="t-title" tabindex="-1">Block lists</h2><button id="refresh-filters" class="btn" type="button" hidden>Update lists…</button></div>
+                <ul class="list check-list" id="filters"></ul>
+              </section>
+              <section id="canary-check" class="block" aria-labelledby="canary-title">
+                <div class="block-head">
+                  <h2 id="canary-title" class="t-title" tabindex="-1">Canary monitor</h2>
+                  <div class="button-group">
+                    <button id="pause-canaries" class="btn" type="button" hidden>Pause alerts…</button>
+                    <button id="resume-canaries" class="btn" type="button" hidden>Resume alerts…</button>
+                  </div>
+                </div>
+                <p class="muted caption" id="canary-note" hidden>Totals can include setup tests.</p>
+                <ul class="list check-list" id="canaries"></ul>
+              </section>
+              <section id="security-section" class="block" aria-labelledby="security-title" hidden>
+                <div class="block-head"><h2 id="security-title" class="t-title" tabindex="-1">Mac security settings</h2></div>
+                <ul class="list check-list" id="security"></ul>
+              </section>
+            </div>
+            <div class="system-column">
+              <section id="evaluations" class="block" aria-labelledby="evaluations-title">
+                <div class="block-head"><h2 id="evaluations-title" class="t-title" tabindex="-1">Protection evaluations</h2><p id="evaluations-date" class="muted caption">No evaluation loaded</p></div>
+                <div id="evaluations-content"><p class="empty-line">Reading the latest test run…</p></div>
+              </section>
+              <section id="proxy-performance" class="block" aria-labelledby="performance-title">
+                <div class="block-head">
+                  <h2 id="performance-title" class="t-title" tabindex="-1">Speed and resources</h2>
+                  <p class="muted caption" id="performance-period" role="status">Reading proxy measurements…</p>
+                </div>
+                <div id="performance-content"></div>
+              </section>
+
+
+
+              <section id="scanner-section" class="block scanner" aria-labelledby="scanner-title" hidden>
+                <div class="block-head"><h2 id="scanner-title" class="t-title" tabindex="-1">File scan</h2><span id="scanner-badge"></span></div>
+                <p id="scanner-detail" class="muted"></p>
+                <p id="scanner-definitions" class="muted caption" hidden></p>
+                <div id="scanner-job" class="scanner-job" role="status" hidden></div>
+                <p id="scanner-action-status" class="notice" role="status" hidden></p>
+                <div class="button-group" id="scanner-actions" hidden>
+                  <button id="scan-file" class="btn" type="button" hidden>Choose a file to scan…</button>
+                  <button id="update-signatures" class="btn" type="button" hidden>Update definitions</button>
+                </div>
+              </section>
+              <section id="maintenance-check" class="block" aria-labelledby="maintenance-title">
+                <div class="block-head"><h2 id="maintenance-title" class="t-title" tabindex="-1">Mac maintenance</h2></div>
+                <p class="muted caption" id="maintenance-date" hidden></p>
+                <ul class="list check-list" id="maintenance"></ul>
+              </section>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-detail">
+    <form id="confirm-form">
+      <h2 id="confirm-title" class="t-title"></h2>
+      <p id="confirm-detail" class="muted"></p>
+      <div id="duration-control" hidden>
+        <label for="duration">For</label>
+        <select id="duration" class="field"></select>
+      </div>
+      <p id="action-status" class="notice" role="status" hidden></p>
+      <div class="button-group dialog-actions">
+        <button id="cancel" class="btn primary" type="button" autofocus>Cancel</button>
+        <button id="confirm-action" class="btn" type="submit">Confirm</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

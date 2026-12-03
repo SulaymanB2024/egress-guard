@@ -26,6 +26,9 @@ class FakeApplication:
     def domain(self, host):
         return {"host": host, "decision": "allowed"}
 
+    def evaluations(self):
+        return {"state": "unavailable", "status": "NOT_TESTED"}
+
     def action(self, value):
         self.actions.append(value)
         return {"message": "Saved"}
@@ -76,6 +79,14 @@ class DashboardHttpTest(unittest.TestCase):
     def test_duplicate_launcher_challenge_is_rejected_without_disconnecting(self):
         status, _, _ = self.request("GET", "/api/challenge?client=" + "z" * 43 + "&extra=1")
         self.assertEqual(status, 400)
+
+    def test_evaluations_require_auth_and_refuse_query_options(self):
+        self.assertEqual(self.request("GET", "/api/evaluations")[0], 401)
+        auth = {"Authorization": self.login()}
+        status, _, body = self.request("GET", "/api/evaluations", headers=auth)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["status"], "NOT_TESTED")
+        self.assertEqual(self.request("GET", "/api/evaluations?run=true", headers=auth)[0], 400)
 
     def test_unsupported_identity_backend_refuses_before_creating_state(self):
         path = Path(self.temporary.name) / "unsupported"

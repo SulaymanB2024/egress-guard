@@ -477,7 +477,7 @@ export async function runNative(options) {
       const keys = phases.off.returnedHighEntropyKeys;
       record("absent-policy document high-entropy API restriction", !keys?.length ? "NOT COVERED" : phases.absent.returnedHighEntropyKeys?.length === 0 ? "PASS" : "FAIL");
       record("Client Hints release restores exposed baseline surfaces", !emitted.length || !keys?.length ? "NOT COVERED" : emitted.every(name => phases.released.highEntropyRequestHeaders.includes(name)) && keys.every(key => phases.released.returnedHighEntropyKeys?.includes(key)) ? "PASS" : "FAIL");
-      report.gpc = {interpretation: "Observed only: native/previous values are preserved; window, worker and HTTP signals need not agree. No worker shim or native-conformance claim.",
+      report.gpc = {interpretation: "Observed only: the document shim replaces a configurable native false getter, while locked, throwing and explicitly owned values are preserved. Workers remain outside the shim; no native-conformance or fingerprint-resistance claim.",
         baselineWindow: baseline.windowProbes, protectedWindow: protectedArm.windowProbes,
         workerObservations: protectedArm.outcomes.filter(row => ["worker", "service-worker"].includes(row.kind)).map(({kind, result}) => ({kind, gpcPresent: result.gpcPresent ?? null, gpc: result.gpc ?? null, returnedHighEntropyKeys: result.returnedHighEntropyKeys ?? null})),
         baselineHeaders: baseline.gpc, protectedHeaders: protectedArm.gpc};

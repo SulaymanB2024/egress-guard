@@ -155,3 +155,14 @@ test("source CLI refuses mixed wire/source authority and missing mode inputs", t
   const result = spawnSync(process.execPath, [cli, "--source-manifest", f.manifest], {encoding: "utf8"});
   assert.equal(result.status, 1); assert.equal(result.stdout, "");
 });
+
+test("source root cannot itself be a symlink or contain a linked SDK directory", t => {
+  const f = temp(t), linkedRoot = path.join(f.dir, "linked root");
+  fs.symlinkSync(f.root, linkedRoot);
+  assert.equal(run(f.manifest, linkedRoot).status, 1, "the supplied source root itself is not an ancestor alias");
+  const original = path.join(f.root, "original-sdk");
+  fs.renameSync(f.sdk, original); fs.symlinkSync(original, f.sdk);
+  const result = run(f.manifest, f.root);
+  assert.equal(result.status, 2);
+  assert.equal(JSON.parse(result.stdout).files[0].status, "UNREADABLE");
+});

@@ -121,10 +121,10 @@
   // these are the design tokens it needs, copied from docs/design/tokens.css (tests/browser/ui-tokens.test.cjs
   // fails if any value drifts), and the component rules of docs/design/mockups/placeholder.html.
   const PLACEHOLDER_TOKENS = {
-    light: {"--paper": "#f5f5ef", "--raised": "#fbfbf7", "--sunken": "#ebebe3", "--ink": "#182721", "--muted": "#56645d", "--edge": "#7c8780",
-      "--fill-primary": "#19382e", "--on-primary": "#fbfbf7", "--focus": "#2f6f58", "--unprotected": "#913f37"},
-    dark: {"--paper": "#0f1713", "--raised": "#17221d", "--sunken": "#0a110e", "--ink": "#e6e8df", "--muted": "#9aa69f", "--edge": "#64726b",
-      "--fill-primary": "#cfe3d6", "--on-primary": "#0f1713", "--focus": "#8fc9ac", "--unprotected": "#e08a7f"},
+    light: {"--paper": "#f5f5f7", "--raised": "#ffffff", "--sunken": "#eaeaed", "--ink": "#202022", "--muted": "#626269", "--edge": "#85858d",
+      "--fill-primary": "#242426", "--on-primary": "#ffffff", "--focus": "#585860", "--unprotected": "#913f37"},
+    dark: {"--paper": "#18181a", "--raised": "#242426", "--sunken": "#111113", "--ink": "#ededee", "--muted": "#aaaab0", "--edge": "#777780",
+      "--fill-primary": "#ededee", "--on-primary": "#18181a", "--focus": "#c7c7cd", "--unprotected": "#e08a7f"},
     common: {"--s1": "4px", "--s2": "8px", "--s3": "12px", "--s4": "16px", "--t-caption": "12px", "--lh-caption": "16px", "--t-body": "14px", "--lh-body": "20px",
       "--t-title": "16px", "--lh-title": "22px", "--w-regular": "400", "--w-strong": "600", "--r-control": "6px", "--r-surface": "10px", "--hit": "28px",
       "--font-sans": '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif'},

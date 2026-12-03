@@ -7,7 +7,9 @@ const crypto = require("node:crypto"), vm = require("node:vm");
 const helper = import("./native-regex-attestation.mjs");
 const rule = (id, regexFilter, extra = {}) => ({id, action: {type: "block"}, condition: {regexFilter}, ...extra});
 async function fixture(work) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "egress-regex-attestation-"));
+  // Match the reader's canonical spelling so open/read race hooks exercise the
+  // actual boundary on macOS too (/var and /private/var name the same ancestor).
+  const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "egress-regex-attestation-")));
   fs.mkdirSync(path.join(directory, "rules"));
   const manifest = {manifest_version: 3, declarative_net_request: {rule_resources: [
     {id: "active", path: "rules/active.json", enabled: true}, {id: "disabled", path: "rules/disabled.json", enabled: false}]}};
