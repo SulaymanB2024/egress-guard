@@ -1,8 +1,8 @@
 """Nightly learning run: record label history, then every later step that exists, in order.
 
 launchd (dev.sulayman.egress-learn-nightly) runs `python3 -B -m learn.nightly` from the repository root once a night.
-Each step is a module with main(argv) -> int. Steps that are not built yet are skipped, so workstreams add their
-nightly work by adding a module name to STEPS; one failing step never stops the ones after it.
+Each step is a module with main(argv) -> int. A missing or failing step is recorded as a failure without stopping
+independent later steps. health.json preserves each step's last success and a bounded failure history.
 """
 from __future__ import annotations
 
@@ -10,6 +10,8 @@ import importlib
 import sys
 import time
 import traceback
+
+from learn.health import RunHealth
 
 STEPS = (
     "learn.record_labels",   # label history (required)
@@ -20,25 +22,27 @@ STEPS = (
 
 
 def main(argv: list[str] | None = None) -> int:
-    failures = 0
+    health = RunHealth(STEPS)
     print(f"== nightly {time.strftime('%Y-%m-%dT%H:%M:%S%z')}", flush=True)
     for name in STEPS:
+        started = time.monotonic()
+        health.start(name)
+        error_type = None
         try:
             module = importlib.import_module(name)
-        except ModuleNotFoundError as exc:
-            if exc.name == name:
-                print(f"-- {name}: not built yet, skipped", flush=True)
-                continue
-            raise
-        started = time.monotonic()
-        try:
             code = module.main([])
-        except Exception:  # one step's failure is reported, the rest still run
+            if type(code) is not int:
+                raise TypeError("Nightly steps must return an integer exit code")
+        except Exception as exc:  # one step's failure is reported, the rest still run
+            error_type = type(exc).__name__
             traceback.print_exc()
             code = 1
-        failures += bool(code)
+        except SystemExit as exc:
+            code = exc.code if type(exc.code) is int else 1
+            error_type = "SystemExit" if code else None
+        health.finish(name, code, error_type)
         print(f"-- {name}: {'ok' if not code else f'failed ({code})'} in {time.monotonic() - started:.1f}s", flush=True)
-    return 1 if failures else 0
+    return int(health.complete())
 
 
 if __name__ == "__main__":

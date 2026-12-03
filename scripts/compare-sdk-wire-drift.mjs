@@ -41,7 +41,11 @@ function sourcePin(file, expected) {
   if (actual !== expected) throw new Error("SDK bundle does not match pinned digest");
 }
 function localSourceReader(root) {
-  const base = path.resolve(root);
+  const supplied = path.resolve(root), rootInfo = fs.lstatSync(supplied);
+  if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) throw new Error("Unsupported source directory");
+  // The configured root itself and every resource beneath it must be real.
+  // Platform ancestors may have an equivalent spelling (macOS /var is /private/var).
+  const base = fs.realpathSync(supplied);
   // Refuse links in the configured tree. This remains a local snapshot reader,
   // not an attestation against a concurrently hostile filesystem.
   function noLinks(target) {
@@ -102,7 +106,13 @@ function main(args) {
   } else process.stdout.write(serialized);
   return report;
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+function isEntrypoint() {
+  try {
+    return Boolean(process.argv[1]) && fs.realpathSync(path.resolve(process.argv[1])) ===
+      fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch { return false; }
+}
+if (isEntrypoint()) {
   try {
     const report = main(process.argv.slice(2));
     if (report.evidence_level === "source-byte-check-only" && report.status !== "SOURCE PINS VERIFIED")

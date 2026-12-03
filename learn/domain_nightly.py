@@ -7,10 +7,12 @@ record the numbers. Standard library only; the model step runs as a subprocess i
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import json
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import date
 from pathlib import Path
@@ -109,26 +111,26 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--evaluate", metavar="CUTOFF", help="also run the time-split evaluation at this date")
     ap.add_argument("--skip-model", action="store_true")
     args = ap.parse_args(argv)
+    with closing(store.connect()) as db, closing(domain_sources.side_connect()) as side:
+        return _run(args, db, side)
+
+
+def _run(args, db, side) -> int:
     now = time.time()
     day = time.strftime("%Y-%m-%d", time.localtime(now))
     work = domain_sources.domain_dir()
-    db = store.connect()
-    side = domain_sources.side_connect()
-
-    copy = work / "ledger-copy.sqlite3"
-    try:
+    # Never train from a leftover snapshot when today's input failed. A unique,
+    # self-contained copy is read and retired before reference downloads begin.
+    with tempfile.TemporaryDirectory(prefix=".ledger-input-", dir=work) as temporary:
+        copy = Path(temporary) / "ledger.sqlite3"
         domain_sources.backup_sqlite(domain_sources.LEDGER, copy)
-    except Exception as exc:  # noqa: BLE001 - the DNS log and the store still give hosts
-        print(f"ledger copy failed: {exc}", flush=True)
+        hosts = domain_sources.collect_hosts(copy, domain_sources.dns_log_paths(), db, side)
     if not args.no_network:
         for step in (domain_sources.refresh_nrd, domain_sources.refresh_tranco, domain_sources.refresh_ip2asn):
             try:
                 print(f"{step.__name__}: {step(now)}", flush=True)
             except Exception as exc:  # noqa: BLE001 - stale reference data is better than no run
                 print(f"{step.__name__} failed: {exc}", flush=True)
-    hosts = domain_sources.collect_hosts(copy, domain_sources.dns_log_paths(), db, side)
-    for leftover in (copy, copy.with_name(copy.name + "-wal"), copy.with_name(copy.name + "-shm")):
-        leftover.unlink(missing_ok=True)  # the copy keeps the ledger's WAL mode, so reading it leaves side files
     sample = malware_sample(db, hosts, now)
     if not args.no_network:
         print("resolve:", domain_infra.resolve_batch(side, list(hosts) + sample, limit=args.resolve_limit, log=None),

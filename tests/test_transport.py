@@ -66,6 +66,19 @@ class TransportIntegrationTests(unittest.TestCase):
     fragmented_tls = fixtures.ProxyIntegrationTests.fragmented_tls
 
     def dns_fixture(self):
+        # macOS does not configure the whole 127/8 range as Linux does. This
+        # fixture requires a second loopback address; never change the host OS.
+        import errno
+        import socket
+        probe = socket.socket()
+        try:
+            probe.bind(("127.0.0.2", 0))
+        except OSError as error:
+            if error.errno == errno.EADDRNOTAVAIL:
+                self.skipTest("The address-fallback fixture requires a configured second loopback address")
+            raise
+        finally:
+            probe.close()
         self.blocked_origin = self.serve(self.tls_origin.tls, host="127.0.0.2", port=self.tls_origin.server_port)
         MALWARE.path(self.state).write_bytes(_snapshot({"127.0.0.2"}, time.time()))
         # Replace hostname rewriting with the actual resolver path used by asyncio.

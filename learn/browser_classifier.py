@@ -15,7 +15,8 @@ Features are what both blocked and passed requests have (learning only from pass
 path's and host's lexical shape (length, depth, digits, entropy, extension, tracking and content words), the party's
 request-type mix and on how many sites it was seen. Model: gradient-boosted trees (scikit-learn
 HistGradientBoostingClassifier), evaluated with out-of-fold predictions grouped by party; the threshold is the lowest score
-whose out-of-fold precision is at least --precision.
+whose empirical out-of-fold list-label precision is at least --precision, with at least 20 labelled positives above it.
+This is validation support, not a confidence guarantee or an independent estimate of real-world precision.
 
 Output: confident unlisted addresses are recorded each night in the store's predictions table (the store-side shadow),
 tier T2 for a party that only receives beacons and pixels, T1 for one pages load content from. `publish` moves an address
@@ -42,6 +43,7 @@ from pathlib import Path
 from learn import abp, store
 
 MODEL = "browser-url-gbm"
+MIN_THRESHOLD_POSITIVES = 20
 COMPANION_HOST = "companion.invalid"   # the companion's own snapshot row (browser/core/telemetry.js snapshot)
 ROOT = Path(__file__).resolve().parent.parent
 # Lists whose blocks count as tracker labels (browser/core/dnr.js categories). Not "learned" (our own output), not modes.
@@ -209,16 +211,24 @@ FEATURE_NAMES = (["path_len", "path_depth", "path_digits", "path_digit_ratio", "
 
 # ---- training --------------------------------------------------------------------------------------------------------
 
-def choose_threshold(scores, labels, precision: float) -> tuple[float, dict]:
-    """The lowest score whose predictions at or above it reach `precision` (out of fold). 1.01 when none does."""
+def choose_threshold(scores, labels, precision: float, *, min_support: int = MIN_THRESHOLD_POSITIVES) -> tuple[float, dict]:
+    """Lowest score with enough positives at the target empirical list-label precision.
+
+    The scores are out of fold; the threshold is selected on those same labels.
+    Twenty positives prevent a two-example 100% result from authorizing rules,
+    but do not establish a population precision or confidence bound.
+    """
+    if not 0 < precision <= 1 or min_support < 1:
+        raise ValueError("precision and support must be positive")
     order = sorted(zip(scores, labels), key=lambda x: -x[0])
     positives = sum(labels)
-    best, tp, stats = 1.01, 0, {"precision": None, "recall": 0.0}
+    best, tp, stats = 1.01, 0, {"precision": None, "recall": 0.0, "positives": 0, "negatives": 0}
     for i, (score, label) in enumerate(order, 1):
         tp += label
         p = tp / i
-        if p >= precision and (i == len(order) or order[i][0] < score):
-            best, stats = score, {"precision": round(p, 4), "recall": round(tp / positives, 4) if positives else 0.0}
+        if p >= precision and tp >= min_support and (i == len(order) or order[i][0] < score):
+            best, stats = score, {"precision": round(p, 4), "recall": round(tp / positives, 4) if positives else 0.0,
+                                  "positives": int(tp), "negatives": int(i - tp)}
     return best, stats
 
 
@@ -249,7 +259,10 @@ def train(samples: list[dict], precision: float = 0.95, seed: int = 7) -> dict:
     metrics = {"samples": int(len(y)), "positives": int(y.sum()), "parties": int(len(set(groups))), "folds": folds,
                "auc": round(float(roc_auc_score(y, oof)), 4) if len(set(y)) > 1 else None,
                "precision_at_0.5": round(tp / (tp + fp), 4) if tp + fp else None, "recall_at_0.5": round(tp / (tp + fn), 4) if tp + fn else None,
-               "threshold": round(float(threshold), 4), "precision_at_threshold": at["precision"], "recall_at_threshold": at["recall"]}
+               "threshold": round(float(threshold), 4), "precision_at_threshold": at["precision"], "recall_at_threshold": at["recall"],
+               "threshold_validation_positives": at["positives"], "threshold_validation_negatives": at["negatives"],
+               "threshold_min_positives": MIN_THRESHOLD_POSITIVES,
+               "threshold_precision_kind": "empirical-out-of-fold-list-labels"}
     return {"scores": oof.tolist(), "threshold": float(threshold), "metrics": metrics}
 
 
@@ -337,8 +350,11 @@ def publish(db, *, today: datetime.date | None = None, gate_days: int = GATE_DAY
             day = _day(version)
         except ValueError:
             continue
-        e = seen.setdefault(host, {"first": day, "last": day, "tier": tier})
+        if day > today:
+            continue  # a future/misdated record is not a completed validation night
+        e = seen.setdefault(host, {"first": day, "last": day, "tier": tier, "days": set()})
         e["first"], e["last"], e["tier"] = min(e["first"], day), max(e["last"], day), tier
+        e["days"].add(day)
     marks = "?" * len(BREAKAGE)
     broke = db.execute(f"SELECT ts, host FROM feedback WHERE layer='browser' AND signal IN ({','.join(marks)})", BREAKAGE).fetchall()
     publishable = {"T1": [], "T2": []}
@@ -352,7 +368,7 @@ def publish(db, *, today: datetime.date | None = None, gate_days: int = GATE_DAY
         if (today - e["last"]).days > STALE_NIGHTS:
             stale += 1
             continue
-        if (today - e["first"]).days < gate_days:
+        if len(e["days"]) < gate_days:
             held += 1
             continue
         publishable["T2" if e["tier"] == "T2" else "T1"].append(entry)

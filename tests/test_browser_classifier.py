@@ -110,10 +110,25 @@ class DatasetTest(unittest.TestCase):
     def test_threshold_is_the_lowest_score_reaching_the_precision(self):
         scores = [0.99, 0.95, 0.9, 0.8, 0.7, 0.2]
         labels = [1, 1, 1, 0, 1, 0]
-        threshold, stats = bc.choose_threshold(scores, labels, 0.75)
+        threshold, stats = bc.choose_threshold(scores, labels, 0.75, min_support=1)
         self.assertEqual(threshold, 0.7)
-        self.assertEqual(stats, {"precision": 0.8, "recall": 1.0})
+        self.assertEqual(stats, {"precision": 0.8, "recall": 1.0, "positives": 4, "negatives": 1})
         self.assertEqual(bc.choose_threshold([0.5], [0], 0.9)[0], 1.01, "no threshold reaches it: nothing is published")
+
+    def test_two_positive_examples_cannot_authorize_a_precision_threshold(self):
+        threshold, stats = bc.choose_threshold([0.99, 0.98, 0.2], [1, 1, 0], 0.95)
+        self.assertGreater(threshold, 1.0)
+        self.assertIsNone(stats["precision"])
+        sample = {"label": 0, "blocked": False, "cut": False, "path": "/collect", "party_sites": 3,
+                  "party": "new.example", "beacon": 2, "identifier": True}
+        self.assertEqual(bc.candidates([sample], [0.999], threshold), [])
+
+    def test_threshold_requires_minimum_positives_and_respects_score_ties(self):
+        threshold, stats = bc.choose_threshold([0.99] * 20 + [0.1] * 10, [1] * 20 + [0] * 10, 0.95)
+        self.assertEqual(threshold, 0.99)
+        self.assertEqual(stats["positives"], 20)
+        # Two negatives tied at the last positive cannot be cut out of the set.
+        self.assertGreater(bc.choose_threshold([0.99] * 22, [1] * 20 + [0] * 2, 0.95)[0], 1.0)
 
     def test_never_learned_parties_come_from_the_companion(self):
         exempt = bc.never_learn()
@@ -163,6 +178,28 @@ class NightlyTest(unittest.TestCase):
         bc.publish(self.db, today=today)
         self.assertEqual(bc.feed_entries("T2"), [])
         self.assertEqual(self.db.execute("SELECT action FROM promotions WHERE host='beacon.example/collect' ORDER BY ts DESC").fetchone()[0], "demote")
+
+    def test_two_predictions_a_week_apart_do_not_count_as_seven_nights(self):
+        today = bc.datetime.date(2026, 12, 20)
+        self.predict(today - bc.datetime.timedelta(days=7), "two.example/collect")
+        self.predict(today, "two.example/collect")
+        result = bc.publish(self.db, today=today)
+        self.assertEqual(result["held"], 1)
+        self.assertEqual(bc.feed_entries("T2"), [])
+
+    def test_seven_distinct_prediction_dates_pass_and_duplicates_do_not(self):
+        today = bc.datetime.date(2026, 12, 20)
+        for n in range(7):
+            self.predict(today - bc.datetime.timedelta(days=n), "seven.example/collect")
+        self.predict(today - bc.datetime.timedelta(days=8), "repeat.example/collect")
+        for run in range(8):
+            version = today.strftime("%Y%m%d") + f"-run{run}"
+            self.db.execute("INSERT INTO predictions(model, version, host, score, tier, created) VALUES(?,?,?,?,?,?)",
+                            (bc.MODEL, version, "repeat.example/collect", .99, "T2", 0))
+        self.db.commit()
+        result = bc.publish(self.db, today=today)
+        self.assertEqual(bc.feed_entries("T2"), ["seven.example/collect"])
+        self.assertEqual(result["held"], 1)
 
     def test_writes_wait_for_a_busy_store(self):
         calls = []

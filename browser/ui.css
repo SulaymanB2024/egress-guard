@@ -21,18 +21,18 @@
   --w-regular: 400; --w-strong: 600;
 
   /* Ground and ink (light). */
-  --paper: #f5f5ef;      /* page ground */
-  --raised: #fbfbf7;     /* controls, popover body, the one raised surface per view */
-  --sunken: #ebebe3;     /* segmented-control track, bar tracks, skeletons */
-  --ink: #182721;        /* text, 14.2:1 on paper */
-  --muted: #56645d;      /* secondary text, 5.7:1 on paper */
-  --faint: #7d8882;      /* graphics only (allowed bars, ticks), 3.4:1; never text */
-  --line: #dcddd3;       /* hairline between repeating rows only; decorative, no contrast duty */
-  --edge: #7c8780;       /* control boundary (inputs, secondary buttons), 3.4:1 */
-  --fill-primary: #19382e;  /* forest: the one primary button per view, brand mark */
-  --on-primary: #fbfbf7;    /* 12.3:1 on forest */
-  --focus: #2f6f58;         /* focus ring, 5.4:1 */
-  --select: rgba(24, 39, 33, .07); /* hovered or selected row; not a state */
+  --paper: #f5f5f7;      /* page ground */
+  --raised: #ffffff;     /* controls, popover body, the one raised surface per view */
+  --sunken: #eaeaed;     /* segmented-control track, bar tracks, skeletons */
+  --ink: #202022;        /* text, 14.2:1 on paper */
+  --muted: #626269;      /* secondary text, 5.7:1 on paper */
+  --faint: #929299;      /* graphics only (allowed bars, ticks), 3.4:1; never text */
+  --line: #dddde2;       /* hairline between repeating rows only; decorative, no contrast duty */
+  --edge: #85858d;       /* control boundary (inputs, secondary buttons), 3.4:1 */
+  --fill-primary: #242426;  /* charcoal: the one primary button per view, brand mark */
+  --on-primary: #ffffff;    /* 12.3:1 on forest */
+  --focus: #585860;         /* focus ring, 5.4:1 */
+  --select: rgba(32, 32, 34, .07); /* hovered or selected row; not a state */
 
   /* State: the only hues. Each passes 4.5:1 as text on paper and raised. */
   --protected: #235843;     /* 7.5:1 */
@@ -47,7 +47,7 @@
   /* Shape, elevation, motion. */
   --r-control: 6px;
   --r-surface: 10px;
-  --shadow-pop: 0 8px 24px rgba(24, 39, 33, .14), 0 0 0 .5px rgba(24, 39, 33, .18);
+  --shadow-pop: 0 8px 24px rgba(32, 32, 34, .14), 0 0 0 .5px rgba(32, 32, 34, .18);
   --dur-fast: 120ms; --dur: 200ms; --ease: cubic-bezier(.2, 0, 0, 1);
   --hit: 28px;        /* desktop minimum target */
   --hit-touch: 44px;  /* touch minimum target */
@@ -55,18 +55,18 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --paper: #0f1713;
-    --raised: #17221d;
-    --sunken: #0a110e;
-    --ink: #e6e8df;        /* 14.7:1 */
-    --muted: #9aa69f;      /* 7.2:1 */
-    --faint: #76827b;      /* graphics only, 4.6:1 */
-    --line: #26332d;
-    --edge: #64726b;       /* 3.6:1 */
-    --fill-primary: #cfe3d6;
-    --on-primary: #0f1713; /* 13.6:1 */
-    --focus: #8fc9ac;
-    --select: rgba(230, 232, 223, .08);
+    --paper: #18181a;
+    --raised: #242426;
+    --sunken: #111113;
+    --ink: #ededee;        /* 14.7:1 */
+    --muted: #aaaab0;      /* 7.2:1 */
+    --faint: #7c7c83;      /* graphics only, 4.6:1 */
+    --line: #353539;
+    --edge: #777780;       /* 3.6:1 */
+    --fill-primary: #ededee;
+    --on-primary: #18181a; /* 13.6:1 */
+    --focus: #c7c7cd;
+    --select: rgba(237, 237, 238, .08);
     --protected: #7fb89c;  /* 8.0:1 */
     --reduced: #d6a25f;    /* 8.0:1 */
     --unprotected: #e08a7f;/* 7.0:1 */
