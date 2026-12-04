@@ -7,6 +7,7 @@
 //   node lab/run.mjs --extension DIR --out r.json   as the privacy evaluation runner's "tracking" profile
 //   node lab/run.mjs --cost-study [--max-rounds N]   page-load cost of Standard against Chrome, to a 5% interval
 //   node lab/run.mjs --real-sites [--sites N]   the real sites in lab/data/real-sites.json, in Chrome and Standard
+//   node lab/run.mjs --adversaries [--profiles N]   public fingerprinting pages (CreepJS): same ID in fresh profiles?
 //
 // Everything is local: one loopback server plays every website and tracker (real tracker hostnames, so block
 // lists apply), and each configuration gets disposable headless Chrome profiles. See lab/README.md.
@@ -17,6 +18,7 @@ import {startServer} from "./lib/server.mjs";
 import {handleSite, handleFallback, lastHeaders, PUBLISHERS} from "./lib/site.mjs";
 import {openBrowser} from "./lib/browser.mjs";
 import {buildCompanion} from "./lib/companion.mjs";
+import {ADVERSARIES, meetAdversary, reidentified} from "./lib/adversary.mjs";
 import {dnsBlocked} from "./lib/dns.mjs";
 import {fingerprintScore, scorecard} from "./lib/score.mjs";
 import {saveRun, previousSummary, diff, saveStudy, latestStudy, saveReal, latestReal, DEFAULT_DIR} from "./lib/results.mjs";
@@ -45,6 +47,8 @@ export const CONFIGS = {
   "strict": {label: "Egress Guard · Strict", level: "strict"},
   "noscript": {label: "Egress Guard · No scripts", level: "noscript"},
   "isolated": {label: "Egress Guard · Isolated", level: "isolated"},
+  "shield": {label: "Shield · native persona", level: null, shield: true},
+  "standard+shield": {label: "Egress Guard · Standard + shield", level: "standard", shield: true},
 };
 // Third parties on the page-load cost page (lib/site.mjs), for the DNS simulation.
 const COST_PAGE_HOSTS = ["www.googletagmanager.com", "www.google-analytics.com", "connect.facebook.net", "www.facebook.com", "static.hotjar.com",
@@ -52,7 +56,7 @@ const COST_PAGE_HOSTS = ["www.googletagmanager.com", "www.google-analytics.com",
 
 function parseArgs(argv) {
   const o = {configs: Object.keys(CONFIGS), ref: "HEAD", worktree: false, chrome: DEFAULT_CHROME, loads: 20, profiles: 3, maxRounds: 300, runs: DEFAULT_DIR, out: null, configsGiven: false, costStudy: false,
-    report: path.join(CACHE, "report.html"), only: null, extension: null, rerender: false, realSites: false, sites: 0, settle: 6000};
+    report: path.join(CACHE, "report.html"), only: null, extension: null, rerender: false, realSites: false, sites: 0, settle: 6000, adversaries: false};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], next = () => { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); return argv[++i]; };
     if (a === "--configs") { o.configs = next().split(","); o.configsGiven = true; }
@@ -70,6 +74,7 @@ function parseArgs(argv) {
     else if (a === "--rerender") o.rerender = true;
     else if (a === "--cost-study") o.costStudy = true;
     else if (a === "--real-sites") o.realSites = true;
+    else if (a === "--adversaries") o.adversaries = true;
     else if (a === "--sites") o.sites = Number(next());
     else if (a === "--settle") o.settle = Number(next());
     else if (a === "-h" || a === "--help") { console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 12).join("\n").replace(/^\/\/ ?/gm, "")); process.exit(0); }
@@ -77,6 +82,7 @@ function parseArgs(argv) {
   }
   if (o.out && fs.existsSync(o.out)) throw new Error(`${o.out} already exists; --out writes a new file`);
   if ((o.costStudy || o.realSites) && !o.configsGiven) o.configs = ["chrome", "standard"];
+  if (o.adversaries && !o.configsGiven) o.configs = ["chrome", "standard", "shield"];
   for (const c of o.configs) if (!CONFIGS[c]) throw new Error(`unknown configuration ${c}; choose from ${Object.keys(CONFIGS).join(", ")}`);
   return o;
 }
@@ -93,7 +99,7 @@ async function fingerprintAt(browser, host) {
 async function runConfig(name, options, shared) {
   const cfg = CONFIGS[name];
   const base = {chrome: options.chrome, port: shared.server.port, spki: shared.server.spki, extension: cfg.level ? shared.extension : null,
-    level: cfg.level, sites: shared.sites, blockedHosts: cfg.dns ? shared.dnsBlocked : []};
+    level: cfg.level, sites: shared.sites, blockedHosts: cfg.dns ? shared.dnsBlocked : [], shield: Boolean(cfg.shield)};
   // Profile 0 carries the suite and the restart; every profile visits every publisher, for the linkability grid.
   const profiles = Array.from({length: options.profiles}, () => fs.mkdtempSync(path.join(CACHE, "profile-")));
   const obs = {}, suite = [], grid = [];
@@ -232,6 +238,31 @@ async function runRealSites(options, extension, source, log) {
   return record.stopped ? 1 : 0;
 }
 
+/**
+ * Each public fingerprinting page, in fresh profiles of each configuration: whether it gave every profile the same ID
+ * (clearing everything did not make the visitor new) and what it caught. Records go to the private runs folder.
+ */
+async function runAdversaries(options, extension, log) {
+  const record = {schema: 1, started: new Date().toISOString(), profiles: options.profiles, results: {}};
+  for (const name of Object.keys(ADVERSARIES)) {
+    record.results[name] = {};
+    for (const config of options.configs) {
+      const cfg = CONFIGS[config], loads = [];
+      for (let i = 0; i < options.profiles; i++) {
+        loads.push(await meetAdversary({chrome: options.chrome, cacheDir: CACHE, name, extension: cfg.level ? extension : null, level: cfg.level, shield: Boolean(cfg.shield)}));
+      }
+      const verdict = reidentified(loads);
+      record.results[name][config] = {loads, ...verdict};
+      log(`${name} ${config}: ${verdict.same ? "same ID in every fresh profile" : `${verdict.ids} IDs in ${verdict.loads} fresh profiles`}; lies ${loads.map((l) => l.lies ?? "?").join("/")}; headless ${loads.map((l) => l.headless ?? "?").join("/")}`);
+    }
+  }
+  const file = path.join(options.runs, "runs", `${record.started.replace(/[:.]/g, "-")}.adversary.json`);
+  fs.mkdirSync(path.dirname(file), {recursive: true});
+  fs.writeFileSync(file, JSON.stringify(record, null, 1), {mode: 0o600});
+  log(`saved ${file}`);
+  return 0;
+}
+
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   fs.mkdirSync(CACHE, {recursive: true});
@@ -246,6 +277,7 @@ async function main() {
     source.commit = (await import("node:child_process")).execFileSync("git", ["-C", REPO, "rev-parse", "HEAD"], {encoding: "utf8"}).trim();
   }
   if (options.realSites) return runRealSites(options, extension, source, log);
+  if (options.adversaries) return runAdversaries(options, extension, log);
   const suite = createSuite(TESTS);
   const hosts = [...new Set([...suite.cases.flatMap((c) => [c.host, c.partner, c.site, c.siteB, ...(c.hosts || [])]), ...COST_PAGE_HOSTS, ...PUBLISHERS].filter(Boolean))];
   const shared = {

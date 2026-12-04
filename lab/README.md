@@ -13,13 +13,14 @@ configuration in disposable headless Chrome profiles, saves the run, compares it
 
 | Option | What it does |
 | --- | --- |
-| `--configs chrome,standard` | Run some configurations: `chrome`, `dns`, `relaxed`, `standard`, `standard+dns`, `strict`, `noscript`, `isolated` |
+| `--configs chrome,standard` | Run some configurations: `chrome`, `dns`, `relaxed`, `standard`, `standard+dns`, `strict`, `noscript`, `isolated`, `shield`, `standard+shield` |
 | `--ref origin/main` | Build the companion from another commit |
 | `--worktree` | Build it from the working tree, uncommitted changes included |
 | `--extension DIR` | Use an unpacked build you already have |
 | `--only hsts` | Run only the tracking cases whose id starts with this |
 | `--loads 20` | Page loads for the score card's cost column (default 20) |
 | `--real-sites` | The real-site sample in Chrome and Standard; `--sites N` takes the first N, `--settle MS` the wait after load (6000) |
+| `--adversaries` | Public fingerprinting pages (CreepJS) in fresh profiles of Chrome, Standard and the shield: same ID every time? |
 | `--profiles 3` | Fresh profiles per configuration for the linkability grid (default 3, at least 2) |
 | `--cost-study` | Instead of a run: Standard's page-load cost against Chrome as an interleaved study to a 5% interval, with a main-thread trace |
 | `--max-rounds 300` | Round limit for the cost study |
@@ -70,6 +71,16 @@ unlisted one, or both. The tracker itself is the judge: a case is tracked when t
 first visit comes back on a later one, or when the data it wanted arrives. A visit ends only once every request the
 page sent has had its response (at most 5 s), so a beacon or keepalive fetch the tracker hears after the page is done
 still counts.
+
+**Shield.** The `shield` configurations apply `browser/core/shield.js` through the DevTools protocol, the channel the
+companion would use through `chrome.debugger`: Chrome itself then reports the values in every frame, worker and request
+header, so there is nothing patched for a page to catch. Client hints keep only major versions; the screen is a real
+Mac screen and the viewport a few pixels inside the window, both drawn per top-level site and per session. Chrome's
+storage quota override does not change `navigator.storage.estimate()`, so quota is left to a script layer.
+
+**Adversaries.** `--adversaries` loads public fingerprinting pages in fresh profiles. If every fresh profile gets the
+same ID, clearing everything did not make the visitor new. Chrome runs headless as itself, so headless scores are the
+same in every configuration; what matters is the difference a configuration makes.
 
 **Real sites.** `--real-sites` loads each home page in `data/real-sites.json` (a fixed sample, dated) once in plain
 Chrome and once in Standard, each in a fresh headless profile deleted as soon as the site is done, and records every
