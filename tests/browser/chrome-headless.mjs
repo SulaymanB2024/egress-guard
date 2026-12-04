@@ -342,6 +342,16 @@ try {
     return want.every((x) => blockedLists.includes(x));
   });
   check("popup state lists blocked requests with their list", logged, blockedLists.join(" "));
+  {
+    // The same matches add to this week's total (core/weekly.js), written to this profile with no site in it.
+    let stored = null, total = 0;
+    const counted = await waitFor(async () => {
+      total = (await swEval(`__EGBackground.handle({type: "popup-state", tabId: ${tabId}, tabUrl: ${JSON.stringify(PAGE)}}, ${popupSender}).then((s) => s.week.blocked)`)) || 0;
+      stored = await swEval(`chrome.storage.local.get("egressGuardWeek").then((r) => JSON.stringify(r.egressGuardWeek || null))`);
+      return total >= want.length && /"blocked":/.test(stored || "");
+    });
+    check("this week: Chrome's rule matches add to the blocked total, stored with no site", counted && !/fixture|publisher/.test(stored), `${total} ${stored}`);
+  }
 
   // Exception: allow the tracker pixel on this site for 15 minutes; it must beat the static list.
   const exc = await swEval(`__EGBackground.handle({type: "add-exception", tabId: ${tabId}, tabUrl: ${JSON.stringify(PAGE)}, host: "pixel.tracker-fixture.test", path: "/pixel.gif", resourceType: "image", minutes: 15}, ${popupSender})`);

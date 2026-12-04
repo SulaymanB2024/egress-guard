@@ -74,6 +74,8 @@ main > .inline-error { padding: var(--s3) var(--s4) 0; }
 
 /* Page tools: whole-row buttons with a chevron. */
 .tools li { display: block; }
+/* The week at a glance: one caption line under the level control that opens Learning. */
+.glance { margin-top: var(--s3); }
 button.row { width: calc(100% + var(--s4)); border: 0; background: transparent; color: var(--ink); text-align: left; font: inherit; cursor: pointer; }
 button.row:hover { background: var(--select); }
 button.row[disabled] { color: var(--muted); cursor: default; background: transparent; }
