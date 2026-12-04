@@ -6,6 +6,7 @@ import crypto from "node:crypto";
 import {execFileSync} from "node:child_process";
 import {createRequire} from "node:module";
 import {launch, attachWorker, waitFor, sleep} from "../../tests/browser/cdp.mjs";
+import {privacyBuild} from "./companion.mjs";
 
 const require = createRequire(import.meta.url);
 const Shield = require("../../browser/core/shield.js");
@@ -60,7 +61,7 @@ export async function shieldSession(browser, page) {
  * Open Chrome. `level` is null for plain Chrome, or a protection level for the companion in `extension`.
  * `sites` are the publisher sites a per-site level is applied to. `blockedHosts` simulates a DNS filter.
  */
-export async function openBrowser({chrome, profile, port, spki, extension = null, level = null, sites = [], blockedHosts = [], shield = false}) {
+export async function openBrowser({chrome, profile, port, spki, extension = null, level = null, sites = [], blockedHosts = [], shield = false, blend = false}) {
   if (level && !PROTECTION.has(level)) throw new Error(`unknown protection level ${level}`);
   if (level && !extension) throw new Error("a protection level needs the companion build");
   fs.mkdirSync(profile, {recursive: true});
@@ -77,7 +78,7 @@ export async function openBrowser({chrome, profile, port, spki, extension = null
   async function start() {
     browser = launch({bin: chrome, profile, args, timeout: 30000});
     await browser.cdp("Browser.getVersion");
-    if (extension) await setUpCompanion(browser, extension, level, sites);
+    if (extension) await setUpCompanion(browser, extension, level, sites, {blend});
     const {targetId} = await browser.cdp("Target.createTarget", {url: "about:blank"});
     page = (await browser.cdp("Target.attachToTarget", {targetId, flatten: true})).sessionId;
     await browser.cdp("Page.enable", {}, page);
@@ -219,9 +220,14 @@ export function mainThreadWork(events, url) {
   return Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, Math.round(v * 10) / 10]).sort((a, b) => b[1] - a[1]));
 }
 
-export async function setUpCompanion(browser, extension, level, sites) {
+// The blend posture: Chrome's own privacy settings, set by the companion through chrome.privacy, nothing a page can see
+// patched. WebRTC keeps to proxied routes (no host candidates); Do Not Track stays off, as in most Chromes. The other
+// recommended controls (prediction, auditing, cookies, services) do not change what a fingerprinter reads.
+export const BLEND = ["webrtc", "do-not-track"];
+
+export async function setUpCompanion(browser, extension, level, sites, {blend = false} = {}) {
   const {cdp, evaluate} = browser;
-  const loaded = await cdp("Extensions.loadUnpacked", {path: extension});
+  const loaded = await cdp("Extensions.loadUnpacked", {path: blend ? privacyBuild(extension) : extension});
   let worker = await attachWorker(cdp, loaded.id, {tries: 150});
   if (!worker) throw new Error("companion service worker did not start");
   const run = async (expression) => {
@@ -244,5 +250,14 @@ export async function setUpCompanion(browser, extension, level, sites) {
       const reply = await act({type: "set-mode", mode: level, tabId: 1, tabUrl: `https://${site}/`});
       if (!reply || !reply.ok) throw new Error(`could not set ${level} on ${site}: ${JSON.stringify(reply)}`);
     }
+  }
+  if (blend) {
+    if (await run(`chrome.permissions.contains({permissions: ["privacy"]})`) !== true) throw new Error("blend needs the privacy permission");
+    // The companion takes privacy-control changes from its own settings page only (worker/messages.js handlePrivacy).
+    const fromSettings = `{id: chrome.runtime.id, url: chrome.runtime.getURL("privacy.html"), frameId: 0}`;
+    const reply = await run(`__EGBackground.handle(${JSON.stringify({type: "browser-privacy-apply", selected: BLEND})}, ${fromSettings})`);
+    if (!reply || reply.complete !== true) throw new Error(`could not apply blend: ${JSON.stringify(reply && (reply.error || reply.state))}`);
+    const webrtc = await run(`chrome.privacy.network.webRTCIPHandlingPolicy.get({}).then((d) => d.value)`);
+    if (webrtc !== "disable_non_proxied_udp") throw new Error(`blend left WebRTC at ${webrtc}`);
   }
 }

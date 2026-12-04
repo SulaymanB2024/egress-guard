@@ -12,6 +12,24 @@ const SOURCES = ["browser", "scripts"];
 const PRODUCTION_FLAGS = ["--offline", "--allow-parameter-quarantine", "analytics_trace_id"];
 
 /** Returns {chrome: path to the unpacked extension, source: {commit, dirty}}. */
+/**
+ * A lab-only copy of a built companion with Chrome's "privacy" permission required instead of optional: headless Chrome
+ * has no prompt to grant an optional permission, and the blend posture's controls (browser/core/browser-privacy.js) need
+ * it. Kept next to the build and reused; nothing else in the copy changes.
+ */
+export function privacyBuild(chromeDir) {
+  const out = `${chromeDir}-privacy`, file = path.join(out, "manifest.json");
+  const ready = () => fs.existsSync(file) && JSON.parse(fs.readFileSync(file, "utf8")).permissions?.includes("privacy");
+  if (ready()) return out;
+  fs.rmSync(out, {recursive: true, force: true});
+  fs.cpSync(chromeDir, out, {recursive: true});
+  const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+  manifest.permissions = [...new Set([...(manifest.permissions || []), "privacy"])];
+  manifest.optional_permissions = (manifest.optional_permissions || []).filter((p) => p !== "privacy");
+  fs.writeFileSync(file, JSON.stringify(manifest, null, 2));
+  return out;
+}
+
 export function buildCompanion({repo, ref = "HEAD", worktree = false, cacheDir, log = () => {}}) {
   const commit = git(repo, ["rev-parse", ref]);
   let dirty = null;
