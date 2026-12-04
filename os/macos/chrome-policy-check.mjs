@@ -6,9 +6,15 @@
 //
 //   node chrome-policy-check.mjs NAME... [--pref=PATH=JSON]...
 //   node chrome-policy-check.mjs --all            every policy Chrome sees
+//   node chrome-policy-check.mjs --profiles [--pref=PATH=JSON]...
+//
+// --profiles opens no Chrome. It reads your real profiles' Preferences and Local State, read-only, and lists
+// each profile whose own setting overrides a Recommended policy: on macOS a profile's own choice wins over a
+// Recommended value, so this is where a policy can be shown in chrome://policy yet not be in effect for you.
+// It prints only the named pref paths and the profile names. Exits 1 when a profile overrides one.
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -21,6 +27,40 @@ const prefChecks = args.filter((a) => a.startsWith("--pref=")).map((a) => {
   return { path, expect: JSON.parse(rest.join("=")) };
 });
 const LEVEL = { 0: "recommended", 1: "mandatory" };
+
+function prefAt(prefs, path) {
+  let cur = prefs;
+  for (const key of path.split(".")) {
+    if (!cur || typeof cur !== "object" || !(key in cur)) return undefined;
+    cur = cur[key];
+  }
+  return cur;
+}
+
+if (args.includes("--profiles")) {
+  const root = process.env.CHROME_USER_DATA || join(homedir(), "Library/Application Support/Google/Chrome");
+  const readJson = (file) => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; } };
+  const local = readJson(join(root, "Local State"));
+  if (!local) { console.error(`no Chrome Local State under ${root}`); process.exit(2); }
+  let overrides = 0;
+  const metrics = prefAt(local, "user_experience_metrics.reporting_enabled");
+  console.log(`${metrics === true ? "ON      " : "off     "} usage and crash reports (Local State user_experience_metrics.reporting_enabled = ${metrics ?? "unset"})`);
+  if (metrics === true) overrides++;
+  const names = prefAt(local, "profile.info_cache") || {};
+  const dirs = readdirSync(root).filter((d) => d === "Default" || /^Profile \d+$/.test(d)).sort();
+  for (const dir of dirs) {
+    const prefs = readJson(join(root, dir, "Preferences"));
+    if (!prefs) continue;
+    const own = prefChecks.map(({ path, expect }) => ({ path, expect, got: prefAt(prefs, path) }))
+      .filter(({ got, expect }) => got !== undefined && JSON.stringify(got) !== JSON.stringify(expect));
+    overrides += own.length;
+    const label = `${dir} "${names[dir]?.name ?? "?"}"`;
+    console.log(own.length
+      ? `OVERRIDE ${label}: ${own.map(({ path, got, expect }) => `${path} = ${JSON.stringify(got)} (policy ${JSON.stringify(expect)})`).join("; ")}`
+      : `ok       ${label}`);
+  }
+  process.exit(overrides ? 1 : 0);
+}
 const SCOPE = { 0: "user", 1: "machine" };
 
 const dir = mkdtempSync(join(tmpdir(), "eg-policy-"));
@@ -78,15 +118,6 @@ function verdict(p) {
   const problems = [p.error, p.ignored ? "ignored" : "", p.conflicts?.length ? "conflict" : ""]
     .filter(Boolean).map((s) => String(s).replace(/\s+/g, " ").trim());
   return problems.length ? problems.join("; ") : "OK";
-}
-
-function prefAt(prefs, path) {
-  let cur = prefs;
-  for (const key of path.split(".")) {
-    if (!cur || typeof cur !== "object" || !(key in cur)) return undefined;
-    cur = cur[key];
-  }
-  return cur;
 }
 
 let bad = 0;
