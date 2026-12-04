@@ -184,6 +184,18 @@ class ExposureTest(LearnCase):
         self.assertNotIn("<script>", page)
         self.assertTrue(exposure.summary(data)[0].startswith(f"exposure {DAY}: 2 tracking companies"))
 
+    @unittest.skipUnless(os.access("/usr/bin/python3", os.X_OK), "no system Python")
+    def test_the_scheduled_interpreter_loads_every_step(self):
+        # launchd runs /usr/bin/python3, usually older than the Python the tests run under. Steps import some modules
+        # only inside main(), so those are named too.
+        code = ("import importlib, learn.nightly; "
+                "[importlib.import_module(m) for m in (*learn.nightly.STEPS, 'learn.browser_classifier', 'learn.ingest')]")
+        tools = "/Library/Developer/CommandLineTools"
+        env = {**os.environ, "DEVELOPER_DIR": tools} if os.path.isdir(tools) else None
+        done = subprocess.run(["/usr/bin/python3", "-B", "-c", code], cwd=exposure.ROOT, env=env, capture_output=True,
+                              text=True, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+
     def test_report_section_works_out_a_newer_day_without_writing(self):
         # The nightly renders the report before the exposure step, so the saved run is a day behind.
         self.observe(browser("news.example", "pixel.example"))
