@@ -338,9 +338,13 @@
       }
     }
 
-    /** Dynamic rules for learned decisions that act (core/tiers.js): parties, link decorations, lifted classifier addresses. */
+    /**
+     * Dynamic rules for learned decisions that act (core/tiers.js): parties, link decorations, lifted classifier addresses.
+     * None while the user has learning switched off: that switch stops every learned decision at once, not only new learning.
+     */
     async function compileLearned() {
       const state = (await learnerLoaded) || learnerApi.createState();
+      if (state.off) return [];
       if (!tiersApi || !learn.learning) return learnerApi.compile(state, {firstId: LEARNED_BASE, priority: dnr.PRIORITY.learned});
       const rules = learnerApi.compile(state, {firstId: LEARNED_BASE, priority: dnr.PRIORITY.learned, enforced: tiersApi.enforced(learn.learning.tiers, "party")});
       if (decoApi) rules.push(...decoApi.compile(tiersApi.enforced(learn.learning.tiers, "param"), {firstId: DECORATION_BASE, priority: dnr.PRIORITY.params}));
@@ -364,12 +368,12 @@
     async function reconcileLearnedRulesets() {
       const D = C.declarativeNetRequest, sets = LEARNED_URLS.rulesets || {};
       if (!urlIndex.size || !D.updateStaticRules || !D.getDisabledRuleIds || !tiersApi || !learn.learning) return;
-      const want = {T1: new Set(), T2: new Set()}, all = {T1: [], T2: []};
+      const want = {T1: new Set(), T2: new Set()}, all = {T1: [], T2: []}, on = learn.learningOn();
       for (const [, entry] of urlIndex) {
         all.T1.push(entry.id);
         if (entry.max === "T2") all.T2.push(entry.id);
         const d = tiersApi.get(learn.learning.tiers, entry.key);
-        if (d && !d.undone && !d.demoted && !d.off.length && d.tier !== "T0") want[d.tier].add(entry.id);
+        if (on && d && !d.undone && !d.demoted && !d.off.length && d.tier !== "T0") want[d.tier].add(entry.id);
       }
       const signature = `${[...want.T1].join(",")}|${[...want.T2].join(",")}`;
       if (signature === learnedSetsApplied) return;

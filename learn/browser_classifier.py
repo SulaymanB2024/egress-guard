@@ -106,6 +106,34 @@ def never_learn() -> set[str]:
     return set(re.findall(r'"([a-z0-9.-]+\.[a-z]+)"', block))
 
 
+def entities() -> dict[str, int]:
+    """The companion's company groups (learner.js ENTITIES): registrable domain -> group. Requests within one group are
+    first party (google.com and withgoogle.com), so they never count as a party seen on a site."""
+    text = (ROOT / "browser" / "core" / "learner.js").read_text(encoding="utf-8")
+    block = text[text.index("const ENTITIES = ["):]
+    block = block[:block.index("\n  ];")]
+    groups = re.findall(r"\[([^\[\]]*)\]", block[block.index("[") + 1:])
+    return {domain: i for i, group in enumerate(groups) for domain in re.findall(r'"([a-z0-9.-]+\.[a-z]+)"', group)}
+
+
+def related(site: str, party: str, groups: dict[str, int]) -> bool:
+    return site == party or (site in groups and groups.get(site) == groups.get(party))
+
+
+OWN_DAYS = 2   # learner.js OWN_DAYS
+
+
+def own_sites(rows: list[dict], min_days: int = OWN_DAYS) -> set[str]:
+    """The owner's own sites: top sites of the owner's telemetry on `min_days` or more days (learner.js ownSite). A party
+    the owner opens as a site is their session elsewhere (an assistant side panel, an embedded account), not a tracker.
+    Batch rows carry no day (a crawl is not the owner), so they never make a site the owner's."""
+    days = defaultdict(set)
+    for r in rows:
+        if r.get("day"):
+            days[r["site"]].add(r["day"])
+    return {site for site, seen in days.items() if len(seen) >= min_days}
+
+
 # ---- dataset -------------------------------------------------------------------------------------------------------
 
 def read_rows(db=None, days: int = 30, batches: list[Path] | None = None) -> list[dict]:
@@ -113,9 +141,9 @@ def read_rows(db=None, days: int = 30, batches: list[Path] | None = None) -> lis
     rows = []
     if db is not None:
         since = time.strftime("%Y-%m-%d", time.localtime(time.time() - days * 86400))
-        for actor, host, count, blocked, features in db.execute(
-                "SELECT actor, host, count, blocked, features FROM observations WHERE layer='browser' AND day>=?", (since,)):
-            rows.append({"site": actor, "party": host, "count": count, "blocked": blocked, "features": json.loads(features or "{}")})
+        for day, actor, host, count, blocked, features in db.execute(
+                "SELECT day, actor, host, count, blocked, features FROM observations WHERE layer='browser' AND day>=?", (since,)):
+            rows.append({"site": actor, "party": host, "count": count, "blocked": blocked, "features": json.loads(features or "{}"), "day": day})
     for file in batches or []:
         for line in Path(file).read_text(encoding="utf-8").splitlines():
             try:
@@ -147,7 +175,8 @@ def exact_endpoints(r: dict) -> tuple[str, set[str], set[str]] | None:
 
 def build_dataset(rows: list[dict], matcher: abp.Matcher | None = None) -> list[dict]:
     """One sample per (party, path): label, the evidence behind it and everything the features need."""
-    party = defaultdict(lambda: {"sites": set(), "count": 0, "types": defaultdict(int), "hosts": defaultdict(int),
+    groups = entities()
+    party = defaultdict(lambda: {"sites": set(), "third": set(), "count": 0, "types": defaultdict(int), "hosts": defaultdict(int),
                                  "id_query": 0, "id_cookie": 0, "beacon": 0})
     paths = defaultdict(lambda: {"seen": 0, "blocked": 0, "listed": 0, "sites": set(), "cut": False})
     # Type-gap evidence joined on the exact host: (party, path) -> host -> sites where a type-limited list blocked it, and
@@ -163,6 +192,8 @@ def build_dataset(rows: list[dict], matcher: abp.Matcher | None = None) -> list[
                 gap[(r["party"], path)][host]["passed"].add(r["site"])
         p, f = party[r["party"]], r["features"]
         p["sites"].add(r["site"])
+        if not related(r["site"], r["party"], groups):
+            p["third"].add(r["site"])
         p["count"] += r["count"]
         for t, n in (f.get("types") or {}).items():
             p["types"][t] += n
@@ -222,7 +253,7 @@ def build_dataset(rows: list[dict], matcher: abp.Matcher | None = None) -> list[
                 gap_held[h] = len(e["listed"] | e["passed"])
         samples.append({"party": name, "path": path, "cut": s["cut"], "host": hosts[0], "label": label, "why": why, "passed": s["seen"],
                         "type_gap": bool(gap_hosts), "gap_hosts": gap_hosts, "gap_named": gap_named, "gap_held": gap_held,
-                        "blocked": s["blocked"], "path_sites": len(s["sites"]), "party_sites": len(p["sites"]),
+                        "blocked": s["blocked"], "path_sites": len(s["sites"]), "party_sites": len(p["sites"]), "third_party_sites": len(p["third"]),
                         "count": p["count"], "types": dict(p["types"]), "evidence": p["id_query"] + p["id_cookie"] + p["beacon"]})
     return samples
 
@@ -318,8 +349,11 @@ def train(samples: list[dict], precision: float = 0.95, seed: int = 7) -> dict:
     return {"scores": oof.tolist(), "threshold": float(threshold), "metrics": metrics}
 
 
-def candidates(samples: list[dict], scores: list[float], threshold: float, *, min_sites: int = 2, limit: int = 500) -> list[dict]:
-    """Unlisted addresses scored (out of fold) at or above the threshold, with behavioural evidence from this Mac. Also,
+def candidates(samples: list[dict], scores: list[float], threshold: float, *, min_sites: int = 2, limit: int = 500,
+               own: set[str] | frozenset[str] = frozenset()) -> list[dict]:
+    """Unlisted addresses scored (out of fold) at or above the threshold, with behavioural evidence from this Mac: seen as a
+    third party (not the same company as the page, learner.js ENTITIES) on `min_sites` sites, and not one of the owner's
+    own sites (`own`, own_sites: the owner's session there, learner.js ownSite). Also,
     without a score: addresses that still go out in request types a type-limited list does not cover, where EasyPrivacy
     holds the very filter the learned rule will be (sample["type_gap"], build_dataset, abp.Matcher.covering); that
     filter, not the model, is the evidence for them. A type-wide block (beacons: every third-party ping) or a scoped
@@ -328,12 +362,14 @@ def candidates(samples: list[dict], scores: list[float], threshold: float, *, mi
     exempt = never_learn()
     picked = []
     for s, score in zip(samples, scores):
-        if s["cut"] or s["path"] in ("/", "") or s["party"] in exempt or s.get("evidence", 0) <= 0:
+        if s["cut"] or s["path"] in ("/", "") or s["party"] in exempt or s["party"] in own or s.get("evidence", 0) <= 0:
+            continue
+        if s.get("third_party_sites", s["party_sites"]) < (1 if s.get("type_gap") else min_sites):
             continue
         if s.get("type_gap"):
             picked += [{**s, "score": float(score), "address": f"{host}{s['path']}"}
                        for host, sites in sorted(s["gap_hosts"].items()) if sites >= min_sites]
-        elif score >= threshold and s["label"] == 0 and not s["blocked"] and s["party_sites"] >= min_sites:
+        elif score >= threshold and s["label"] == 0 and not s["blocked"]:
             picked.append({**s, "score": float(score), "address": f"{s['party']}{s['path']}"})
     picked.sort(key=lambda s: (-s["score"], s["party"], s["path"], s["address"]))
     return picked[:limit]
@@ -549,7 +585,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     result = train(samples, precision=args.precision)
     print("metrics:", json.dumps(result["metrics"]))
-    picked = candidates(samples, result["scores"], result["threshold"])
+    picked = candidates(samples, result["scores"], result["threshold"], own=own_sites(rows))
     report = record(db, picked, result["metrics"], version=time.strftime("%Y%m%d"), dry_run=args.dry_run)
     print(f"{len(picked)} unlisted addresses at or above {result['threshold']:.3f}{' (dry run)' if args.dry_run else ' recorded as predictions'}")
     for e in report["entries"][:20]:
