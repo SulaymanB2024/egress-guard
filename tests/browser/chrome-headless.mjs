@@ -58,6 +58,10 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://fixture");
   const host = (req.headers.host || "").replace(/:\d+$/, "");
   hits.push({host, path: url.pathname, query: url.search, gpc: req.headers["sec-gpc"] || null, cookie: req.headers.cookie || null, referer: req.headers.referer || null});
+  if (host === "go.bounce.test") {   // an unlisted redirector that sets its own id on the way through
+    res.writeHead(302, {location: url.searchParams.get("u") || "http://functional.mail.test/cookie-control", "cache-control": "no-store", "set-cookie": "eg_bt=synthetic; Path=/; Max-Age=86400; SameSite=Lax"});
+    res.end(); return;
+  }
   if ((host === "click.mail.test" || host === "click.sendgrid.net") && url.pathname === "/" || host === "functional.mail.test" && url.pathname === "/cookie-control") {
     res.writeHead(200, {"content-type": "text/html", "cache-control": "no-store", "set-cookie": "eg_eval_set=synthetic; Path=/; SameSite=Lax", "referrer-policy": "unsafe-url"});
     res.end("<!doctype html><title>Functional cookie control</title><p>original request completed</p>"); return;
@@ -129,7 +133,7 @@ const FIXTURE_HOSTS = ["publisher.example", "metrics.publisher.example", "tracke
 // endpoint, and a host whose learned address rules (exact host and path) are tested.
 const PORT_FIXTURES = ["egress-guard.invalid", "learned-url.test"];
 // Email click-tracker hosts are served on the fixture port under their real (portless) addresses. None may be reached.
-const PORT_MAPPED = ["r1.us-east-2.awstrack.me", "links.mail.test", "news.substack.com", "click.mail.test", "spark.mail.test", "functional.mail.test", "click.sendgrid.net"];
+const PORT_MAPPED = ["r1.us-east-2.awstrack.me", "links.mail.test", "news.substack.com", "click.mail.test", "spark.mail.test", "functional.mail.test", "click.sendgrid.net", "go.bounce.test"];
 
 // ---- headless Chrome over the DevTools pipe --------------------------------------------
 const profile = path.join(work, "profile");
@@ -648,6 +652,15 @@ try {
   const referrerProbe = await evaluate(page, "new Promise(resolve=>{const image=new Image();image.onload=image.onerror=()=>resolve(true);image.src='http://functional.mail.test/referrer-check';setTimeout(()=>resolve(false),5000)})");
   const referrerHit = hits.find(hit => hit.host === "functional.mail.test" && hit.path === "/referrer-check");
   check("email: false-candidate continuation rewrites unsafe Referrer-Policy", referrerProbe && referrerHit?.referer === "http://click.mail.test/", JSON.stringify(referrerHit || null));
+  // Bounce tracking: a redirector a page sends you through loses the id it set; one you navigate to yourself keeps it.
+  const bounceUrl = "http://go.bounce.test/b?u=" + encodeURIComponent("http://functional.mail.test/cookie-control");
+  const bounceJar = async () => (await cdp("Network.getCookies", {urls: ["http://go.bounce.test/"]}, page)).cookies.filter((c) => c.name === "eg_bt").length;
+  await evaluate(page, `location.href = ${JSON.stringify(bounceUrl)}`).catch(() => {});
+  const bounced = await waitFor(async () => (await here()) === "http://functional.mail.test/cookie-control" && (await bounceJar()) === 0, 10000);
+  await cdp("Page.navigate", {url: bounceUrl}, page);
+  const typedKept = await waitFor(async () => (await here()) === "http://functional.mail.test/cookie-control" && (await bounceJar()) === 1, 10000);
+  check("bounce: a redirector a page sends you through loses the cookie it set; one you open yourself keeps it", bounced && typedKept,
+    JSON.stringify({bounced, typedKept, jar: await bounceJar()}));
   hits.length = 0;
   await cdp("Page.navigate", {url: "http://click.mail.test/?qs=" + "a".repeat(80)}, page);
   check("email: the next real SFMC tracker on the same host is stopped before the request",

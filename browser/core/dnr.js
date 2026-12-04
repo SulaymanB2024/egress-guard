@@ -292,7 +292,12 @@
     "rs6.net", "cmail19.com", "cmail20.com", "createsend1.com", "mjt.lu", "sparkpostmail.com", "mlsend.com", "email.mg.mailgun.org", "awstrack.me",
     "links.iterable.com", "braze.com", "e.customeriomail.com", "track.customer.io", "click.pstmrk.it", "shareasale.com",
     "anrdoezrs.net", "jdoqocy.com", "tkqlhce.com", "dpbolvw.net", "kqzyfj.com", "awin1.com", "pjtra.com", "pntrs.com", "pntra.com", "gopjn.com",
-    "go.skimresources.com", "redirectingat.com", "linksynergy.com", "click.linksynergy.com", "prf.hn", "evyy.net", "sjv.io", "pxf.io", "ojrq.net"]);
+    "go.skimresources.com", "redirectingat.com", "linksynergy.com", "click.linksynergy.com", "prf.hn", "evyy.net", "sjv.io", "pxf.io", "ojrq.net",
+    // Ad-click redirectors: on the block lists, but lists do not block navigations, so an ad click passed through
+    // with its cookies. Only hosts that serve ads and clicks, never an advertiser's dashboard.
+    "googleadservices.com", "ad.doubleclick.net", "adclick.g.doubleclick.net", "clickserve.dartsearch.net", "ad.atdmt.com",
+    "amazon-adsystem.com", "adnxs.com", "adsrvr.org", "everesttech.net", "servedby.flashtalking.com", "track.adform.net",
+    "trc.taboola.com", "paid.outbrain.com", "traffic.outbrain.com"]);
   // Bounce stripping never touches payment, sign-in and console hosts, even when an upstream list names them.
   const BOUNCE_KEEP_OUT = Object.freeze([...new Set([...FUNCTIONAL_HOSTS, ...params.EXCLUDED_HOSTS])].sort());
   const coveredBy = (name, list) => list.some((d) => name === d || name.endsWith(`.${d}`));
@@ -500,7 +505,13 @@
       condition: {resourceTypes: ["main_frame", "sub_frame"],
         responseHeaders: [{header: "referrer-policy", values: ["*unsafe-url", "*no-referrer-when-downgrade", "origin-when-cross-origin", "*, origin-when-cross-origin", "*,origin-when-cross-origin"]}]}}];
   }
-  const REFERRER_BASELINE = Object.freeze(compileReferrer()[0]);   // built once; candidate passes copy its header parts
+  const REFERRER_BASELINE = Object.freeze(compileReferrer()[0]);
+
+  /** A payment, sign-in or console host (or no host at all): bounce cookie handling never touches it. */
+  function bounceExempt(host) {
+    const name = hosts.normalizeHost(host);
+    return !name || coveredBy(name, BOUNCE_KEEP_OUT);
+  }   // built once; candidate passes copy its header parts
 
   /**
    * Whether the packaged bounce rules strip cookies on a navigation to `host`: a built-in redirector or any name a
@@ -509,7 +520,7 @@
    */
   function bounceCovers(host, packaged = []) {
     const name = hosts.normalizeHost(host);
-    if (!name || coveredBy(name, BOUNCE_KEEP_OUT)) return false;
+    if (bounceExempt(name)) return false;
     return coveredBy(name, BOUNCE_HOSTS) || packaged.some((rule) => Array.isArray(rule && rule.condition && rule.condition.requestDomains) &&
       coveredBy(name, rule.condition.requestDomains.filter((d) => typeof d === "string")));
   }
@@ -697,7 +708,7 @@
 
   const api = Object.freeze({PRIORITY, FILTER_PRIORITY, SUBRESOURCE_TYPES, TYPE_MAP, CHROME_TO_CORE, EXCEPTION_TYPE_MAP, ISOLATION_REQUEST_HEADERS, TRACKING_PARAMS, SCOPED_PARAMS, KEPT_PARAMS,
     LIST_KINDS, CATEGORIES, DEFAULT_CHUNK, FUNCTIONAL_HOSTS, TRACKER_COOKIE_HOSTS, BOUNCE_HOSTS, EMBEDS, SITE_MODES, MODE_BASE, HAND_FILTERS, SURROGATES,
-    endpointRegex, minimize, compileList, compileParams, compileLinks, scannerPassRule, emailCandidatePassRule, emailCandidatePassRules, compilePrivacy, compileReferrer, bounceCovers, compileHand, compileSurrogates, compileModes, embedRule, compileUserState, continueRules,
+    endpointRegex, minimize, compileList, compileParams, compileLinks, scannerPassRule, emailCandidatePassRule, emailCandidatePassRules, compilePrivacy, compileReferrer, bounceCovers, bounceExempt, compileHand, compileSurrogates, compileModes, embedRule, compileUserState, continueRules,
     parseWarning, extensionIdFromHex, categoryOf, compileLearnedUrl, LEARNED_PATH});
   if (isNode) module.exports = api;
   else root.EGDnr = api;
