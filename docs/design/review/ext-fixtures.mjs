@@ -56,7 +56,7 @@ const LEARNING = {...BASE,
       {party: "cdn.widget-fixture.test", tier: "T1", state: "stopped", why: ["cookie"], sites: 4}],
     decorations: [{name: "mc_eid", state: "watching", sites: 4}, {name: "_hsenc", state: "acting", sites: 6}],
     cookies: [{name: "_uetvid", party: "bat.bing.com", state: "watching", sites: 3}], urls: []},
-  week: {consent_rejected: 18, consent_confirmed: 16, consent_corrected: 1, email_direct: 9, email_stopped: 2},
+  week: {blocked: 1284, threats: 2, links: 240, cookies: 57, consent_rejected: 18, consent_confirmed: 16, consent_corrected: 1, email_direct: 9, email_stopped: 2},
 };
 
 /** Popup scenarios: [name, state, page status, url, setup JS run after render]. */

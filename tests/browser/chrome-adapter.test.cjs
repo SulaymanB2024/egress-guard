@@ -1525,6 +1525,24 @@ test("this week: a rejected cookie prompt is counted once, kept in this profile 
   assert.equal((await reboot.popup({type: "popup-state", tabUrl: "chrome://newtab/"})).week.consent_rejected, 1, "survives a stopped worker");
 });
 
+test("this week: list blocks, threats among them, cleaned links and removed cookies are counted, with no site, in one write", async () => {
+  const w = await worker();
+  await w.matched(1, "https://pixel.tracker.test/p.gif?uid=secret", "image", "trackers");
+  await w.matched(1, "https://metrics.publisher.example/m", "ping", "cname");
+  await w.matched(1, "https://login.bad.example/x", "main_frame", "threats-2");
+  await w.matched(1, "https://publisher.example/article?utm_source=x", "main_frame", "params");
+  await w.matched(1, "https://publisher.example/a", "main_frame", "gpc");
+  await settle();
+  assert.equal(w.local.egressGuardWeek, undefined, "frequent counts wait for one batched write");
+  const state = await w.popup({type: "popup-state", tabId: 1, tabUrl: "https://publisher.example/article"});
+  assert.equal(state.week.blocked, 3, "blocks by a list; a cleaned address and a header change block nothing");
+  assert.equal(state.week.threats, 1, "the threat list counts again on its own, whichever of its rulesets matched");
+  assert.equal(state.week.links, 1);
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  assert.equal(w.local.egressGuardWeek.days[Object.keys(w.local.egressGuardWeek.days)[0]].blocked, 3, "written once the batch closes");
+  assert.doesNotMatch(JSON.stringify(w.local.egressGuardWeek), /publisher|tracker|bad\.example/, "counts per day only, never a site");
+});
+
 test("welcome page: reads Chrome's enabled lists and changes only its three settings", async () => {
   const w = await worker();
   const welcome = (msg, frameId = 0) => w.send(msg, {url: `${EXT}welcome.html`, frameId, tab: {id: 7, url: `${EXT}welcome.html`}});
