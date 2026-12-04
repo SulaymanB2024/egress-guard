@@ -44,6 +44,7 @@
   // Requested at document_start, removed again if this site has it switched off.
   const generic = root.EGCosmeticList || null;
   const procedural = root.EGCosmeticSelectors || null;
+  const builtinQuery = generic ? generic.GENERIC_SELECTORS.join(",") : "";
   const semantic = root.EGSemantic || null;
   // "Restore this page" lifts the stylesheet for this load. Discovery backpressure
   // does not undo this independent, browser-enforced CSS policy.
@@ -249,6 +250,11 @@
     for (let p = node.parentElement, i = 0; p && i < 8; p = p.parentElement, i++) if (records.get(p)?.hidden) return true;
     return false;
   };
+  function coveredByCSS(node) {
+    if (!genericStyle || !builtinQuery) return false;
+    try { return node.matches(builtinQuery); }
+    catch { return generic.GENERIC_SELECTORS.some(s => { try { return node.matches(s); } catch { return false; } }); }
+  }
   function collapseSlot(anchor, rule = null) {
     if (!generic) return false;
     const reviewed = Boolean(rule && generic.reviewedSlot?.(root.location?.hostname || site, rule.selector));
@@ -263,7 +269,7 @@
     if (!target) return false;
     if (records.has(target) || hiddenAncestor(target)) return true;
     // Prefer the existing USER-origin sheet to DOM writes for its exact slots.
-    if (genericStyle && generic.GENERIC_SELECTORS.some(s => { try { return target.matches(s); } catch { return false; } })) return true;
+    if (coveredByCSS(target)) return true;
     return hide(target, {...(rule || {id: `slot-${++nextSlot}`, source: "slot"}), silent: true, anchor, reviewed});
   }
   function refreshImported() {
@@ -337,7 +343,7 @@
           const slot = collapseOn() && (matches.length || node.localName === "iframe" || node.localName === "frame" ||
             node.localName === "amp-ad" || node.localName === "amp-sticky-ad" || node.localName === "ins" ||
             (node.id || "").startsWith("div-gpt-ad") || node.hasAttribute("data-ad-slot") || node.hasAttribute("data-ad-unit") || node.hasAttribute("data-google-query-id"));
-          if (slot && collapseSlot(node)) { /* exact CSS or a collapsed ad-only reservation */ }
+          if ((slot && collapseSlot(node)) || (matches.length && coveredByCSS(node))) { /* CSS already hides this unit; no replacement row */ }
           else if (matches.length && safe(node)) for (const rule of matches) {
             if ((genericCounts.get(rule.id) || 0) >= MAX_PER_RULE) { genericLimits.add("per-selector-records"); continue; }
             if (hide(node, rule)) break;
@@ -406,6 +412,7 @@
           if (records.has(node) || revealed.has(node)) continue;
           const selected = seed ? {...rule, seed} : rule;
           if (rule.source === "scoped" && collapseSlot(node, selected)) continue;
+          if (rule.source === "scoped" && coveredByCSS(node)) continue;
           if (rule.source === "scoped" && generic?.reviewedSlot?.(root.location?.hostname || site, rule.selector)) continue; // reviewed reservation acquired other content
           if (!safe(node)) { protectedHits.add(rule.id); continue; }
           hide(node, selected);
