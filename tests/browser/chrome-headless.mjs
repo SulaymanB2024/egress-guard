@@ -44,7 +44,12 @@ const t0 = Date.now();
 const bounceFixtureSource = {...FILTER_LISTS.find(spec => spec.id === "adguard-clickthroughs"),
   name: "Synthetic bounce cookie control", url: "fixture://email-cookie-control", stale: false, version: "synthetic-cookie-control",
   fetched_at: Date.now() / 1000, sha256: crypto.createHash("sha256").update("click.mail.test\n").digest("hex")};
-const built = build({out: path.join(work, "dist"), lists, filters: {"adguard-clickthroughs": {text: "click.mail.test\n", source: bounceFixtureSource}}, learned: loadLearnedFeeds(path.join(here, "fixtures/learned"))});
+// Imported element hiding: one rule scoped to site-a.test (the worker sends it to that site's pages only) and one generic.
+const cosmeticText = "site-a.test##.eg-imported-scoped\n##.eg-imported-generic\n";
+const cosmeticFixtureSource = {...FILTER_LISTS.find(spec => spec.id === "easylist"), name: "Synthetic cosmetic fixture", url: "fixture://cosmetic", stale: false,
+  version: "synthetic-cosmetic", fetched_at: Date.now() / 1000, sha256: crypto.createHash("sha256").update(cosmeticText).digest("hex")};
+const built = build({out: path.join(work, "dist"), lists, filters: {"adguard-clickthroughs": {text: "click.mail.test\n", source: bounceFixtureSource},
+  easylist: {text: cosmeticText, source: cosmeticFixtureSource}}, learned: loadLearnedFeeds(path.join(here, "fixtures/learned"))});
 const ext = path.join(work, "dist", "chrome");
 console.log(`built in ${Date.now() - t0} ms: ${Object.entries(built.lists).map(([k, v]) => `${k} ${v.domains}`).join(", ")}`);
 
@@ -82,6 +87,7 @@ const server = http.createServer((req, res) => {
 <img id="other-threat" src="http://phish.example:${port}/other-threat.gif"><iframe src="http://phish.example:${port}/other-threat-frame"></iframe>`);
   }
   if (url.pathname === "/article") return send(200, "text/html; charset=utf-8", fs.readFileSync(path.join(fixtureDir, "index.html")));
+  if (url.pathname === "/imported-cosmetic") return send(200, "text/html; charset=utf-8", '<!doctype html><title>imported</title><div id="scoped" class="eg-imported-scoped">Ad</div><div id="generic" class="eg-imported-generic">Ad</div><p id="text">Text</p>');
   if (url.pathname === "/static/app.js") return send(200, "text/javascript", fs.readFileSync(path.join(fixtureDir, "static/app.js")));
   if (url.pathname === "/static/site.css") return send(200, "text/css", fs.readFileSync(path.join(fixtureDir, "static/site.css")));
   if (url.pathname === "/api/session") return send(200, "text/plain", "ok");
@@ -294,6 +300,15 @@ try {
   await navigate(page, CONTROL);
   await until(page, pageReady, "control page loaded");
   check("control: /collect reaches the server outside the rule's site", await waitFor(() => hits.some((h) => h.path === "/collect")));
+
+  // Imported element hiding: the site-scoped rule comes from the worker with the page's rules, only on its site.
+  await navigate(page, `http://site-a.test:${port}/imported-cosmetic`);
+  const onSite = await until(page, `getComputedStyle(document.getElementById('scoped')).display === 'none' && getComputedStyle(document.getElementById('generic')).display === 'none'`, "imported rules hide on site-a.test");
+  check("cosmetic: an imported site-scoped rule and a generic rule both hide on the rule's site", onSite && await evaluate(page, shown("text")));
+  await navigate(page, `http://site-b.test:${port}/imported-cosmetic`);
+  await until(page, `getComputedStyle(document.getElementById('generic')).display === 'none'`, "generic rule hides on site-b.test");
+  await sleep(500);
+  check("cosmetic: the site-scoped rule does not reach another site's page", await evaluate(page, shown("scoped")));
 
   // Publisher page: user rule blocks /collect; content loads; sponsored card hidden.
   hits.length = 0;

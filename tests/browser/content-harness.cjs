@@ -40,12 +40,12 @@ function clock() {
   };
 }
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(setImmediate); };
-async function content({markup, rules = [], generic = false, semantic = true, host = "publisher.example", href = `https://${host}/feed`, data = null, chrome = false, styleFailures = 0, nativeSelectors = null} = {}) {
+async function content({markup, rules = [], generic = false, semantic = true, host = "publisher.example", href = `https://${host}/feed`, data = null, scoped, chrome = false, styleFailures = 0, nativeSelectors = null} = {}) {
   const doc = dom.parseHTML(`<html><head></head><body>${markup || ""}</body></html>`), t = clock(), messages = []; let listener;
   // Explicit fixture oracles model only the named native relations. They do not
   // validate Chrome's selector implementation, cascade or layout.
   doc.fixtureNativeSelectors = nativeSelectors;
-  const api = {runtime: {id: "fixture", sendMessage: async (m) => { messages.push(m); return m.type === "page-rules" ? {site: host, rules} : m.type === "cosmetic-style" ? styleFailures-- > 0 ? {error: "injected CSS failure"} : {ok: true, on: m.on} : {ok: true}; }, onMessage: {addListener(fn) { listener = fn; }}}};
+  const api = {runtime: {id: "fixture", sendMessage: async (m) => { messages.push(m); return m.type === "page-rules" ? {site: host, rules, ...(scoped !== undefined ? {scoped} : {})} : m.type === "cosmetic-style" ? styleFailures-- > 0 ? {error: "injected CSS failure"} : {ok: true, on: m.on} : {ok: true}; }, onMessage: {addListener(fn) { listener = fn; }}}};
   const ctx = vm.createContext({document: doc, URL, console, ...t, location: {hostname: host, href}, EGCosmeticData: data, [chrome ? "chrome" : "browser"]: api});
   for (const f of ["browser/core/selectors.js", "browser/core/picker.js", ...(generic ? ["browser/core/psl-data.js", "browser/core/hosts.js", "browser/core/cosmetic-selectors.js", "browser/core/cosmetic.js"] : []), ...(semantic ? ["browser/core/semantic.js"] : []), "browser/content.js"]) vm.runInContext(read(f), ctx, {filename: f});
   await ctx.__EGCosmetic.ready; await settle();

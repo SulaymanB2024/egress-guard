@@ -525,7 +525,7 @@ const AUTOCONSENT_FILES = ["vendor/autoconsent/content.bundle.js", "vendor/autoc
 const autoconsentWorker = () => "globalThis.EGAutoconsent = (function () { const module = {exports: {}}; const exports = module.exports;\n" +
   fs.readFileSync(path.join(SRC, "vendor/autoconsent/autoconsent.cjs.js"), "utf8") + "\nreturn module.exports; })();\n";
 const CHROME_ONLY = ["welcome.html", "welcome.css", "welcome.js", "warning.html", "warning.css", "warning.js", "refused.html", "refused.js", "unwrap.html", "unwrap.css", "unwrap.js", "page-gpc.js", "page-guard.js", "page-hygiene.js", "offscreen.html", "offscreen.js", "core/cookies.js", "core/tracking-protocols.js", "semantic.html", "semantic.css", "semantic.js", "core/local-model.js", "privacy.html", "privacy.css", "privacy.js", "core/browser-privacy.js", "core/privacy-hardening.js", "core/learner.js", "core/tiers.js", "core/telemetry.js", "core/decorations.js", "core/fp-cookies.js", "core/consent-verify.js", "core/weekly.js", "consent-guard.js", ...AUTOCONSENT_FILES, ...SURROGATE_FILES];
-const CHROME_WORKER = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/store.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/cookies.js", "core/privacy-hardening.js", "core/learner.js", "core/tiers.js", "core/telemetry.js", "core/decorations.js", "core/fp-cookies.js", "core/learned-urls.js", "core/consent-verify.js", "core/weekly.js", "core/dnr.js", "core/cosmetic-selectors.js", "core/cosmetic.js", "core/browser-privacy.js", "worker/consent.js", "worker/blocked-log.js", "worker/copy-link.js", "worker/bounce.js"];
+const CHROME_WORKER = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/store.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/cookies.js", "core/privacy-hardening.js", "core/learner.js", "core/tiers.js", "core/telemetry.js", "core/decorations.js", "core/fp-cookies.js", "core/learned-urls.js", "core/consent-verify.js", "core/weekly.js", "core/dnr.js", "core/cosmetic-selectors.js", "core/cosmetic.js", "core/browser-privacy.js", "worker/imported-cosmetic.js", "worker/consent.js", "worker/blocked-log.js", "worker/copy-link.js", "worker/bounce.js"];
 export const GUARANTEED_STATIC_RULES = 30000;   // Chrome's GUARANTEED_MINIMUM_STATIC_RULES
 export const MAX_STATIC_REGEX_RULES = 1000;     // Chrome's MAX_NUMBER_OF_REGEX_RULES
 
@@ -757,8 +757,10 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
     // ---- Chrome ----
     const chrome = path.join(stage, "chrome");
     copy([...SHARED, ...CHROME_ONLY], chrome);
-    const cosmeticBody = "/* Generated from verified filter data; see NOTICE.txt. */\nglobalThis.EGCosmeticData = Object.freeze(" + JSON.stringify(cosmeticData) + ");\n";
+    const cosmeticSplit = cosmetics.splitForPage(cosmeticData);
+    const cosmeticBody = "/* Generated from verified filter data; see NOTICE.txt. */\nglobalThis.EGCosmeticData = Object.freeze(" + JSON.stringify(cosmeticSplit.page) + ");\n";
     fs.writeFileSync(path.join(chrome, "core/cosmetic-data.js"), cosmeticBody);
+    fs.writeFileSync(path.join(chrome, "core/cosmetic-scoped.json"), JSON.stringify(cosmeticSplit.worker));
     const parameterBody = "/* Generated from verified filter data; see NOTICE.txt. */\nglobalThis.EGParamData = Object.freeze(" + JSON.stringify(compiledParams.data) + ");\n";
     fs.writeFileSync(path.join(chrome, "core/param-data.js"), parameterBody);
     const learnedUrls = compileLearnedUrls(learned);
