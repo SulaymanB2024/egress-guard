@@ -10,6 +10,7 @@
     strict: "Also blocks other companies’ scripts, frames and fonts until a site is ready. A few sites may need a fix from the toolbar menu.",
   };
   const fmt = (n) => Number(n || 0).toLocaleString();
+  const million = (n) => n >= 1e6 ? `${(Math.floor(n / 1e5) / 10).toLocaleString("en-US")} million` : fmt(n);
 
   async function send(message) {
     const reply = await C.runtime.sendMessage(message);
@@ -25,13 +26,13 @@
     $("check").setAttribute("data-state", state);
     $("check-dot").className = state === "neutral" ? "dot hollow" : "dot";
     $("check-word").textContent = waiting ? "Checking with Chrome…" : unavailable ? "Not confirmed" : state === "protected" ? "Confirmed by Chrome" : "Needs attention";
-    $("title").textContent = waiting ? "Checking protection" : unavailable ? "Couldn’t check protection" : state === "protected" ? "Protection is on." : "Some protection is not on yet";
+    $("title").textContent = waiting ? "Checking protection" : unavailable ? "Couldn’t check protection" : state === "protected" ? "You’re protected." : "Some protection is not on yet";
     $("check-fact").textContent = waiting
       ? "Asking Chrome which block lists are on."
       : unavailable
       ? "Egress Guard could not read Chrome’s current protection state. Reload this page to try again."
       : check.state === "on"
-      ? `Chrome confirms all ${fmt(check.enabled)} protection lists are active. The shield shows what Egress Guard stops as you browse.`
+      ? (check.entries > 0 ? `Egress Guard now blocks ${million(check.entries)} known ad, tracker and malware addresses in Chrome. There is nothing to set up.` : "Egress Guard now blocks ads, trackers and malware in Chrome. There is nothing to set up.")
       : `Chrome reports ${fmt(check.enabled)} of ${fmt(check.expected)} block lists on.${check.missing && check.missing.length ? ` Missing: ${check.missing.join(", ")}.` : ""} Reload Egress Guard in chrome://extensions.`;
   }
 
@@ -67,13 +68,16 @@
     $("pin-status").setAttribute("data-state", pinned ? "protected" : "neutral");
     $("pin-status").querySelector(".dot").className = pinned ? "dot" : "dot hollow";
     $("pin-status").querySelector(".word").textContent = pinned ? "Pinned" : "Not pinned yet";
+    $("pin").dataset.done = String(pinned);
     $("pin-how").textContent = pinned
-      ? "Click the shield in the toolbar to see this page’s protection."
-      : "Click the puzzle-piece button in Chrome’s toolbar, then the pin next to Egress Guard.";
+      ? "It’s in your toolbar. Click it on any site."
+      : "Click the puzzle piece in Chrome’s toolbar, then the pin next to Egress Guard.";
     // Chrome sends no event when the user pins an extension; look again while this page is in view.
     clearTimeout(pinTimer);
     if (!pinned && document.visibilityState === "visible") pinTimer = setTimeout(checkPinned, 1500);
   }
+
+  try { if (new URLSearchParams(root.location.search).get("d") === "b") document.documentElement.dataset.direction = "b"; } catch {}
 
   async function init() {
     for (const button of $("level").querySelectorAll("button")) {

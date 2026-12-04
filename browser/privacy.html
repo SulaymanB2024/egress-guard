@@ -10,72 +10,39 @@
 <body>
 <header class="report-bar">
   <span class="mark" aria-hidden="true"></span><span class="t-body brand">Egress Guard</span>
-  <button type="button" class="btn quiet" id="show-controls">Privacy controls <span aria-hidden="true">↓</span></button>
+  <button type="button" class="btn quiet" id="show-controls">Chrome privacy settings</button>
 </header>
-<main class="privacy">
-  <header class="report-intro">
-    <h1 class="t-headline">Your privacy report</h1>
-    <p class="muted" id="report-period">Last 7 days · This Chrome profile</p>
-  </header>
-  <section class="report-section week-report" aria-labelledby="week-heading">
-    <div class="week-hero">
-      <div class="week-lead">
-        <p id="week-blocked" class="t-display num" title="Not recorded yet">–</p>
-        <h2 class="t-title" id="week-heading">Network stops recorded</h2>
-        <p class="muted report-detail" id="week-note">Reading local counts…</p>
-      </div>
-      <figure class="week-chart" id="week-chart" hidden>
-        <figcaption class="t-caption muted">Daily recorded stops</figcaption>
-        <ol id="week-days" class="week-days" aria-label="Recorded stops each day"></ol>
-      </figure>
-    </div>
-    <dl class="report-facts">
-      <div><dt>Ads and trackers</dt><dd id="week-ad-trackers">Not counted separately yet</dd></div>
-      <div><dt>Known threats stopped</dt><dd class="num" id="week-threats">Not recorded yet</dd></div>
-      <div><dt>Tracking links cleaned</dt><dd class="num" id="week-links">Not recorded yet</dd></div>
-      <div><dt>Tracking cookies removed</dt><dd class="num" id="week-cookies">Not recorded yet</dd></div>
-    </dl>
+<main class="privacy" id="report">
+  <section class="hero" aria-labelledby="hero-title">
+    <p class="kicker" id="report-period">Last 7 days</p>
+    <h1 id="hero-title"><span class="hero-number num" id="week-blocked">–</span> <span class="hero-words" id="hero-words">ads and trackers blocked this week</span></h1>
+    <figure class="week-chart" id="week-chart" hidden>
+      <ol id="week-days" class="week-days" aria-label="Blocked each day"></ol>
+      <figcaption id="week-peak" class="peak"></figcaption>
+    </figure>
   </section>
-  <div class="report-columns">
-    <section class="report-section" aria-labelledby="reaching-heading">
-      <h2 class="t-title" id="reaching-heading">What still gets through</h2>
-      <div class="report-reading">
-        <p class="t-caption muted" id="local-evidence-label">In this profile · Last 7 days</p>
-        <p class="t-headline num" id="local-receivers">Not recorded yet</p>
-        <p id="local-receivers-note" class="report-detail muted">Reading the local learning store…</p>
-      </div>
-      <div class="report-reading">
-        <p class="t-caption muted" id="lab-scope">Real-site lab test</p>
-        <p class="t-headline num" id="lab-receivers">Not measured yet</p>
-        <p class="report-detail muted" id="lab-note">A comparison with unmodified Chrome, separate from your browsing.</p>
-        <p class="report-detail" id="lab-change" hidden></p>
-        <p class="t-caption muted" id="lab-source" hidden></p>
-      </div>
-    </section>
-    <section class="report-section" aria-labelledby="better-heading">
-      <h2 class="t-title" id="better-heading">Getting better</h2>
-      <div class="report-reading">
-        <p class="t-caption muted">Local learning</p>
-        <p class="t-headline num" id="learned-active">Not recorded yet</p>
-        <p class="report-detail muted" id="learned-note">Reading learned protections…</p>
-        <p class="report-detail" id="learned-change" hidden></p>
-      </div>
-      <div class="report-reading">
-        <p class="t-caption muted">Block lists</p>
-        <p class="t-headline num" id="lists-fresh">Not recorded yet</p>
-        <p class="report-detail muted" id="lists-note">Reading source dates…</p>
-        <p class="t-caption muted" id="lists-change">Lists added or removed since last week: not measured yet.</p>
-      </div>
-    </section>
-  </div>
-  <details class="report-disclosure" id="measurement">
-    <summary>How these numbers are counted</summary>
-    <p>Network stops are matched blocks or interceptions recorded by Chrome, not unique ads or companies. Mixed ad/tracker lists and other stops are included; known threats are a subset, not an additional total. Visual ad hiding is separate.</p>
-    <p>The learner retains bounded evidence of outgoing identifying traffic. It cannot verify that a server received it and does not observe every tracker. The lab tests a separate sample of websites, counting third parties that actually received an identifying request in that test.</p>
-    <p>Learning timestamps show recent changes to retained decisions, not a net change in protection from last week. List source dates describe the packaged snapshots, not when a list was added.</p>
-  </details>
+  <section class="cleanup" id="cleanup-section" aria-labelledby="cleanup-h" hidden>
+    <h2 id="cleanup-h">Cleaned up along the way</h2>
+    <ul id="cleanup" class="facts"></ul>
+  </section>
+  <section class="following" id="following-section" aria-labelledby="following-h" hidden>
+    <h2 id="following-h">Caught following you across sites</h2>
+    <p class="lede" id="following-lede"></p>
+    <ul id="parties" class="parties"></ul>
+  </section>
+  <section class="better" id="better-section" aria-labelledby="better-h" hidden>
+    <h2 id="better-h">Getting better</h2>
+    <div class="learning" id="learning" hidden>
+      <p class="lede" id="learning-lede"></p>
+      <ol class="flow" id="learning-flow"></ol>
+    </div>
+    <figure class="lab" id="lab">
+      <figcaption id="lab-caption"></figcaption>
+      <ul class="lab-bars" id="lab-bars"></ul>
+    </figure>
+  </section>
   <details class="report-disclosure profile-controls" id="profile-controls">
-    <summary id="profile-summary">Chrome privacy controls <span class="t-caption muted">Optional profile settings</span></summary>
+    <summary id="profile-summary">Chrome privacy settings</summary>
     <div class="profile-settings">
   <header>
     <h2 class="t-title">Manage Chrome privacy</h2>
@@ -121,9 +88,10 @@
   </section>
     </div>
   </details>
-  <p class="t-caption muted report-foot">Counts are read from this Chrome profile. Learning stays on this computer. The lab result is a separate, dated test.</p>
+  <p class="report-foot" id="lists-note" hidden></p>
 </main>
 <script src="core/weekly.js"></script>
+<script src="core/companies.js"></script>
 <script src="core/browser-privacy.js"></script>
 <script src="core/privacy-hardening.js"></script>
 <script src="privacy.js"></script>
