@@ -1,7 +1,89 @@
-# Non-LLM tracker/ad/malware blocking: state of the art distilled (2026-12-01)
+# Non-LLM tracker/ad/malware blocking: state of the art distilled (2026-12-01, refreshed 2026-12-04)
 Verified = seen in a search/fetch this session. "(mem)" = from memory, not re-verified; check before relying.
 
-## Techniques (what / features / model / reported numbers / open? / vantage / cost)
+## Refresh, Dec 4 2026: what is newer or was missed
+Swept PETS 2025-26, USENIX Security 2025-26, NDSS 2026, IEEE S&P 2026, WWW 2025-26, IMC 2025, CCS 2025, RAID/eCrime 2025
+and arXiv to Dec 2026, abstract-level unless noted; check a number before quoting it. Fit = our rules: no LLMs, local only,
+enforced as lists or DNR rules, proxy p99 <= 1 ms, no page-load regression.
+
+Identifiers and first-party tracking:
+- **Böttger, Khouja, Pohlmann, Demir, Urban, "From Third-Party to First-Party" (arXiv 2606.16720, 2026).** Identifier rule
+  from repeated crawls: the value lives over 90 days, has at least 8 bytes, is unique per crawl profile and at most 60%
+  similar across profiles. FP-Growth over query-key itemsets plus Fisher's exact test mints EasyList-format rules: 181
+  rules flag 63% of first-party tracking URLs the lists missed, about 3% false positives, 1 of 2,300 sites broken.
+  EasyList and EasyPrivacy match only 27.5% of first-party tracking script URLs. Code Apache-2.0. Fit: adopt offline.
+- **SST-Guard (Jazlan et al., arXiv 2604.27497; PETS 2026 poster).** Server-side Google Analytics: one logistic
+  regression per value surface (request parameters, cookies, window variables) on value templates, F1 0.979, ONNX in an
+  MV3 extension. EasyPrivacy blocks 93.5% of server-side GA but misses Stape's base64 paths (223 domains); A/AAAA records
+  carry 73.5% of first-party deployments, CNAMEs only 26.5%, so CNAME matching misses most. An outside audit reproduced
+  its features only in part (79%, then 87.5%). No LICENSE in the repo: reimplement, don't copy. Fit: adopt the method.
+- **Calzavara et al., PoPETs 2026(4), syntactic matching vs taint tracking.** Syntactic identifier matching has both false
+  positives and misses; Foxhound taint tracking (MIT) finds flows it misses. Fit: an offline audit of our labels only.
+- **Seeds for identifier names:** Smith et al. (arXiv 2609.02069): extended identifiers on 83.8% of sites, 18 providers
+  carry 99.4%; Dao et al. PoPETs 2026(2): gclid kept as a first-party cookie by 64 of 76 advertisers; Rasaii et al.
+  PoPETs 2025(4): 1.3% of tracking cookies partitioned; CookieGuard (IMC 2025): scripts read cookies they did not set
+  on 56% of sites (no licence shown).
+- **Wire signatures (practitioner sources, checked against EasyPrivacy 202612042023):** Google tag gateway
+  (`/<prefix>/g/collect?v=2&tid=G-`, `/<prefix>/gtag/js?id=G-`, forwarded to `G-xxx.fps.goog`); Stape base64 of
+  `/g/collect?v=2&tid=G-` (three alignments: `Y29sbGVjdD92PTImdGlkPUct`, `L2NvbGxlY3Q/dj0yJnRpZD1H`,
+  `Zy9jb2xsZWN0P3Y9MiZ0aWQ9Ry`); Fingerprint v4 `/<random>/web/v4/<20-char key>` (shipped in Standard, PR #69); Ad-Shield
+  loaders (`html-load.com/core.js`, fallbacks) and Admiral's two-word `.com` names across unrelated publishers.
+- **Skip:** AdVersa (WWW 2026; F1 0.98, 0.915 on unseen domains; MIT code, CC BY data, but embeddings and an H2O
+  server): use its unseen-domain split as a benchmark only. DNR response-header conditions: evaluated after headers
+  arrive, so they cannot block. "Beyond the Request" (PoPETs 2025, response headers): too late in the request.
+- **Anti-adblock:** no peer-reviewed 2025-26 work found; the newest is 2018. Our Admiral rules are ahead of the literature.
+
+Data, labels and thresholds:
+- **SoK (IEEE S&P 2026):** lists as labels are circular; use behavioural evidence, hand-corrected ground truth,
+  threshold-free metrics and real-site breakage tests. Duumviri, PURL and AdFlush reproduce cleanly.
+- **CookieGraph's three-way labels:** positive, negative, and "unknown" (a list hit without evidence), dropped from
+  training and evaluation.
+- **Learn-then-Test (Ann. Appl. Stat. 2025):** a threshold with precision guaranteed at a chosen confidence
+  (Clopper-Pearson, descending thresholds). A clean 95% bound needs about 59 hits with no false positive. Count
+  distinct domains, not requests.
+- **Crawl bias:** headless Chromium is soft-blocked on 15% of sites vs 7% for other setups (Gundelach 2026); crawls
+  miss 45% of the fingerprinting real users meet (WWW 2025). Inner pages differ from landing pages; sample 1 landing and
+  several inner pages, revisit, and add tail sites. Keep the owner's own browsing as a separate evaluation slice.
+
+Domains, list lag and malware:
+- **DomainDynamics (CCNC 2025, arXiv 2410.02096):** label malicious only if used in an attack within N days of the
+  observation point; 82.6% detected within 7 days at 0.41% FPR. Adopt the labelling rule.
+- **TESSERACT follow-up (arXiv 2506.23814):** time-split rules are necessary but not enough; report area-under-time over
+  several split dates.
+- **INFERMAL / CCS 2025 (arXiv 2512.01391):** cheaper registration +49% malicious, registrar API access +401%,
+  verified contacts -70%: static priors at no inference cost. **COBRA** (SECRYPT 2026): same-day name-template clusters.
+  **CyberCane** (arXiv 2604.23563): a 1%-FPR threshold ran at 20-23% after drift; recalibrate monthly on a recent
+  benign window. Exclude parking and sinkhole IPs from IP-reputation features (RAID 2025).
+- **Independence for T3:** a model trained on the lists plus a list hit is not two independent signals. Use a name view
+  and a hosting/registration view, and sinkhole when both agree. Free feeds: WhoisDS NRD names (reuse allowed),
+  self-hosted CertStream (MIT) for first sight.
+
+### Ranking, Dec 4 2026 (gain over strong lists x fit; done items dropped)
+1. **Behaviour-labelled identifier detector** from a differential crawl (Böttger's rule, SST-Guard's model class). It
+   cuts the runtime rule's false positives and finds identifiers it misses, for the learner, link decorations,
+   first-party cookies and the real-sites scoreboard. In progress (research log below).
+2. **First-party and server-side tracking signatures** compiled to DNR rules: tag gateway paths, Stape base64,
+   server-side GA collect on first-party hosts; false positives checked on the crawl.
+3. **Query-key itemset rules** (Böttger) mined from the crawl with list labels plus identifier evidence.
+4. **URL classifier fed by the crawl**, with three-way labels and a Learn-then-Test threshold, so it either earns a
+   bound or stays off honestly.
+5. **Rotating ad-recovery domains** (Admiral, Ad-Shield) by structure and cross-publisher co-occurrence.
+6. **Malware domains:** horizon labels with a maturation window, registrar/TLD priors, hosting features without passive
+   DNS, two views for T3, monthly recalibration.
+7. Earlier items still open: TrackerSift ratio and a Duumviri-style breakage oracle; FP-Inspector-lite; Khaleesi chains.
+
+## Research log (what was tried, the numbers, what was dropped)
+- 2026-12-04, identifier detector (ranking item 1): shipped for query values; cookies and body values keep the hand rules.
+  - Data: two differential crawls (learn/idcrawl), 201 sites, 10,911 labelled values, 1,101 persistent, 301 receiving parties. Labels by behaviour: the same value on a revisit and a different one in a second profile.
+  - Model: logistic regression on 50 value-shape and key-name features plus 321 key-name words (each seen with 3+ parties), folds grouped by receiving party. Threshold per surface set to match the hand rules' recall, so the gain shows as precision. Best-F1 thresholds were too strict: query recall 0.26, and query evidence never marked a tracker.
+  - Query values, cross-validated on both crawls: precision 0.149 vs the rules' 0.076 at the same recall 0.667. Trained on crawl 1, tested on crawl 2: precision 0.30 vs 0.08, recall 0.61 vs 0.69, F1 0.40 vs 0.15.
+  - Per party, each party held out: the rules mark 11 true and 26 false parties, the model 10 true and 18 false. The one lost (demdex.net) was marked by the rules through a value that was not an identifier; the model scores its real one (`d_mid`) at 0.90.
+  - Kept the rules: cookies, where on the held-out crawl the rules scored F1 0.70 vs 0.63 and the model lost a true party; body values, ahead in one evaluation and behind in two. The rules' non-identifier names (`v`, `w`, `page`...) still veto the model: 48 fewer false and 7 fewer true positives, mostly `v`.
+  - Dropped: gradient-boosted trees (PR-AUC about 0.03 better, not worth the size in the extension), separate models per surface (worse).
+  - Cost: 7.4 µs instead of 6.9 µs per request with nine query parameters in the extension worker, off the proxy path.
+  - Next: learn.id_nightly crawls 25 sites a night and records the model's and the rules' precision and recall as idmodel.*. Retraining stays a reviewed change.
+
+## Techniques (Dec 1; what / features / model / reported numbers / open? / vantage / cost)
 - AdGraph (Iqbal, IEEE S&P 2020, arXiv 1805.09155): request classification on a page-execution graph (DOM+JS+network). Structural + content features, random forest. Original 95.3% acc / 89.1% P / 86.6% R; WebGraph authors reproduce 92.3/88.9/92.1. Needs Chromium Blink/V8 patches -> not usable in an MV3 extension. Evadable: 8.7% alone, 96.6% if colluding with first party (WebGraph paper). Vantage: none directly (c gets only a thin slice: initiator chain from webRequest, DOM position via content script).
 - WebGraph (Siby, USENIX Sec 2022, arXiv 2107.11309): AdGraph successor, adds information-flow edges (storage/cookie/URL-param flows), robust w/o content features. 94.3% acc / 92.2% P / 94.1% R; adversary success ~8%. Crawler-based (OpenWPM patch). Code open (Zenodo/GitHub, license not confirmed). Fits (c) only as an offline crawler that mints labels/rules, not inference.
 - PageGraph (Brave): Blink/V8 instrumentation producing a page graph (GraphML); MPL-2.0 (brave repos). Substrate for AdGraph-style features; a data collector for offline crawl, not on-device inference.
@@ -59,7 +141,7 @@ Verified = seen in a search/fetch this session. "(mem)" = from memory, not re-ve
 - Models: logistic regression on hashed n-grams (2^16-2^18 weights, <=1 MB int8, <0.1 ms) vs LightGBM/XGBoost 100-300 trees depth 4-6 (50-500 KB; export to JS: custom tree-walk from model JSON, `m2cgen`, or `onnx`/ONNX-Web (AdFlush shipped GBM->ONNX/WASM in an offscreen document, 27 features)). Expect sub-millisecond per call for pure-JS tree walk; model weights fit in a service worker; compute features lazily and cache by hostname. Keep training in Python (scikit-learn/LightGBM), calibrate (isotonic) so thresholds map to tiers.
 - Don't ship unaudited: score only new unknown hosts; known list hits bypass model.
 
-## Ranking (gain over strong lists x feasibility)
+## Ranking, Dec 1 2026 (superseded by the Dec 4 ranking above)
 1. CNAME uncloaking + list matching in (a) (high feasibility, proven gap; uBO needs Firefox DNS API). 
 2. PURL-style link decoration param stripping via DNR (c).
 3. NRD/DGA/typosquat scoring + HaGeZi NRD at (a) (lead time headroom, tiny model).
