@@ -1,0 +1,186 @@
+#!/usr/bin/env node
+// Egress Guard evaluation lab: how trackable is a browser, with and without Egress Guard?
+//
+//   node lab/run.mjs                       build the companion from HEAD, run every configuration
+//   node lab/run.mjs --configs chrome,standard --worktree
+//   node lab/run.mjs --rerender               rebuild the report from the latest saved run
+//
+// Everything is local: one loopback server plays every website and tracker (real tracker hostnames, so block
+// lists apply), and each configuration gets disposable headless Chrome profiles. See lab/README.md.
+import fs from "node:fs";
+import path from "node:path";
+import {fileURLToPath} from "node:url";
+import {startServer} from "./lib/server.mjs";
+import {handleSite, handleFallback, lastHeaders, PUBLISHERS} from "./lib/site.mjs";
+import {openBrowser} from "./lib/browser.mjs";
+import {buildCompanion} from "./lib/companion.mjs";
+import {dnsBlocked} from "./lib/dns.mjs";
+import {fingerprintScore, scorecard} from "./lib/score.mjs";
+import {saveRun, previousSummary, diff, DEFAULT_DIR} from "./lib/results.mjs";
+import {renderReport} from "./lib/report.mjs";
+import {createSuite} from "./suite/engine.mjs";
+import {TESTS} from "./suite/tests.mjs";
+import {DEFAULT_CHROME} from "../tests/browser/cdp.mjs";
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const CACHE = path.join(REPO, ".cache", "lab");
+const FEEDS = path.join(process.env.HOME, "Library/Application Support/Egress Guard/data");
+// The ranked gaps the report tracks run over run: each names the suite cases (or score-card fact) that show it.
+const FINDINGS = path.join(REPO, "lab", "data", "findings.json");
+const findings = () => fs.existsSync(FINDINGS) ? JSON.parse(fs.readFileSync(FINDINGS, "utf8")).findings : [];
+
+export const CONFIGS = {
+  "chrome": {label: "Chrome", level: null},
+  "dns": {label: "Chrome + DNS filter", level: null, dns: true},
+  "relaxed": {label: "Egress Guard · Relaxed", level: "relaxed"},
+  "standard": {label: "Egress Guard · Standard", level: "standard"},
+  "standard+dns": {label: "Egress Guard · Standard + DNS filter", level: "standard", dns: true},
+  "strict": {label: "Egress Guard · Strict", level: "strict"},
+  "noscript": {label: "Egress Guard · No scripts", level: "noscript"},
+  "isolated": {label: "Egress Guard · Isolated", level: "isolated"},
+};
+// Third parties on the page-load cost page (lib/site.mjs), for the DNS simulation.
+const COST_PAGE_HOSTS = ["www.googletagmanager.com", "www.google-analytics.com", "connect.facebook.net", "www.facebook.com", "static.hotjar.com",
+  "in.hotjar.com", "cdn.widgetly.test", "googleads.g.doubleclick.net", "ib.adnxs.com", "px.ads.linkedin.com"];
+
+function parseArgs(argv) {
+  const o = {configs: Object.keys(CONFIGS), ref: "HEAD", worktree: false, chrome: DEFAULT_CHROME, loads: 5, out: DEFAULT_DIR,
+    report: path.join(CACHE, "report.html"), only: null, extension: null, rerender: false};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i], next = () => { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); return argv[++i]; };
+    if (a === "--configs") o.configs = next().split(",");
+    else if (a === "--ref") o.ref = next();
+    else if (a === "--worktree") o.worktree = true;
+    else if (a === "--extension") o.extension = path.resolve(next());
+    else if (a === "--chrome") o.chrome = next();
+    else if (a === "--loads") o.loads = Number(next());
+    else if (a === "--out") o.out = path.resolve(next());
+    else if (a === "--report") o.report = path.resolve(next());
+    else if (a === "--only") o.only = next();
+    else if (a === "--rerender") o.rerender = true;
+    else if (a === "-h" || a === "--help") { console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 10).join("\n").replace(/^\/\/ ?/gm, "")); process.exit(0); }
+    else throw new Error(`unknown argument ${a}`);
+  }
+  for (const c of o.configs) if (!CONFIGS[c]) throw new Error(`unknown configuration ${c}; choose from ${Object.keys(CONFIGS).join(", ")}`);
+  return o;
+}
+
+const siteOf = (host) => host.split(".").slice(-2).join(".");
+
+async function fingerprintAt(browser, host) {
+  const result = await browser.visit(`https://${host}/lab/fp`);
+  const headers = lastHeaders.get(host) || {};
+  if (!result || !result.attributes) return {attributes: {...headers}, lies: [], ran: false};
+  return {attributes: {...headers, ...result.attributes}, lies: result.lies, realms: result.realms, errors: result.errors, ran: true};
+}
+
+async function runConfig(name, options, shared) {
+  const cfg = CONFIGS[name];
+  const base = {chrome: options.chrome, port: shared.server.port, spki: shared.server.spki, extension: cfg.level ? shared.extension : null,
+    level: cfg.level, sites: shared.sites, blockedHosts: cfg.dns ? shared.dnsBlocked : []};
+  const profiles = [fs.mkdtempSync(path.join(CACHE, "profile-")), fs.mkdtempSync(path.join(CACHE, "profile-"))];
+  const obs = {}, suite = [];
+  let cost = [], lies = [], realms = null, chrome = null, scriptsRan = true;
+  try {
+    let browser = await openBrowser({...base, profile: profiles[0]});
+    try {
+      chrome = (await browser.version()).product;
+      const first = await fingerprintAt(browser, PUBLISHERS[0]);
+      obs.first = first.attributes; lies = first.lies; realms = first.realms; scriptsRan = first.ran;
+      obs.reload = (await fingerprintAt(browser, PUBLISHERS[0])).attributes;
+      obs.otherSite = (await fingerprintAt(browser, PUBLISHERS[1])).attributes;
+      for (const c of shared.suite.cases) {
+        if (options.only && !c.id.startsWith(options.only)) continue;
+        shared.suite.begin(c);
+        let index = 0, outcome = {};
+        for (const step of shared.suite.journey(c)) {
+          if (step.clear) { await browser.clearSiteData(shared.suite.origins(c), step.clear); continue; }
+          shared.suite.step(index++, step.site);
+          outcome = await browser.visit(step.visit, {until: step.until});
+        }
+        suite.push(shared.suite.finish(outcome));
+      }
+      cost = await browser.loadCost(`https://${PUBLISHERS[0]}/lab/load`, options.loads);
+      await browser.restart();
+      obs.restart = (await fingerprintAt(browser, PUBLISHERS[0])).attributes;
+    } finally { await browser.close(); }
+    browser = await openBrowser({...base, profile: profiles[1]});
+    try { obs.freshProfile = (await fingerprintAt(browser, PUBLISHERS[0])).attributes; } finally { await browser.close(); }
+  } finally {
+    for (const p of profiles) fs.rmSync(p, {recursive: true, force: true});
+  }
+  const detail = fingerprintScore({...obs, lies});
+  return {label: cfg.label, chrome, scriptsRan, observations: obs, realms, suite, cost, detail, card: scorecard({fingerprint: {...obs, lies}, suite, cost})};
+}
+
+function printCards(run) {
+  const rows = Object.entries(run.configs).map(([name, c]) => c.card ? [
+    name, `${c.card.fingerprint.bits} bits`, c.card.fingerprint.linksSites ? "yes" : "no", c.card.fingerprint.linksProfiles ? "yes" : "no",
+    String(c.card.fingerprint.lies), `${c.card.tracking.tracked}/${c.card.tracking.testable}`, `${c.card.cost.loadMs ?? "-"} ms`, String(c.card.cost.blocked ?? "-"),
+  ] : [name, `error: ${c.error}`]);
+  const head = ["configuration", "fingerprint", "links A↔B", "links profiles", "lies", "tracked", "page load", "blocked"];
+  const width = head.map((h, i) => Math.max(h.length, ...rows.map((r) => (r[i] || "").length)));
+  for (const r of [head, ...rows]) console.log(r.map((cell, i) => (cell || "").padEnd(width[i])).join("  "));
+}
+
+function rerender(options) {
+  const latest = previousSummary(options.out);
+  if (!latest) throw new Error(`no saved runs under ${options.out}`);
+  const stamp = latest.started.replace(/[:.]/g, "-");
+  const before = previousSummary(options.out, stamp);
+  fs.writeFileSync(options.report, renderReport(latest, diff(before, latest), findings(), before));
+  console.log(`lab: report: ${options.report}`);
+  return 0;
+}
+
+async function main() {
+  const options = parseArgs(process.argv.slice(2));
+  fs.mkdirSync(CACHE, {recursive: true});
+  if (options.rerender) return rerender(options);
+  const log = (m) => console.log(`lab: ${m}`);
+  const needsCompanion = options.configs.some((c) => CONFIGS[c].level);
+  let extension = options.extension, source = {commit: "none", dirty: null, extension: options.extension || null};
+  if (needsCompanion && !extension) {
+    const built = buildCompanion({repo: REPO, ref: options.ref, worktree: options.worktree, cacheDir: CACHE, log});
+    extension = built.chrome; source = built.source;
+  } else if (!extension) {
+    source.commit = (await import("node:child_process")).execFileSync("git", ["-C", REPO, "rev-parse", "HEAD"], {encoding: "utf8"}).trim();
+  }
+  const suite = createSuite(TESTS);
+  const hosts = [...new Set([...suite.cases.flatMap((c) => [c.host, c.partner, c.site, c.siteB, ...(c.hosts || [])]), ...COST_PAGE_HOSTS, ...PUBLISHERS].filter(Boolean))];
+  const shared = {
+    extension, suite,
+    sites: [...new Set([...PUBLISHERS, ...hosts.filter((h) => suite.cases.some((c) => c.site === h))].map(siteOf))],
+    dnsBlocked: options.configs.some((c) => CONFIGS[c].dns) ? dnsBlocked(hosts, FEEDS) : [],
+  };
+  if (shared.dnsBlocked === null) throw new Error(`DNS filter lists not found under ${FEEDS}; leave out the dns configurations`);
+  const trace = process.env.LAB_TRACE ? (req, url) => console.log(`  ${req.method} ${url.href} ${req.headers["if-none-match"] ? "INM=" + req.headers["if-none-match"] : ""}`) : () => {};
+  shared.server = await startServer({certDir: path.join(CACHE, "cert"), handle: (req, res, url) => { trace(req, url); return suite.handle(req, res, url) || handleSite(req, res, url) || handleFallback(req, res, url); }});
+  const run = {schema: 1, started: new Date().toISOString(), source, chrome: null, dnsBlocked: shared.dnsBlocked, configs: {}};
+  try {
+    for (const name of options.configs) {
+      const t0 = Date.now();
+      try {
+        run.configs[name] = await runConfig(name, options, shared);
+        run.chrome ||= run.configs[name].chrome;
+        log(`${name}: done in ${Math.round((Date.now() - t0) / 1000)} s`);
+      } catch (error) {
+        run.configs[name] = {label: CONFIGS[name].label, error: error.message, suite: [], detail: {}, observations: {}};
+        log(`${name}: FAILED ${error.message}`);
+      }
+    }
+  } finally { await shared.server.close(); }
+  const {file, summary} = saveRun(run, options.out);
+  const before = previousSummary(options.out, path.basename(file, ".json") + ".summary.json");
+  const changes = diff(before, summary);
+  fs.writeFileSync(options.report, renderReport(summary, changes, findings(), before));
+  printCards(run);
+  log(`results: ${file}`);
+  log(`report: ${options.report}`);
+  if (changes.length) log(`${changes.length} changes since the previous run`);
+  return Object.values(run.configs).some((c) => c.error) ? 1 : 0;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().then((code) => process.exit(code), (error) => { console.error(`lab: ${error.stack || error.message}`); process.exit(1); });
+}

@@ -1,0 +1,89 @@
+# Evaluation lab: how trackable is a browser?
+
+The lab measures, with numbers, how much a browser gives away to trackers and fingerprinters, with and without
+Egress Guard. It is a test instrument, not part of the shipped extension or package.
+
+```bash
+node lab/run.mjs
+```
+
+That one command builds the companion from `HEAD` with the production build command and the real lists, runs every
+configuration in disposable headless Chrome profiles, saves the run, compares it with the previous one, and writes
+`.cache/lab/report.html`. A full run takes about seven minutes.
+
+| Option | What it does |
+| --- | --- |
+| `--configs chrome,standard` | Run some configurations: `chrome`, `dns`, `relaxed`, `standard`, `standard+dns`, `strict`, `noscript`, `isolated` |
+| `--ref origin/main` | Build the companion from another commit |
+| `--worktree` | Build it from the working tree, uncommitted changes included |
+| `--extension DIR` | Use an unpacked build you already have |
+| `--only hsts` | Run only the tracking cases whose id starts with this |
+| `--loads 20` | Page loads for the cost measurement (default 5) |
+| `--rerender` | Rebuild the report from the latest saved run |
+
+`LAB_TRACE=1` prints every request the local server answers.
+
+## What it measures
+
+**Fingerprint.** `collector/` reads about 110 attributes in the page: canvas, WebGL and WebGPU, audio, fonts by
+measurement, speech voices, media devices, screen and window, CSS media queries, time zone and Intl, navigator and
+Client Hints, math and engine quirks, timer resolution, WebRTC, permissions, storage quota, battery and sensors, plus
+the HTTP headers the server saw. Each is read on site A, again on A, on site B, after a restart, and in a fresh
+profile, which gives its stability. Its entropy comes from published population studies (`data/entropy.json`) or
+is reported as unknown; it is never guessed.
+
+**Lies.** A patched API is itself an identifying signal. `collector/lies.js` adapts CreepJS's prototype lie checks
+(see NOTICE.md); `collector/index.js` adds value checks (canvas or audio that change on every read) and
+`collector/realms.js` compares the page with an iframe and a worker.
+
+**Tracking.** `suite/tests.mjs` holds 17 techniques in 35 cases: third-party and partitioned cookies, third-party
+storage, ETag, cache, HSTS and favicon supercookies, bounce tracking, link decoration, window.name, cookie syncing,
+pixels and beacons, first-party analytics proxies, CNAME cloaking, referrer leaks, fingerprinting vendors and the
+browser's advertising APIs. Each case has a listed variant (a real tracker hostname on the block lists) or an
+unlisted one, or both. The tracker itself is the judge: a case is tracked when the identifier it handed out on the
+first visit comes back on a later one, or when the data it wanted arrives.
+
+**Cost.** Median load time, requests sent and requests blocked on a page with ten common trackers.
+
+**Score card.** Per configuration: fingerprint bits exposed, whether the fingerprint links sites, restarts and
+profiles, lies detected, tracking cases that work, and page-load cost.
+
+## How it works
+
+- `lib/server.mjs`: one loopback port answers both HTTPS and HTTP for every hostname. Chrome maps all names to it
+  and trusts its certificate by pin, so real tracker hostnames are served locally, block lists apply, and nothing
+  leaves the machine. `plain.*` hosts get an untrusted certificate so Chrome's HTTPS upgrade falls back to HTTP.
+- `lib/browser.mjs`: headless Chrome over CDP, with the companion loaded and its level set through its own
+  background handler.
+- `suite/engine.mjs`: only the running case's routes answer, and every case gets its own tag in its URLs and
+  hostnames, so one case's cache or HSTS state cannot leak into the next.
+- `lib/score.mjs`: pure scoring. Two visits link when the matching, reload-stable attributes carry at least
+  21.98 bits (log2 of the largest studied population, 4,145,408), in the spirit of FP-Stalker's tolerant matching.
+  Within a group of near-duplicate attributes only the largest value counts. The total treats groups as
+  independent, so it is an upper bound; compare configurations rather than reading it as absolute.
+- `lib/companion.mjs`: builds the companion once per commit into `.cache/lab` and deletes older builds (about
+  120 MB each).
+- `data/findings.json`: the ranked gaps. The report marks each open or fixed from the latest run's own data.
+
+## Results stay private
+
+Raw attribute values describe this machine, so a run is saved under
+`~/Library/Application Support/egress-guard/learn/lab/runs` with 0700/0600 permissions. The summary and the report
+carry attribute names, stability and entropy, and values sealed with a local HMAC key (`lab/key` in that folder):
+equal values compare equal across runs, but cannot be read back. A short list of harmless flags (GPC, webdriver,
+ad-block detected) is shown as is.
+
+## Limits
+
+- Headless Chrome is not a desktop browser: it has no cameras, microphones or speakers, its window is set to
+  1440 x 900, and a few values differ from what a person's Chrome would report.
+- Everything is on loopback, so IP address, network timing and real DNS are not measured. The `dns` configurations
+  simulate a DNS filter from the installed lists by making blocked names fail to resolve.
+- Favicon and advertising-API cases depend on Chrome features that headless Chrome may have turned off; the report
+  shows what was observed.
+
+## Tests
+
+```bash
+for f in lab/test/*.test.mjs; do node --test "$f"; done
+```
