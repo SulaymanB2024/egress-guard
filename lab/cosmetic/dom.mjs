@@ -212,7 +212,8 @@ export function installProbe({selectors, programs = [], hosts, party, failures})
     const botPrompt = /quick verification|press\s*&\s*hold to confirm|verify (?:that )?you(?:'re| are) (?:a )?human|confirm you(?:'re| are) (?:a )?human|checking your browser/i;
     let challenge = text < 1500 && botPrompt.test(body?.innerText || "");
     for(let p=mid,i=0;!challenge&&p&&i<7&&p!==body;p=p.parentElement||p.getRootNode()?.host,i++) {
-      const r=rect(p); if(r.width*r.height>=.12*innerWidth*innerHeight && botPrompt.test((p.innerText||"").slice(0,1200))) challenge=true;
+      const r=rect(p), modal=/^(fixed|sticky)$/.test(getComputedStyle(p).position)||/^(dialog|alertdialog)$/.test(p.getAttribute("role")||"")||p.getAttribute("aria-modal")==="true";
+      if(modal&&r.width*r.height>=.12*innerWidth*innerHeight && botPrompt.test((p.innerText||"").slice(0,1200))) challenge=true;
     }
     return {text, composedText: text + shadowText, shadowText, mainText: main?.innerText.length || 0, ...controls, centerFrame, challenge, y: Math.round(scrollY), height: document.scrollingElement?.scrollHeight || 0, viewport: innerHeight, scrollLocked: [body, document.documentElement].some(e => e && /^(hidden|clip)$/.test(getComputedStyle(e).overflowY))};
   }
