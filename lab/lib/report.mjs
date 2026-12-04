@@ -162,18 +162,25 @@ export function realSection(record) {
     + row("Reached", "hostsReached", "hosts that answered at least one request")
     + row("Requests that reached them", "reached")
     + row("Hosts that received an identifier", "idHosts", "an ID-like query value or an identifying cookie")
-    + row("Reference ad and tracker hosts reached", "listedReached", `of ${s.listedHosts} contacted with Standard on`)
+    + row("Reference ad and tracker hosts contacted", "listedHosts")
+    + row("…blocked by the extension", "listedExt")
+    + row("…stopped only by this Mac's filter", "listedNet", "this Mac's filter enforces this same list")
+    + row("…reached", "listedReached")
     + row("Reference malware hosts reached", "malwareReached")
     + `</tbody></table></div>`;
   const sites = r.rows.map((x) => `<tr><th>${esc(siteName(x.url))}<small class="ci">${esc(x.category)}</small></th><td class="n">${x.chrome.hostsReached}</td><td class="n">${x.standard.hostsReached}</td><td class="n">${x.standard.idHosts}</td><td class="n">${x.standard.listedReached}</td></tr>`).join("");
   const unlisted = r.unlisted.length ? `<div class="scroll"><table class="real"><thead><tr><th>Party</th><th>Sites</th><th>Requests</th><th>Reference list</th></tr></thead><tbody>${r.unlisted.map((p) =>
     `<tr><th>${esc(p.party)}</th><td class="n">${p.sites}</td><td class="n">${p.idReached}</td><td>${p.reference ? "listed" : "not listed"}</td></tr>`).join("")}</tbody></table></div>` : `<p class="quiet">None on two or more sites.</p>`;
   const listed = r.listedReached.length ? `<p>${esc(list(r.listedReached.map((h) => `${h.host} (${h.sites} ${h.sites === 1 ? "site" : "sites"})`)))}${r.listedReachedHosts > r.listedReached.length ? `, and ${r.listedReachedHosts - r.listedReached.length} more` : ""}.</p>` : `<p class="quiet">None.</p>`;
-  const loops = r.loops.length ? `<h3>Retry loops</h3><p>${esc(list(r.loops.map((l) => `${siteName(l.url)} re-requested ${l.host} ${l.attempts.toLocaleString("en-US")} times in ${l.config === "standard" ? "Standard" : "Chrome"}${l.blockedBy ? `, each stopped by ${l.blockedBy === "companion" ? "the extension" : "this Mac's network filter"}` : ""}`)))}. A blocked address a page keeps asking for costs CPU and battery even when nothing gets through.</p>` : "";
+  const stopper = (l) => l.blockedBy === "companion" ? "the extension" : l.blockedBy ? "this Mac's network filter" : null;
+  const loopGroups = new Map();
+  for (const l of r.loops) { const k = `${l.url} ${l.host}`; if (!loopGroups.has(k)) loopGroups.set(k, []); loopGroups.get(k).push(l); }
+  const loops = loopGroups.size ? `<h3>Retry loops</h3><p>${esc(list([...loopGroups.values()].map((g) => `${siteName(g[0].url)} asked for ${g[0].host} ${list(g.map((l) =>
+    `${l.attempts.toLocaleString("en-US")} times in ${l.config === "standard" ? "Standard" : "Chrome"}${stopper(l) ? ` (each stopped by ${stopper(l)})` : ""}`))}`)))}. A blocked address a page keeps asking for costs CPU and battery even when nothing gets through.</p>` : "";
   const refused = r.refused.length ? `<p class="quiet">Left out, because a configuration did not load the page: ${esc(list(r.refused.map((x) => `${siteName(x.url)} (${x.why})`)))}.</p>` : "";
   const lists = Object.values(r.lists).map((l) => `${l.file} (${l.date})`).join(" and ");
   return `<h2>On real sites: what still reaches trackers with Standard on</h2>
-<p>Each of ${r.of} home pages from a fixed sample dated ${esc(r.date)} was loaded once in plain Chrome and once in Standard, each in a fresh headless profile, on ${esc(r.started.slice(0, 10))}. With Standard on, the pages reached ${s.hostsReached} third-party hosts instead of ${c.hostsReached}, and ${s.idHosts} received an identifier instead of ${c.idHosts}. This Mac's own DNS filter and proxy stay in front of Chrome in both, so what they stop is counted on its own line, never as the extension's work.</p>${summary}
+<p>${r.of < r.sample ? `The first ${r.of} of ${r.sample} home pages` : `Each of ${r.of} home pages`} from a fixed sample dated ${esc(r.date)} ${r.of < r.sample ? "were" : "was"} loaded on ${esc(r.started.slice(0, 10))} once in plain Chrome and once in Standard, each in a fresh headless profile${r.stopped ? ` (the run stopped there: ${esc(r.stopped)})` : ""}; ${r.sites} loaded in both. With Standard on, those pages reached ${s.hostsReached} third-party hosts instead of ${c.hostsReached}, and ${s.idHosts} received an identifier instead of ${c.idHosts}. This Mac's own DNS filter and proxy stay in front of Chrome in both, so what they stop is counted on its own line, never as the extension's work.</p>${summary}
 <h3>Per site, most identifier hosts first</h3><p class="quiet">Third-party hosts reached in Chrome and in Standard, and with Standard on, those that received an identifier and those on the reference ad and tracker list.</p>
 <div class="scroll"><table class="real"><thead><tr><th>Site</th><th>Chrome</th><th>Standard</th><th>IDs</th><th>Listed</th></tr></thead><tbody>${sites}</tbody></table></div>
 <h3>Unlisted parties still receiving identifiers with Standard on</h3><p class="quiet">The extension blocked nothing from these on any site, and on two or more sites they received an identifier: candidates for its learner.</p>${unlisted}

@@ -55,11 +55,12 @@ test("the summary counts hosts, leaves out refused sites, and ranks unlisted par
   const r = realSummary(record);
   assert.equal(r.sites, 2);
   assert.deepEqual(r.refused, [{url: "https://c.example/", category: "news", why: "chrome: HTTP 403; standard: HTTP 403"}]);
-  assert.deepEqual(r.totals.chrome, {hosts: 3, hostsReached: 3, reached: 3, extHosts: 0, netHosts: 0, idHosts: 3, idReached: 4, listedHosts: 1, listedReached: 1, malwareHosts: 0, malwareReached: 0});
+  assert.deepEqual(r.totals.chrome, {hosts: 3, hostsReached: 3, reached: 3, extHosts: 0, netHosts: 0, idHosts: 3, idReached: 4, listedHosts: 1, listedExt: 0, listedNet: 0, listedReached: 1, malwareHosts: 0, malwareReached: 0});
   assert.equal(r.totals.standard.hosts, 5);
   assert.equal(r.totals.standard.extHosts, 2);
   assert.equal(r.totals.standard.idHosts, 2);
   assert.equal(r.totals.standard.listedReached, 1, "ads.listed.example got through on b.example");
+  assert.equal(r.totals.standard.listedExt, 1, "and was blocked by the extension on a.example");
   assert.deepEqual(r.unlisted, [{party: "new.example", sites: 2, idReached: 3, reference: false}]);
   assert.deepEqual(r.listedReached, [{host: "ads.listed.example", sites: 1}]);
   assert.deepEqual(r.loops, [{url: "https://a.example/", config: "standard", host: "loop.listed.example", attempts: 900, blockedBy: "companion"}]);
@@ -81,6 +82,8 @@ test("the report's real-sites section shows the record, and says how to make one
   const html = realSection(record);
   assert.match(html, /new\.example/);
   assert.match(html, /c\.example \(chrome: HTTP 403; standard: HTTP 403\)/);
-  assert.match(html, /loop\.listed\.example 900 times in Standard, each stopped by the extension/);
+  assert.match(html, /a\.example asked for loop\.listed\.example 900 times in Standard \(each stopped by the extension\)/);
+  assert.match(html, /Each of 3 home pages/);
+  assert.match(realSection({...record, sample: {date: "2026-12-04", sites: 60}, stopped: "free disk space fell to 2.4 GB"}), /The first 3 of 60 home pages .* \(the run stopped there: free disk space fell to 2\.4 GB\); 2 loaded in both/);
   assert.match(realSection(null), /node lab\/run\.mjs --real-sites/);
 });
