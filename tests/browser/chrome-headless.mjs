@@ -52,6 +52,7 @@ console.log(`built in ${Date.now() - t0} ms: ${Object.entries(built.lists).map((
 const hits = [];
 const learnPosts = [];      // bodies the worker posted to the local guard's /learn
 let learnStatus = 204;
+let healthGuard = "egress-guard";   // what the proxy answering egress-guard.invalid/health calls itself
 let port = 0;
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://fixture");
@@ -60,6 +61,9 @@ const server = http.createServer((req, res) => {
   if (host === "click.mail.test" && url.pathname === "/" || host === "functional.mail.test" && url.pathname === "/cookie-control") {
     res.writeHead(200, {"content-type": "text/html", "cache-control": "no-store", "set-cookie": "eg_eval_set=synthetic; Path=/; SameSite=Lax", "referrer-policy": "unsafe-url"});
     res.end("<!doctype html><title>Functional cookie control</title><p>original request completed</p>"); return;
+  }
+  if (host === "egress-guard.invalid" && url.pathname === "/health" && req.method === "GET") {
+    res.writeHead(200, {"content-type": "application/json", "cache-control": "no-store"}); res.end(JSON.stringify({guard: healthGuard, ready: true})); return;
   }
   if (host === "egress-guard.invalid" && url.pathname === "/learn" && req.method === "POST") {
     let body = "";
@@ -242,6 +246,19 @@ try {
   await swEval("__EGBackground.ready.then(() => true)");
   const enabled = await swEval("chrome.declarativeNetRequest.getEnabledRulesets()");
   check("static rulesets enabled: threats, trackers, cname, params", ["threats", "trackers", "cname", "params"].every((r) => enabled.includes(r)), enabled.join(","));
+  // First install: the welcome page opens by itself and reports Chrome's own answer about the lists.
+  let welcomeTarget = null;
+  await waitFor(async () => Boolean(welcomeTarget = (await cdp("Target.getTargets")).targetInfos.find((t) => t.type === "page" && t.url === `chrome-extension://${id}/welcome.html`)), 10000);
+  let welcomeWord = null;
+  if (welcomeTarget) {
+    const welcome = (await cdp("Target.attachToTarget", {targetId: welcomeTarget.targetId, flatten: true})).sessionId;
+    await waitFor(async () => /Protection is (partly )?on/.test(await evaluate(welcome, "document.getElementById('check-word').textContent")), 10000);
+    welcomeWord = await evaluate(welcome, "[document.getElementById('check-word').textContent, document.getElementById('check-fact').textContent].join(' | ')");
+    if (shots) fs.mkdirSync(shots, {recursive: true});
+    if (shots) for (const [width, name] of [[1440, "welcome-1440"], [390, "welcome-390"]]) await screenshot(welcome, path.join(shots, `${name}.png`), width);
+    await cdp("Target.closeTarget", {targetId: welcomeTarget.targetId});
+  }
+  check("first install opens the welcome page, which reports every block list on from Chrome's read-back", /^Protection is on \| Chrome confirms all \d+ block lists are on/.test(welcomeWord || ""), welcomeWord || "no welcome tab");
   const available = await swEval("chrome.declarativeNetRequest.getAvailableStaticRuleCount()");
   check("static rule budget left after the lists", available > 0, `${available} rules still available`);
   if (realFeeds) {
@@ -544,6 +561,14 @@ try {
   // Only the companion's own snapshot row may go out next; the refused rows never come back.
   const resent = learnPosts.flatMap((p) => JSON.parse(p.body).observations).filter((o) => o.host !== "companion.invalid");
   check("telemetry: a batch the guard does not take is dropped, never queued", refused.sent === 0 && resent.length === 0, JSON.stringify({refused, next, resent}).slice(0, 300));
+  // A proxy that is not the local guard (a company's, say) answers the reserved name too: it must receive nothing.
+  healthGuard = "some-other-proxy";
+  learnPosts.length = 0;
+  await visit(`http://site-a.test:${port}/learn-page?other=1`, 300);
+  const foreign = await swEval("__EGBackground.learning.flush()");
+  healthGuard = "egress-guard";
+  check("telemetry: nothing is posted unless the proxy answering egress-guard.invalid identifies as the local guard",
+    foreign.sent === 0 && learnPosts.length === 0, JSON.stringify({foreign, posts: learnPosts.length}));
 
   if (shots) {
     // Settings -> Learned trackers, as the popup shows it after the learning checks (360 px wide, light and dark).

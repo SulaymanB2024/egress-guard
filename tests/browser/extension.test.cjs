@@ -76,6 +76,8 @@ test("extension source has no HTML injection, eval or unapproved browser network
       // request types, paths and parameter names, never values) to the local guard's learning store on the same reserved
       // name. Nothing else: no other host, and a batch nobody answers is dropped.
       .replace("fetch(LEARN_URL, {method: \"POST\"", "POST_TO_GUARD(")
+      // Before posting, it asks the proxy that answers the reserved name to identify itself; only the local guard does.
+      .replace("fetch(HEALTH_URL, {credentials: \"omit\"", "ASK_GUARD_IDENTITY(")
       // The consent rules shipped in the package (vendor/autoconsent/compact-rules.json), read from the extension itself.
       .replace('fetch(OWN + "vendor/autoconsent/compact-rules.json")', "OWN_CONSENT_RULES");
     // Ban the network API identifier, not a local option such as includeWebSockets.
