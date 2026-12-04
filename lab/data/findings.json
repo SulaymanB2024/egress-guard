@@ -1,0 +1,100 @@
+{
+  "about": "Ranked trackability gaps in the companion, from the lab runs of 2026-12-04 (companion from main 79cbdef). The report shows each one as open or fixed from the latest run's own data: the suite cases it names, or one score-card fact. Edit the ranking here when a run changes the picture.",
+  "findings": [
+    {
+      "title": "The fingerprint links every visit across sites, restarts and new profiles",
+      "card": "fingerprint.linksSites",
+      "cardLabel": "fingerprint links sites:",
+      "why": "Only blocking known fingerprinting vendors helps today. Canvas, window size, fonts, layout, language, screen and GPU are untouched at every level except No scripts, and any script that reads them gets far more than the 22 bits needed to single out one browser among 4 million.",
+      "fix": "Start with the largest groups the lab measures: per-site, per-session noise on canvas, WebGL and audio readbacks (Brave's approach), applied at document_start in every frame and patched so it passes the lab's lie checks (no prototype, illegal invocation on a foreign receiver, same value in page, iframe and worker). Ship it in Strict first and gate it on this lab: bits must fall, lies must stay at zero.",
+      "owner": "Companion product lane; measured by this lab"
+    },
+    {
+      "title": "Third-party cookies from unlisted trackers still work in Standard, and cookie syncing rides on them",
+      "tests": [
+        "third-party-cookie:unlisted",
+        "cookie-sync:unlisted"
+      ],
+      "why": "Standard removes cookies only for hosts on the tracker lists, so any new or unlisted tracker keeps a cross-site identifier and can pass it to partners. Strict and Isolated already stop both.",
+      "fix": "Move Strict's third-party Cookie and Set-Cookie removal into Standard for image, ping, script and xmlhttprequest requests (FUNCTIONAL_HOSTS excepted). Frames keep their cookies, so sign-in and embeds still work.",
+      "owner": "Companion product lane (browser/core/dnr.js)"
+    },
+    {
+      "title": "HSTS works as a supercookie at every level that runs scripts, Strict included",
+      "tests": [
+        "hsts:across sites",
+        "hsts:after clearing cookies"
+      ],
+      "why": "A tracker sets HSTS on a handful of its own subdomains, then reads the pattern back on any site, even after cookies are cleared.",
+      "fix": "Remove the Strict-Transport-Security header from third-party subresource responses with one modifyHeaders rule (domainType thirdParty), as Safari does. First-party HSTS is untouched.",
+      "owner": "Companion product lane (browser/core/dnr.js)"
+    },
+    {
+      "title": "Bounce tracking through ad-click redirectors keeps a first-party identifier",
+      "tests": [
+        "bounce:listed",
+        "bounce:unlisted"
+      ],
+      "why": "The bounce rule strips cookies only on BOUNCE_HOSTS, and www.googleadservices.com is not among them, although it is on the block lists. Unlisted redirectors are not covered at all.",
+      "fix": "Feed the listed ad-click redirectors (googleadservices.com, ad.doubleclick.net, clickserve.dartsearch.net and their kin from the lists) into bounceDomains. For unlisted ones, clear the storage of sites that only ever appeared as redirect hops without a user interaction, as Chrome's bounce-tracking mitigation does.",
+      "owner": "Companion product lane (browser/core/dnr.js, links)"
+    },
+    {
+      "title": "The GPC patch is a lie a fingerprinter can see",
+      "card": "fingerprint.lies",
+      "cardLabel": "lies detected:",
+      "why": "Codex's December 4 fix makes the getter reject foreign receivers and construction, but Chrome 158 has no native getter to wrap, so the fallback is a JavaScript getter whose source shows through Function.prototype.toString. The worker's navigator still has no GPC. Turning on Egress Guard therefore adds a rare, identifying signal.",
+      "fix": "In the fallback, wrap a native getter in a Proxy, as the native branch already does, so toString reads as native code; then rerun this lab. Workers will disagree as long as GPC is a page patch: either accept that, or drop the JS property and let the Sec-GPC header, which already goes with every request, carry the signal alone.",
+      "owner": "Codex (browser/page-gpc.js)"
+    },
+    {
+      "title": "Cache and ETag identifiers come back after cookies are cleared",
+      "tests": [
+        "etag:after clearing cookies",
+        "http-cache:after clearing cookies"
+      ],
+      "why": "Chrome partitions the cache by site, so these do not cross sites, but a tracker restores its identifier on the same site after the person clears cookies. Strict stops it only because it blocks third-party scripts.",
+      "fix": "Remove ETag from third-party responses and If-None-Match from third-party requests (modifyHeaders, domainType thirdParty), and clear the cache whenever the companion clears a site's cookies.",
+      "owner": "Companion product lane (browser/core/dnr.js)"
+    },
+    {
+      "title": "window.name carries an identifier from one site to the next",
+      "tests": [
+        "window-name:top-level navigation"
+      ],
+      "why": "Chrome clears window.name only when the browsing context group changes, which a script navigation does not do. Firefox and Safari clear it on every cross-site navigation.",
+      "fix": "A document_start content script in the top frame clears window.name when document.referrer is empty or from another site.",
+      "owner": "Companion product lane"
+    },
+    {
+      "title": "A page's own unsafe-url referrer policy leaks full addresses",
+      "tests": [
+        "referrer:page asks for unsafe-url"
+      ],
+      "why": "The companion rewrites the Referrer-Policy response header, but a meta referrer tag in the page sets the same policy and is not touched.",
+      "fix": "In the same document_start script, rewrite meta referrer values unsafe-url, no-referrer-when-downgrade and origin-when-cross-origin to strict-origin-when-cross-origin as they are parsed.",
+      "owner": "Companion product lane"
+    },
+    {
+      "title": "Unlisted reporting paths still deliver data",
+      "tests": [
+        "pixel:image (unlisted)",
+        "pixel:keepalive fetch (unlisted)",
+        "link-decoration:unknown parameter",
+        "first-party-proxy:disguised path"
+      ],
+      "why": "Lists cannot know new hosts, parameters and paths. Standard already stops unlisted sendBeacon, but a keepalive fetch, which does the same job, gets through.",
+      "fix": "Treat third-party fetch with keepalive like sendBeacon. Use these cases as labelled fixtures for the learner's unknown-host, parameter and path models.",
+      "owner": "Learning system (learn/)"
+    },
+    {
+      "title": "Standard adds load time on a tracker-heavy page, and five loads cannot pin down how much",
+      "card": "cost.loadMs",
+      "cardLabel": "median load, ms:",
+      "above": 40,
+      "why": "On a local page with ten tracker requests and no network latency, Standard's median was 46 to 66 ms against 32 to 33 ms for plain Chrome across the first two runs; Strict ranged from 46 to 103 ms. The extra time is the extension's own work, but the spread is as large as the effect.",
+      "fix": "Measure with --loads 20 and a performance trace of document_start work (main-world content scripts, cosmetic filtering); move anything that need not block the first paint to after it.",
+      "owner": "Companion product lane"
+    }
+  ]
+}
