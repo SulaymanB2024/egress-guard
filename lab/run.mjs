@@ -6,6 +6,7 @@
 //   node lab/run.mjs --rerender               rebuild the report from the latest saved run
 //   node lab/run.mjs --extension DIR --out r.json   as the privacy evaluation runner's "tracking" profile
 //   node lab/run.mjs --cost-study [--max-rounds N]   page-load cost of Standard against Chrome, to a 5% interval
+//   node lab/run.mjs --real-sites [--sites N]   the real sites in lab/data/real-sites.json, in Chrome and Standard
 //
 // Everything is local: one loopback server plays every website and tracker (real tracker hostnames, so block
 // lists apply), and each configuration gets disposable headless Chrome profiles. See lab/README.md.
@@ -18,7 +19,8 @@ import {openBrowser} from "./lib/browser.mjs";
 import {buildCompanion} from "./lib/companion.mjs";
 import {dnsBlocked} from "./lib/dns.mjs";
 import {fingerprintScore, scorecard} from "./lib/score.mjs";
-import {saveRun, previousSummary, diff, saveStudy, latestStudy, DEFAULT_DIR} from "./lib/results.mjs";
+import {saveRun, previousSummary, diff, saveStudy, latestStudy, saveReal, latestReal, DEFAULT_DIR} from "./lib/results.mjs";
+import {loadRealSite, referenceLists, freeGB, SAMPLE} from "./lib/realsites.mjs";
 import {renderReport} from "./lib/report.mjs";
 import {nativeReport} from "./lib/native.mjs";
 import {costStudy} from "./lib/cost.mjs";
@@ -50,7 +52,7 @@ const COST_PAGE_HOSTS = ["www.googletagmanager.com", "www.google-analytics.com",
 
 function parseArgs(argv) {
   const o = {configs: Object.keys(CONFIGS), ref: "HEAD", worktree: false, chrome: DEFAULT_CHROME, loads: 20, profiles: 3, maxRounds: 300, runs: DEFAULT_DIR, out: null, configsGiven: false, costStudy: false,
-    report: path.join(CACHE, "report.html"), only: null, extension: null, rerender: false};
+    report: path.join(CACHE, "report.html"), only: null, extension: null, rerender: false, realSites: false, sites: 0, settle: 6000};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], next = () => { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); return argv[++i]; };
     if (a === "--configs") { o.configs = next().split(","); o.configsGiven = true; }
@@ -67,11 +69,14 @@ function parseArgs(argv) {
     else if (a === "--only") o.only = next();
     else if (a === "--rerender") o.rerender = true;
     else if (a === "--cost-study") o.costStudy = true;
+    else if (a === "--real-sites") o.realSites = true;
+    else if (a === "--sites") o.sites = Number(next());
+    else if (a === "--settle") o.settle = Number(next());
     else if (a === "-h" || a === "--help") { console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 12).join("\n").replace(/^\/\/ ?/gm, "")); process.exit(0); }
     else throw new Error(`unknown argument ${a}`);
   }
   if (o.out && fs.existsSync(o.out)) throw new Error(`${o.out} already exists; --out writes a new file`);
-  if (o.costStudy && !o.configsGiven) o.configs = ["chrome", "standard"];
+  if ((o.costStudy || o.realSites) && !o.configsGiven) o.configs = ["chrome", "standard"];
   for (const c of o.configs) if (!CONFIGS[c]) throw new Error(`unknown configuration ${c}; choose from ${Object.keys(CONFIGS).join(", ")}`);
   return o;
 }
@@ -184,9 +189,47 @@ function rerender(options) {
   if (!latest) throw new Error(`no saved runs under ${options.runs}`);
   const stamp = latest.started.replace(/[:.]/g, "-");
   const before = previousSummary(options.runs, stamp);
-  fs.writeFileSync(options.report, renderReport(latest, diff(before, latest), findings(), before, latestStudy(options.runs)));
+  fs.writeFileSync(options.report, renderReport(latest, diff(before, latest), findings(), before, latestStudy(options.runs), latestReal(options.runs)));
   console.log(`lab: report: ${options.report}`);
   return 0;
+}
+
+// Below this much free disk the real-sites run stops (each profile is deleted as soon as its site is done).
+const MIN_FREE_GB = 3;
+
+/** Each sample site once per configuration, alternating which goes first, in a fresh profile deleted right after. */
+async function runRealSites(options, extension, source, log) {
+  const sample = JSON.parse(fs.readFileSync(SAMPLE, "utf8"));
+  const sites = options.sites ? sample.sites.slice(0, options.sites) : sample.sites;
+  const record = {schema: 1, started: new Date().toISOString(), source, chrome: null, settleMs: options.settle,
+    sample: {date: sample.date, sites: sample.sites.length}, sites: [], stopped: null};
+  for (const [i, site] of sites.entries()) {
+    const free = freeGB(CACHE);
+    if (free < MIN_FREE_GB) { record.stopped = `free disk space fell to ${free} GB`; log(`stopping: ${record.stopped}`); break; }
+    const entry = {url: site.url, category: site.category, configs: {}};
+    for (const name of i % 2 ? [...options.configs].reverse() : options.configs) {
+      const profile = fs.mkdtempSync(path.join(CACHE, "real-"));
+      try {
+        const cfg = CONFIGS[name];
+        entry.configs[name] = await loadRealSite({chrome: options.chrome, profile, url: site.url, extension: cfg.level ? extension : null, level: cfg.level, settleMs: options.settle});
+        record.chrome ||= entry.configs[name].chrome;
+        delete entry.configs[name].chrome;
+      } catch (error) {
+        entry.configs[name] = {error: String(error.message || error).slice(0, 200)};
+      } finally {
+        fs.rmSync(profile, {recursive: true, force: true});
+      }
+    }
+    record.sites.push(entry);
+    const brief = (c) => !c ? "–" : c.error ? "error" : c.refused ? `refused (${c.refused})` : `${Object.values(c.hosts).filter((h) => h.third).reduce((n, h) => n + h.reached, 0)} third-party reached`;
+    log(`${i + 1}/${sites.length} ${site.url}: ${options.configs.map((n) => `${n} ${brief(entry.configs[n])}`).join(", ")}; ${freeGB(CACHE)} GB free`);
+  }
+  const hosts = [...new Set(record.sites.flatMap((s) => Object.values(s.configs).flatMap((c) => Object.keys(c.hosts || {}))))];
+  record.reference = referenceLists(hosts, FEEDS);
+  const file = saveReal(record, options.runs);
+  log(`saved ${file}`);
+  if (previousSummary(options.runs)) rerender(options);
+  return record.stopped ? 1 : 0;
 }
 
 async function main() {
@@ -202,6 +245,7 @@ async function main() {
   } else if (!extension) {
     source.commit = (await import("node:child_process")).execFileSync("git", ["-C", REPO, "rev-parse", "HEAD"], {encoding: "utf8"}).trim();
   }
+  if (options.realSites) return runRealSites(options, extension, source, log);
   const suite = createSuite(TESTS);
   const hosts = [...new Set([...suite.cases.flatMap((c) => [c.host, c.partner, c.site, c.siteB, ...(c.hosts || [])]), ...COST_PAGE_HOSTS, ...PUBLISHERS].filter(Boolean))];
   const shared = {
@@ -245,7 +289,7 @@ async function main() {
   const {file, summary} = saveRun(run, options.runs);
   const before = previousSummary(options.runs, path.basename(file, ".json") + ".summary.json");
   const changes = diff(before, summary);
-  fs.writeFileSync(options.report, renderReport(summary, changes, findings(), before, latestStudy(options.runs)));
+  fs.writeFileSync(options.report, renderReport(summary, changes, findings(), before, latestStudy(options.runs), latestReal(options.runs)));
   if (options.out) fs.writeFileSync(options.out, JSON.stringify(nativeReport(run)), {mode: 0o600, flag: "wx"});
   printCards(run);
   log(`results: ${file}`);
