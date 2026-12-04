@@ -121,6 +121,7 @@ class Matcher:
         self.block: dict[str | None, list[Filter]] = {}
         self.allow: dict[str | None, list[Filter]] = {}
         self.count = 0
+        self.unparsed_exceptions = 0  # exception lines parse() skipped (from_text): they may lift what covering() cannot see
         for f in filters:
             if f is None:
                 continue
@@ -129,7 +130,10 @@ class Matcher:
 
     @classmethod
     def from_text(cls, text: str) -> "Matcher":
-        return cls(parse(line) for line in text.splitlines())
+        lines = text.splitlines()
+        matcher = cls(parse(line) for line in lines)
+        matcher.unparsed_exceptions = sum(1 for line in lines if line.strip().startswith("@@") and parse(line) is None)
+        return matcher
 
     @classmethod
     def from_file(cls, path: Path) -> "Matcher":
@@ -166,11 +170,12 @@ class Matcher:
         address (third-party subresources of every type on every site, the host's subdomains and the path's descendants
         included), when the list holds it with no $domain and no type options and no exception filter could lift any
         request in that scope. Else None. Conservative on purpose: a source filter broader or narrower than the emitted
-        one (an end anchor, a full URL, another host) and any exception not anchored to an unrelated host hold it."""
+        one (an end anchor, a full URL, another host), any exception not anchored to an unrelated host, and any exception
+        line the parser skipped (regular expressions, page-level options) hold it."""
         want = f"||{host}{path}^".lower()
         hit = next((f for f in self.block.get(best_token(want), ()) if f.pattern.lower() == want and f.third_party is not False
                     and not f.include and not f.exclude and not f.types), None)
-        if hit is None or any(self._may_overlap(f, host) for index in self.allow.values() for f in index):
+        if hit is None or self.unparsed_exceptions or any(self._may_overlap(f, host) for index in self.allow.values() for f in index):
             return None
         return hit
 

@@ -46,10 +46,11 @@
         "||cdn.widgetly.test/collect^$image",
         "||cdn.widgetly.test/collect^ with @@||cdn.widgetly.test/collect^$domain=site-b.test",
         "|https://cdn.widgetly.test/collect|",
-        "||cdn.widgetly.test/collect^ with @@/collect/optout"
+        "||cdn.widgetly.test/collect^ with @@/collect/optout",
+        "||cdn.widgetly.test/collect^ with @@/optout[0-9]+/"
       ],
       "mechanism": "none: nothing is proposed, so a request the source rule leaves alone stays allowed",
-      "why": "Each source filter names the endpoint but blocks less than a learned rule would: the learned rule (||host/path^) blocks the address for every third-party subresource type on every site, on the host's subdomains and the path's descendants too. An end-anchored filter covers one URL; an exception anywhere under the host, or one not anchored to a host at all, might lift part of the scope. Proposing from a filter limited to one publisher would block the endpoint on every other site, and from an image-only filter it would block its fetch and script requests too. The classifier holds the address unless the list holds the learned rule's own filter and no exception might overlap it."
+      "why": "Each source filter names the endpoint but blocks less than a learned rule would: the learned rule (||host/path^) blocks the address for every third-party subresource type on every site, on the host's subdomains and the path's descendants too. An end-anchored filter covers one URL; an exception anywhere under the host, one not anchored to a host at all, or one the offline parser skips (a regular expression) might lift part of the scope. Proposing from a filter limited to one publisher would block the endpoint on every other site, and from an image-only filter it would block its fetch and script requests too. The classifier holds the address unless the list holds the learned rule's own filter and no exception might overlap it."
     },
     {
       "id": "link-decoration:unknown parameter",
