@@ -99,7 +99,7 @@ every night. The companion promotes on its own alarm.
 Measured Dec 1, 2026 on the live proxy: a connection decision takes about 0.06 ms (p50) and at most about 1 ms (p99),
 at 4% CPU. Every change must keep p99 at or under 1 ms, add under 1 point of CPU, and leave page loads unchanged within
 noise. Learned feeds are sets and DNR rules; regex rules are not used for learned entries (the companion's regex budget
-is 936 of 1000).
+is 938 of 1000 on Dec 4, 2026).
 
 ## Measurement
 
