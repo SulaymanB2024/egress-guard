@@ -26,6 +26,10 @@ from scanner_service import ScannerController
 from dashboard_insights import HealthCache, Insights
 from dashboard_overview import Overview
 from connection_observations import ConnectionObservations
+try:
+    from input_shaper import InputShaper
+except ImportError:  # a runtime installed before the input shaper adapter
+    InputShaper = None
 
 HERE = Path(__file__).resolve().parent
 CANARY_STATE = Path.home() / "Library/Application Support/mac-canary-guard"
@@ -197,6 +201,7 @@ class Application:
         self.insights = Insights(self.state, activity_host, self.health_cache.read)
         self.board = Overview(self.state, self._classifier)
         self.connection_observations = ConnectionObservations(self.state)
+        self.input_shaper = InputShaper(self.state) if InputShaper else None
 
     def _policy(self):
         # Serialize builders separately: a refresh can parse millions of names.
@@ -458,6 +463,7 @@ class Application:
                 "refresh_filters": controls and (self.feed_job is None or self.feed_job.poll() is not None),
                 "pause_canaries": False, "resume_canaries": False,
             },
+            "input_shaper": self.input_shaper.status() if self.input_shaper else None,
             "temporary_allows": sorted(allows, key=lambda row: row["expires_at"]),
             "manual_blocks": manual_blocks[:500],
             "manual_blocks_truncated": len(manual_blocks) > 500,
@@ -567,10 +573,16 @@ class Application:
             "remove_allow": {"action", "host"}, "block": {"action", "host"},
             "unblock": {"action", "host"}, "refresh_filters": {"action"},
             "scan_file": {"action"}, "update_signatures": {"action"},
+            "input_shaper_on": {"action"}, "input_shaper_off": {"action"},
         }
         action = payload.get("action") if isinstance(payload, dict) else None
         if not isinstance(action, str) or action not in allowed_fields or set(payload) != allowed_fields[action]:
             raise ValueError("Unknown or incomplete protection action.")
+        if action in {"input_shaper_on", "input_shaper_off"}:
+            if not self.input_shaper:
+                raise ValueError("Install the input shaper adapter first.")
+            with self.lock:
+                return self.input_shaper.set_enabled(action == "input_shaper_on")
         if action in {"scan_file", "update_signatures"}:
             result = self.scanner.start(action)
             if not result.get("ok"):

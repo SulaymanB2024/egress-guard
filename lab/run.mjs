@@ -8,6 +8,7 @@
 //   node lab/run.mjs --cost-study [--max-rounds N]   page-load cost of Standard against Chrome, to a 5% interval
 //   node lab/run.mjs --real-sites [--sites N]   the real sites in lab/data/real-sites.json, in Chrome and Standard
 //   node lab/run.mjs --adversaries [--profiles N]   public fingerprinting pages (CreepJS): same ID in fresh profiles?
+//   node lab/run.mjs --behavior        input timing a page can measure, raw and through the macOS input shaper
 //
 // Everything is local: one loopback server plays every website and tracker (real tracker hostnames, so block
 // lists apply), and each configuration gets disposable headless Chrome profiles. See lab/README.md.
@@ -56,7 +57,7 @@ const COST_PAGE_HOSTS = ["www.googletagmanager.com", "www.google-analytics.com",
 
 function parseArgs(argv) {
   const o = {configs: Object.keys(CONFIGS), ref: "HEAD", worktree: false, chrome: DEFAULT_CHROME, loads: 20, profiles: 3, maxRounds: 300, runs: DEFAULT_DIR, out: null, configsGiven: false, costStudy: false,
-    report: path.join(CACHE, "report.html"), only: null, extension: null, rerender: false, realSites: false, sites: 0, settle: 6000, adversaries: false};
+    report: path.join(CACHE, "report.html"), only: null, extension: null, rerender: false, realSites: false, sites: 0, settle: 6000, adversaries: false, behavior: false};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], next = () => { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); return argv[++i]; };
     if (a === "--configs") { o.configs = next().split(","); o.configsGiven = true; }
@@ -75,6 +76,7 @@ function parseArgs(argv) {
     else if (a === "--cost-study") o.costStudy = true;
     else if (a === "--real-sites") o.realSites = true;
     else if (a === "--adversaries") o.adversaries = true;
+    else if (a === "--behavior") o.behavior = true;
     else if (a === "--sites") o.sites = Number(next());
     else if (a === "--settle") o.settle = Number(next());
     else if (a === "-h" || a === "--help") { console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 12).join("\n").replace(/^\/\/ ?/gm, "")); process.exit(0); }
@@ -276,6 +278,7 @@ async function main() {
   const options = parseArgs(process.argv.slice(2));
   fs.mkdirSync(CACHE, {recursive: true});
   if (options.rerender) return rerender(options);
+  if (options.behavior) return (await import("./behavior/run.mjs")).runBehavior({chrome: options.chrome, out: path.join(CACHE, "behavior")});
   const log = (m) => console.log(`lab: ${m}`);
   const needsCompanion = options.configs.some((c) => CONFIGS[c].level);
   let extension = options.extension, source = {commit: "none", dirty: null, extension: options.extension || null};
