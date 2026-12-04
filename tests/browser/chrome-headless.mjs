@@ -85,6 +85,9 @@ const server = http.createServer((req, res) => {
   if (url.pathname === "/static/app.js") return send(200, "text/javascript", fs.readFileSync(path.join(fixtureDir, "static/app.js")));
   if (url.pathname === "/static/site.css") return send(200, "text/css", fs.readFileSync(path.join(fixtureDir, "static/site.css")));
   if (url.pathname === "/api/session") return send(200, "text/plain", "ok");
+  // window.name (page-hygiene.js).
+  if (url.pathname === "/name-set") return send(200, "text/html; charset=utf-8", `<!doctype html><title>Name</title><script>window.name = "eg-id-42"; addEventListener("load", () => setTimeout(() => location.href = new URL(location.href).searchParams.get("to"), 50));</script>`);
+  if (url.pathname === "/name-read") return send(200, "text/html; charset=utf-8", `<!doctype html><title>Read</title><script>document.title = "name:" + window.name;</script>`);
   if (url.pathname === "/collect") return send(204, "text/plain", "");
   if (url.pathname === "/learn-page") {
     return send(200, "text/html; charset=utf-8", `<!doctype html><title>Learn</title><p>${host}</p><img id="lp" src="http://learnme-tracker.test:${port}/p.gif?uid=a8F3kQ29xZ7mP4wL1vR6&v=1">`);
@@ -661,6 +664,15 @@ try {
   const typedKept = await waitFor(async () => (await here()) === "http://functional.mail.test/cookie-control" && (await bounceJar()) === 1, 10000);
   check("bounce: a redirector a page sends you through loses the cookie it set; one you open yourself keeps it", bounced && typedKept,
     JSON.stringify({bounced, typedKept, jar: await bounceJar()}));
+  // window.name does not carry an id to another site; within a site it stays (page-hygiene.js).
+  const nameAfter = async (to) => {
+    await cdp("Page.navigate", {url: `http://site-a.test:${port}/name-set?to=${encodeURIComponent(to)}`}, page);
+    await waitFor(async () => /^name:/.test(await evaluate(page, "document.title").catch(() => "")), 10000);
+    return evaluate(page, "document.title").catch(() => "");
+  };
+  const crossName = await nameAfter(`http://site-b.test:${port}/name-read`), sameName = await nameAfter(`http://site-a.test:${port}/name-read`);
+  check("window.name: an id set on one site is gone on the next site, and kept within a site", crossName === "name:" && sameName === "name:eg-id-42",
+    JSON.stringify({crossName, sameName}));
   hits.length = 0;
   await cdp("Page.navigate", {url: "http://click.mail.test/?qs=" + "a".repeat(80)}, page);
   check("email: the next real SFMC tracker on the same host is stopped before the request",
