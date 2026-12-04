@@ -6,6 +6,13 @@
  * default for US visitors, is rewritten to necessary-only where the tool's record allows it, or removed so the prompt
  * returns and is rejected. consent-guard.js cancels scripted accept clicks inside prompts. Pause turns all of it off.
  *
+ * The automation is not in every frame. It costs about 15 ms of script per frame, so the worker injects it only where a
+ * prompt is likely:
+ *   - a frame whose address one of autoconsent's site-specific rules names;
+ *   - a frame that loads a consent vendor's script, or a frame from a consent vendor;
+ *   - a frame where consent-guard.js sees a cookie or consent element as the page loads.
+ * Every other page pays nothing. The stored-choice read-back still runs on every top-level page, from navigation commit.
+ *
  * This module owns the setting (storage.local egressGuardConsent), the per-tab record (storage.session consent:<tabId>),
  * the read-back timers and the cached prompt rules. The worker routes TYPES messages to handle() and hears back each
  * outcome: rejected, reject_failed, accept_vetoed, stored_rejected, stored_accept_fixed, stored_accept_left, and
@@ -14,7 +21,15 @@
   "use strict";
   const KEY = "egressGuardConsent";        // storage.local {off: true} only when the user switched it off
   const TYPES = new Set(["init", "eval", "cmpDetected", "popupFound", "optOutResult", "optInResult", "selfTestResult",
-    "autoconsentDone", "autoconsentError", "report", "visualDelay", "eg-consent-veto"]);
+    "autoconsentDone", "autoconsentError", "report", "visualDelay", "eg-consent-veto", "eg-consent-likely"]);
+  const BUNDLE = "vendor/autoconsent/content.bundle.js";
+  // Consent vendors' own hosts: a frame that loads their script, or is one of their frames, is showing a prompt.
+  const CMP_HOSTS = Object.freeze(["cookielaw.org", "onetrust.com", "cookiebot.com", "cookiebot.eu", "usercentrics.eu", "usercentrics.com",
+    "didomi.io", "privacy-mgmt.com", "sourcepoint.com", "sp-prod.net", "consensu.org", "cmp.quantcast.com", "cmp.inmobi.com", "trustarc.com",
+    "truste.com", "iubenda.com", "osano.com", "termly.io", "cookieyes.com", "cdn-cookieyes.com", "axept.io", "ketchcdn.com", "ketchjs.com",
+    "cookiehub.net", "cookie-script.com", "cookiefirst.com", "consentmanager.net", "cookieinformation.com", "civiccomputing.com",
+    "uniconsent.com", "consentframework.com", "privacymanager.io", "clym-sdk.net", "transcend-cdn.com", "fundingchoicesmessages.google.com"]);
+  const MAX_INJECTED = 512;                // documents already given the automation; bounded, and guarded in the page too
   const CONFIG = Object.freeze({autoAction: "optOut", enablePrehide: true, enableCosmeticRules: true, enableGeneratedRules: true,
     enablePopupMutationObserver: true, detectRetries: 20, isMainWorld: false, prehideTimeout: 2000, heuristicMode: "reject",
     logs: {lifecycle: false, rulesteps: false, detectionsteps: false, evals: false, errors: false, messages: false, waits: false}});
@@ -24,8 +39,32 @@
    *   ownUrl, this extension's fixed-id origin; autoconsent and verify (vendor/autoconsent, core/consent-verify.js),
    *   either may be null; isPaused(site); onOutcome(url, outcome).
    */
+  /**
+   * The sites autoconsent's address patterns name, read from the patterns' literal host names rather than by running
+   * them: one expression of all ~960 patterns takes over a second on some addresses (backtracking), and a site index is
+   * one lookup per navigation. A pattern such as airbnb\.[a-z.]+ contributes its stem ("airbnb"); (a|b)\.com gives both.
+   * Naming a few more sites than the patterns would is harmless: those pages only get the automation.
+   */
+  function ruleSites(compact, hosts) {
+    const sites = new Set(), stems = new Set();
+    const add = (name) => { const h = hosts.normalizeHost(name), site = h && hosts.siteOf(h); if (site) sites.add(site); };
+    for (const rule of (compact && compact.r) || []) {
+      const source = typeof rule[3] === "string" ? rule[3].toLowerCase() : "";
+      if (!source) continue;
+      for (const m of source.matchAll(/((?:[a-z0-9-]+\\\.)+[a-z0-9-]+)/g)) add(m[1].replace(/\\\./g, "."));
+      for (const m of source.matchAll(/\(((?:[a-z0-9-]+\|)+[a-z0-9-]+)\)\\\.((?:[a-z0-9-]+\\\.)*[a-z0-9-]+)/g)) {
+        for (const label of m[1].split("|")) add(`${label}.${m[2].replace(/\\\./g, ".")}`);
+      }
+      for (const m of source.matchAll(/([a-z0-9-]+)\\\.[[(]/g)) if (m[1].length > 2 && m[1] !== "www") stems.add(m[1]);
+    }
+    return {sites, stems};
+  }
+
   function create({chrome: C, hosts, whenReady, ownUrl, autoconsent: AC = null, verify = null, isPaused, onOutcome}) {
     let promptRules = null, prefs = null;   // the packaged prompt rules, read once per worker start
+    let sitePattern = null;                 // the sites the rules' address patterns name, indexed once per worker start
+    const injected = new Set();
+    const rulesFile = () => promptRules || (promptRules = fetch(ownUrl + "vendor/autoconsent/compact-rules.json").then((r) => r.json()));
     async function on() {
       if (!prefs) prefs = C.storage.local.get(KEY).then((r) => r[KEY] || {}, () => ({}));
       return !(await prefs).off;
@@ -50,6 +89,61 @@
       C.storage.session.remove(keyOf(tabId)).catch(() => {});
     });
 
+    /** Whether a site-specific or frame rule names this address's site (see ruleSites). */
+    function namedBySiteRule(url) {
+      if (!sitePattern) sitePattern = rulesFile().then((compact) => ruleSites(compact, hosts)).catch(() => { sitePattern = null; return null; });
+      const host = hosts.hostOfUrl(url), site = host && hosts.siteOf(host);
+      return sitePattern.then((index) => Boolean(index && site && (index.sites.has(site) || index.stems.has(site.split(".")[0]))));
+    }
+    const fromVendor = (url) => {
+      const host = hosts.hostOfUrl(url);
+      return Boolean(host) && CMP_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
+    };
+
+    /** Runs the automation in one document, once. The page-side flag survives a worker restart; `injected` saves the call. */
+    async function inject(tabId, frameId, documentId, url) {
+      if (!AC || !C.scripting || !C.scripting.executeScript || !Number.isInteger(tabId) || tabId < 0) return false;
+      const key = documentId || `${tabId}:${frameId}:${url}`;
+      if (injected.has(key)) return false;
+      if (injected.size >= MAX_INJECTED) injected.delete(injected.values().next().value);
+      injected.add(key);                     // before any await: a vendor's second request must not inject twice
+      await whenReady();
+      const host = hosts.hostOfUrl(url), site = host && hosts.siteOf(host);
+      if (!site || !(await on()) || isPaused(site)) { injected.delete(key); return false; }
+      const target = documentId ? {tabId, documentIds: [documentId]} : {tabId, frameIds: [Number.isInteger(frameId) ? frameId : 0]};
+      try {
+        const [first] = await C.scripting.executeScript({target, injectImmediately: true,
+          func: () => { if (globalThis.__egConsentRun) return false; globalThis.__egConsentRun = true; return true; }});
+        if (!first || first.result !== true) return false;
+        await C.scripting.executeScript({target, injectImmediately: true, files: [BUNDLE]});
+        return true;
+      } catch { return false; }
+    }
+
+    /** Every top-level page: the per-tab record, and a read-back of what an earlier visit stored, prompt or not. */
+    async function pageRecord(tabId, url) {
+      await whenReady();
+      const host = hosts.hostOfUrl(url), site = host && hosts.siteOf(host);
+      const enabled = Boolean(AC && site && await on() && !isPaused(site));
+      await C.storage.session.set({[keyOf(tabId)]: {url, site, state: enabled ? "watching" : "off", at: Date.now()}}).catch(() => {});
+      if (enabled) scheduleVerify(tabId, 4000);
+    }
+
+    async function committed(d) {
+      if (!Number.isInteger(d.tabId) || d.tabId < 0) return;
+      if (d.frameId === 0) await pageRecord(d.tabId, d.url);
+      if (fromVendor(d.url) || await namedBySiteRule(d.url)) await inject(d.tabId, d.frameId, d.documentId, d.url);
+    }
+    if (C.webNavigation && C.webNavigation.onCommitted) {
+      C.webNavigation.onCommitted.addListener((d) => { committed(d).catch(() => {}); }, {url: [{schemes: ["http", "https"]}]});
+    }
+    if (C.webRequest && C.webRequest.onBeforeRequest) {
+      C.webRequest.onBeforeRequest.addListener((d) => {
+        const page = d.documentUrl || (d.initiator ? `${d.initiator}/` : "");
+        if (page) inject(d.tabId, d.frameId, d.documentId, page).catch(() => {});
+      }, {urls: CMP_HOSTS.map((h) => `*://*.${h}/*`), types: ["script", "xmlhttprequest"]});
+    }
+
     async function handle(msg, sender) {
       if (sender.id !== C.runtime.id || !sender.tab || !Number.isInteger(sender.tab.id)) return {};
       const tabId = sender.tab.id, frameId = Number.isInteger(sender.frameId) ? sender.frameId : 0;
@@ -60,14 +154,12 @@
           await whenReady();
           const host = hosts.hostOfUrl(url), site = host && hosts.siteOf(host);
           const enabled = Boolean(AC && site && await on() && !isPaused(site));
-          if (frameId === 0) {
-            await C.storage.session.set({[keyOf(tabId)]: {url, site, state: enabled ? "watching" : "off", at: Date.now()}}).catch(() => {});
-            if (enabled) scheduleVerify(tabId, 4000);   // audit a choice stored on an earlier visit, prompt or not
-          }
+          // Navigation commit already made this page's record and scheduled its read-back; only a page without one
+          // (committed while the worker was starting) gets them here.
+          if (frameId === 0 && ((await tab(tabId)) || {}).url !== url) await pageRecord(tabId, url);
           let rules = {autoconsent: []};
           if (enabled) {
-            if (!promptRules) promptRules = fetch(ownUrl + "vendor/autoconsent/compact-rules.json").then((r) => r.json());
-            try { rules = {autoconsent: [], compact: AC.filterCompactRules(await promptRules, {url, mainFrame: frameId === 0})}; }
+            try { rules = {autoconsent: [], compact: AC.filterCompactRules(await rulesFile(), {url, mainFrame: frameId === 0})}; }
             catch { promptRules = null; }
           }
           reply({type: "initResp", rules, config: {...CONFIG, enabled: enabled && Boolean(rules.compact)}});
@@ -101,6 +193,9 @@
         }
         case "selfTestResult": await note(tabId, {selfTest: Boolean(msg.result)}); return {};
         case "autoconsentError": await note(tabId, {error: true}); return {};
+        case "eg-consent-likely":
+          await inject(tabId, frameId, sender.documentId, url);
+          return {};
         case "eg-consent-veto": {
           const entry = (await tab(tabId)) || {};
           await note(tabId, {vetoes: (entry.vetoes || 0) + 1});
@@ -154,5 +249,5 @@
     return {handle, on, set, tab};
   }
 
-  root.EGWorkerConsent = Object.freeze({KEY, TYPES, CONFIG, create});
+  root.EGWorkerConsent = Object.freeze({KEY, TYPES, CONFIG, CMP_HOSTS, BUNDLE, ruleSites, create});
 })(globalThis);
