@@ -1,0 +1,36 @@
+/* First-run page. The decision-page grammar (DESIGN.md "Decision pages"): a brand bar, then one 560 column whose left
+   edge is the only alignment edge; the headline is the answer; state is the status line plus a 2 px rule above it.
+   Below the answer, three short sections and the choices, each a row with its control on the right edge. */
+:root { --bar-h: 48px; }
+.bar { display: flex; align-items: center; gap: var(--s2); height: var(--bar-h); max-width: 560px; margin: 0 auto; padding: var(--s5) var(--s5) 0; box-sizing: content-box; font-weight: var(--w-strong); }
+.page { max-width: 560px; margin: 0 auto; padding: var(--s7) var(--s5); box-sizing: content-box; display: flex; flex-direction: column; }
+.kind { display: flex; align-items: center; gap: var(--s2); padding-top: var(--s4); border-top: 2px solid var(--state, var(--muted)); font-weight: var(--w-strong); color: var(--state, var(--muted)); }
+.page[data-state="protected"] { --state: var(--protected); }
+.page[data-state="reduced"] { --state: var(--reduced); }
+.page[data-state="unprotected"] { --state: var(--unprotected); }
+h1 { margin-top: var(--s3); text-wrap: balance; }
+.fact { margin-top: var(--s3); color: var(--muted); }
+section { margin-top: var(--s7); display: flex; flex-direction: column; gap: var(--s3); }
+section > p { max-width: 72ch; }
+.plain { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--s2); }
+.plain li { max-width: 72ch; }
+/* A choice: name and control on one line, one caption under it, rows divided by the list hairline. */
+.choice { display: flex; flex-direction: column; gap: var(--s1); padding: var(--s3) 0; }
+.choice + .choice { border-top: 1px solid var(--line); }
+.choice-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); min-height: var(--hit); }
+.choice h3, .choice .h3 { margin: 0; font-size: var(--t-body); line-height: var(--lh-body); font-weight: var(--w-strong); }
+label.choice { cursor: pointer; }
+#level { width: 208px; flex: none; }
+#pin-status .word { color: var(--state, var(--muted)); }
+#pin-status[data-state="protected"] { --state: var(--protected); }
+.actions { margin-top: var(--s7); display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); }
+.page > .inline-error { margin-top: var(--s5); }
+@media (max-width: 480px) {
+  .bar { padding: var(--s4) var(--s4) 0; }
+  .page { padding: var(--s6) var(--s4); }
+  h1.t-display { font-size: var(--t-headline); line-height: var(--lh-headline); letter-spacing: -.01em; }
+  section { margin-top: var(--s6); }
+  #level { width: 176px; }
+  .actions .btn.primary { width: 100%; }
+}
+.plain strong { font-weight: var(--w-strong); }
