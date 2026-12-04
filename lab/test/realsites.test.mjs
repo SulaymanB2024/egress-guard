@@ -133,6 +133,7 @@ test("a page that never arrived is refused, not counted as a page with no third 
   assert.equal(refusal({status: null, responded: false, error: "net::ERR_TIMED_OUT"}, "www.shop.example"), "the page did not load (net::ERR_TIMED_OUT)");
   assert.equal(refusal({status: null, responded: false, error: "net::ERR_BLOCKED_BY_CLIENT"}, ""), "the page did not load (net::ERR_BLOCKED_BY_CLIENT)");
   assert.equal(refusal(undefined, ""), "the page did not load");
+  assert.equal(refusal({status: null, responded: false, error: null}, ""), "the page did not load (no answer in time)", "a navigation still waiting");
   assert.equal(refusal({status: 403, responded: true, error: null}, "Shop"), "HTTP 403");
   assert.equal(refusal({status: 200, responded: true, error: null}, "Just a moment..."), "a bot challenge");
   // A page that answered and later lost a connection still loaded.
