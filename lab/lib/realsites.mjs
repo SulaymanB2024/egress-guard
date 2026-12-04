@@ -156,7 +156,7 @@ export function referenceLists(hosts, feedsDir) {
 // Per configuration, over third parties: distinct hosts (a page that re-requests a blocked address thousands of times
 // would swamp request counts) and requests that reached the network.
 const ZERO = () => ({hosts: 0, hostsReached: 0, reached: 0, extHosts: 0, netHosts: 0, idHosts: 0, idReached: 0,
-  listedHosts: 0, listedReached: 0, malwareHosts: 0, malwareReached: 0});
+  listedHosts: 0, listedExt: 0, listedNet: 0, listedReached: 0, malwareHosts: 0, malwareReached: 0});
 // A host attempted this many times in one load is a retry loop, reported on its own.
 const LOOP = 500;
 
@@ -186,7 +186,11 @@ export function realSummary(record, {base = "chrome", product = "standard", top 
         if (h.extension) t.extHosts++;
         if (h.network) t.netHosts++;
         if (h.idReached) t.idHosts++;
-        if (ads.has(host)) { t.listedHosts++; if (h.reached) t.listedReached++; }
+        if (ads.has(host)) {
+          t.listedHosts++;
+          if (h.reached) t.listedReached++;
+          if (h.extension) t.listedExt++; else if (h.network) t.listedNet++;
+        }
         if (malware.has(host)) { t.malwareHosts++; if (h.reached) t.malwareReached++; }
         if (h.attempted >= LOOP) loops.push({url: site.url, config: n, host, attempts: h.attempted, blockedBy: h.extension ? "companion" : h.network ? "network filter" : null});
         if (n !== product) continue;
@@ -209,7 +213,7 @@ export function realSummary(record, {base = "chrome", product = "standard", top 
     .sort((a, b) => b.sites - a.sites || b.idReached - a.idReached || a.party.localeCompare(b.party)).slice(0, top);
   const ranked = (map) => [...map].map(([host, sites]) => ({host, sites})).sort((a, b) => b.sites - a.sites || a.host.localeCompare(b.host));
   return {date: record.sample?.date, started: record.started, chrome: record.chrome, settleMs: record.settleMs, lists: record.reference?.lists || {},
-    sites: rows.length, of: record.sites.length, stopped: record.stopped || null, totals, rows, refused, unlisted,
+    sites: rows.length, of: record.sites.length, sample: record.sample?.sites || record.sites.length, stopped: record.stopped || null, totals, rows, refused, unlisted,
     listedReached: ranked(listedReached).slice(0, top), listedReachedHosts: listedReached.size, malwareReached: ranked(malwareReached),
     loops: loops.sort((a, b) => b.attempts - a.attempts)};
 }
