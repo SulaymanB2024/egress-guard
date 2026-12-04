@@ -137,7 +137,7 @@ export const PAGE_PROBE = `(() => {
  *  not count as a page with no third parties. */
 export function refusal(main, title) {
   if (!main) return "the page did not load";
-  if (main.error && !main.responded) return `the page did not load (${main.error})`;
+  if (!main.responded) return `the page did not load (${main.error || "no answer in time"})`;
   if (main.status >= 400) return `HTTP ${main.status}`;
   return REFUSAL.test(title || "") ? "a bot challenge" : null;
 }
