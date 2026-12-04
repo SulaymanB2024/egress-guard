@@ -24,7 +24,7 @@ const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(setIm
 const THREATS = ["bad.example", "other-bad.example"];
 const isListed = (host) => THREATS.some((d) => host === d || host.endsWith(`.${d}`));
 
-async function worker({stored = fixture, packed = false, extraLocal = {}, extraSession = {}, initialDynamic = [], initialSession = [], now = START, faults = {}, threats = THREATS, why = null, tabUrl = null, bounceDomains = [], bounceRules = null,
+async function worker({stored = fixture, packed = false, extraLocal = {}, extraSession = {}, initialDynamic = [], initialSession = [], now = START, faults = {}, threats = THREATS, learning = false, why = null, tabUrl = null, bounceDomains = [], bounceRules = null,
   tabs = [{id: 1, url: "https://publisher.example/article"}]} = {}) {
   const clock = {now};
   const reloads = [];
@@ -90,7 +90,9 @@ async function worker({stored = fixture, packed = false, extraLocal = {}, extraS
   class FakeDate extends Date { static now() { return clock.now; } }
   const ctx = vm.createContext({chrome, console, URL, URLSearchParams, Date: FakeDate, crypto: globalThis.crypto, setTimeout, clearTimeout, fetch});
   ctx.EGLists = {build: "0".repeat(32), lists: {trackers: {label: "Ads and trackers", name: "HaGeZi Multi PRO++", domains: 4}, threats: {label: "Malware and phishing", name: "HaGeZi Threat Intelligence (Medium)", domains: 2}}};
-  for (const file of WORKER) vm.runInContext(read(`browser/${file}`), ctx, {filename: file});
+  // learning: also the learner and its tiers, as the packed worker loads them (scripts/build-browser.mjs CHROME_WORKER).
+  const files = learning ? WORKER.flatMap((f) => f === "worker/learning.js" ? ["core/learner.js", "core/tiers.js", f] : [f]) : WORKER;
+  for (const file of files) vm.runInContext(read(`browser/${file}`), ctx, {filename: file});
   await ctx.__EGBackground.ready;
   const send = (msg, sender) => new Promise((resolve) => { assert.equal(chrome.runtime.onMessage.fns[0](msg, {id: ID, ...sender}, (r) => resolve(JSON.parse(JSON.stringify(r)))), true); });
   const popup = (msg) => send(msg, {url: `${EXT}popup.html`});
@@ -1510,6 +1512,23 @@ test("first install opens the welcome page once; updates and restarts do not", a
   assert.deepEqual(w.chrome.tabs.created, []);
   await w.chrome.runtime.onInstalled.fire({reason: "install"});
   assert.deepEqual(JSON.parse(JSON.stringify(w.chrome.tabs.created)), [{url: `${EXT}welcome.html`}]);
+});
+
+test("a party learned before it joined NEVER_LEARN (google.com) stops watching and acting when the worker starts", async () => {
+  const L = require("../../browser/core/learner.js"), T = require("../../browser/core/tiers.js");
+  const learner = L.createState(), tiers = T.createState(), long = START - 30 * 86400000;
+  for (const party of ["google.com", "newtracker.example"]) {
+    learner.parties[party] = {seen: START, total: 40, content: 30, sites: {"a.example": {at: long, why: ["cookie"]}}, ids: {}, learnedAt: long, action: "strip"};
+    T.propose(tiers, {kind: "party", subject: party, max: "T1", now: long});
+    Object.assign(tiers.decisions[`party:${party}`], {tier: "T1", since: long});
+  }
+  const w = await worker({learning: true, extraLocal: {egressGuardLearner: learner, egressGuardLearning: {tiers}}});
+  await w.api.learning.loaded();
+  await w.api.sync();
+  await settle();
+  const learned = w.dynamic().filter((r) => r.priority === dnr.PRIORITY.learned).flatMap((r) => r.condition.requestDomains);
+  assert.deepEqual(learned, ["newtracker.example"], "the other learned party still acts, so the rules were compiled");
+  assert.deepEqual(Object.keys(w.api.learning.state().tiers.decisions), ["party:newtracker.example"]);
 });
 
 test("this week: a rejected cookie prompt is counted once, kept in this profile with no site, and shown to the popup", async () => {
