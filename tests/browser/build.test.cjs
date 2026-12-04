@@ -97,6 +97,9 @@ test("a list too large for one Chrome ruleset file is split, and the manifest an
     const ids = cm.declarative_net_request.rule_resources.map((r) => r.id);
     assert.equal(ids.filter((id) => /^threats(-\d+)?$/.test(id)).length, summary.lists.threats.files);
     assert.ok(ids.includes("params") && ids.includes("links") && ids.includes("gpc"));
+    const rulesOf = (id) => JSON.parse(fs.readFileSync(path.join(chrome, `rules/${id}.json`), "utf8"));
+    assert.ok(rulesOf("easyprivacy").some((r) => r.condition.urlFilter === "||youtube.com/youtubei/v1/log_event"), "the hand-written measurement filters ship");
+    assert.ok(ids.includes("embed-params") && rulesOf("embed-params").some((r) => r.condition.urlFilter === "/embed*?si="), "so does the embed share-id cut");
     const names = ids.filter((id) => /^threats/.test(id)).flatMap((id) => JSON.parse(fs.readFileSync(path.join(chrome, `rules/${id}.json`), "utf8")))
       .filter((r) => r.action.type === "block").flatMap((r) => r.condition.requestDomains);
     assert.equal(new Set(names).size, 30, "every name lands in exactly one part");

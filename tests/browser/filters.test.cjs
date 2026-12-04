@@ -289,6 +289,78 @@ test("ad-block recovery: Admiral is stopped by its server on any domain it rotat
   assert.equal(outcome([...rules, ...relaxed], {url: "https://almostunited.com/x", initiator: "weather.example", type: "script", frame: {url: "https://weather.example/", type: "main_frame"}}), "allow", "Relaxed lifts it");
 });
 
+test("measurement: embedded players and bystander sites stop reporting; the services opened directly are left alone", () => {
+  const rules = dnr.compileHand("measurement");
+  const hit = (url, top, type = "xmlhttprequest", initiator = new URL(url).hostname) => outcome(rules, {url, top, initiator, type}) === "block";
+  // A player's frame on another site: first party to itself, so the rule goes by the page at the top.
+  assert.ok(hit("https://www.youtube.com/youtubei/v1/log_event?alt=json", "news.example"));
+  assert.ok(hit("https://www.youtube.com/api/stats/qoe?cpn=x&docid=y", "news.example"));
+  assert.ok(hit("https://gue1-spclient.spotify.com/gabo-receiver-service/public/v3/events", "news.example"));
+  assert.ok(!hit("https://www.youtube.com/youtubei/v1/log_event?alt=json", "youtube.com"));
+  assert.ok(!hit("https://gue1-spclient.spotify.com/gabo-receiver-service/public/v3/events", "spotify.com"));
+  for (const url of ["https://www.youtube.com/api/stats/watchtime?cpn=x", "https://www.youtube.com/youtubei/v1/player", "https://gue1-spclient.spotify.com/metadata/4/episode/x"])
+    assert.ok(!hit(url, "news.example"), `${url} is what playback needs`);
+  assert.ok(hit("https://firebaseinstallations.googleapis.com/v1/projects/w/installations", "weather.example", "xmlhttprequest", "weather.example"));
+  assert.ok(hit("https://firebaseremoteconfig.googleapis.com/v1/projects/w/namespaces/firebase:fetch", "weather.example", "xmlhttprequest", "weather.example"));
+  assert.ok(!hit("https://firebaseinstallations.googleapis.com/v1/projects/w/installations", "app.web.app", "xmlhttprequest", "app.web.app"));
+  assert.ok(!hit("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword", "weather.example", "xmlhttprequest", "weather.example"), "Firebase sign-in is not touched");
+  assert.ok(hit("https://buzzfeed.com/v3/experiment_variants?user_id=x", "huffpost.example", "xmlhttprequest", "huffpost.example"));
+  assert.ok(!hit("https://www.buzzfeed.com/v3/experiment_variants?user_id=x", "buzzfeed.com"));
+  assert.ok(hit("https://www.surveywriter.net/in/survey/a/b", "med.example", "script", "med.example"));
+  assert.ok(!hit("https://www.surveywriter.net/in/survey/a/b", "surveywriter.net", "sub_frame"), "a survey opened on its own site works");
+  assert.ok(hit("https://api.surveysparrow.com/api/internal/spotcheck/widget/x/properties", "sports.example", "xmlhttprequest", "sports.example"));
+  assert.ok(!hit("https://forms.surveysparrow.com/s/form", "sports.example", "sub_frame", "sports.example"), "a form a site embeds stays");
+  assert.ok(hit("https://featureassets.org/v1/initialize?k=client-x", "design.example", "xmlhttprequest", "design.example"));
+  assert.ok(hit("https://prodregistryv2.org/v1/rgstr?k=client-x&sid=y", "design.example", "xmlhttprequest", "design.example"));
+  assert.ok(hit("https://l7ox5un97g.execute-api.us-west-2.amazonaws.com/sqs/send/q", "deals.example", "xmlhttprequest", "deals.example"));
+  assert.ok(!hit("https://other.execute-api.us-west-2.amazonaws.com/sqs/send/q", "deals.example", "xmlhttprequest", "deals.example"), "other sites' APIs are not guessed at");
+  assert.ok(hit("https://kinesis.us-east-1.amazonaws.com/", "sports.example", "xmlhttprequest", "sports.example"));
+  assert.ok(hit("https://cognito-identity.us-east-1.amazonaws.com/", "247sports.com", "xmlhttprequest", "247sports.com"));
+  assert.ok(!hit("https://cognito-identity.us-east-1.amazonaws.com/", "app.example", "xmlhttprequest", "app.example"), "Cognito signs people in elsewhere");
+  assert.ok(hit("https://capture.navattic.com/api/enrichment?projectId=x", "saas.example"));
+  assert.ok(!hit("https://x-station-ono.amagi.tv/ts-us-w2-n2/beacon/x/y/z?bcn=1&redirect_url=s&user_id=b", "station.example", "xmlhttprequest", "station.example"), "stitched streams fetch each segment through their beacon address");
+  for (const rule of rules) {
+    assert.equal(rule.priority, dnr.PRIORITY.hand);
+    assert.ok(!rule.condition.resourceTypes.includes("main_frame"));
+    assert.ok(!rule.condition.regexFilter, "regex rules are scarce; this set needs none");
+  }
+});
+
+test("embedded players: a share id is cut from the frame's address, and only the share id", () => {
+  const rules = dnr.compileEmbedParams();
+  const act = (url, type = "sub_frame") => outcome(rules, {url, initiator: "news.example", top: "news.example", type});
+  assert.equal(act("https://www.youtube-nocookie.com/embed/xgz5bkhrZDY?si=HJg9Ux"), "redirect");
+  assert.equal(act("https://www.youtube.com/embed/xgz5bkhrZDY?rel=0&si=HJg9Ux"), "redirect");
+  assert.equal(act("https://open.spotify.com/embed/episode/4rOoJ6?utm_source=generator&si=ab12"), "redirect");
+  assert.equal(act("https://www.youtube.com/embed/xgz5bkhrZDY?rel=0"), "none");
+  assert.equal(act("https://www.youtube.com/watch?v=x&si=ab12"), "none", "pages are cleaned by the navigation rules, not these");
+  assert.equal(act("https://www.youtube.com/embed/x?si=ab12", "main_frame"), "none");
+  assert.equal(act("https://player.example/embed/x?si=ab12"), "none");
+  assert.deepEqual(rules.map((r) => r.id), rules.map((_, i) => i + 1));
+  for (const rule of rules.filter((r) => r.condition.resourceTypes.includes("sub_frame"))) assert.deepEqual(rule.action.redirect.transform.queryTransform.removeParams, ["si"]);
+});
+
+test("live TV with stitched-in ads: the device id is cut from the stream's address, and the stream stays", () => {
+  const rules = dnr.compileEmbedParams();
+  const act = (url, type = "xmlhttprequest") => outcome(rules, {url, initiator: "station.example", top: "station.example", type});
+  assert.equal(act("https://x-station-ono.amagi.tv/ts/playlist/x/playlist.m3u8?ads.did=c92179&ads.dnt=0"), "redirect");
+  assert.equal(act("https://cdn-uw2-prod.tsv2.amagi.tv/linear/x/playlist.m3u8?did=c92179&rdid=c92179"), "redirect");
+  assert.equal(act("https://x-station-ono.amagi.tv/ts/playlist/x/playlist.m3u8?ads.dnt=0"), "none");
+  assert.equal(act("https://x-station-ono.amagi.tv/240p/seg_1.ts"), "none");
+  assert.equal(act("https://api.example/v1/devices?did=c92179"), "none", "the names are only cut on the stream host");
+  const cut = rules.filter((r) => r.condition.requestDomains.includes("amagi.tv"));
+  for (const rule of cut) assert.deepEqual(rule.action.redirect.transform.queryTransform.removeParams, ["ads.did", "ads.rdid", "did", "rdid"], "one redirect removes them all");
+});
+
+test("embedded players that stay: Spotify and audio-narration frames from other sites go without cookies", () => {
+  const rules = dnr.compilePrivacy({}).cookies;
+  assert.ok(strips(rules, {url: "https://open.spotify.com/embed/show/4rOoJ6", initiator: "news.example", type: "sub_frame"}));
+  assert.ok(strips(rules, {url: "https://everlit.audio/embeds/artl_x", initiator: "news.example", type: "sub_frame"}));
+  assert.ok(strips(rules, {url: "https://player.vimeo.com/video/76979871", initiator: "saas.example", type: "sub_frame"}));
+  assert.ok(!strips(rules, {url: "https://open.spotify.com/embed/show/4rOoJ6", initiator: "spotify.com", type: "sub_frame"}));
+  assert.ok(!strips(rules, {url: "https://accounts.spotify.com/authorize", initiator: "news.example", type: "main_frame"}), "signing in with Spotify keeps its cookies");
+});
+
 // ---- link unwrapping ----
 test("link unwrapping: known redirectors yield their destination", () => {
   const cases = [
@@ -871,5 +943,5 @@ test("categories: every block-capable ruleset has a popup label; header and allo
     const cat = dnr.categoryOf(id);
     assert.ok(cat && dnr.CATEGORIES[cat].label, id);
   }
-  for (const id of ["params", "gpc", "referrer", "filter-allow"]) assert.equal(dnr.categoryOf(id), null, id);
+  for (const id of ["params", "embed-params", "gpc", "referrer", "filter-allow"]) assert.equal(dnr.categoryOf(id), null, id);
 });

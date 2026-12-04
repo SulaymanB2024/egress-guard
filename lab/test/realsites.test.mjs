@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {outcome, byHost, realSummary, referenceLists, queryNames, cookieNames, bodyNames, redactPath, refusal, SAMPLE} from "../lib/realsites.mjs";
+import {outcome, byHost, realSummary, referenceLists, queryNames, cookieNames, bodyNames, redactPath, refusal, pickInner, sameOwner, blockedHere, loadCause, SAMPLE} from "../lib/realsites.mjs";
 import {realSection, realLead} from "../lib/report.mjs";
 
-test("the sample is dated, about sixty sites, each a home page with a category", () => {
+test("the sample is dated, about two hundred sites, each a home page with a category", () => {
   const sample = JSON.parse(fs.readFileSync(SAMPLE, "utf8"));
   assert.match(sample.date, /^\d{4}-\d{2}-\d{2}$/);
-  assert.ok(sample.sites.length >= 55 && sample.sites.length <= 65);
+  assert.ok(sample.sites.length >= 180 && sample.sites.length <= 220);
+  assert.ok(new Set(sample.sites.map((s) => s.category)).size >= 14);
   assert.equal(new Set(sample.sites.map((s) => s.url)).size, sample.sites.length);
   for (const s of sample.sites) { assert.match(s.url, /^https:\/\/[^/]+\/$/); assert.ok(s.category); }
 });
@@ -36,6 +37,21 @@ test("requests group by host, with third parties by registrable domain and ident
   assert.equal(hosts["static.news.example"].third, false);
   assert.deepEqual(hosts["px.tracker.example"], {party: "tracker.example", third: true, attempted: 3, reached: 1, extension: 1, network: 1, cancelled: 0, failed: 0, pending: 0,
     id: 2, idReached: 1, idExtension: 1, idNetwork: 0, idNames: {"query uid": 1}, idRequests: {"Image /p [query uid]": 1}, types: {Image: 2, Ping: 1}});
+});
+
+test("the domain a site sends the visitor on to is its own", () => {
+  const hosts = byHost([{url: "https://www.moved.example/", type: "Document", responded: true},
+    {url: "https://api.moved.example/v?uid=a8Fj29dkLq0Zx", type: "XHR", responded: true},
+    {url: "https://px.tracker.example/p?uid=a8Fj29dkLq0Zx", type: "Image", responded: true}], ["old.example", "moved.example"]);
+  assert.deepEqual([hosts["api.moved.example"].third, hosts["px.tracker.example"].third], [false, true]);
+});
+
+test("an inner link that leaves for another business is not the site's page", () => {
+  assert.ok(sameOwner("the-independent.com", ["independent.co.uk"]));
+  assert.ok(sameOwner("news.example", ["news.example"]));
+  assert.ok(!sameOwner("helixsleep.com", ["sleepfoundation.org"]));
+  assert.ok(!sameOwner("apnews.com", ["texastribune.org"]));
+  assert.ok(!sameOwner("ap.org", ["map.org"]), "short names are too common to compare");
 });
 
 test("what made a request identifying is kept by name, never by value", () => {
@@ -74,7 +90,7 @@ test("the summary counts hosts, leaves out refused sites, and ranks unlisted par
   assert.equal(r.sites, 2);
   assert.deepEqual(r.refused, [{url: "https://c.example/", category: "news", why: "chrome: HTTP 403; standard: HTTP 403"}]);
   assert.deepEqual(r.totals.chrome, {attempted: 3, extension: 0, network: 0, reached: 3, id: 4, idExtension: 0, idNetwork: 0, idReached: 4,
-    hosts: 3, hostsReached: 3, extHosts: 0, netHosts: 0, idHosts: 3, idParties: 2, listedHosts: 1, listedExt: 0, listedNet: 0, listedReached: 1, malwareHosts: 0, malwareReached: 0});
+    hosts: 3, hostsReached: 3, extHosts: 0, netHosts: 0, idHosts: 3, idParties: 2, idTrackers: 2, idFunctional: 0, listedHosts: 1, listedExt: 0, listedNet: 0, listedReached: 1, malwareHosts: 0, malwareReached: 0});
   assert.equal(r.totals.standard.attempted, 904, "attempts include a retry loop the extension stopped");
   assert.equal(r.totals.standard.extension, 901);
   assert.equal(r.totals.standard.hosts, 5);
@@ -113,10 +129,14 @@ test("the reference lists cover a listed domain's subdomains, and record each li
 
 test("real sites lead the report: totals for requests, identifiers and listed hosts, with the review beside each party", () => {
   const lead = realLead(record);
-  assert.match(lead.title, /^On 2 real sites, Standard lets an identifier reach 1 third party; plain Chrome, 2$/);
-  for (const label of ["third parties that received an identifier", "requests that carried one", "third-party requests that reached a server", "listed ad and tracker hosts reached"]) assert.match(lead.figures, new RegExp(label));
+  assert.match(lead.title, /^On 2 real sites, Standard lets 1 tracker receive an identifier; plain Chrome, 2$/);
+  for (const label of ["trackers that received an identifier", "functional services that received one", "third-party requests that reached a server", "listed ad and tracker hosts reached"]) assert.match(lead.figures, new RegExp(label));
   assert.equal(realLead(null), null);
-  assert.match(realSection(record, {"new.example": {verdict: "leave", reason: "sign-in"}}), /left on purpose<\/b> sign-in/);
+  const reviews = {"new.example": {verdict: "leave", serves: "sign-in", reason: "the account box"}};
+  assert.match(realLead(record, reviews).title, /Standard lets 0 trackers receive an identifier; plain Chrome, 1$/);
+  assert.match(realSection(record, reviews), /<b>sign-in<\/b> the account box/);
+  assert.match(realSection(record, {"new.example": {verdict: "block", reason: "ad sync"}}), /blocked from now<\/b> ad sync/);
+  assert.match(realSection(record, {"new.example": {verdict: "cannot", reason: "inside the menu script"}}), /cannot be stopped without breaking a page<\/h3>/i);
 });
 
 test("the report's real-sites section shows the record, and says how to make one when there is none", () => {
@@ -153,4 +173,103 @@ test("identifiers in request bodies are found by key path, never kept by value",
   assert.equal(hosts["px.tracker.example"].idReached, 1);
   assert.deepEqual(Object.keys(hosts["px.tracker.example"].idNames), ["body sid"]);
   assert.ok(!JSON.stringify(hosts).includes(id));
+});
+
+test("a party is a tracker unless its review names a function, on the sites and request paths that function covers", () => {
+  const sample = (path) => ({[`XHR ${path} [query uid]`]: 1});
+  const site = (url, paths) => ({url, category: "news", configs: {chrome: {hosts: {}}, standard: {hosts: {"www.search.example": host("search.example", {id: 1, idReached: 1, idRequests: Object.assign({}, ...paths.map(sample))})}}}});
+  const rec = {started: "2026-12-04T10:00:00.000Z", sample: {date: "2026-12-04"}, sites: [site("https://www.a.example/", ["/recaptcha/anchor"]), site("https://b.example/", ["/recaptcha/anchor"])]};
+  const review = {verdict: "leave", serves: "bot or fraud check", reason: "captcha"};
+  assert.equal(realSummary(rec, {reviews: {"search.example": review}}).totals.standard.idTrackers, 0);
+  assert.equal(realSummary(rec, {reviews: {"search.example": review}}).totals.standard.idFunctional, 1);
+  assert.equal(realSummary(rec, {reviews: {"search.example": {verdict: "leave", reason: "no function named"}}}).totals.standard.idTrackers, 1);
+  assert.equal(realSummary(rec, {reviews: {"search.example": {...review, on: ["a.example"]}}}).totals.standard.idTrackers, 1, "b.example is not covered");
+  const paths = {"search.example": {...review, paths: ["^/recaptcha/"]}};
+  assert.equal(realSummary(rec, {reviews: paths}).totals.standard.idTrackers, 0);
+  rec.sites[1] = site("https://b.example/", ["/recaptcha/anchor", "/pagead/id"]);
+  const r = realSummary(rec, {reviews: paths});
+  assert.equal(r.totals.standard.idTrackers, 1, "its other requests are tracking");
+  assert.deepEqual(r.receivers.map((p) => [p.party, p.tracker, p.trackerSites]), [["search.example", true, ["https://b.example/"]]]);
+});
+
+test("an identifier the extension let go is counted even when only this Mac's filter stopped it", () => {
+  const rec = {started: "2026-12-04T10:00:00.000Z", sample: {date: "2026-12-04"}, sites: [{url: "https://a.example/", category: "news", configs: {chrome: {hosts: {}},
+    standard: {hosts: byHost([{url: "https://px.hidden.example/p?uid=a8Fj29dkLq0Zx", type: "Image", error: "net::ERR_TUNNEL_CONNECTION_FAILED", stage: "revisit"},
+      {url: "https://px.blocked.example/p?uid=a8Fj29dkLq0Zx", type: "Image", error: "net::ERR_BLOCKED_BY_CLIENT"}], "a.example")}}}]};
+  const r = realSummary(rec);
+  assert.deepEqual(r.receivers.map((p) => [p.party, p.idReached, p.idSent]), [["hidden.example", 0, 1]]);
+  assert.deepEqual(rec.sites[0].configs.standard.hosts["px.hidden.example"].idStages, {revisit: 1});
+});
+
+test("values every visitor sends alike are not identifiers, but an id under the same name is", () => {
+  const same = [
+    "https://fonts.googleapis.com/css2?family=YouTube%20Sans%3Awght%40400%3B500%3B700",
+    "https://fonts.googleapis.com/css?family=Google+Sans+Flex:opsz,wght@8..144,400..700|Roboto+Mono:400",
+    "https://player.h-cdn.example/svc/cdn/pub/css/widget.css?md5=5d41402abc4b2a76b9719d911017c592",
+    "https://app.pace.example/request/page/json/params/?title=Weapons%20(2025)%20%7C%20Rotten%20Tomatoes",
+    "https://www.sister.example/ajax/quote/1?callback=jQuery360023456789_1796400000000",
+    "https://stores.shop.example/lookup?callback=processStoreData",
+    "https://dam.shop.example/a.jpg?im=Resize%3D(1000,1000)",
+    "https://img.pub.example/a.jpg?crop=0.668xw%3A1.00xh%3B0.167xw%2C0&resize=980%3A*",
+    "https://assets.paper.example/polyfill.min.js?features=es6,es2019,default-3.6,HTMLPictureElement,IntersectionObserver,performance.now",
+    "https://player.video.example/svc/css/widget.css?md5=14051-2ca47f0e",
+    "https://www.sister.example/ajax/quote/SP500?callback=getDataSP500IiiCOMPIiiDJI",
+    "https://player.video.example/script/video/1.js?onReady=onPlayerReady_2",
+    "https://dam.shop.example/a.jpg?im=Crop%2Crect%3D(933.62%2C2163.99%2C5517.55%2C3102.52)%3BResize%3D(400%2C225)",
+    "https://api.paper.example/ctx/v1/tags?x-api-key=Qm7Tz2LkV9pRx4Wc8Nb1Hd6Yf3Gs5JaE",
+    "https://api.paper.example/q?callback=Shop7.JSONP.c4Xy2",
+  ];
+  for (const url of same) assert.deepEqual(queryNames(url), [], url);
+  const ids = {
+    "https://t.example/p?family=a8Fj29dkLq0Zx": ["family"],
+    "https://t.example/collect?md5=5d41402abc4b2a76b9719d911017c592": ["md5"],
+    "https://t.example/p?title=a8Fj29dkLq0Zx": ["title"],
+    "https://t.example/p?callback=a8Fj29dkLq0Zx": ["callback"],
+    "https://t.example/p.gif?im=a8Fj29dkLq0Zx": ["im"],
+    "https://t.example/p?features=a8Fj29dkLq0Zx": ["features"],
+    "https://t.example/p?uid=Weapons%202025%20a8Fj29dkLq0Zx": ["uid"],
+  };
+  for (const [url, names] of Object.entries(ids)) assert.deepEqual(queryNames(url), names, url);
+  for (const url of ["https://fonts.example/l/font?kit=6xK3dSBYKcSVTLCoeQqfX1RYOo3aOrxokfXZNXJcftyFko9c&skey=1e026b1c27170b9b",
+    "https://use.kit.example/af/1281a1/00000000000000007735a1b2/30/l?primer=7cdcb44be4a7db8877ffa5c0007b8dd865b3bbc383831fe2ea177f62257a9191"]) assert.deepEqual(queryNames(url, "Font"), [], url);
+  assert.deepEqual(queryNames("https://cdn.video.example/v2/playlists/a8Fj?search=2026%20Women%20Health%20Survey%20Findings&page_description=This%20survey%20explores%20balance"), []);
+  assert.deepEqual(queryNames("https://q.search.example/1/indexes/places/query?x-algolia-agent=Algolia%20for%20JavaScript%20(4.24.0)%3B%20Browser"), []);
+  assert.deepEqual(bodyNames(JSON.stringify({filters: "searchCollections:596", hitsPerPage: 100}), {path: "/1/indexes/places/query"}), []);
+  assert.deepEqual(bodyNames("methods=%5B%5D&app_key=Qm7Tz2LkV9pRx4Wc8Nb1Hd6Yf3Gs5JaE&is_mobile=false"), []);
+  assert.deepEqual(bodyNames(JSON.stringify({data: {"conversation/new-messages": [{conversation_id: "sp_Ab12Cd34_6af70dc97739ed8d77f5ad81"}]}})), []);
+  assert.deepEqual(bodyNames(JSON.stringify({name: "projects/shop-prod/locations/prod/salesAgentConfigs/WwJ6G3OIFWwhqe3s"})), []);
+  assert.deepEqual(bodyNames(JSON.stringify({name: "projects/shop-prod/locations/prod/users/WwJ6G3OIFWwhqe3s", conversation_id: "a8Fj29dkLq0Zx"})), ["name", "conversation_id"]);
+  assert.deepEqual(queryNames("https://api.comments.example/v4/livecomments/site/contentcontainer/id?container_id=a8Fj29dkLq0Zx"), []);
+  assert.deepEqual(queryNames("https://c.example/api/3.0/threads/set.json?thread%3Aident=a8Fj29dkLq0Zx"), []);
+  assert.deepEqual(queryNames("https://www.apis.example/youtube/v3/videos?id=dQw4w9WgXcQ%2Ca8Fj29dkLq0Zx"), []);
+  assert.deepEqual(queryNames("https://img.example/p.jpg?ixlib=react-9.8.1"), []);
+  assert.deepEqual(queryNames("https://t.example/collect?container_id=a8Fj29dkLq0Zx&id=a8Fj29dkLq0Zx&ixlib=a8Fj29dkLq0Zx"), ["container_id", "id", "ixlib"]);
+  assert.deepEqual(queryNames("https://v.example/embed/x?wmode=opaque%3Fenablejsapi%3D1%26rel%3D0"), []);
+  assert.deepEqual(queryNames("https://cdn.video.example/v2/sites/a8Fj/placements/hmicJcvf/embed.js?divId=botr_VmnBN7sf_hmicJcvf_div"), []);
+  assert.deepEqual(queryNames("https://playlist.megaphone.fm/?p=FOXM5344109408&episodes=1"), []);
+  assert.deepEqual(queryNames("https://t.example/?p=FOXM5344109408&divId=botr_VmnBN7sf_hmicJcvf_div"), ["p", "divId"]);
+  assert.deepEqual(queryNames("https://t.example/p?kit=6xK3dSBYKcSVTLCoeQqfX1RY&search=a8Fj29dkLq0Zx", "Image"), ["kit", "search"]);
+  assert.deepEqual(bodyNames(JSON.stringify({filters: "user:a8Fj29dkLq0Zx"}), {path: "/collect"}), ["filters"]);
+  assert.deepEqual(bodyNames(JSON.stringify({title: "Ceasefire talks resume in Cairo, 2026 | BBC News", client_hints: {brands: [{brand: "Not)A;Brand99"}]}, visit_id: "a8Fj29dkLq0Zx"})), ["visit_id"]);
+});
+
+test("a visit goes on to two content pages of the same site, not to sign-in, cart or legal pages", () => {
+  const picked = pickInner(["https://www.news.example/", "https://www.news.example/#top", "https://www.news.example/login", "https://www.news.example/subscription/offers",
+    "https://www.news.example/world", "https://other.example/world/a-long-story-here", "https://www.news.example/privacy-policy",
+    "https://www.news.example/world/2026/12/ceasefire-talks-resume-today", "https://www.news.example/world/2026/12/another-story-of-the-day",
+    "https://www.news.example/sport/2026/12/the-cup-final-report", "https://www.news.example/report.pdf"], "https://www.news.example/");
+  assert.deepEqual(picked, ["https://www.news.example/world/2026/12/ceasefire-talks-resume-today", "https://www.news.example/sport/2026/12/the-cup-final-report"]);
+  assert.deepEqual(pickInner(["https://shop.example/deals"], "https://shop.example/"), ["https://shop.example/deals"]);
+  assert.deepEqual(pickInner([], "https://shop.example/"), []);
+});
+
+test("a site this Mac sends nowhere is named as this Mac's block, a refusal of headless browsers as the site's", async () => {
+  const at = (...addresses) => async () => addresses.map((address) => ({address}));
+  assert.equal(await blockedHere("a.example", at("::1", "127.0.0.1")), true);
+  assert.equal(await blockedHere("a.example", at("0.0.0.0", "::")), true);
+  assert.equal(await blockedHere("a.example", at("93.184.216.34")), false);
+  assert.equal(await blockedHere("a.example", async () => { throw new Error("ENOTFOUND"); }), false);
+  assert.match(loadCause(["the page did not load"], true), /^this Mac's own filter blocks the site/);
+  assert.match(loadCause(["HTTP 402", "HTTP 402"], false), /^the site refuses headless browsers/);
+  assert.match(loadCause(["the page did not load (net::ERR_TIMED_OUT)"], false), /second try/);
 });
