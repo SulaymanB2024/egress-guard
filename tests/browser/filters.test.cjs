@@ -47,6 +47,11 @@ function matches(rule, req) {
     const third = !req.initiator || hosts.siteOf(req.initiator) !== hosts.siteOf(host);
     if ((c.domainType === "thirdParty") !== third) return false;
   }
+  // Response-header conditions: a block needs the matching answer; the header-rewriting rules are checked without one.
+  if (c.responseHeaders && (req.responseHeaders || rule.action.type === "block") && !c.responseHeaders.some((h) => {
+    const value = (req.responseHeaders || {})[h.header];
+    return value !== undefined && (!h.values || h.values.some((glob) => new RegExp(`^${glob.split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "i").test(value)));
+  })) return false;
   const flags = c.isUrlFilterCaseSensitive ? "" : "i";
   if (c.urlFilter && !new RegExp(urlFilterRegex(c.urlFilter), flags).test(req.url)) return false;
   if (c.regexFilter && !new RegExp(c.regexFilter, flags).test(req.url)) return false;
@@ -261,6 +266,21 @@ test("hand-written fingerprinting, session-replay and first-party tracker filter
   assert.ok(!hit("https://shop.example/example?code=/i/v0/e/", "xmlhttprequest"), "documentation/query content is not an event request");
   for (const url of ["https://shop.example/static/app.js", "https://shop.example/s/fonts.js", "https://shop.example/api/event", "https://shop.example/tracking/order?id=1"]) assert.ok(!hit(url), url);
   for (const rule of rules) assert.equal(rule.priority, dnr.PRIORITY.hand);
+});
+
+test("ad-block recovery: Admiral is stopped by its server on any domain it rotates to, and on the domains already seen", () => {
+  const rules = dnr.compileHand("ad-recovery");
+  const hit = (url, server, type = "script") => outcome(rules, {url, initiator: "weather.example", type, ...(server ? {responseHeaders: {server}} : {})}) === "block";
+  assert.ok(hit("https://freshname.example/static/js/o51yc4r3a/kyx", "hoothoot/3105853112"), "a domain nobody has listed");
+  assert.ok(hit("https://freshname.example/iaz44kwy2ijugr672z7tlw58", "hoothoot/3105853112", "xmlhttprequest"));
+  for (const host of ["almostunited.com", "cantpass.com", "tenfashions.com"]) assert.ok(hit(`https://${host}/x`, null), `${host} before it answers`);
+  assert.ok(!hit("https://cdn.example/app.js", "nginx"));
+  assert.ok(!hit("https://cdn.example/app.js", "AmazonS3"));
+  assert.ok(!hit("https://cdn.example/app.js", null));
+  assert.ok(!hit("https://freshname.example/page", "hoothoot/1", "main_frame"), "never a page navigation");
+  for (const rule of rules) assert.equal(rule.priority, dnr.PRIORITY.hand);
+  const relaxed = dnr.compileModes({sites: {"weather.example": "relaxed"}}).rules;
+  assert.equal(outcome([...rules, ...relaxed], {url: "https://almostunited.com/x", initiator: "weather.example", type: "script", frame: {url: "https://weather.example/", type: "main_frame"}}), "allow", "Relaxed lifts it");
 });
 
 // ---- link unwrapping ----
@@ -841,7 +861,7 @@ test("surrogates run: the APIs pages call exist, callbacks fire, queued commands
 });
 
 test("categories: every block-capable ruleset has a popup label; header and allow rulesets are quiet", () => {
-  for (const id of ["threats", "threats-2", "trackers", "cname", "fp-trackers", "easyprivacy", "easylist", "replay", "beacons", "links", "surrogates"]) {
+  for (const id of ["threats", "threats-2", "trackers", "cname", "fp-trackers", "easyprivacy", "easylist", "replay", "ad-recovery", "beacons", "links", "surrogates"]) {
     const cat = dnr.categoryOf(id);
     assert.ok(cat && dnr.CATEGORIES[cat].label, id);
   }
