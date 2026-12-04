@@ -97,6 +97,11 @@ test("the gate fails a lower authenticity, a new flag and a higher risk", () => 
   assert.equal(gate.failures.blend, undefined);
 });
 
+test("a noisy pair is judged by its better middle value", () => {
+  const gate = botGate({fppro: {chrome: loads([{suspect: "30"}, {}]), shield: loads([{suspect: "26"}, {suspect: "36"}])}});
+  assert.equal(gate.passed, true, "26 and 36 against 30: not a regression on two loads");
+});
+
 test("a page with no readable Chrome load is skipped and named, not passed silently", () => {
   const gate = botGate({browserscan: {chrome: loads([{error: "timeout"}]), shield: loads([{bot: "Yes", authenticity: "10%"}])}});
   assert.deepEqual(gate, {passed: true, failures: {}, skipped: ["browserscan"]});

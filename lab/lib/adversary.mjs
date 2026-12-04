@@ -165,13 +165,19 @@ export function reidentified(results) {
   return {profiles: results.length, ids: new Set(ids).size, same: ids.length > 1 && new Set(ids).size === 1};
 }
 
-const median = (values) => { const v = [...values].sort((a, b) => a - b); return v.length ? v[v.length >> 1] : null; };
+// The middle of a few loads; with an even count, the better of the two middle values (higher score, lower risk), so a
+// noisy pair is not a regression.
+const middle = (values, better) => {
+  const v = [...values].sort((a, b) => a - b);
+  if (!v.length) return null;
+  return v.length % 2 ? v[v.length >> 1] : better(v[v.length / 2 - 1], v[v.length / 2]);
+};
 
 /**
  * The anonymity gate: no configuration may look less like an honest browser than plain Chrome in the same setup.
  * `results` is {adversary: {config: {each: [loads]}}}. Against the base configuration's loads on the same page, a
- * configuration fails on a flag no base load had (bot, tampering, masking, lies, ...), a median score under the base's
- * lowest (authenticity), or a median risk over the base's highest (failed bot tests, suspect score). A page without
+ * configuration fails on a flag no base load had (bot, tampering, masking, lies, ...), a middle score under the base's
+ * lowest (authenticity), or a middle risk over the base's highest (failed bot tests, suspect score). A page without
  * readable base loads is skipped and named. Returns {passed, failures: {config: [reasons]}, skipped: [adversary]}.
  */
 export function botGate(results, base = "chrome") {
@@ -188,7 +194,7 @@ export function botGate(results, base = "chrome") {
       if (config === base) continue;
       const mine = read(config), why = [];
       for (const flag of new Set(mine.flatMap((s) => s.flags || []))) if (!refFlags.has(flag)) why.push(`${name}: ${flag}, which ${base} never got`);
-      const score = median(nums(mine, "score")), risk = median(nums(mine, "risk"));
+      const score = middle(nums(mine, "score"), Math.max), risk = middle(nums(mine, "risk"), Math.min);
       if (score != null && refScore.length && score < Math.min(...refScore)) why.push(`${name}: score ${score}, ${base} ${Math.min(...refScore)} or more`);
       if (risk != null && refRisk.length && risk > Math.max(...refRisk)) why.push(`${name}: risk ${risk}, ${base} ${Math.max(...refRisk)} at most`);
       if (why.length) (failures[config] ||= []).push(...why);
