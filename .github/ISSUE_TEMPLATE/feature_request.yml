@@ -1,0 +1,24 @@
+name: Feature request
+description: Suggest a change or a new protection.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What tracking, ad or usability problem are you running into?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like Egress Guard to do
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: A public example site, a filter-list rule, or a reference that shows the tracking or the gap.
+    validations:
+      required: false
