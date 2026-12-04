@@ -48,11 +48,11 @@ async function worker({stored = fixture, packed = false, extraLocal = {}, extraS
   const tabMessages = [];
   const chrome = {
     // With use_dynamic_url, getURL returns the per-session origin; the extension's own pages still run at EXT.
-    runtime: {id: ID, getURL: (p) => `chrome-extension://4f9e0c2a-dynamic-session/${p}`, onMessage: event(),
+    runtime: {id: ID, getURL: (p) => `chrome-extension://4f9e0c2a-dynamic-session/${p}`, onMessage: event(), onInstalled: event(),
       getManifest: () => ({...manifest, ...(packed ? {update_url: "https://clients2.google.com/service/update2/crx"} : {})}), reload: () => { reloads.push(clock.now); }},
     storage: {local: area(local, "local"), session: area(session, "session")},
     alarms: {create: (name, info) => alarms.set(name, info), clear: async (name) => alarms.delete(name), get: async (name) => alarms.get(name), onAlarm: event()},
-    tabs: {get: async (id) => ({id, url: tabUrl}), update: async (id, props) => { updates.push({id, ...props}); return {id}; }, onUpdated: event(), onRemoved: event(), sendMessage: async (tabId, msg) => { tabMessages.push({tabId, msg}); }, query: async () => JSON.parse(JSON.stringify(tabs))},
+    tabs: {created: [], create: async (props) => { chrome.tabs.created.push(props); return {id: 99, ...props}; }, get: async (id) => ({id, url: tabUrl}), update: async (id, props) => { updates.push({id, ...props}); return {id}; }, onUpdated: event(), onRemoved: event(), sendMessage: async (tabId, msg) => { tabMessages.push({tabId, msg}); }, query: async () => JSON.parse(JSON.stringify(tabs))},
     webNavigation: {onBeforeNavigate: event(), onCommitted: event(), onTabReplaced: event(), onErrorOccurred: event()},
     action: {setBadgeBackgroundColor: async () => {}},
     cookies: {onChanged: event(), remove: async (d) => { cookieCalls.push({op: "remove", ...d}); }, set: async (d) => { cookieCalls.push({op: "set", ...d}); }},
@@ -1483,4 +1483,42 @@ test("a site the proxy refused gets our explanation in place of Chrome's tunnel 
   await fail(w, "https://ethn.io/x");
   await settle();
   assert.equal(w.updates.length, 0);
+});
+
+test("first install opens the welcome page once; updates and restarts do not", async () => {
+  const w = await worker();
+  await w.chrome.runtime.onInstalled.fire({reason: "update"});
+  await w.chrome.runtime.onInstalled.fire({reason: "chrome_update"});
+  assert.deepEqual(w.chrome.tabs.created, []);
+  await w.chrome.runtime.onInstalled.fire({reason: "install"});
+  assert.deepEqual(JSON.parse(JSON.stringify(w.chrome.tabs.created)), [{url: `${EXT}welcome.html`}]);
+});
+
+test("welcome page: reads Chrome's enabled lists and changes only its three settings", async () => {
+  const w = await worker();
+  const welcome = (msg, frameId = 0) => w.send(msg, {url: `${EXT}welcome.html`, frameId, tab: {id: 7, url: `${EXT}welcome.html`}});
+  const resources = ["threats", "threats-2", "trackers", "cname", "bounce", "referrer"].map((id) => ({id, enabled: true, path: `rules/${id}.json`}));
+  w.chrome.runtime.getManifest = () => ({...manifest, declarative_net_request: {rule_resources: [...resources, {id: "learned-browser-T2", enabled: false, path: "x"}]}});
+  // The fake Chrome reports two rulesets on; the build declares more, so the check is honest about the gap.
+  const state = await welcome({type: "welcome-state"});
+  assert.equal(state.requestedDefaultMode, "standard");
+  assert.equal(state.consent, true);
+  assert.equal(state.check.state, "reduced");
+  assert.deepEqual([state.check.expected, state.check.enabled], [5, 2], "threats-2 is part of threats; a list that ships off is not expected");
+  assert.equal(state.check.missing.length, 3);
+  assert.equal(state.check.entries, 6, "domains summed from the build's list metadata");
+  w.chrome.declarativeNetRequest.getEnabledRulesets = async () => resources.map((r) => r.id);
+  const on = (await welcome({type: "welcome-state"})).check;
+  assert.equal(on.state, "on");
+  assert.equal(on.enabled, on.expected);
+  assert.deepEqual((await welcome({type: "set-default-mode", mode: "strict"})).defaultMode, "strict");
+  assert.equal((await welcome({type: "welcome-state"})).requestedDefaultMode, "strict");
+  assert.equal((await welcome({type: "consent-set", on: false})).ok, true);
+  assert.equal((await welcome({type: "welcome-state"})).consent, false);
+  // Everything else stays popup-only, and a framed copy of the page has no authority.
+  for (const msg of [{type: "pause-site", tabId: 1, tabUrl: "https://publisher.example/"}, {type: "remove-rule", id: "x"}, {type: "retry-policy"}]) {
+    assert.match((await welcome(msg)).error, /Not allowed/, msg.type);
+  }
+  assert.match((await welcome({type: "welcome-state"}, 3)).error, /Not allowed/);
+  assert.match((await w.page({type: "welcome-state"})).error, /Not allowed/);
 });

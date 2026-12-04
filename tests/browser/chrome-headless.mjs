@@ -246,6 +246,19 @@ try {
   await swEval("__EGBackground.ready.then(() => true)");
   const enabled = await swEval("chrome.declarativeNetRequest.getEnabledRulesets()");
   check("static rulesets enabled: threats, trackers, cname, params", ["threats", "trackers", "cname", "params"].every((r) => enabled.includes(r)), enabled.join(","));
+  // First install: the welcome page opens by itself and reports Chrome's own answer about the lists.
+  let welcomeTarget = null;
+  await waitFor(async () => Boolean(welcomeTarget = (await cdp("Target.getTargets")).targetInfos.find((t) => t.type === "page" && t.url === `chrome-extension://${id}/welcome.html`)), 10000);
+  let welcomeWord = null;
+  if (welcomeTarget) {
+    const welcome = (await cdp("Target.attachToTarget", {targetId: welcomeTarget.targetId, flatten: true})).sessionId;
+    await waitFor(async () => /Protection is (partly )?on/.test(await evaluate(welcome, "document.getElementById('check-word').textContent")), 10000);
+    welcomeWord = await evaluate(welcome, "[document.getElementById('check-word').textContent, document.getElementById('check-fact').textContent].join(' | ')");
+    if (shots) fs.mkdirSync(shots, {recursive: true});
+    if (shots) for (const [width, name] of [[1440, "welcome-1440"], [390, "welcome-390"]]) await screenshot(welcome, path.join(shots, `${name}.png`), width);
+    await cdp("Target.closeTarget", {targetId: welcomeTarget.targetId});
+  }
+  check("first install opens the welcome page, which reports every block list on from Chrome's read-back", /^Protection is on \| Chrome confirms all \d+ block lists are on/.test(welcomeWord || ""), welcomeWord || "no welcome tab");
   const available = await swEval("chrome.declarativeNetRequest.getAvailableStaticRuleCount()");
   check("static rule budget left after the lists", available > 0, `${available} rules still available`);
   if (realFeeds) {
