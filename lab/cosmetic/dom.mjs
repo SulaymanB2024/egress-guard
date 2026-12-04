@@ -121,7 +121,7 @@ export function installProbe({selectors, programs = [], hosts, party, failures})
     steps++;
     lastBlank = new Map();
     for (const key of failedNow) failed.add(key);
-    const entries = new Map(), nodes = [];
+    const entries = new Map(), nodes = [], openRoots = [];
     const add = (e, why) => {
       if (!entries.has(e)) entries.set(e, new Set());
       entries.get(e).add(why);
@@ -130,7 +130,7 @@ export function installProbe({selectors, programs = [], hosts, party, failures})
       for (const e of scope.querySelectorAll("*")) {
         if (nodes.length >= MAX_NODES) { nodeLimit = true; return; }
         nodes.push(e);
-        if (e.shadowRoot) walk(e.shadowRoot);
+        if (e.shadowRoot) { openRoots.push(e.shadowRoot); walk(e.shadowRoot); }
       }
       for (const batch of complex) {
         try { for (const e of scope.querySelectorAll(batch.join(","))) {
@@ -187,13 +187,18 @@ export function installProbe({selectors, programs = [], hosts, party, failures})
       if (!ancestor) remember(e, type, why);
     }
     const count = selector => nodes.filter(e => e.matches(selector) && shown(e)).length;
-    const body = document.body, main = document.querySelector('main,[role="main"],article');
-    const controls = {nav: count('nav a[href],[role="navigation"] a[href]'), search: count('input[type="search"],[role="searchbox"],[role="search"] input'),
+    const body = document.body, main = nodes.find(e => e.matches('main,[role="main"],article') && shown(e));
+    const insideNav = e => { for(let n=e.parentElement||e.getRootNode()?.host, i=0;n&&i<64;n=n.parentElement||n.getRootNode()?.host,i++) if(n.matches('nav,[role="navigation"]')) return true; return false; };
+    const controls = {nav: nodes.filter(e => e.matches('a[href]') && shown(e) && insideNav(e)).length, search: count('input[type="search"],[role="searchbox"],[role="search"] input'),
       forms: count('form'), headings: count('h1,h2,h3'), articles: count('article')};
     const labels = nodes.filter(e => e.matches('a,button,[role="button"]') && shown(e)).map(e => [e.innerText, e.getAttribute("aria-label"), e.getAttribute("title")].filter(Boolean).join(" ").slice(0, 140));
     controls.signIn = labels.filter(x => /\b(?:sign|log)[ -]?(?:in|on)\b|\bmy account\b/i.test(x)).length;
     controls.cart = labels.filter(x => /\b(?:cart|basket|checkout|check out|add to bag)\b/i.test(x)).length;
-    return {text: body?.innerText.length || 0, mainText: main?.innerText.length || 0, ...controls, y: Math.round(scrollY), height: document.scrollingElement?.scrollHeight || 0, viewport: innerHeight, scrollLocked: [body, document.documentElement].some(e => e && /^(hidden|clip)$/.test(getComputedStyle(e).overflowY))};
+    // body.innerText alone can be zero on real component-based sites (MSN).
+    // Keep its original value and add visible open-root text for comparison.
+    const shadowText = openRoots.reduce((n, r) => n + [...r.children].filter(shown).reduce((m,e)=>m+(e.innerText?.length||0),0), 0);
+    const text = body?.innerText.length || 0;
+    return {text, composedText: text + shadowText, shadowText, mainText: main?.innerText.length || 0, ...controls, y: Math.round(scrollY), height: document.scrollingElement?.scrollHeight || 0, viewport: innerHeight, scrollLocked: [body, document.documentElement].some(e => e && /^(hidden|clip)$/.test(getComputedStyle(e).overflowY))};
   }
   function summary() {
     const buckets = {ad: 0, placeholder: 0, overlay: 0};
