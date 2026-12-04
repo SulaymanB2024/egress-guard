@@ -3,8 +3,9 @@
 // automation hiding): a site that refuses it is recorded as refused, never worked around. This Mac's DNS filter and
 // proxy stay in front of Chrome; what they stop is counted apart from what the companion blocks.
 //
-// collect: loadRealSite (Chrome over CDP). score: realSummary (pure). Records keep host names and counts, never
-// paths, query values or cookies.
+// collect: loadRealSite (Chrome over CDP). score: realSummary (pure). Records keep host names, counts, the names of
+// the parameters and cookies that carried an identifier, the request's type and its path with the variable segments
+// starred out; never query values or cookie values.
 import fs from "node:fs";
 import path from "node:path";
 import {createRequire} from "node:module";
@@ -26,8 +27,16 @@ export function cookieNames(header) {
   return [...new Set(String(header || "").split(";").slice(0, 64).map((pair) => pair.trim())
     .filter((pair) => pair.indexOf("=") > 0 && cookieIdentifies(pair)).map((pair) => pair.slice(0, pair.indexOf("="))))];
 }
-// At most this many distinct identifier names are kept per host.
-const MAX_NAMES = 8;
+// At most this many distinct identifier names, and distinct identifier-carrying requests, are kept per host.
+const MAX_NAMES = 8, MAX_SAMPLES = 24;
+
+/** A request path with the segments that vary by visit or item (long, numeric or mixed) starred out. */
+export function redactPath(url) {
+  let path;
+  try { path = new URL(url).pathname; } catch { return "/"; }
+  const file = /\.(?:js|mjs|css|json|html|gif|png|jpe?g|webp|svg|woff2?|ico|php)$/i;
+  return path.split("/").map((s) => s.length > 32 || /^\d{4,}$/.test(s) || (s.length >= 8 && /\d/.test(s) && /[A-Za-z]/.test(s) && !file.test(s)) ? "*" : s).join("/").slice(0, 120);
+}
 
 export const SAMPLE = new URL("../data/real-sites.json", import.meta.url);
 // Failures that mean this Mac's DNS filter or proxy refused the request, not the site or the companion.
@@ -57,7 +66,7 @@ export function byHost(requests, pageParty) {
     if (!/^https?:/.test(r.url)) continue;
     const party = siteOf(host) || host;
     const h = out[host] || (out[host] = {party, third: party !== pageParty, attempted: 0, reached: 0, extension: 0, network: 0, cancelled: 0, failed: 0, pending: 0,
-      id: 0, idReached: 0, idExtension: 0, idNames: {}, types: {}});
+      id: 0, idReached: 0, idExtension: 0, idNames: {}, idRequests: {}, types: {}});
     // r.cookie is the identifying cookies' names (older records and tests may give true).
     const cookies = Array.isArray(r.cookie) ? r.cookie.map((n) => `cookie ${n}`) : r.cookie ? ["cookie"] : [];
     const names = [...queryNames(r.url).map((n) => `query ${n}`), ...cookies];
@@ -66,16 +75,44 @@ export function byHost(requests, pageParty) {
     h[end]++;
     h.types[r.type] = (h.types[r.type] || 0) + 1;
     if (id) { h.id++; if (end === "reached") h.idReached++; if (end === "extension") h.idExtension++; }
-    if (end === "reached") for (const n of names) if (n in h.idNames || Object.keys(h.idNames).length < MAX_NAMES) h.idNames[n] = (h.idNames[n] || 0) + 1;
+    if (end !== "reached" || !id) continue;
+    for (const n of names) if (n in h.idNames || Object.keys(h.idNames).length < MAX_NAMES) h.idNames[n] = (h.idNames[n] || 0) + 1;
+    const sample = `${r.type} ${redactPath(r.url)} [${names.join(", ")}]`;
+    if (sample in h.idRequests || Object.keys(h.idRequests).length < MAX_SAMPLES) h.idRequests[sample] = (h.idRequests[sample] || 0) + 1;
   }
   return out;
 }
 
 /**
+ * What a visitor would find on the loaded page, as counts only (no text is kept): visible text and headings, links and
+ * drawn images, the sign-in, cart or checkout and subscribe controls, whether something covers the middle of the window
+ * and whether scrolling is locked. Walks open shadow roots. Compared between configurations to find breakage.
+ */
+export const PAGE_PROBE = `(() => {
+  const all = [];
+  const walk = (root) => { for (const e of root.querySelectorAll("*")) { all.push(e); if (e.shadowRoot) walk(e.shadowRoot); } };
+  walk(document);
+  const seen = (e) => { const r = e.getBoundingClientRect(); if (r.width < 1 || r.height < 1) return false; const s = getComputedStyle(e); return s.visibility !== "hidden" && s.display !== "none" && s.opacity !== "0"; };
+  const controls = all.filter((e) => /^(A|BUTTON)$/.test(e.tagName) || e.getAttribute("role") === "button" || (e.tagName === "INPUT" && /submit|button/.test(e.type)));
+  const label = (e) => [e.innerText || e.value || "", e.getAttribute("aria-label") || "", e.getAttribute("title") || "", e.getAttribute("data-testid") || ""].join(" ").slice(0, 120);
+  const count = (re) => controls.filter((e) => re.test(label(e)) && seen(e)).length;
+  const body = document.body;
+  const middle = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+  let cover = false;
+  for (let e = middle; e && e !== body && e !== document.documentElement; e = e.parentElement) {
+    if (getComputedStyle(e).position === "fixed") { const r = e.getBoundingClientRect(); if (r.width * r.height > innerWidth * innerHeight * 0.5) cover = true; }
+  }
+  return {text: body ? body.innerText.length : 0, headings: all.filter((e) => /^H[1-3]$/.test(e.tagName) && seen(e)).length,
+    links: all.filter((e) => e.tagName === "A" && e.href && seen(e)).length, images: all.filter((e) => e.tagName === "IMG" && e.naturalWidth > 40 && seen(e)).length,
+    signIn: count(/\\b(sign|log)[ -]?(in|on)\\b|\\bmy account\\b/i), cart: count(/\\b(cart|bag|basket|checkout|check out)\\b/i), subscribe: count(/\\bsubscribe\\b/i),
+    covered: cover, scrollLocked: [body, document.documentElement].some((e) => e && getComputedStyle(e).overflowY === "hidden")};
+})()`;
+
+/**
  * Load `url` once in a fresh profile and record every request the page and its frames and workers attempt.
  * Returns {chrome, status, finalHost, refused, loadMs, hosts, errors}.
  */
-export async function loadRealSite({chrome, profile, url, extension = null, level = null, settleMs = 6000, timeout = 30000}) {
+export async function loadRealSite({chrome, profile, url, extension = null, level = null, settleMs = 6000, timeout = 30000, shot = null}) {
   const browser = launch({bin: chrome, profile, args: ["--window-size=1440,900", "--lang=en-US"], timeout: 30000});
   try {
     const {cdp, on, evaluate} = browser;
@@ -125,8 +162,11 @@ export async function loadRealSite({chrome, profile, url, extension = null, leve
       if (r && !r.pendingCookie && !r.responded) r.error = p.errorText || "failed";
     });
     on("Page.loadEventFired", (_, session) => { if (session === page) loaded = true; });
+    let exceptions = 0;
+    on("Runtime.exceptionThrown", (_, session) => { if (session === page) exceptions++; });
     await cdp("Network.enable", {}, page);
     await cdp("Page.enable", {}, page);
+    await cdp("Runtime.enable", {}, page);
     await cdp("Target.setAutoAttach", {autoAttach: true, waitForDebuggerOnStart: true, flatten: true}, page);
     const started = Date.now();
     await cdp("Page.navigate", {url}, page).catch(() => {});
@@ -135,6 +175,15 @@ export async function loadRealSite({chrome, profile, url, extension = null, leve
     await sleep(settleMs);
     let title = "", href = "";
     try { ({title, href} = await Promise.race([evaluate(page, "({title: document.title, href: location.href})"), sleep(3000).then(() => ({}))])); } catch {}
+    let view = null;
+    try { view = await Promise.race([evaluate(page, PAGE_PROBE), sleep(8000).then(() => null)]); } catch {}
+    if (view) view.errors = exceptions;
+    if (shot) {
+      try {
+        const {data} = await Promise.race([cdp("Page.captureScreenshot", {format: "jpeg", quality: 45, clip: {x: 0, y: 0, width: 1440, height: 900, scale: 0.5}}, page), sleep(8000).then(() => ({}))]);
+        if (data) fs.writeFileSync(shot, Buffer.from(data, "base64"), {mode: 0o600});
+      } catch {}
+    }
     // A request whose ExtraInfo came first and whose request never followed carries nothing to count.
     const latest = [...requests.values()].filter((r) => !r.pendingCookie), list = [...latest, ...hops];
     const main = latest.filter((r) => r.main).at(-1);
@@ -142,7 +191,7 @@ export async function loadRealSite({chrome, profile, url, extension = null, leve
     const refused = !main ? "the page did not load" : main.status >= 400 ? `HTTP ${main.status}` : REFUSAL.test(title || "") ? "a bot challenge" : null;
     const errors = {};
     for (const r of list) if (r.error) errors[r.error] = (errors[r.error] || 0) + 1;
-    return {chrome: version, status: main?.status ?? null, finalHost, refused, loadMs, hosts: byHost(list, siteOf(new URL(url).hostname)), errors};
+    return {chrome: version, status: main?.status ?? null, finalHost, refused, loadMs, view, hosts: byHost(list, siteOf(new URL(url).hostname)), errors};
   } finally {
     await browser.close();
   }
