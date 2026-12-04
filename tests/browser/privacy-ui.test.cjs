@@ -154,6 +154,7 @@ test("the report uses the actual seven-day store and retained evidence, not a fa
   assert.match(allText(view.$("week-ad-trackers")), /Not counted separately/);
   assert.equal(view.$("week-days").children.length, 7);
   assert.equal(allText(view.$("local-receivers")), "1 third party");
+  assert.match(allText(view.$("lab-change")), /29 → 25 on those same sites/);
   assert.equal(allText(view.$("learned-active")), "1 learned protection acting");
   assert.match(allText(view.$("learned-change")), /1 acting decision entered its current level; 1 new candidate/);
   assert.equal(allText(view.$("lists-fresh")), "1 list source dated this week");
