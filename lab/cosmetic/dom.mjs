@@ -11,7 +11,7 @@ export function detailLinks() {
   return out;
 }
 
-export function installProbe({selectors, hosts, party, failures}) {
+export function installProbe({selectors, programs = [], hosts, party, failures}) {
   const MAX_NODES = 90000, MAX_SAMPLES = 24;
   const simple = new Map(), native = [], unsupported = [];
   for (const s of selectors) {
@@ -25,6 +25,7 @@ export function installProbe({selectors, hosts, party, failures}) {
   const seen = new Map(), identities = new WeakMap();
   let lastBlank = new Map();
   let next = 0, steps = 0, nodeLimit = false;
+  const programOverflow = new Set();
   const adLabel = /^(?:advertisements?|advertising|sponsored(?: content| links?| by)?|paid (?:advertisement|promotion|placement)|promoted)(?:\s*[·:–-])?$/i;
   const marker = /(?:^|[\s_-])(?:ads?(?:[\s_-]?(?:slot|unit|wrapper|wrap|container|box|placeholder|banner|label|block|rail|spacer|leaderboard|footer|sticky|interstitial))|advertisement(?:s)?|dfp[\s_-]?ad|gpt[\s_-]?ad)(?:$|[\s_-]|\d)/i;
   const known = /(?:^|[\s_-])(?:adsbygoogle|div-gpt-ad|google_ads_iframe|outbrain|taboola|trc_related_container)(?:$|[\s_-]|\d)/i;
@@ -125,6 +126,11 @@ export function installProbe({selectors, hosts, party, failures}) {
         try { for (const e of scope.querySelectorAll(batch.join(","))) add(e, "EasyList CSS"); }
         catch { for (const s of batch) try { for (const e of scope.querySelectorAll(s)) add(e, "EasyList CSS"); } catch {} }
       }
+      if (globalThis.EGCosmeticSelectors) for (let i = 0; i < programs.length; i++) {
+        const r = globalThis.EGCosmeticSelectors.queryProgram(scope, programs[i], 25);
+        if (r.overflow) programOverflow.add(i);
+        else for (const {node} of r.matches) add(node, "EasyList procedural");
+      }
     };
     walk(document);
     for (const e of nodes) {
@@ -182,7 +188,8 @@ export function installProbe({selectors, hosts, party, failures}) {
     const buckets = {ad: 0, placeholder: 0, overlay: 0};
     const results = [...seen.values(), ...lastBlank.values()];
     for (const r of results) buckets[r.type]++;
-    return {...buckets, samples: results.slice(0, MAX_SAMPLES), sampleTotal: results.length, scans: steps, unsupportedSelectors: unsupported.length, nodeLimit};
+    return {...buckets, samples: results.slice(0, MAX_SAMPLES), sampleTotal: results.length, scans: steps, unsupportedSelectors: unsupported.length,
+      proceduralPrograms: programs.length, proceduralOverflow: programOverflow.size, nodeLimit};
   }
   globalThis.__egCosmeticAudit = {scan, summary};
 }

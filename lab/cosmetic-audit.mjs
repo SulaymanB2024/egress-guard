@@ -141,6 +141,11 @@ async function inspectPage(browser, page, failures, ref, shotBase, discover) {
   await photo("initial").catch(() => {});
   if (!/^https?:/.test(href)) throw new Error("Page did not render a public HTTP(S) document");
   const props = ref.forPage(href);
+  if (props.programs.length) {
+    // Isolated, read-only measurement; evaluate the same frozen list program
+    // even in plain Chrome or the pre-procedural Standard build.
+    for (const name of ["selectors.js", "cosmetic-selectors.js"]) await evalPage(fs.readFileSync(new URL(`../browser/core/${name}`, import.meta.url), "utf8"));
+  }
   await evalPage(`(${installProbe.toString()})(${JSON.stringify({...props, hosts: ref.hosts, failures: [...failures]})})`);
   const scan = () => evalPage(`__egCosmeticAudit.scan(${JSON.stringify([...failures])})`);
   const top = await scan();
