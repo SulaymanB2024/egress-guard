@@ -10,17 +10,17 @@ export const entropySources = () => ENTROPY.sources;
 
 /**
  * Bits from a set of attribute keys: within each correlation group only the largest published value counts.
- * Returns {bits, unknown: [keys], groups: {group: bits}}.
+ * Returns {bits, unknown: [keys], groups: {group: bits}, top: {group: the key that carries them}}.
  */
 export function bitsFor(keys) {
-  const groups = {}, unknown = [];
+  const groups = {}, top = {}, unknown = [];
   for (const key of keys) {
     const e = entropyOf(key);
     if (!e) { unknown.push(key); continue; }
-    groups[e.group] = Math.max(groups[e.group] ?? 0, e.bits);
+    if (!(e.group in groups) || e.bits > groups[e.group]) { groups[e.group] = e.bits; top[e.group] = key; }
   }
   const bits = Object.values(groups).reduce((sum, b) => sum + b, 0);
-  return {bits: Math.round(bits * 10) / 10, unknown, groups};
+  return {bits: Math.round(bits * 10) / 10, unknown, groups, top};
 }
 
 /**
@@ -63,6 +63,28 @@ function link(stable, base, other) {
  * share of pairs that link and the median and smallest matching bits, so a defense shows progress before it crosses
  * the line. A fingerprinter that links nothing scores 0; one that links every pair scores 1.
  */
+/**
+ * What a set of linked pairs rests on: per correlation group, its median bits across the pairs (0 where it did not
+ * match) and the attribute carrying them, largest first, with its share and the bits left once it and every group
+ * above it stop matching (per-site or per-profile noise, or one common value). `cover` counts the groups that must
+ * stop matching, from the top, before what is left falls under the threshold; null if even all of them are not enough.
+ */
+export function surfaces(list) {
+  if (!list.length) return null;
+  const median = (values) => values.sort((a, b) => a - b)[values.length >> 1];
+  const rows = [...new Set(list.flatMap((l) => Object.keys(l.groups)))]
+    .map((group) => ({group, bits: median(list.map((l) => l.groups[group] ?? 0)), attribute: list.find((l) => l.top?.[group])?.top[group] ?? null}))
+    .filter((r) => r.bits > 0).sort((a, b) => b.bits - a.bits || a.group.localeCompare(b.group));
+  const total = rows.reduce((sum, r) => sum + r.bits, 0);
+  let left = total, cover = total < UNIQUE_BITS ? 0 : null;
+  rows.forEach((r, i) => {
+    left -= r.bits;
+    Object.assign(r, {share: Math.round(r.bits / total * 1000) / 1000, left: Math.round(Math.max(0, left) * 10) / 10});
+    if (cover === null && left < UNIQUE_BITS) cover = i + 1;
+  });
+  return {total: Math.round(total * 10) / 10, cover, rows};
+}
+
 export function linkability(grid, stable) {
   // Visits whose collector did not finish are left out, unless none finished (a configuration that blocks scripts).
   const all = grid;
@@ -78,7 +100,7 @@ export function linkability(grid, stable) {
     if (!list.length) return null;
     const bits = list.map((l) => l.bits).sort((x, y) => x - y);
     return {pairs: list.length, linked: list.filter((l) => l.links).length, rate: Math.round(list.filter((l) => l.links).length / list.length * 1000) / 1000,
-      medianBits: bits[bits.length >> 1], minBits: bits[0]};
+      medianBits: bits[bits.length >> 1], minBits: bits[0], surfaces: surfaces(list)};
   };
   return {threshold: UNIQUE_BITS, sites: summary(pairs.sites), profiles: summary(pairs.profiles), failedVisits: all.length - grid.length};
 }

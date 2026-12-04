@@ -121,6 +121,33 @@ function linkTable(C, names) {
   return `<div class="scroll"><table class="lies link"><thead><tr><th></th><th>Site pairs</th><th>Profile pairs</th><th>Bits</th><th>Lies</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
+// Plain names for the entropy groups (lab/data/entropy.json); any other group shows its own name.
+const SURFACE = {storageQuota: "Storage quota", canvas: "Canvas pixels", "user-agent": "User agent", window: "Window size",
+  fonts: "Installed fonts", layout: "Element boxes", language: "Language", screen: "Screen size", gpu: "GPU name (WebGL)",
+  speech: "Speech voices", fontFallback: "Font fallback sizes", audio: "Audio rendering", timezone: "Time zone", codecs: "Media codecs",
+  devicePixelRatio: "Pixel ratio", touch: "Touch points", systemColors: "System colors", mediaConstraints: "Media constraints",
+  gamepads: "Gamepads", math: "Math results", hardwareConcurrency: "CPU cores", dnt: "Do Not Track", mediaFeatures: "Media features",
+  heapLimit: "JavaScript heap limit", headers: "Header order", deviceMemory: "Device memory", audioContext: "Audio context",
+  platform: "Platform", plugins: "Plugins", permissions: "Permissions", mediaDevices: "Media devices"};
+// What gap #1's plan adds noise to: canvas and audio readbacks.
+const READBACKS = ["canvas", "audio", "audioContext"];
+function surfaceTable(C, names) {
+  const of = (n) => C[n]?.card.fingerprint.linkability?.profiles?.surfaces;
+  const pick = ["standard", ...names].find((n) => names.includes(n) && of(n)?.rows.length);
+  if (!pick) return "";
+  const s = of(pick), groups = (n) => JSON.stringify(of(n)?.rows.map((r) => r.group));
+  const alike = names.filter((n) => n !== pick && C[n].card.fingerprint.linkability?.profiles?.linked).every((n) => groups(n) === groups(pick));
+  const shown = Math.min(s.rows.length, Math.max(s.cover || 0, 8));
+  const row = (r, i) => `<tr${i + 1 === s.cover ? ' class="line"' : ""}><th>${esc(SURFACE[r.group] || r.group)}<small class="ci">${esc(r.attribute || "")}</small></th>`
+    + `<td class="n">${ms(r.bits)}</td><td class="n">${Math.round(r.share * 100)}%</td><td class="n">${ms(r.left)}</td></tr>`;
+  const rest = s.rows.slice(shown), sum = (list, k) => list.reduce((a, r) => a + r[k], 0);
+  const more = rest.length ? `<tr><th>${rest.length} more</th><td class="n">${ms(sum(rest, "bits"))}</td><td class="n">${Math.round(sum(rest, "share") * 100)}%</td><td class="n">0</td></tr>` : "";
+  const readback = sum(s.rows.filter((r) => READBACKS.includes(r.group)), "bits");
+  const verdict = s.cover === 0 ? "Profile pairs already stay under the line." : `A pair stops linking under ${UNIQUE_BITS} bits, so the top ${s.cover} surfaces must all stop matching. Noise on canvas and audio readbacks alone, gap #1's plan, removes ${ms(readback)} of ${ms(s.total)} bits.`;
+  return `<h3>What the profile links rest on</h3><p>${esc(short(pick, C[pick]))}'s fresh-profile pairs${alike ? ", the same at every level that runs scripts" : ""}: the median published bits each surface adds, largest first. Left is what still matches once that surface and every one above it stop matching, by noise or by one common value. ${verdict}</p>`
+    + `<div class="scroll"><table class="lies surf"><thead><tr><th>Surface</th><th>Bits</th><th>Share</th><th>Left</th></tr></thead><tbody>${s.rows.slice(0, shown).map(row).join("")}${more}</tbody></table></div>`;
+}
+
 const PAGES = {trackers: "Ten trackers", clean: "No third parties"};
 const plainLabel = (label) => String(label).replace(/^Egress Guard · /, "");
 // Trace items in plain words; the file stays, since it is what the fix touches.
@@ -211,7 +238,7 @@ details{margin-top:14px}summary{cursor:pointer;font-weight:600;padding:8px 0}
 .src{font-size:14px;color:var(--sl)}.src li{margin-bottom:6px}a{color:inherit}
 nav.scroll{display:flex;gap:18px;white-space:nowrap;font-size:14px;padding:10px max(5vw,16px);border-bottom:1px solid var(--rule)}nav a{flex:none}
 .ci{display:block;font-size:12px;color:var(--sl);font-weight:400}table.work th{font-weight:400}table.work td{text-align:right;width:4em}
-section h3{margin-top:32px}table.link td{white-space:nowrap}
+section h3{margin-top:32px}table.link td{white-space:nowrap}table.surf tr.line th,table.surf tr.line td{border-bottom:2px solid currentColor}
 @media(max-width:720px){.sr{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 12px}.sr.head{display:none}.sr .lab{grid-column:1/-1}.sr .yn{text-align:left;font-size:13px}.sr .yn::before{color:var(--sl)}.sr .yn:nth-last-child(2)::before{content:"links sites: "}.sr .yn:last-child::before{content:"links profiles: "}}
 @media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.how{grid-template-columns:1fr}}`;
 
@@ -241,7 +268,7 @@ export function renderReport(summary, changes = [], findings = [], since = null,
 <section class="band" id="changes"><div class="wrap"><h2>What changed since the previous run</h2>${since ? `<p class="quiet">Compared with the run of ${esc(since.started.slice(0, 16).replace("T", " "))} UTC, companion ${esc(since.source.commit.slice(0, 7))}.</p>` : ""}${changeList(changes, C)}</div></section>
 <section class="band" id="fingerprint"><div class="wrap"><h2>Fingerprint attributes, ranked by published entropy</h2>
 <p>Stability is measured in ${esc(C[base].label)}: the same value on reload, on another site, after a restart and in a new profile. An attribute counts toward the exposed bits only if it stays the same on reload, across sites and across profiles; within a group of near-duplicate attributes only the largest published value counts. Values are never shown; the last column names the configurations where it differs.</p>${attributes(C, names, base)}</div></section>
-<section class="band" id="lies"><div class="wrap"><h2>Linkability and lies: the measure for anti-fingerprinting work</h2><p>Every profile visits both sites, and each pair of visits is put to the same linker as the score cards. Site pairs are one profile on two sites, which per-site noise must break; profile pairs are two fresh profiles on this machine, which per-profile noise must break. A defense succeeds when both reach zero with no new lies. Bits: the median published entropy still matching between two profiles, which shows progress before a pair stops linking (${UNIQUE_BITS} or more links).</p>${linkTable(C, names)}
+<section class="band" id="lies"><div class="wrap"><h2>Linkability and lies: the measure for anti-fingerprinting work</h2><p>Every profile visits both sites, and each pair of visits is put to the same linker as the score cards. Site pairs are one profile on two sites, which per-site noise must break; profile pairs are two fresh profiles on this machine, which per-profile noise must break. A defense succeeds when both reach zero with no new lies. Bits: the median published entropy still matching between two profiles, which shows progress before a pair stops linking (${UNIQUE_BITS} or more links).</p>${linkTable(C, names)}${surfaceTable(C, names)}
 <h3>Lies a fingerprinter can detect</h3><p>A patched API that no longer looks native is itself a rare, identifying signal. Checks follow CreepJS's lie detection, plus value checks (a canvas or audio read that changes on every read), noise traps whose native answer is exact (a silent oscillator renders zeros, random opaque pixels read back unchanged, a moved box returns to the same place) and cross-realm checks (page, iframe and worker disagree).</p>${lieTable(C, names)}</div></section>
 <section class="band" id="cost"><div class="wrap"><h2>What protection costs a page load</h2>${costSection(cost)}</div></section>
 <section class="band" id="method"><div class="wrap cols"><div><h2>How this was measured</h2>
