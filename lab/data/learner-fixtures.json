@@ -13,8 +13,8 @@
         {"type": "xmlhttprequest", "path": "/collect", "cookie": true, "query": ["t", "dl"]}
       ],
       "blocked": [{"type": "ping", "path": "/collect", "by": "beacons"}],
-      "mechanism": "learn/browser_classifier.py: a T2 rule for the exact host and path, cdn.widgetly.test/collect",
-      "why": "The on-device learner can only strip this party's cookies (learner.js actionFor): it serves page scripts, and an image without an identifier in its query counts as page content even when it carries the page address and a cookie. Stripped, the visit report still arrives. The beacons rule blocks /collect as a ping only; the classifier then labels /collect as listed and drops it from its candidates, so the image and keepalive fetch forms of the same endpoint are never proposed. A path a type-limited list proved to be a beacon endpoint, still passing in another request type, should be a candidate."
+      "mechanism": "learn/browser_classifier.py: a T2 rule for the exact host and path, cdn.widgetly.test/collect, once EasyPrivacy or another list that names hosts or paths names that address",
+      "why": "The on-device learner can only strip this party's cookies (learner.js actionFor): it serves page scripts, and an image without an identifier in its query counts as page content even when it carries the page address and a cookie. Stripped, the visit report still arrives. The beacons rule blocks /collect as a ping only, so the image and keepalive fetch forms of the same endpoint still go out. That rule blocks every third-party ping, so its block proves the request type, not a tracker: the classifier proposes the exact host and path only when a list that names hosts or paths (EasyPrivacy, for example) names it too, and with the beacons block alone it proposes nothing (the dual-use case)."
     },
     {
       "id": "sibling hosts: one path, two hosts (negative)",
@@ -22,7 +22,19 @@
       "requests": [{"host": "api.widgetly.test", "type": "xmlhttprequest", "path": "/collect", "cookie": true}],
       "blocked": [{"host": "cdn.widgetly.test", "type": "ping", "path": "/collect", "by": "beacons"}],
       "mechanism": "none: nothing is proposed for either host",
-      "why": "The beacons rule proves cdn.widgetly.test/collect is a collection endpoint; api.widgetly.test/collect is another endpoint that shares the path. Telemetry rows are per party, so the classifier may join the list's block to a passed request only on the exact host, and only where the row shows that request went out in a type the list does not cover. A rule written for the party would block the sibling's endpoint."
+      "why": "Even where a list names cdn.widgetly.test/collect, api.widgetly.test/collect is another endpoint that shares the path. Telemetry rows are per party, so the classifier may join a block to a passed request only on the exact host, and only where the row shows that request went out in a type the list does not cover. A rule written for the party would block the sibling's endpoint."
+    },
+    {
+      "id": "dual-use endpoint: beacons only (negative)",
+      "party": "chatly.test",
+      "host": "api.chatly.test",
+      "requests": [
+        {"type": "script", "path": "/sdk.js", "cookie": true},
+        {"type": "xmlhttprequest", "path": "/v1/messages", "cookie": true}
+      ],
+      "blocked": [{"type": "ping", "path": "/v1/messages", "by": "beacons"}],
+      "mechanism": "none: nothing is proposed, so nothing reaches the feeds",
+      "why": "A chat widget posts messages to /v1/messages and flushes an unsent one with sendBeacon when the page hides. The beacons rule blocks that ping because it blocks every third-party ping, not because the address tracks, and the party's identifying cookie belongs to its scripts. A type-wide block plus party-level evidence says nothing about this endpoint, so the classifier holds it unless a list that names hosts or paths names it."
     },
     {
       "id": "link-decoration:unknown parameter",

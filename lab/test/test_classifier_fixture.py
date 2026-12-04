@@ -3,8 +3,11 @@
 The fixture is lab/data/learner-fixtures.json. Each case's requests go through browser/core/telemetry.js (request and
 blocked, then drain, run in Node) and the learning store's merge (learn/store.py add_observations), and the classifier
 reads them back as it does each night. The companion's beacons rule blocks cdn.widgetly.test/collect as a ping, while
-the same address goes out as an image and a keepalive fetch: the classifier must propose a block for that exact host and
-path. A sibling host serving the same path must not be blocked by it. Standard library and Node only (no model is trained):
+the same address goes out as an image and a keepalive fetch. That rule blocks every third-party ping, so it proves the
+request type and nothing about the address: the classifier proposes a block for that exact host and path only when a
+list that names hosts or paths (EasyPrivacy here) names it too, and a dual-use endpoint the beacons rule alone blocked
+is held. A sibling host serving the same path must not be blocked by it. Standard library and Node only (no model is
+trained):
 
     python3 -m unittest lab/test/test_classifier_fixture.py
 """
@@ -18,11 +21,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from learn import browser_classifier as bc, store  # noqa: E402
+from learn import abp, browser_classifier as bc, store  # noqa: E402
 
 FIXTURE = json.loads((ROOT / "lab" / "data" / "learner-fixtures.json").read_text(encoding="utf-8"))
 CASE = {c["id"]: c for c in FIXTURE["cases"]}
 PIXEL, SIBLING = CASE["pixel:image (unlisted)"], CASE["sibling hosts: one path, two hosts (negative)"]
+DUAL = CASE["dual-use endpoint: beacons only (negative)"]
+# EasyPrivacy as the nightly loads it (abp.Matcher), naming one endpoint, or the path on every host of the party.
+NAMES_CDN = abp.Matcher([abp.parse("||cdn.widgetly.test/collect^")])
+NAMES_PARTY = abp.Matcher([abp.parse("||widgetly.test/collect^")])
 A, B, C, D = FIXTURE["sites"]
 NODE = shutil.which("node")
 REPLAY = r"""
@@ -54,35 +61,59 @@ class ThroughTelemetry(unittest.TestCase):
         self.db.close()
         self.tmp.cleanup()
 
-    def samples(self, evs: list[dict]) -> list[dict]:
+    def samples(self, evs: list[dict], matcher: abp.Matcher | None = None) -> list[dict]:
         batch = subprocess.run([NODE, "-e", REPLAY, str(ROOT / "browser" / "core" / "telemetry.js")], input=json.dumps(evs),
                                capture_output=True, text=True, check=True).stdout
         store.add_observations(self.db, json.loads(batch)["observations"])
-        return bc.build_dataset(bc.read_rows(self.db))
+        return bc.build_dataset(bc.read_rows(self.db), matcher)
 
     def proposals(self, samples: list[dict]) -> list[dict]:
         # No threshold authorised (1.01) and no model score: only list evidence can propose anything.
         picked = bc.candidates(samples, [0.0] * len(samples), 1.01)
         return bc.record(None, picked, {}, version="20261204", dry_run=True)["entries"]
 
-    def test_a_ping_blocked_endpoint_that_still_goes_out_as_image_and_fetch_is_blocked_on_its_exact_host(self):
+    def test_the_beacons_rule_alone_proposes_nothing(self):
         samples = self.samples(events(PIXEL, [A, B, C]))
         collect = next(s for s in samples if s["path"] == "/collect")
-        self.assertEqual(collect["label"], 1, "the beacons list proved /collect is a collection endpoint")
+        self.assertEqual(collect["label"], 1, "a block by a tracking list still labels the path for the model")
+        self.assertEqual((collect["gap_hosts"], collect["gap_held"]), ({}, {"cdn.widgetly.test": 3}))
+        self.assertEqual(self.proposals(samples), [], "every third-party ping is blocked: that proves a type, not a tracker")
+
+    def test_a_dual_use_endpoint_with_party_evidence_is_held(self):
+        samples = self.samples(events(DUAL, [A, B, C]), NAMES_CDN)
+        messages = next(s for s in samples if s["path"] == "/v1/messages")
+        self.assertGreater(messages["evidence"], 0, "the party's cookie is there, on its scripts")
+        self.assertEqual((messages["type_gap"], messages["gap_held"]), (False, {"api.chatly.test": 3}))
+        entries = self.proposals(samples)
+        self.assertEqual(entries, [])
+        self.assertNotIn("T2", [e["tier"] for e in entries])
+
+    def test_an_endpoint_easyprivacy_names_is_blocked_on_its_exact_host(self):
+        samples = self.samples(events(PIXEL, [A, B, C]), NAMES_CDN)
+        collect = next(s for s in samples if s["path"] == "/collect")
         self.assertEqual(collect["gap_hosts"], {"cdn.widgetly.test": 3})
+        self.assertTrue(collect["gap_named"]["cdn.widgetly.test"].startswith("EasyPrivacy: ||cdn.widgetly.test/collect"))
         self.assertEqual([(e["address"], e["tier"]) for e in self.proposals(samples)], [("cdn.widgetly.test/collect", "T2")],
                          "a rule for that host and path: the party's scripts and other hosts keep working")
 
+    def test_an_endpoint_a_naming_list_blocked_on_another_site_is_blocked_on_its_exact_host(self):
+        image = next(e for e in events(PIXEL, [D], blocked=False) if e["type"] == "image")
+        on_d = [e for e in events(PIXEL, [D], blocked=False) if e["type"] != "image"] + [{**image, "by": "easyprivacy"}]
+        samples = self.samples(events(PIXEL, [A, B, C]) + on_d)
+        collect = next(s for s in samples if s["path"] == "/collect")
+        self.assertEqual(collect["gap_named"], {"cdn.widgetly.test": "blocked by a list naming cdn.widgetly.test/collect on 1 site(s)"})
+        self.assertEqual([e["address"] for e in self.proposals(samples)], ["cdn.widgetly.test/collect"])
+
     def test_a_sibling_host_elsewhere_does_not_widen_the_rule(self):
-        samples = self.samples(events(PIXEL, [A, B, C]) + events(SIBLING, [D], blocked=False))
+        samples = self.samples(events(PIXEL, [A, B, C]) + events(SIBLING, [D], blocked=False), NAMES_PARTY)
         self.assertEqual([e["address"] for e in self.proposals(samples)], ["cdn.widgetly.test/collect"])
 
     def test_a_block_on_one_host_and_a_pass_on_its_sibling_in_one_row_propose_nothing(self):
-        samples = self.samples(events(SIBLING, [A, B, C]))
+        samples = self.samples(events(SIBLING, [A, B, C]), NAMES_PARTY)
         self.assertEqual(self.proposals(samples), [], "the row mixes two hosts, so its block and its pass cannot be joined")
 
     def test_a_block_on_one_host_and_a_pass_on_its_sibling_on_other_sites_propose_nothing(self):
-        samples = self.samples(events(SIBLING, [A, B], requests=False) + events(SIBLING, [C, D], blocked=False))
+        samples = self.samples(events(SIBLING, [A, B], requests=False) + events(SIBLING, [C, D], blocked=False), NAMES_PARTY)
         collect = next(s for s in samples if s["path"] == "/collect")
         # What used to be enough: the party's /collect was list-blocked and also passed, on four sites.
         self.assertEqual((collect["label"], collect["party_sites"]), (1, 4))
@@ -94,14 +125,14 @@ class ThroughTelemetry(unittest.TestCase):
         evs = events(PIXEL, [A, B, C])
         evs += [{**e, "type": "ping", "by": None} for e in evs if e["type"] == "image"]
         evs = [{k: v for k, v in e.items() if not (k == "by" and v is None)} for e in evs]
-        self.assertEqual(self.proposals(self.samples(evs)), [], "a ping got through, so which type /collect went out in is unknown")
+        self.assertEqual(self.proposals(self.samples(evs, NAMES_PARTY)), [], "a ping got through, so which type /collect went out in is unknown")
 
     def test_an_endpoint_a_full_list_blocks_is_not_proposed_again(self):
         evs = [{**e, "by": "easyprivacy"} if "by" in e else e for e in events(PIXEL, [A, B, C])]
-        self.assertEqual(self.proposals(self.samples(evs)), [])
+        self.assertEqual(self.proposals(self.samples(evs, NAMES_PARTY)), [])
 
     def test_one_site_is_not_enough(self):
-        self.assertEqual(self.proposals(self.samples(events(PIXEL, [A]))), [])
+        self.assertEqual(self.proposals(self.samples(events(PIXEL, [A]), NAMES_PARTY)), [])
 
 
 if __name__ == "__main__":
