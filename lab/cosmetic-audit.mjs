@@ -99,7 +99,8 @@ function contentCheck(configs) {
   const [plain, before, after] = [a, b, c].map(view), flags = [];
   // News feeds and lazy-loaded cards change between visits. These are manual
   // review triggers, not assertions that cosmetics caused any difference.
-  if (after.text < .8 * Math.min(plain.text, before.text)) flags.push("text loss");
+  const textOf = v => v.composedText ?? v.text;
+  if (textOf(after) < .8 * Math.min(textOf(plain), textOf(before))) flags.push("text loss");
   if (Math.min(plain.mainText, before.mainText) > 500 && after.mainText < .7 * Math.min(plain.mainText, before.mainText)) flags.push("main text loss");
   for (const key of ["nav", "search", "signIn", "cart"]) if (plain[key] > 0 && before[key] > 0 && after[key] === 0) flags.push(`${key} absent`);
   if (![a, b, c].every(x => x.audit.bottomReached)) flags.push("scroll incomplete");
@@ -119,7 +120,7 @@ function writeTable(out, record) {
       if (bad) return [bad, ...Array(fields.length - 1).fill("")];
       const d = c.audit, t = d.settledTop || d.bottom || d.top;
       const policyPending = d.settledPolicy?.observed && (!d.settledPolicy.ready || d.settledPolicy.pending);
-      return [policyPending ? "cosmetic policy pending" : d.bottomReached ? "ok" : "scroll incomplete", d.ad, d.placeholder, d.overlay, t.text, t.mainText, t.nav, t.search, t.signIn, t.cart, d.bottomReached ? "yes" : "no"];
+      return [policyPending ? "cosmetic policy pending" : d.bottomReached ? "ok" : "scroll incomplete", d.ad, d.placeholder, d.overlay, t.composedText ?? t.text, t.mainText, t.nav, t.search, t.signIn, t.cart, d.bottomReached ? "yes" : "no"];
     });
     rows.push([new URL(s.home.url).hostname, type, p.url || "", ...data, contentCheck(p.configs)].map(safe).join("\t"));
   }

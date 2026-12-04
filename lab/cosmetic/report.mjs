@@ -19,7 +19,8 @@ const totalText = rows => arms.map((arm,i)=>`${names[i]}: ${sums(rows,arm).join(
 function controls(p) {
   if (!arms.every(a => usable(p.configs[a]))) return "Not comparable";
   const [a,b,c] = arms.map(k => view(p.configs[k])), flags = [];
-  if(c.text < .8*Math.min(a.text,b.text)) flags.push("text loss");
+  const textOf = v => v.composedText ?? v.text;
+  if(textOf(c) < .8*Math.min(textOf(a),textOf(b))) flags.push("text loss");
   if(Math.min(a.mainText,b.mainText)>500 && c.mainText<.7*Math.min(a.mainText,b.mainText)) flags.push("main text loss");
   for(const k of ["nav","search","signIn","cart"]) if(a[k]>0&&b[k]>0&&c[k]===0) flags.push(k+" absent");
   return flags.length ? flags.join(", ") : "No automatic loss flag";
@@ -33,7 +34,7 @@ function cell(p, arm) {
   }).join("");
   if(!usable(c)) return `<td class="unknown">${esc(c?.error||c?.refused||c?.auditError||(p.url?"Not measured":"No public detail found"))}<div class="shots">${images}</div></td>`;
   const a = c.audit, v = view(c);
-  return `<td><b>${a.ad} / ${a.placeholder} / ${a.overlay}</b><br><small>${v.text} text · ${v.mainText} main · nav ${v.nav} · search ${v.search} · sign-in ${v.signIn} · cart ${v.cart}</small>${qualified(c)?"":'<br><small class="unknown">Scroll or selector coverage incomplete</small>'}<div class="shots">${images}</div></td>`;
+  return `<td><b>${a.ad} / ${a.placeholder} / ${a.overlay}</b><br><small>${v.composedText ?? v.text} text · ${v.mainText} main · nav ${v.nav} · search ${v.search} · sign-in ${v.signIn} · cart ${v.cart}</small>${qualified(c)?"":'<br><small class="unknown">Scroll or selector coverage incomplete</small>'}<div class="shots">${images}</div></td>`;
 }
 const html = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Egress cosmetic audit</title>
 <style>body{font:14px/1.5 system-ui,sans-serif;color:#172121;margin:24px;background:#fff}h1,h2{line-height:1.15}table{border-collapse:collapse;width:100%;table-layout:fixed}th,td{padding:8px;border:1px solid #ddd;vertical-align:top;overflow-wrap:anywhere}th{background:#e9eeee;text-align:left;position:sticky;top:0}th:first-child{width:16%}th:last-child{width:12%}.shots{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:5px}.shots img{width:100%;height:auto;border:1px solid #eee}.unknown{color:#965b18}small{color:#555}</style>
