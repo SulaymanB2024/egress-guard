@@ -630,6 +630,9 @@
 
   // ---- "Copy clean link" (worker/copy-link.js) ----
   const {cleanLink, copyClean} = root.EGWorkerCopyLink.create({chrome: C, hosts, links: root.EGLinks || null, params: root.EGParams || null});
+  // Bounce tracking: cookies a redirector newly set while sending you on to another site go when the navigation ends.
+  root.EGWorkerBounce.create({chrome: C, hosts, exempt: (host) => dnr.bounceExempt(host),
+    standsDown: (site) => savedModeFor(site) === "relaxed" || Boolean(pausedUntil(site))});
 
   // ---- reconciled browser policy -----------------------------------------------------------
   // A saved preference is intent. Only read-back from DNR makes it an applied receipt.
