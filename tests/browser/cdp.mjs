@@ -2,6 +2,7 @@
 // scripts (real-sites.mjs, chrome-lifecycle.mjs). Always a throwaway --user-data-dir;
 // headless unless an explicit permission-qualification run requests a visible window; no dependencies.
 import fs from "node:fs";
+import path from "node:path";
 import {spawn} from "node:child_process";
 
 export const DEFAULT_CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -10,6 +11,18 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const QUIET_FLAGS = ["--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-component-update",
   "--disable-sync", "--disable-domain-reliability", "--disable-client-side-phishing-detection", "--no-pings",
   "--metrics-recording-only", "--disable-breakpad", "--password-store=basic", "--use-mock-keychain"];
+
+/**
+ * Give a new throwaway profile stock Chrome's cookie setting (third-party cookies blocked in Incognito only). This
+ * Mac's own Chrome policies reach every profile, headless ones included; a Recommended policy such as
+ * BlockThirdPartyCookies (os/macos) would otherwise change what "plain Chrome" sends. A user preference overrides it.
+ */
+export function stockProfile(profile) {
+  const dir = path.join(profile, "Default"), file = path.join(dir, "Preferences");
+  if (fs.existsSync(file)) return;
+  fs.mkdirSync(dir, {recursive: true});
+  fs.writeFileSync(file, JSON.stringify({profile: {cookie_controls_mode: 2}}));
+}
 
 /** Launch Chrome with a throwaway profile. Headed mode is opt-in for native permission prompts. */
 export function launch({bin = DEFAULT_CHROME, profile, args = [], timeout = 90000, headless = true, detached = true}) {

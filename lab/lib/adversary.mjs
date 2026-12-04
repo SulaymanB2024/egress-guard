@@ -3,7 +3,7 @@
 // pages also report what they caught: patched APIs ("lies") and how much the browser looks headless or tampered.
 import fs from "node:fs";
 import path from "node:path";
-import {launch, sleep} from "../../tests/browser/cdp.mjs";
+import {launch, sleep, stockProfile} from "../../tests/browser/cdp.mjs";
 import {setUpCompanion, shieldSession} from "./browser.mjs";
 
 const grab = (text, re) => (text.match(re) || [])[1] ?? null;
@@ -113,6 +113,7 @@ export const ADVERSARIES = {
 export async function meetAdversary({chrome, cacheDir, name, extension = null, level = null, shield = false, blend = false}) {
   const adversary = ADVERSARIES[name];
   const profile = fs.mkdtempSync(path.join(cacheDir, "adv-"));
+  stockProfile(profile);
   const browser = launch({bin: chrome, profile, args: ["--window-size=1440,900", "--lang=en-US"], timeout: 60000});
   try {
     if (extension) await setUpCompanion(browser, extension, level, [], {blend});

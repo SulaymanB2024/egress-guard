@@ -14,6 +14,7 @@ import path from "node:path";
 import {spawn} from "node:child_process";
 import {fileURLToPath} from "node:url";
 import {build, loadLists, loadLearnedFeeds, FILTER_LISTS} from "../../scripts/build-browser.mjs";
+import {stockProfile} from "./cdp.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
@@ -149,6 +150,7 @@ const PORT_MAPPED = ["r1.us-east-2.awstrack.me", "links.mail.test", "news.substa
 // ---- headless Chrome over the DevTools pipe --------------------------------------------
 const profile = path.join(work, "profile");
 fs.mkdirSync(profile);
+stockProfile(profile);   // stock cookie settings, whatever Chrome policies this Mac has
 const child = spawn(chromeBin, [
   "--headless", "--remote-debugging-pipe", "--enable-unsafe-extension-debugging", `--user-data-dir=${profile}`,
   "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-component-update",
