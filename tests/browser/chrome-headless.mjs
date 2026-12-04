@@ -52,6 +52,7 @@ console.log(`built in ${Date.now() - t0} ms: ${Object.entries(built.lists).map((
 const hits = [];
 const learnPosts = [];      // bodies the worker posted to the local guard's /learn
 let learnStatus = 204;
+let healthGuard = "egress-guard";   // what the proxy answering egress-guard.invalid/health calls itself
 let port = 0;
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://fixture");
@@ -60,6 +61,9 @@ const server = http.createServer((req, res) => {
   if (host === "click.mail.test" && url.pathname === "/" || host === "functional.mail.test" && url.pathname === "/cookie-control") {
     res.writeHead(200, {"content-type": "text/html", "cache-control": "no-store", "set-cookie": "eg_eval_set=synthetic; Path=/; SameSite=Lax", "referrer-policy": "unsafe-url"});
     res.end("<!doctype html><title>Functional cookie control</title><p>original request completed</p>"); return;
+  }
+  if (host === "egress-guard.invalid" && url.pathname === "/health" && req.method === "GET") {
+    res.writeHead(200, {"content-type": "application/json", "cache-control": "no-store"}); res.end(JSON.stringify({guard: healthGuard, ready: true})); return;
   }
   if (host === "egress-guard.invalid" && url.pathname === "/learn" && req.method === "POST") {
     let body = "";
@@ -544,6 +548,14 @@ try {
   // Only the companion's own snapshot row may go out next; the refused rows never come back.
   const resent = learnPosts.flatMap((p) => JSON.parse(p.body).observations).filter((o) => o.host !== "companion.invalid");
   check("telemetry: a batch the guard does not take is dropped, never queued", refused.sent === 0 && resent.length === 0, JSON.stringify({refused, next, resent}).slice(0, 300));
+  // A proxy that is not the local guard (a company's, say) answers the reserved name too: it must receive nothing.
+  healthGuard = "some-other-proxy";
+  learnPosts.length = 0;
+  await visit(`http://site-a.test:${port}/learn-page?other=1`, 300);
+  const foreign = await swEval("__EGBackground.learning.flush()");
+  healthGuard = "egress-guard";
+  check("telemetry: nothing is posted unless the proxy answering egress-guard.invalid identifies as the local guard",
+    foreign.sent === 0 && learnPosts.length === 0, JSON.stringify({foreign, posts: learnPosts.length}));
 
   if (shots) {
     // Settings -> Learned trackers, as the popup shows it after the learning checks (360 px wide, light and dark).
