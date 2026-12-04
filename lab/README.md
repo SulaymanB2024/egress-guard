@@ -20,8 +20,20 @@ configuration in disposable headless Chrome profiles, saves the run, compares it
 | `--only hsts` | Run only the tracking cases whose id starts with this |
 | `--loads 20` | Page loads for the cost measurement (default 5) |
 | `--rerender` | Rebuild the report from the latest saved run |
+| `--runs DIR` | Where runs are kept (default below) |
+| `--out FILE` | Also write the run as a native report for the privacy evaluation runner (a new file) |
 
 `LAB_TRACE=1` prints every request the local server answers.
+
+The lab is also the privacy evaluation runner's `tracking` profile:
+
+```bash
+python3 -m egress_guard.evaluations --profile tracking --extension /path/to/build/chrome
+```
+
+The runner gets one row per tracking case at Standard and one summary row per measure for every other level.
+Plain Chrome is the positive control: a case earns PASS only if the same case was tracked in plain Chrome during
+the run, otherwise it is NOT COVERED. Tracked cases, and a fingerprint that links sites, are listed as exposures.
 
 ## What it measures
 
