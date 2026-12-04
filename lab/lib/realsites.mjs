@@ -108,6 +108,15 @@ export const PAGE_PROBE = `(() => {
     covered: cover, scrollLocked: [body, document.documentElement].some((e) => e && getComputedStyle(e).overflowY === "hidden")};
 })()`;
 
+/** Why a load measures nothing, or null. A page that never arrived (a network error, or a block of the page itself) must
+ *  not count as a page with no third parties. */
+export function refusal(main, title) {
+  if (!main) return "the page did not load";
+  if (main.error && !main.responded) return `the page did not load (${main.error})`;
+  if (main.status >= 400) return `HTTP ${main.status}`;
+  return REFUSAL.test(title || "") ? "a bot challenge" : null;
+}
+
 /**
  * Load `url` once in a fresh profile and record every request the page and its frames and workers attempt.
  * Returns {chrome, status, finalHost, refused, loadMs, view, hosts, errors}, and with `raw` the requests themselves, for
@@ -190,7 +199,7 @@ export async function loadRealSite({chrome, profile, url, extension = null, leve
     const latest = [...requests.values()].filter((r) => !r.pendingCookie), list = [...latest, ...hops];
     const main = latest.filter((r) => r.main).at(-1);
     const finalHost = (() => { try { return new URL(href || main?.url || url).hostname; } catch { return null; } })();
-    const refused = !main ? "the page did not load" : main.status >= 400 ? `HTTP ${main.status}` : REFUSAL.test(title || "") ? "a bot challenge" : null;
+    const refused = refusal(main, title);
     const errors = {};
     for (const r of list) if (r.error) errors[r.error] = (errors[r.error] || 0) + 1;
     return {chrome: version, status: main?.status ?? null, finalHost, refused, loadMs, view, hosts: byHost(list, siteOf(new URL(url).hostname)), errors, ...(raw ? {requests: list} : {})};
