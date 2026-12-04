@@ -6,11 +6,24 @@
   const isNode = typeof module !== "undefined" && module.exports;
   const psl = isNode ? require("./psl-data.js") : root.EGPSL;
   if (!psl || !psl.rules || !psl.metadata) throw new Error("The packaged Public Suffix List is missing.");
-  const exact = new Set(), wildcard = new Set(), exceptions = new Set();
-  for (const rule of psl.rules.split("\n")) {
-    if (rule.startsWith("!")) exceptions.add(rule.slice(1));
-    else if (rule.startsWith("*.")) wildcard.add(rule.slice(2));
-    else exact.add(rule);
+  // A page's scripts ask about a few hosts, so they search the rule text, which costs nothing to load. Splitting it
+  // into sets takes about 2 ms; that happens only once a caller (the worker) has asked about many hosts.
+  const text = "\n" + psl.rules + "\n";
+  let sets = null, lookups = 0;
+  function table() {
+    if (!sets) {
+      sets = {"": new Set(), "*.": new Set(), "!": new Set()};
+      for (const line of psl.rules.split("\n")) {
+        if (line.startsWith("!")) sets["!"].add(line.slice(1));
+        else if (line.startsWith("*.")) sets["*."].add(line.slice(2));
+        else sets[""].add(line);
+      }
+    }
+    return sets;
+  }
+  function rule(prefix, name) {
+    if (sets || ++lookups > 256) return table()[prefix].has(name);
+    return text.includes("\n" + prefix + name + "\n");
   }
   const LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/;
 
@@ -31,9 +44,9 @@
     let length = 1;
     for (let i = 0; i < labels.length; i++) {
       const tail = labels.slice(i).join(".");
-      if (exceptions.has(tail)) return labels.length - i - 1;
-      if (exact.has(tail)) length = Math.max(length, labels.length - i);
-      if (i > 0 && wildcard.has(tail)) length = Math.max(length, labels.length - i + 1);
+      if (rule("!", tail)) return labels.length - i - 1;
+      if (rule("", tail)) length = Math.max(length, labels.length - i);
+      if (i > 0 && rule("*.", tail)) length = Math.max(length, labels.length - i + 1);
     }
     return length;
   }
@@ -77,13 +90,13 @@
   const exclusionCache = new Map();
   function scopeExclusions(scope) {
     if (!exclusionCache.has(scope)) {
-      const list = [...exact, ...wildcard].filter((suffix) => suffix !== scope && withinScope(suffix, scope));
+      const list = [...table()[""], ...table()["*."]].filter((suffix) => suffix !== scope && withinScope(suffix, scope));
       exclusionCache.set(scope, Object.freeze([...new Set(list)].sort()));
     }
     return [...exclusionCache.get(scope)];
   }
   function canScopeSite(scope) {
-    return !isSuffixLike(scope) && !wildcard.has(scope);
+    return !isSuffixLike(scope) && !rule("*.", scope);
   }
   function inSiteScope(host, scope) {
     return withinScope(host, scope) && siteOf(host) === siteOf(scope);
