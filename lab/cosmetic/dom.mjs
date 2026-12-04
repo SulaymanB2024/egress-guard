@@ -1,13 +1,22 @@
 // Functions serialized into an isolated CDP world, not installed in a normal browser.
 export function detailLinks() {
-  const out = [];
-  for (const a of document.querySelectorAll('main a[href], article a[href], [role="main"] a[href], a[href]')) {
-    if (!a.href || !/^https?:/.test(a.href) || out.length >= 3500) continue;
-    const r = a.getBoundingClientRect();
-    if (r.width < 1 || r.height < 1 || !a.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) continue;
-    if (a.closest('nav,footer,header,[role="navigation"]')) continue;
-    out.push({href: a.href, text: (a.innerText || a.getAttribute("aria-label") || "").trim().length, main: !!a.closest('main,article,[role="main"]')});
-  }
+  const out = []; let walked = 0;
+  const composedMatch = (e, selector) => {
+    for (let n = e, i = 0; n && i < 64; n = n.parentElement || n.getRootNode()?.host, i++) if (n.matches(selector)) return true;
+    return false;
+  };
+  const walk = scope => {
+    for (const e of scope.querySelectorAll("*")) {
+      if (++walked > 90000 || out.length >= 3500) return;
+      if (e.shadowRoot) walk(e.shadowRoot);
+      if (e.localName !== "a" || !e.href || !/^https?:/.test(e.href)) continue;
+      const r = e.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1 || !e.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) continue;
+      if (composedMatch(e, 'nav,footer,header,[role="navigation"]')) continue;
+      out.push({href: e.href, text: (e.innerText || e.getAttribute("aria-label") || "").trim().length, main: composedMatch(e,'main,article,[role="main"]')});
+    }
+  };
+  walk(document);
   return out;
 }
 
@@ -101,7 +110,8 @@ export function installProbe({selectors, programs = [], hosts, party, failures})
   function remember(e, type, sources) {
     let key = identities.get(e);
     if (key == null) { key = ++next; identities.set(e, key); }
-    const r = rect(e), item = {type, selector: signature(e), width: Math.round(r.width), height: Math.round(r.height), evidence: [...sources].slice(0, 5)};
+    const r = rect(e), item = {type, selector: signature(e), width: Math.round(r.width), height: Math.round(r.height), y: Math.round(scrollY + r.top),
+      shadowHost: e.getRootNode()?.host ? signature(e.getRootNode().host) : null, evidence: [...sources].slice(0, 5)};
     // Gaps are the reservations left in the final layout, not transient skeletons
     // that fill in while the page hydrates. Ads/overlays are things seen on the visit.
     if (type === "placeholder") lastBlank.set(key, item);
@@ -123,8 +133,9 @@ export function installProbe({selectors, programs = [], hosts, party, failures})
         if (e.shadowRoot) walk(e.shadowRoot);
       }
       for (const batch of complex) {
-        try { for (const e of scope.querySelectorAll(batch.join(","))) add(e, "EasyList CSS"); }
-        catch { for (const s of batch) try { for (const e of scope.querySelectorAll(s)) add(e, "EasyList CSS"); } catch {} }
+        try { for (const e of scope.querySelectorAll(batch.join(","))) {
+          let n = 0; for (const s of batch) if (e.matches(s)) { add(e, `EasyList CSS ${s.slice(0, 200)}`); if (++n >= 2) break; }
+        }} catch { for (const s of batch) try { for (const e of scope.querySelectorAll(s)) add(e, `EasyList CSS ${s.slice(0, 200)}`); } catch {} }
       }
       if (globalThis.EGCosmeticSelectors) for (let i = 0; i < programs.length; i++) {
         const r = globalThis.EGCosmeticSelectors.queryProgram(scope, programs[i], 25);
