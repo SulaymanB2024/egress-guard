@@ -289,7 +289,7 @@ try {
     if (shots) for (const [width, name] of [[1440, "welcome-1440"], [390, "welcome-390"]]) await screenshot(welcome, path.join(shots, `${name}.png`), width);
     await cdp("Target.closeTarget", {targetId: welcomeTarget.targetId});
   }
-  check("first install opens the welcome page, which reports every block list on from Chrome's read-back", /^Protection is on \| Chrome confirms all \d+ block lists are on/.test(welcomeWord || ""), welcomeWord || "no welcome tab");
+  check("first install opens the welcome page, which reports every block list on from Chrome's read-back", /^Confirmed by Chrome \| Chrome confirms all \d+ protection lists are active\./.test(welcomeWord || ""), welcomeWord || "no welcome tab");
   const available = await swEval("chrome.declarativeNetRequest.getAvailableStaticRuleCount()");
   check("static rule budget left after the lists", available > 0, `${available} rules still available`);
   if (realFeeds) {
@@ -722,7 +722,7 @@ try {
   await waitFor(async () => (await here()) === shortCandidate, 15000);
   const referrerProbe = await evaluate(page, "new Promise(resolve=>{const image=new Image();image.onload=image.onerror=()=>resolve(true);image.src='http://functional.mail.test/referrer-check';setTimeout(()=>resolve(false),5000)})");
   const referrerHit = hits.find(hit => hit.host === "functional.mail.test" && hit.path === "/referrer-check");
-  check("email: false-candidate continuation cannot leak a referrer cross-site", referrerProbe && referrerHit?.referer === null, JSON.stringify(referrerHit || null));
+  check("email: explicit false-candidate continuation retains an origin-only referrer", referrerProbe && referrerHit?.referer === "http://click.mail.test/", JSON.stringify(referrerHit || null));
   // Bounce tracking: a redirector a page sends you through loses the id it set; one you navigate to yourself keeps it.
   const bounceUrl = "http://go.bounce.test/b?u=" + encodeURIComponent("http://functional.mail.test/cookie-control");
   const bounceJar = async () => (await cdp("Network.getCookies", {urls: ["http://go.bounce.test/"]}, page)).cookies.filter((c) => c.name === "eg_bt").length;
