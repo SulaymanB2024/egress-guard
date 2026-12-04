@@ -387,150 +387,18 @@
     return {state: d.undone ? "allowed" : d.demoted ? "stopped" : d.tier === "T0" ? "watching" : "acting", tier: d.tier, off: d.off.length};
   }
 
-  // ---- cookie consent: never more than what is necessary ----
-  // vendor/autoconsent (DuckDuckGo, MPL-2.0, unmodified) finds the consent prompt in each frame and runs its reject steps.
-  // This worker answers it with rules and an opt-out-only config (never optIn; heuristicMode "reject", never the tiers that
-  // click acknowledge or accept), runs its page snippets, and then reads back what the site actually stored
-  // (core/consent-verify.js), after a prompt and on every page load. A stored acceptance, including an old one or a site's
-  // default for US visitors, is rewritten to necessary-only where the tool's record allows it, or removed so the prompt
-  // returns and is rejected. consent-guard.js cancels scripted accept clicks inside prompts. Pause turns all of it off.
-  const AC = root.EGAutoconsent || null;
-  const consentVerify = root.EGConsentVerify || null;
-  const CONSENT_KEY = "egressGuardConsent";        // storage.local {off: true} only when the user switched it off
-  const CONSENT_TYPES = new Set(["init", "eval", "cmpDetected", "popupFound", "optOutResult", "optInResult", "selfTestResult",
-    "autoconsentDone", "autoconsentError", "report", "visualDelay", "eg-consent-veto"]);
-  const CONSENT_CONFIG = Object.freeze({autoAction: "optOut", enablePrehide: true, enableCosmeticRules: true, enableGeneratedRules: true,
-    enablePopupMutationObserver: true, detectRetries: 20, isMainWorld: false, prehideTimeout: 2000, heuristicMode: "reject",
-    logs: {lifecycle: false, rulesteps: false, detectionsteps: false, evals: false, errors: false, messages: false, waits: false}});
-  let consentRules = null, consentPrefs = null;
-  async function consentOn() {
-    if (!consentPrefs) consentPrefs = C.storage.local.get(CONSENT_KEY).then((r) => r[CONSENT_KEY] || {}, () => ({}));
-    return !(await consentPrefs).off;
-  }
-  const consentKey = (tabId) => `consent:${tabId}`;
-  async function tabConsent(tabId) { return (await C.storage.session.get(consentKey(tabId)).catch(() => ({})))[consentKey(tabId)] || null; }
-  async function noteConsent(tabId, change) {
-    const current = (await tabConsent(tabId)) || {};
-    await C.storage.session.set({[consentKey(tabId)]: {...current, ...change, at: Date.now()}}).catch(() => {});
-  }
-  const verifyTimers = new Map();
-  function scheduleVerify(tabId, delay) {
-    clearTimeout(verifyTimers.get(tabId));
-    verifyTimers.set(tabId, setTimeout(() => { verifyTimers.delete(tabId); verifyConsent(tabId).catch(() => {}); }, delay));
-  }
-  if (C.tabs && C.tabs.onRemoved) C.tabs.onRemoved.addListener((tabId) => {
-    clearTimeout(verifyTimers.get(tabId)); verifyTimers.delete(tabId);
-    C.storage.session.remove(consentKey(tabId)).catch(() => {});
-  });
-
-  async function consentHandle(msg, sender) {
-    if (sender.id !== C.runtime.id || !sender.tab || !Number.isInteger(sender.tab.id)) return {};
-    const tabId = sender.tab.id, frameId = Number.isInteger(sender.frameId) ? sender.frameId : 0;
-    const url = sender.url || (sender.origin ? `${sender.origin}/` : "");
-    const reply = (m) => C.tabs.sendMessage(tabId, m, {frameId}).catch(() => {});
-    switch (msg.type) {
-      case "init": {
-        await ready;
-        const host = hosts.hostOfUrl(url), site = host && hosts.siteOf(host);
-        const enabled = Boolean(AC && site && await consentOn() && !pausedUntil(site));
-        if (frameId === 0) {
-          await C.storage.session.set({[consentKey(tabId)]: {url, site, state: enabled ? "watching" : "off", at: Date.now()}}).catch(() => {});
-          if (enabled) scheduleVerify(tabId, 4000);   // audit a choice stored on an earlier visit, prompt or not
-        }
-        let rules = {autoconsent: []};
-        if (enabled) {
-          if (!consentRules) consentRules = fetch(OWN + "vendor/autoconsent/compact-rules.json").then((r) => r.json());
-          try { rules = {autoconsent: [], compact: AC.filterCompactRules(await consentRules, {url, mainFrame: frameId === 0})}; }
-          catch { consentRules = null; }
-        }
-        reply({type: "initResp", rules, config: {...CONSENT_CONFIG, enabled: enabled && Boolean(rules.compact)}});
-        return {};
-      }
-      case "eval": {
-        const fn = AC && AC.evalSnippets && AC.evalSnippets[msg.snippetId];
-        let result = false;
-        if (typeof fn === "function") {
-          try {
-            const [out] = await C.scripting.executeScript({target: {tabId, frameIds: [frameId]}, world: "MAIN", func: fn});
-            result = out ? out.result : false;
-          } catch { result = false; }
-        }
-        reply({type: "evalResp", id: msg.id, result});
-        return {};
-      }
-      case "popupFound":
-        await noteConsent(tabId, {cmp: String(msg.cmp || "").slice(0, 60), state: "prompt"});
-        return {};
-      case "optOutResult":
-        await noteConsent(tabId, {state: msg.result ? "rejected" : "failed", ...(msg.result && msg.scheduleSelfTest ? {selfTestFrame: frameId} : {})});
-        consentOutcome(url, msg.result ? "rejected" : "reject_failed");
-        if (msg.result) countWeek("consent_rejected");
-        return {};
-      case "autoconsentDone": {
-        const entry = (await tabConsent(tabId)) || {};
-        await noteConsent(tabId, {cmp: String(msg.cmp || entry.cmp || "").slice(0, 60), state: msg.isCosmetic ? "hidden" : "rejected"});
-        if (Number.isInteger(entry.selfTestFrame)) C.tabs.sendMessage(tabId, {type: "selfTest"}, {frameId: entry.selfTestFrame}).catch(() => {});
-        scheduleVerify(tabId, 1500);
-        return {};
-      }
-      case "selfTestResult": await noteConsent(tabId, {selfTest: Boolean(msg.result)}); return {};
-      case "autoconsentError": await noteConsent(tabId, {error: true}); return {};
-      case "eg-consent-veto": {
-        const entry = (await tabConsent(tabId)) || {};
-        await noteConsent(tabId, {vetoes: (entry.vetoes || 0) + 1});
-        consentOutcome(url, "accept_vetoed");
-        return {};
-      }
-      default: return {};   // report, cmpDetected, visualDelay, optInResult
-    }
-  }
-
-  /** A consent outcome for the learning store, on the site's own row. */
-  function consentOutcome(url, outcome) {
+  // ---- cookie prompts (worker/consent.js): rejected, then read back from what the site saved ------------------
+  const consent = root.EGWorkerConsent.create({chrome: C, hosts, whenReady: () => ready, ownUrl: OWN,
+    autoconsent: root.EGAutoconsent || null, verify: root.EGConsentVerify || null, isPaused: (site) => pausedUntil(site), onOutcome: consentResult});
+  /** What a consent outcome means here: this week's counts for the popup and, with learning on, the learning store's row. */
+  function consentResult(url, outcome) {
+    if (outcome === "rejected") countWeek("consent_rejected");
+    if (outcome === "stored_accept_fixed") countWeek("consent_corrected");
+    if (outcome === "confirmed") { countWeek("consent_confirmed"); return; }
     const site = typeof url === "string" ? siteOfUrl(url) : null;
     if (!site || !agg || !learningOn()) return;
     telemetryApi.consent(agg, {site, outcome});
     saveAggSoon();
-  }
-  async function verifyConsent(tabId) {
-    const entry = await tabConsent(tabId);
-    if (!consentVerify || !entry || !hosts.hostOfUrl(entry.url)) return;
-    const jar = await C.cookies.getAll({url: entry.url}).catch(() => []);
-    const cookies = Object.fromEntries(jar.map((c) => [c.name, c.value]));
-    let storage = {};
-    try {
-      const [out] = await C.scripting.executeScript({target: {tabId, frameIds: [0]}, args: [consentVerify.STORAGE_KEYS], func: (keys) => {
-        const found = {};
-        for (const key of keys) { try { const v = localStorage.getItem(key); if (v) found[key] = v.slice(0, 8192); } catch { /* storage blocked */ } }
-        return found;
-      }});
-      storage = (out && out.result) || {};
-    } catch { /* the page navigated or cannot be scripted */ }
-    const verdict = consentVerify.verdict(cookies, storage);
-    let fixed = 0;
-    if (verdict.state === "accepted" && await consentOn() && !pausedUntil(entry.site)) {
-      for (const fix of verdict.fixes) {
-        if (fix.op === "remove-storage") {
-          await C.scripting.executeScript({target: {tabId, frameIds: [0]}, args: [fix.key], func: (key) => { try { localStorage.removeItem(key); } catch { /* blocked */ } }})
-            .then(() => fixed++, () => {});
-          continue;
-        }
-        for (const c of jar.filter((x) => x.name === fix.name)) {
-          const where = `http${c.secure ? "s" : ""}://${c.domain.replace(/^\./, "")}${c.path}`;
-          const done = fix.op === "set-cookie"
-            ? C.cookies.set({url: where, name: c.name, value: fix.value, path: c.path, secure: c.secure, httpOnly: c.httpOnly, sameSite: c.sameSite,
-              storeId: c.storeId, ...(c.hostOnly ? {} : {domain: c.domain}), ...(c.session ? {} : {expirationDate: c.expirationDate})})
-            : C.cookies.remove({url: where, name: c.name, storeId: c.storeId});
-          await done.then(() => fixed++, () => {});
-        }
-      }
-    }
-    // Counted once per answered prompt: verification also runs on every later page load, where nothing was answered.
-    const confirmed = verdict.state === "rejected" && entry.state === "rejected" && !entry.confirmed;
-    await noteConsent(tabId, {verified: verdict.state, tools: verdict.tools.map((t) => `${t.tool}: ${t.state}`).slice(0, 6), fixed, ...(confirmed ? {confirmed: true} : {})});
-    if (confirmed) countWeek("consent_confirmed");
-    if (fixed) countWeek("consent_corrected");
-    if (verdict.state === "accepted" || verdict.state === "rejected") consentOutcome(entry.url, verdict.state === "accepted" ? (fixed ? "stored_accept_fixed" : "stored_accept_left") : `stored_${verdict.state}`);
   }
 
   const store = new RuleStore({persist: {
@@ -1829,7 +1697,7 @@
     if (!fromPopup(sender) && !(fromWelcome(sender) && WELCOME_TYPES.has(message.type))) return {error: "Not allowed from a page."};
     switch (message.type) {
       case "welcome-state":
-        return {check: await protectionCheck(), requestedDefaultMode: modes.defaultMode, consent: await consentOn(),
+        return {check: await protectionCheck(), requestedDefaultMode: modes.defaultMode, consent: await consent.on(),
           learning: learnerApi ? !((await learnerLoaded) || {}).off : null};
       case "retry-policy": {
         await apply(); await broadcast();
@@ -1853,7 +1721,7 @@
         const lists = listsSummary();
         if (!host) return {site: null, lists, policy: {...policy}, preparation: preparationForUrl(message.tabUrl), coverage: LISTS.coverage || {complete: false, missing: ["build metadata"]},
           mode: modeFor(null), siteMode: null, defaultMode: applied ? applied.modes.defaultMode : "unknown", requestedMode: modes.defaultMode, requestedDefaultMode: modes.defaultMode,
-          learning: await learnerSummary(), week: await weekTotals(), consent: {on: await consentOn(), tab: null}};
+          learning: await learnerSummary(), week: await weekTotals(), consent: {on: await consent.on(), tab: null}};
         const now = Date.now();
         const active = store.activeFor(host);
         const report = await blockedReport(message.tabId);
@@ -1875,7 +1743,7 @@
           cleaning: {on: cleaningOn(hosts.siteOf(host)), links: await countsReady.then(() => counts.links.get(message.tabId) || 0),
             cookies: counts.cookies.get(hosts.siteOf(host)) || 0},
           learning: await learnerSummary(), week: await weekTotals(),
-          consent: {on: await consentOn(), tab: await tabConsent(message.tabId)},
+          consent: {on: await consent.on(), tab: await consent.tab(message.tabId)},
         };
       }
       case "set-clean": {
@@ -1991,8 +1859,7 @@
       }
       case "consent-set": {
         if (typeof message.on !== "boolean") return {error: "Bad request."};
-        await C.storage.local.set({[CONSENT_KEY]: message.on ? {} : {off: true}});
-        consentPrefs = null;
+        await consent.set(message.on);
         return {ok: true};
       }
       case "learner-set": {
@@ -2077,7 +1944,7 @@
     // extension-owned privacy page's independent profile-control receipt.
     if (message && typeof message.type === "string" && message.type.startsWith("browser-privacy-")) return handlePrivacy(message, sender);
     // Consent automation messages are frequent and need no policy queue.
-    if (message && CONSENT_TYPES.has(message.type)) return consentHandle(message, sender);
+    if (message && root.EGWorkerConsent.TYPES.has(message.type)) return consent.handle(message, sender);
     // One queue owns all intent mutations and reconciliation. An event cannot
     // publish a half-saved message preference or overwrite a simultaneous edit.
     return serial(() => handleMessage(message, sender));
