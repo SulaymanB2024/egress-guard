@@ -35,6 +35,12 @@ export function within(promise, ms) {
   return Promise.race([Promise.resolve(promise).then((v) => v === undefined ? null : v, () => null), new Promise((r) => setTimeout(() => r(null), ms))]);
 }
 
+/** Run one registry probe (probes.mjs) in this realm: its {value, positive, checks}, or null when it is unsupported, fails or stalls. */
+export function measure(probe) {
+  const env = {unsupported(reason) { throw new Error(`unsupported: ${reason}`); }};
+  return within(Promise.resolve().then(() => probe.run(env)), probe.timeout_ms);
+}
+
 /** Copy only JSON-safe data (typed arrays become arrays). */
 export function plain(value) {
   if (value == null || typeof value !== "object") return value;

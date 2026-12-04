@@ -1,6 +1,7 @@
 // WebRTC: local ICE candidates (are raw addresses exposed, or only mDNS names?) and the codec and RTP
 // header-extension lists, which vary by browser version and platform. No STUN server is contacted.
-import {hash, read, within} from "../util.js";
+import {hash, measure, within} from "../util.js";
+import {LAB_PROBE} from "../probes.mjs";
 
 function kindOf(address) {
   if (!address) return "none";
@@ -21,13 +22,13 @@ export default async function webrtcSurface() {
   await within(new Promise((resolve) => connection.addEventListener("icegatheringstatechange", () => connection.iceGatheringState === "complete" && resolve())), 2000);
   connection.close();
   const addresses = candidates.map((c) => c.address || c.candidate.split(" ")[4]);
-  const codecs = (kind) => read(() => RTCRtpSender.getCapabilities(kind).codecs.map((c) => `${c.mimeType}/${c.clockRate}/${c.channels || ""}/${c.sdpFmtpLine || ""}`));
+  const capabilities = (await measure(LAB_PROBE["lab-webrtc-capabilities"]))?.value;
   return {
     available: true,
     candidateTypes: [...new Set(candidates.map((c) => c.type))].sort(),
     addressKinds: [...new Set(addresses.map(kindOf))].sort(),
     localAddresses: hash(addresses.filter((a) => !a.endsWith(".local")).sort()),
-    codecs: hash([codecs("audio"), codecs("video")]),
+    codecs: capabilities ? hash([capabilities.audio, capabilities.video]) : null,
     headerExtensions: hash(offer.sdp.split("\n").filter((l) => l.startsWith("a=extmap:")).map((l) => l.trim())),
   };
 }

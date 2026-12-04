@@ -2,6 +2,7 @@ import * as rendering from "./rendering.mjs";
 import * as platform from "./platform.mjs";
 import * as integrity from "./integrity.mjs";
 import {renderControl} from "./render-control.mjs";
+import {LAB_PROBES} from "../../../lab/collector/probes.mjs";
 
 export const CONTEXTS = Object.freeze(["top", "same-frame", "cross-frame", "dedicated-worker", "shared-worker", "service-worker"]);
 const ALL = [...CONTEXTS], DOC = CONTEXTS.slice(0, 3);
@@ -28,6 +29,8 @@ export const REGISTRY = Object.freeze([
   make("runtime-api-availability", "runtime", "realm", ALL, 300, platform.runtimeApis, "https://html.spec.whatwg.org/multipage/workers.html"),
   make("gpc-receiver-integrity", "integrity", "signal", ALL, 300, integrity.gpc, "https://w3c.github.io/gpc/"),
   make("navigator-webidl-brand", "integrity", "realm", ALL, 300, integrity.navigatorBrand, "https://webidl.spec.whatwg.org/#es-attributes"),
+  // Families from the tracking lab (lab/collector/probes.mjs): speech, media, permissions, storage, keyboard, WebRTC, engine, CSS.
+  ...LAB_PROBES,
 ]);
 
 // Same runner in every execution realm; the host performs keyed redaction.

@@ -1,5 +1,5 @@
 // A disposable headless Chrome pointed at the lab server, optionally with the Egress Guard companion at a given
-// protection level. Callers see four verbs: visit, restart, clearSiteData, close. Profiles are throwaway
+// protection level. Callers see a few verbs: visit, load, restart, clearSiteData, close. Profiles are throwaway
 // directories; the user's own Chrome profile is never touched.
 import fs from "node:fs";
 import {execFileSync} from "node:child_process";
@@ -29,7 +29,7 @@ export async function openBrowser({chrome, profile, port, spki, extension = null
   const args = [`--host-resolver-rules=${rules}`, `--ignore-certificate-errors-spki-list=${spki}`, "--no-proxy-server",
     "--disable-quic", "--window-size=1440,900", "--lang=en-US", ...personLike(chrome)];
   let browser, page;
-  const network = {sent: 0, blocked: 0, failed: 0};
+  const network = {sent: 0, blocked: 0, failed: 0}, tracing = {events: null, done: null};
 
   async function start() {
     browser = launch({bin: chrome, profile, args, timeout: 30000});
@@ -44,6 +44,8 @@ export async function openBrowser({chrome, profile, port, spki, extension = null
       if (session !== page) return;
       if (/BLOCKED_BY_CLIENT|NAME_NOT_RESOLVED/.test(params.errorText || "")) network.blocked++; else network.failed++;
     });
+    browser.on("Tracing.dataCollected", (params) => { if (tracing.events) tracing.events.push(...params.value); });
+    browser.on("Tracing.tracingComplete", () => tracing.done?.());
   }
   await start();
 
@@ -88,21 +90,67 @@ export async function openBrowser({chrome, profile, port, spki, extension = null
   }
 
   /** Load `url` `n` times; returns per-load {ms, sent, blocked, failed}. */
-  async function loadCost(url, n) {
-    const out = [];
-    for (let i = 0; i < n; i++) {
-      Object.assign(network, {sent: 0, blocked: 0, failed: 0});
-      await browser.cdp("Network.setCacheDisabled", {cacheDisabled: true}, page);
+  /** One cold load (cache off): its load-event time from Navigation Timing, and the requests sent and blocked. */
+  async function load(url) {
+    Object.assign(network, {sent: 0, blocked: 0, failed: 0});
+    await browser.cdp("Network.setCacheDisabled", {cacheDisabled: true}, page);
+    try {
       const done = await visit(url);
       const ms = await browser.evaluate(page, "(performance.getEntriesByType('navigation')[0] || {}).loadEventEnd || null").catch(() => null);
-      out.push({ms, ...network, ok: !done.blocked});
-    }
-    await browser.cdp("Network.setCacheDisabled", {cacheDisabled: false}, page);
+      return {ms, ...network, ok: !done.blocked};
+    } finally { await browser.cdp("Network.setCacheDisabled", {cacheDisabled: false}, page); }
+  }
+
+  async function loadCost(url, n) {
+    const out = [];
+    for (let i = 0; i < n; i++) out.push(await load(url));
     return out;
   }
 
+  /** One uncached load under a browser trace: {ms, work}, where work is the page's main-thread time by kind (mainThreadWork). */
+  async function trace(url) {
+    tracing.events = [];
+    const complete = new Promise((resolve) => { tracing.done = resolve; });
+    await browser.cdp("Tracing.start", {traceConfig: {includedCategories: ["devtools.timeline", "v8", "blink", "loading"], excludedCategories: ["*"]}, transferMode: "ReportEvents"});
+    let loaded = null;
+    try { loaded = await load(url); } finally { await browser.cdp("Tracing.end").catch(() => {}); await Promise.race([complete, sleep(10000)]); }
+    const events = tracing.events;
+    tracing.events = null;
+    return {ms: loaded?.ms ?? null, work: mainThreadWork(events, url)};
+  }
+
   const version = () => browser.cdp("Browser.getVersion");
-  return {visit, restart, clearSiteData, loadCost, version, close: () => browser.close()};
+  return {visit, restart, clearSiteData, load, loadCost, trace, version, close: () => browser.close()};
+}
+
+const KIND = [[/^(EvaluateScript|FunctionCall|TimerFire|EventDispatch|v8\.|V8\.(Execute|Compile|Run|CallFunction)|RunMicrotasks)/, "script"],
+  [/^ParseAuthorStyleSheet$/, "style sheets"], [/^(UpdateLayoutTree|RecalculateStyles)$/, "style recalc"], [/^Layout$/, "layout"],
+  [/^ParseHTML$/, "HTML parse"], [/^(Paint|PrePaint|Layerize|UpdateLayer|CompositeLayers)/, "paint"], [/GC|Gc/, "garbage collection"]];
+const kindOf = (name) => (KIND.find(([pattern]) => pattern.test(name)) || [null, "other"])[1];
+
+/**
+ * The page's main-thread self time by kind of work, from trace events: events nest on one thread, so each event's
+ * own time is its duration less its children's. Script and style sheets are split by origin: the page's own, or the
+ * extension file (content scripts and injected CSS run on the page's main thread); other work keeps its event name.
+ * Milliseconds, largest first.
+ */
+export function mainThreadWork(events, url) {
+  const parse = events.find((e) => e.name === "ParseHTML" && String(e.args?.beginData?.url || "").startsWith(url));
+  if (!parse) return null;
+  const list = events.filter((e) => e.ph === "X" && e.pid === parse.pid && e.tid === parse.tid && e.dur > 0).sort((a, b) => a.ts - b.ts || b.dur - a.dur);
+  const totals = {}, stack = [];
+  const close = (frame) => { totals[frame.key] = (totals[frame.key] || 0) + Math.max(0, frame.e.dur - frame.children) / 1000; };
+  for (const e of list) {
+    while (stack.length && e.ts >= stack.at(-1).e.ts + stack.at(-1).e.dur) close(stack.pop());
+    const parent = stack.at(-1);
+    if (parent) parent.children += e.dur;
+    const source = String(e.args?.data?.url || e.args?.data?.styleSheetUrl || e.args?.data?.scriptName || "");
+    const who = source ? (source.startsWith("chrome-extension:") ? `extension ${source.replace(/^chrome-extension:\/\/[^/]+\//, "")}` : "page") : parent?.who || "page";
+    const kind = kindOf(e.name);
+    stack.push({e, who, children: 0, key: kind === "script" || kind === "style sheets" ? `${kind} (${who})` : kind === "other" ? `other (${e.name})` : kind});
+  }
+  while (stack.length) close(stack.pop());
+  return Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, Math.round(v * 10) / 10]).sort((a, b) => b[1] - a[1]));
 }
 
 async function setUpCompanion(browser, extension, level, sites) {

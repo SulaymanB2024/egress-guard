@@ -30,6 +30,9 @@ export function nativeReport(run, {primary = "standard"} = {}) {
     const fp = c.card.fingerprint;
     checks.push({id: `tracking:${level}:fingerprint`, name: `${c.label}: fingerprint-link model`, status: fp.linksSites ? "LEAK" : "PASS",
       detail: `${fp.bits} bits in the published-entropy model remain stable. The model threshold is 21.98 bits; this is an estimate using independence assumptions, not a measured uniqueness rate for this Mac.`});
+    const l = fp.linkability;
+    if (l?.sites && l?.profiles) checks.push({id: `tracking:${level}:linkability`, name: `${c.label}: fingerprint linkability`, status: l.sites.linked || l.profiles.linked ? "LEAK" : "PASS",
+      detail: `${l.sites.linked} of ${l.sites.pairs} site pairs and ${l.profiles.linked} of ${l.profiles.pairs} fresh-profile pairs link under the same model; median ${l.profiles.medianBits} bits match across profiles.`});
     checks.push({id: `tracking:${level}:lies`, name: `${c.label}: detectable lies`, status: fp.lies ? "LEAK" : "PASS",
       detail: clip(c.detail?.lies?.map((l) => `${l.api}: ${l.checks.join(", ")}`).join("; ") || "No API failed the lie checks.")});
     const rows = c.suite.map((t) => caseRow(level, t, control.get(t.id)));
