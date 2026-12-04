@@ -451,14 +451,16 @@ const canonical = value => JSON.stringify(value, (_, v) => v && typeof v === "ob
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
 function canonicalCondition(condition) {
   return canonical(Object.fromEntries(Object.entries(condition).map(([k, v]) => [k,
-    Array.isArray(v) && v.every(x => typeof x === "string") ? [...new Set(v)].sort() : v])));
+    k === "urlFilter" && !condition.isUrlFilterCaseSensitive ? v.toLowerCase() :
+      Array.isArray(v) && v.every(x => typeof x === "string") ? [...new Set(v)].sort() : v])));
 }
 function singleCondition(parsed, condition = parsed.condition) {
   if (!parsed.domain) return condition;
   return condition.requestDomains ? {...condition, urlFilter: "||" + parsed.domain + "^"} : {...condition, requestDomains: [parsed.domain]};
 }
 function newContext() {
-  return {badKeys: new Set(), modifierExceptions: [], seen: new Set(), domainSeen: new Map(), blockConditions: new Map(), redirectConditions: new Map()};
+  return {badKeys: new Set(), modifierExceptions: [], seen: new Map(), domainSeen: new Map(), unconditionalHosts: new Map(),
+    blockConditions: new Map(), redirectConditions: new Map()};
 }
 /** First pass over all selected inputs. Badfilter and modifier exceptions are
  * cross-list directives; their effect must not depend on download order. */
@@ -506,6 +508,10 @@ function compileFilters(text, {maxRegex = Infinity, maxRules = Infinity, context
       (narrowMailHosts && p.domain && !p.line.startsWith("||") ? "bare mail-pixel substring narrowed to destination hostname" : "narrowed option or resource scope")); }
     if (p.exception) stats.exceptions++;
   };
+  const duplicate = p => {
+    coverage.duplicateRows++;
+    if (p.partial) { coverage.partialRows++; count(coverage.partialReasons, p.partialReason || "already-covered narrowed option or resource scope"); }
+  };
   const out = {block: [], important: [], allow: []};
   const groups = new Map();
   const countRules = () => out.block.length + out.important.length + out.allow.length;
@@ -513,6 +519,20 @@ function compileFilters(text, {maxRegex = Infinity, maxRules = Infinity, context
   const coveredBy = (set, name) => {
     if (!set) return false;
     for (let h = name;;) { if (set.has(h)) return true; const dot = h.indexOf("."); if (dot < 0) return false; h = h.slice(dot + 1); }
+  };
+  const coverPriority = (map, name) => {
+    let highest = 0;
+    for (let h = name;;) {
+      highest = Math.max(highest, map.get(h) || 0);
+      const dot = h.indexOf("."); if (dot < 0) return highest; h = h.slice(dot + 1);
+    }
+  };
+  const coveredAt = (map, name, priority) => coverPriority(map, name) >= priority;
+  // For subsumption, require a domain separator, not merely a prefix such as
+  // ||example.com (which can match a longer, different host).
+  const destinationAnchor = filter => {
+    const m = /^(?:\|\||\|https?:\/\/)([a-z0-9.-]+)[\^/:?]/i.exec(filter || "");
+    return m && DOMAIN.test(m[1].toLowerCase()) ? m[1].toLowerCase() : null;
   };
   const standalones = [];
   let regexUsed = 0;
@@ -537,8 +557,24 @@ function compileFilters(text, {maxRegex = Infinity, maxRules = Infinity, context
         drop("$redirect conflicting local resources at the same DNR priority"); return;
       }
     }
-    if (p.domain && !p.condition.requestDomains && action.type === "block" && !p.exception &&
-        coveredBy(coveredHosts, p.domain)) { coverage.duplicateRows++; return; }
+    if (action.type === "block" && !p.exception && !p.condition.resourceTypes?.includes("main_frame")) {
+      // A preexisting unconditional destination block of equal or higher
+      // priority wins for every request this more specific block could match.
+      // Any allow that lifts it also lifts the lower block. Skip redundant
+      // paths as well as duplicate hosts; do not infer substring subsumption.
+      // DNS-derived blocks outrank every imported redirect. A proven
+      // imported covering block can witness an exact standalone directive.
+      const covering = h => coveredBy(coveredHosts, h) ? Infinity : coverPriority(context.unconditionalHosts, h);
+      const target = p.domain || destinationAnchor(p.condition.urlFilter);
+      const targetPriority = target ? covering(target) : 0;
+      const scopedPriority = p.condition.requestDomains?.length ? p.condition.requestDomains.reduce((low, h) => Math.min(low, covering(h)), Infinity) : 0;
+      const witness = Math.max(targetPriority, scopedPriority);
+      if (witness >= priority) {
+        if (!p.domain || p.condition.resourceTypes && !narrowMailHosts)
+          context.blockConditions.set(exact, Math.max(witness, context.blockConditions.get(exact) || 0));
+        duplicate(p); return;
+      }
+    }
     let conditions = [p.condition];
     if (p.regex) {
       const cost = countedRepeatCost(p.condition.regexFilter, p.condition.isUrlFilterCaseSensitive);
@@ -562,17 +598,26 @@ function compileFilters(text, {maxRegex = Infinity, maxRules = Infinity, context
       }
     }
     if (p.domain && !p.condition.requestDomains) {
-      const key = `${priority}|${canonical(action)}|${canonicalCondition(p.condition)}`;
-      if (!context.domainSeen.has(key)) context.domainSeen.set(key, new Set());
-      const seen = context.domainSeen.get(key);
-      if (seen.has(p.domain)) { coverage.duplicateRows++; return; }
+      const signature = `${canonical(action)}|${canonicalCondition(p.condition)}`;
+      const key = `${priority}|${signature}`;
+      if (!context.domainSeen.has(signature)) context.domainSeen.set(signature, new Map());
+      const seen = context.domainSeen.get(signature);
+      // Parent-domain coverage is exact for requestDomains with identical
+      // remaining predicates, including ordinary allow groups.
+      if (coveredAt(seen, p.domain, priority)) {
+        if (action.type === "block" && p.condition.resourceTypes && !narrowMailHosts)
+          context.blockConditions.set(exact, Math.max(coverPriority(seen, p.domain), context.blockConditions.get(exact) || 0));
+        duplicate(p); return;
+      }
       let group = groups.get(key);
       if (!group || group.condition.requestDomains.length >= chunk) {
         if (countRules() >= maxRules && bucket !== "allow") { drop("over the static rule budget"); if (onStaticBudget) onStaticBudget(p.line); return; }
         group = {action, condition: {...p.condition, requestDomains: []}}; groups.set(key, group); out[bucket].push(group);
       }
       group.condition.requestDomains.push(p.domain);
-      seen.add(p.domain);
+      seen.set(p.domain, Math.max(priority, seen.get(p.domain) || 0));
+      if (action.type === "block" && !Object.keys(p.condition).length)
+        context.unconditionalHosts.set(p.domain, Math.max(priority, context.unconditionalHosts.get(p.domain) || 0));
       stats.folded++;
       // Only exact typed hosts can witness a standalone redirect; the bulk
       // domain lists do not need an additional per-host serialized key.
@@ -584,17 +629,17 @@ function compileFilters(text, {maxRegex = Infinity, maxRules = Infinity, context
     for (const original of conditions) {
       const condition = {...original};
       if (p.domain) condition.urlFilter = `||${p.domain}^`;
-      const key = `${priority}|${canonical(action)}|${canonicalCondition(condition)}`;
-      if (!context.seen.has(key) && !pending.some(r => r.key === key)) pending.push({key, action, condition});
+      const key = `${canonical(action)}|${canonicalCondition(condition)}`;
+      if ((context.seen.get(key) || 0) < priority && !pending.some(r => r.key === key)) pending.push({key, action, condition});
     }
-    if (!pending.length) { coverage.duplicateRows++; return; }
+    if (!pending.length) { duplicate(p); return; }
     const regex = pending.filter(r => r.condition.regexFilter).length;
     if (regexUsed + regex > maxRegex) {
       if (p.exception && !skipRegexExceptions) throw new Error("Cannot omit a protecting regex exception: over the regular-expression rule budget: " + p.line);
       drop("over the regular-expression rule budget"); return;
     }
     if (countRules() + pending.length > maxRules && bucket !== "allow") { drop("over the static rule budget"); if (onStaticBudget) onStaticBudget(p.line); return; }
-    for (const {key, ...rule} of pending) { context.seen.add(key); out[bucket].push(rule); }
+    for (const {key, ...rule} of pending) { context.seen.set(key, Math.max(priority, context.seen.get(key) || 0)); out[bucket].push(rule); }
     regexUsed += regex;
     if (action.type === "block") context.blockConditions.set(exact, Math.max(priority, context.blockConditions.get(exact) || 0));
     if (action.type === "redirect") context.redirectConditions.set(exact, {priority, path: action.redirect.extensionPath});

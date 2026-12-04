@@ -4,7 +4,7 @@ Scope: Chrome MV3 companion only. The pre-expansion build was commit `92002aa` w
 
 ## Before and after
 
-**14,238 → 36,333 packaged static rules**: 30,000 in the guaranteed bank and 6,333 later positive non-regex rules requesting space from Chrome’s shared pool. **938 → 938 regex rules**; the maintained parameter bank uses 800 rather than 801, with 26 additional distinct literal removal predicates.
+**14,238 → 35,189 packaged static rules**: 30,000 in the guaranteed bank and 5,189 later positive non-regex rules requesting space from Chrome’s shared pool. **938 → 938 regex rules**; the maintained parameter bank uses 800 rather than 801, with 26 additional distinct literal removal predicates. The initial expanded artifact had 36,333 static slots; exact priority/domain subsumption removes 1,144 redundant slots without reducing the represented-row totals of any source or changing its regex count.
 
 | Source | Before source rows | Before represented + covered duplicates | Before DNR slots | After source rows | After guaranteed represented + covered duplicates | Shared-pool rows | After guaranteed DNR slots | Shared-pool DNR slots |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -15,14 +15,14 @@ Scope: Chrome MV3 companion only. The pre-expansion build was commit `92002aa` w
 | adguard-cname-ads | 15,043 | 15,043 | 6 | 15,043 | 15,043 | 0 | 6 | 0 |
 | adguard-cname-trackers | 293,911 | 293,911 | 6 | 293,911 | 293,911 | 0 | 6 | 0 |
 | adguard-clickthroughs | 39,995 | 39,974 | 2 | 39,995 | 39,974 | 0 | 2 | 0 |
-| easyprivacy | 56,938 | 56,878 | 9,333 | 56,938 | 56,857 | 0 | 9,321 | 0 |
-| easylist | 80,290 | 51,881 | 3,874 | 80,290 | 51,869 | 0 | 3,874 | 0 |
+| easyprivacy | 56,938 | 56,878 | 9,333 | 56,938 | 56,857 | 0 | 9,313 | 0 |
+| easylist | 80,290 | 51,881 | 3,874 | 80,290 | 51,869 | 0 | 3,867 | 0 |
 | url-tracking | 2,749 | 1,977 | 730 | 2,749 | 1,977 | 0 | 746 | 0 |
-| ublock-unbreak | — | — | — | 2,573 | 1,409 | 0 | 1,329 | 0 |
-| ublock-privacy | — | — | — | 1,882 | 1,089 | 0 | 938 | 0 |
-| ublock-filters | — | — | — | 24,014 | 4,307 | 0 | 3,516 | 0 |
-| adguard-tracking | — | — | — | 503,444 | 500,153 | 1,201 | 6,957 | 1,200 |
-| adguard-base | — | — | — | 140,249 | 70,437 | 5,131 | 3,133 | 5,133 |
+| ublock-unbreak | — | — | — | 2,573 | 1,409 | 0 | 1,300 | 0 |
+| ublock-privacy | — | — | — | 1,882 | 1,089 | 0 | 896 | 0 |
+| ublock-filters | — | — | — | 24,014 | 4,307 | 0 | 3,443 | 0 |
+| adguard-tracking | — | — | — | 503,444 | 500,980 | 374 | 7,131 | 374 |
+| adguard-base | — | — | — | 140,249 | 70,755 | 4,813 | 3,118 | 4,815 |
 | adguard-url | — | — | — | 2,791 | 1,885 | 0 | 735 | 0 |
 | peter-lowe | — | — | — | 3,574 | 3,494 | 0 | 1 | 0 |
 | hagezi-pro | — | — | — | 229,568 | 229,522 | 0 | 1 | 0 |
@@ -39,7 +39,7 @@ Reference semantics: [uBlock Origin static filter syntax](https://github.com/gor
 - **Methods/domains:** positive method sets minus negatives become one `requestMethods` list; negative-only methods use `excludedRequestMethods`. `$to` maps to request domains and exclusions; `$denyallow` adds excluded destination domains. Exclusions are never discarded to widen a rule. Entity/regex domain arms that cannot be expressed are rejected or the block is narrowed.
 - **CSP:** append an additional restrictive Content-Security-Policy, preserving the origin policy. Reject report endpoints and invalid header values, and limit initiator/party-scoped injections to subframes rather than apply them on an unrelated navigation. Modifier exceptions subtract scope or omit the positive modifier; they never grant ordinary network access.
 - **Compatibility:** all active `$badfilter` directives apply before conversion across the selected lists. uAssets conditional branches are evaluated for desktop Chromium MV3, with includes resolved by the publisher CDN. Ordinary list allows keep their existing ad/privacy tiers; Unbreak allows can lift both imported URL-filter families, but not important, hand, user-deny, DNS-derived or malware protection. Whole-site page exceptions remain bounded and are not emitted as `allowAllRequests`. Block rules explicitly exclude top-level navigation.
-- **Coverage packing:** compact host conditions are grouped before spending individual path slots; AdGuard’s bulk bare-host image filters are narrowed to destination host+image, avoiding false matches in another URL’s path while representing the intended mail-pixel host. Exact duplicate conditions at the same priority and whole host blocks already covered by the stronger DNS-derived layer are counted as covered; they are not charged again. Scriptlets, cosmetic filters, arbitrary body replacements, exact-host party distinctions, popup context, unsupported permissions modifiers and unsupported regex syntax remain outside the network subset. Cosmetic compilation is a separate lane.
+- **Coverage packing:** compact host conditions are grouped before spending individual path slots; AdGuard’s bulk bare-host image filters are narrowed to destination host+image, avoiding false matches in another URL’s path while representing the intended mail-pixel host. Exact duplicate conditions at the same or stronger priority, case-insensitive URL text identity, typed host-parent coverage, and destination-anchored paths already guaranteed by a stronger unconditional host block are counted as covered; they are not charged again. Prefix-only host patterns are not guessed equivalent, and a subsumed block retains its proven standalone-redirect witness. Scriptlets, cosmetic filters, arbitrary body replacements, exact-host party distinctions, popup context, unsupported permissions modifiers and unsupported regex syntax remain outside the network subset. Cosmetic compilation is a separate lane.
 - **Limits:** all compatibility and safety rules are in the first manifest bank. The shared-pool sets are strictly later, positive and non-regex, bounded at 30,000 extra slots. Chromium [loads sets in manifest order and prefers earlier sets when the global capacity is exhausted](https://chromium.googlesource.com/chromium/src/+/41c1974ee45429b56c6d0872d8ef010b1c7640a3/extensions/browser/api/declarative_net_request/rules_monitor_service.cc); it may omit these later sets in a crowded profile. The owner’s actual profile capacity is unknown until reload. No extra regex capacity is assumed.
 
 All new GPL sources and publisher identities are in [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES.md). Peter Lowe’s feed is for this local noncommercial deployment only; the package tool rejects it and `--redistributable` omits it explicitly.
@@ -155,7 +155,7 @@ One row may have more than one partial reason; these counts are not additional d
 | easylist | $popup condition omitted alongside supported types | 1 |
 | url-tracking | $removeparam main-frame GET only | 1977 |
 
-## Loss measurement — expanded build
+## Loss measurement — expanded, subsumption-optimized build
 
 Source rows exclude comments, headers and blank lines. Each is counted once: represented in the guaranteed bank, duplicate/already covered, control/exception, optional shared-pool row, or dropped. Partial rows are a subset of represented/duplicate rows, not additional rows.
 Native slots are DNR rules touched or attributed to a source. A folded host group can represent thousands of rows; one source regex can use several slots. Shared slots may be counted for more than one source. The manifest's enabled static-rule count is authoritative, not the sum of this column.
@@ -172,17 +172,17 @@ Optional shared-pool rows require their later manifest ruleset to be enabled by 
 | adguard-cname-ads | 15043 | 14822 | 221 | 0 | 15043 | 0 | 6 | 0 | 0 |
 | adguard-cname-trackers | 293911 | 130773 | 163138 | 0 | 293911 | 0 | 6 | 0 | 0 |
 | adguard-clickthroughs | 39995 | 39768 | 206 | 0 | 0 | 21 | 2 | 0 | 0 |
-| easyprivacy | 56938 | 56853 | 4 | 2 | 31 | 79 | 9321 | 0 | 0 |
-| easylist | 80290 | 51869 | 0 | 1 | 3 | 28420 | 3874 | 0 | 0 |
+| easyprivacy | 56938 | 56841 | 16 | 2 | 31 | 79 | 9313 | 0 | 0 |
+| easylist | 80290 | 51840 | 29 | 1 | 3 | 28420 | 3867 | 0 | 0 |
 | url-tracking | 2749 | 1851 | 126 | 74 | 1977 | 698 | 746 | 0 | 0 |
-| ublock-unbreak | 2573 | 1360 | 49 | 269 | 142 | 895 | 1329 | 0 | 0 |
-| ublock-privacy | 1882 | 877 | 212 | 13 | 162 | 780 | 938 | 0 | 0 |
-| ublock-filters | 24014 | 3830 | 477 | 46 | 506 | 19661 | 3516 | 0 | 0 |
-| adguard-tracking | 503444 | 373708 | 126445 | 21 | 365604 | 2069 | 6957 | 1201 | 1200 |
-| adguard-base | 140249 | 3549 | 66888 | 135 | 305 | 64546 | 3133 | 5131 | 5133 |
+| ublock-unbreak | 2573 | 1330 | 79 | 269 | 142 | 895 | 1300 | 0 | 0 |
+| ublock-privacy | 1882 | 835 | 254 | 13 | 162 | 780 | 896 | 0 | 0 |
+| ublock-filters | 24014 | 3754 | 553 | 46 | 573 | 19661 | 3443 | 0 | 0 |
+| adguard-tracking | 503444 | 372866 | 128114 | 21 | 365916 | 2069 | 7131 | 374 | 374 |
+| adguard-base | 140249 | 3526 | 67229 | 135 | 504 | 64546 | 3118 | 4813 | 4815 |
 | adguard-url | 2791 | 1 | 1884 | 29 | 1883 | 877 | 735 | 0 | 0 |
-| peter-lowe | 3574 | 193 | 3301 | 0 | 0 | 80 | 1 | 0 | 0 |
-| hagezi-pro | 229568 | 6772 | 222750 | 0 | 0 | 46 | 1 | 0 | 0 |
+| peter-lowe | 3574 | 176 | 3318 | 0 | 0 | 80 | 1 | 0 | 0 |
+| hagezi-pro | 229568 | 6764 | 222758 | 0 | 0 | 46 | 1 | 0 | 0 |
 
 ## Unsupported options (source rows)
 
@@ -444,27 +444,30 @@ One row may have more than one partial reason; these counts are not additional d
 | ublock-privacy | conservative modifier exception scope | 26 |
 | ublock-privacy | local surrogate subject to ordinary allows and higher-priority safety/host blocks | 9 |
 | ublock-privacy | main-frame GET literal query removal with compatibility brakes | 127 |
+| ublock-filters | already-covered narrowed option or resource scope | 68 |
 | ublock-filters | Chrome case-insensitive response-header value matching | 3 |
 | ublock-filters | conservative modifier exception scope | 219 |
 | ublock-filters | local surrogate subject to ordinary allows and higher-priority safety/host blocks | 177 |
 | ublock-filters | main-frame GET literal query removal with compatibility brakes | 4 |
-| ublock-filters | narrowed option or resource scope | 103 |
-| adguard-tracking | bare mail-pixel substring narrowed to destination hostname | 365420 |
-| adguard-tracking | conservative modifier exception scope | 53 |
-| adguard-tracking | local surrogate subject to ordinary allows and higher-priority safety/host blocks | 118 |
+| ublock-filters | narrowed option or resource scope | 102 |
+| adguard-tracking | already-covered narrowed option or resource scope | 1277 |
+| adguard-tracking | bare mail-pixel substring narrowed to destination hostname | 364428 |
+| adguard-tracking | conservative modifier exception scope | 79 |
+| adguard-tracking | local surrogate subject to ordinary allows and higher-priority safety/host blocks | 119 |
 | adguard-tracking | narrowed option or resource scope | 13 |
+| adguard-base | already-covered narrowed option or resource scope | 186 |
 | adguard-base | Chrome case-insensitive response-header value matching | 1 |
-| adguard-base | conservative modifier exception scope | 88 |
-| adguard-base | local surrogate subject to ordinary allows and higher-priority safety/host blocks | 197 |
-| adguard-base | narrowed option or resource scope | 19 |
+| adguard-base | conservative modifier exception scope | 98 |
+| adguard-base | local surrogate subject to ordinary allows and higher-priority safety/host blocks | 203 |
+| adguard-base | narrowed option or resource scope | 16 |
 | adguard-url | main-frame GET literal query removal with compatibility brakes | 1883 |
 
-Build total: 36333 static slots = 30000 / 30000 guaranteed + 6333 conditional on the shared pool; 938 regex slots / 1000 (reviewed ceiling 938).
+Build total: 35189 static slots = 30000 / 30000 guaranteed + 5189 conditional on the shared pool; 938 regex slots / 1000 (reviewed ceiling 938).
 
 ## Qualification
 
 - Full Node browser unit suite: **585/585 passed** at the list candidate; focused native conversion fixture: **18/18 passed** on Chrome 158.0.8127.108.
-- Actual expanded artifact in a disposable Chrome profile: all 20 enabled rulesets read back, all **938/938** regexes accepted by Chrome's native API with the exact packaged conditions. Chrome reported 293,667 additional available static rules after enabling the 6,333 shared-pool rules.
-- Lab card, 20 loads per configuration: **all 105 case outcomes unchanged** (35 each). Plain Chrome 26/35 tracked, Standard 6/35, Strict 4/35, before and after. The measured pre-expansion Standard card here is 6/35 rather than the older 7/35 result; case identity comparison, not a rounded score, is the gate.
-- Real sites: **60/60 attempted, 35 paired usable**. Third-party identifier-receiving parties 17 → 12, identifier-bearing requests received 51 → 33, third-party reached requests 1,058 → 911, extension-blocked requests 291 → 567; no reference-listed ad/tracker or malware hosts reached in either paired arm. The other 25 include headless refusals and two after-only network errors (Bon Appétit timed out, CNET socket not connected); they are not zeros. Eleven paired view/timing candidates had incomplete after loads; the observed partial-page differences require a longer-settle review before a clean no-break claim. No imported CSP matches any sample homepage. Most suspect pages had no increase in extension-blocked destinations at all; that is evidence against a deterministic new block, not proof of completed rendering.
-- Outstanding at this checkpoint: the full Chrome fixture retry, direct interleaved cost comparison, and targeted site-render rechecks. Concurrent headless runs saturated this Mac (0% CPU idle); the first cost run was stopped rather than publish a meaningless latency measurement. The initial full Chrome suite hit IPC timeouts; its generated fixture rulesets, cosmetic data, content scripts and runtime chunks were byte-identical to the before build aside from generated metadata.
+- Initial expanded artifact (before exact subsumption) in a disposable Chrome profile: all 20 enabled rulesets read back, all **938/938** regexes accepted by Chrome's native API with the exact packaged conditions. Chrome reported 293,667 additional available static rules after enabling the 6,333 shared-pool rules.
+- Initial expanded artifact lab card, 20 loads per configuration: **all 105 case outcomes unchanged** (35 each). Plain Chrome 26/35 tracked, Standard 6/35, Strict 4/35, before and after. The measured pre-expansion Standard card here is 6/35 rather than the older 7/35 result; case identity comparison, not a rounded score, is the gate.
+- Initial expanded artifact real sites: **60/60 attempted, 35 paired usable**. Third-party identifier-receiving parties 17 → 12, identifier-bearing requests received 51 → 33, third-party reached requests 1,058 → 911, extension-blocked requests 291 → 567; no reference-listed ad/tracker or malware hosts reached in either paired arm. The other 25 include headless refusals and two after-only network errors (Bon Appétit timed out, CNET socket not connected); they are not zeros. Eleven paired view/timing candidates had incomplete after loads; the observed partial-page differences require a longer-settle review before a clean no-break claim. No imported CSP matches any sample homepage. Most suspect pages had no increase in extension-blocked destinations at all; that is evidence against a deterministic new block, not proof of completed rendering.
+- Initial cost comparison: 300 alternating rounds did not achieve the lab’s 5% absolute-median precision under the concurrent Mac load. Clean page before 41.55 ms [37.7, 45.5], expanded 45.3 ms [41.3, 48.6]; tracker page before 81.8 ms [77.2, 88.3], expanded 90.75 ms [81.3, 97.1]. This was not a passing performance gate. Exact priority/host/path subsumption then removed 1,144 redundant static slots with identical per-source represented totals; a matched-parent direct test is in progress. The initial full Chrome suite hit IPC timeouts; its fixture rulesets, cosmetic data, content scripts and runtime chunks were byte-identical to the before build aside from generated metadata. Outstanding: final native/full-suite checks, cost and targeted render rechecks.
