@@ -924,7 +924,7 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
     throw new Error("Parameter-quarantine acknowledgments must be bounded literal parameter names");
   }
   const prepared = prepareFilterPolicy(filters);
-  const cosmeticData = cosmetics.compileCosmetics(FILTER_LISTS.filter(f => !f.kind && filters && filters[f.id]).map(f => filters[f.id].text));
+  const cosmeticData = cosmetics.compileCosmetics([cosmetics.reviewedSiteRules(), ...FILTER_LISTS.filter(f => !f.kind && filters && filters[f.id]).map(f => filters[f.id].text)]);
   let compiledParams;
   try {
     compiledParams = parameters.compileRemoveParams(filters && filters["url-tracking"] ? filters["url-tracking"].text : "",

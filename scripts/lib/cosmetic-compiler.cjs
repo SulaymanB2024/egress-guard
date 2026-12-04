@@ -99,4 +99,4 @@ function splitForPage(data) {
     worker: {...shared, rules, genericRules: []},
   };
 }
-module.exports = {compileCosmetics, splitForPage, canonicalSelector, MAX_RULES};
+module.exports = {compileCosmetics, splitForPage, canonicalSelector, MAX_RULES, reviewedSiteRules: cosmetic.reviewedSiteRules};
