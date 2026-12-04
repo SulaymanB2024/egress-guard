@@ -238,10 +238,9 @@ for (let i = 0; i < ${HSTS_BITS}; i++) { const img = new Image(); img.onload = i
   },
   {
     id: "cookie-sync", title: "Cookie syncing", category: "Identifier sharing",
-    mechanism: "A tracker redirects its pixel to a partner with its own user ID in the address, so the partner can join the two IDs.",
-    cases: [{name: "listed", listed: true, host: "ib.adnxs.com", partner: "match.adsrvr.org", hosts: ["ib.adnxs.com", "match.adsrvr.org"], journey: "single"},
-      {name: "unlisted", listed: false, host: UNLISTED, partner: "sync.partnerly.test", hosts: [UNLISTED, "sync.partnerly.test"], journey: "single"}],
-    verdict: "carried",
+    mechanism: "A tracker redirects its pixel to a partner with its own user ID in the address, on site A and again on site B. Tracked only when the partner gets the same ID both times: a fresh ID per visit gives it nothing to join.",
+    cases: [{name: "listed", listed: true, host: "ib.adnxs.com", partner: "match.adsrvr.org", hosts: ["ib.adnxs.com", "match.adsrvr.org"], journey: "cross-site"},
+      {name: "unlisted", listed: false, host: UNLISTED, partner: "sync.partnerly.test", hosts: [UNLISTED, "sync.partnerly.test"], journey: "cross-site"}],
     page: (t) => `<img src="https://${t.host}/getuid?sync=1" alt="">`,
     routes: {
       "/getuid": (req, res, url, t) => {
