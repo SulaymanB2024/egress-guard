@@ -80,7 +80,11 @@ storage quota override does not change `navigator.storage.estimate()`, so quota 
 
 **Adversaries.** `--adversaries` loads public fingerprinting pages in fresh profiles. If every fresh profile gets the
 same ID, clearing everything did not make the visitor new. Chrome runs headless as itself, so headless scores are the
-same in every configuration; what matters is the difference a configuration makes.
+same in every configuration; what matters is the difference a configuration makes. CreepJS also prints a hash per
+section (Navigator, Screen, Canvas 2d, Fonts and 19 more); the run sorts them per configuration into sections that vary
+between fresh profiles and sections that stay stable, and names the stable ones that are not stock Chrome's. With one
+person behind the browser a stable section links visits whether or not it matches stock Chrome, so the count to drive
+down is the stable one.
 
 **Real sites.** `--real-sites` loads each home page in `data/real-sites.json` (a fixed sample, dated) once in plain
 Chrome and once in Standard, each in a fresh headless profile deleted as soon as the site is done, and records every
