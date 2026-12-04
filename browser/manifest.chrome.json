@@ -51,6 +51,7 @@
       "js": [
         "core/psl-data.js",
         "core/hosts.js",
+        "page-hygiene.js",
         "core/selectors.js",
         "core/picker.js",
         "core/cosmetic-data.js",
