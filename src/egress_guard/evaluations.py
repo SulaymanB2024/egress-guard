@@ -6,7 +6,6 @@ unit tests establish browser anonymity. Run with a matching source checkout.
 from __future__ import annotations
 
 import argparse
-from collections import Counter
 from datetime import datetime, timezone
 import json
 import os
@@ -19,10 +18,10 @@ import tempfile
 import threading
 import time
 import uuid
+from .evaluation_outcome import PROFILES, STATUSES, complete_checks, summarize
+from .fingerprint_report import summarize_fingerprint
+from .evaluation_store import MAX_REPORT, read_json, publish
 
-PROFILES = ("quick", "core", "browser", "fingerprint")
-STATUSES = ("PASS", "FAIL", "LEAK", "ERROR", "NOT_TESTED")
-MAX_REPORT = 1024 * 1024
 
 
 def check(identifier, profile, name, status, detail, *, duration_ms=0, findings=None):
@@ -30,13 +29,6 @@ def check(identifier, profile, name, status, detail, *, duration_ms=0, findings=
         raise ValueError("Unknown evaluation status")
     return {"id": identifier, "profile": profile, "name": name, "status": status,
             "duration_ms": duration_ms, "detail": detail, "findings": findings or []}
-
-
-def summarize(checks):
-    counts = Counter(row["status"] for row in checks)
-    status = ("FAIL" if counts["FAIL"] or counts["ERROR"] else "ATTENTION" if counts["LEAK"]
-              else "INCOMPLETE" if counts["NOT_TESTED"] or not checks else "PASS")
-    return status, {key.lower(): counts[key] for key in STATUSES}
 
 
 def run_command(command, root, *, timeout=120):
@@ -90,57 +82,6 @@ def outcome(result):
     return ("PASS", "All required controls passed.") if result["exit_code"] == 0 else ("FAIL", f"The check exited with status {result['exit_code']}; rerun it for diagnostics.")
 
 
-def read_json(path):
-    with Path(path).open("rb") as stream:
-        raw = stream.read(MAX_REPORT + 1)
-    if len(raw) > MAX_REPORT:
-        raise ValueError("Report too large")
-    value = json.loads(raw)
-    if not isinstance(value, dict):
-        raise ValueError("Expected report object")
-    return value
-
-
-def publish(report, directory):
-    """Replace only our private report; never mutate learning or filtering state."""
-    directory = Path(directory)
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if directory.is_symlink() or not directory.is_dir():
-        raise ValueError("Evaluation directory must be a real directory")
-    os.chmod(directory, 0o700)
-    payload = (json.dumps(report, indent=2, allow_nan=False) + "\n").encode()
-    if len(payload) > MAX_REPORT:
-        raise ValueError("Report too large")
-    latest = directory / "latest.json"
-    if latest.is_file() and not latest.is_symlink():
-        try:
-            prior = read_json(latest)
-            if prior.get("schema") == 1:
-                _atomic(directory / "previous.json", (json.dumps(prior, allow_nan=False) + "\n").encode())
-                old = {row["id"]: row["status"] for row in prior.get("checks", [])}
-                report["changes"] = [{"id": row["id"], "before": old[row["id"]], "after": row["status"]}
-                                     for row in report["checks"] if row["id"] in old and old[row["id"]] != row["status"]]
-                payload = (json.dumps(report, indent=2, allow_nan=False) + "\n").encode()
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
-    _atomic(latest, payload)
-    return latest
-
-
-def _atomic(target, payload):
-    fd, name = tempfile.mkstemp(prefix=".evaluation-", dir=target.parent)
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            os.fchmod(stream.fileno(), 0o600)
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(name, target)
-    finally:
-        if os.path.exists(name):
-            os.unlink(name)
-
-
 def evaluate(root, profiles, *, python=sys.executable, chrome=None, extension=None, creepjs=None):
     root = Path(root).resolve()
     if not (root / "tests/privacy_lab.py").is_file() or not (root / "scripts/qualify-channel-lab.py").is_file():
@@ -175,7 +116,8 @@ def evaluate(root, profiles, *, python=sys.executable, chrome=None, extension=No
             if node:
                 command("browser-contracts", "quick", "Browser protocol and fingerprint measurement controls",
                         [node, "--test", "tests/browser/protocol-benchmark.test.cjs", "tests/browser/gpc.test.cjs",
-                         "tests/browser/privacy-hardening.test.cjs", "tests/browser/fingerprint-lab.test.mjs"])
+                         "tests/browser/privacy-hardening.test.cjs", "tests/browser/fingerprint-lab.test.mjs",
+                         "tests/browser/fingerprint-registry.test.mjs"])
             else:
                 rows.append(check("browser-contracts", "quick", "Browser contracts", "NOT_TESTED", "Node is unavailable."))
         if "core" in profiles:
@@ -193,7 +135,7 @@ def evaluate(root, profiles, *, python=sys.executable, chrome=None, extension=No
                     if residual:
                         rows.append(check(identifier + "-residual", "core", "First-party identity survives the proxy", "LEAK", residual))
                         report["exposures"].append({"id": identifier + "-residual", "surface": "First-party encrypted identifiers",
-                                                    "status": "EXPOSED", "detail": residual})
+                                                    "status": "EXPOSED", "detail": residual, "profile": "core"})
                 except (OSError, ValueError):
                     row.update(status="ERROR", detail="The harness did not produce a valid qualification report.")
         for profile in ("browser", "fingerprint"):
@@ -226,6 +168,8 @@ def evaluate(root, profiles, *, python=sys.executable, chrome=None, extension=No
                 native_checks = native.get("checks", [])
                 if not native.get("nativeExecuted") or not native_checks:
                     raise ValueError("No native checks")
+                if profile == "fingerprint" and native.get("lab"):
+                    report["fingerprint_lab"] = summarize_fingerprint(native)
                 if profile == "browser" and isinstance(native.get("artifact"), dict):
                     report["browser_artifact"] = native["artifact"]
                     attestation = native.get("nativeRegex", {})
@@ -238,7 +182,7 @@ def evaluate(root, profiles, *, python=sys.executable, chrome=None, extension=No
                         raise ValueError("Invalid check status")
                     rows.append(check(f"{profile}-{index}", profile, str(row.get("name", row.get("id", "Native control")))[:160],
                                       state, str(row.get("detail", "Native control result"))[:1200]))
-                report["exposures"].extend(native.get("exposures", []))
+                report["exposures"].extend({**row, "profile": profile} for row in native.get("exposures", []) if isinstance(row, dict))
                 if profile == "fingerprint" and native.get("creepjsSource"):
                     report["tools"] = {"creepjs": native["creepjsSource"]}
                 if result["exit_code"] not in (0, 2) and native.get("qualification") != "FAIL":
@@ -247,6 +191,7 @@ def evaluate(root, profiles, *, python=sys.executable, chrome=None, extension=No
                     rows.append(check(profile + "-completion", profile, "Native evaluation completion", "ERROR", "The native harness did not complete."))
             except (OSError, ValueError, TypeError):
                 rows.append(check(profile, profile, "Native " + profile + " evaluation", "ERROR", "No complete native result was produced; no protection credit was given."))
+    rows[:] = complete_checks(rows)
     report["status"], report["summary"] = summarize(rows)
     return report
 

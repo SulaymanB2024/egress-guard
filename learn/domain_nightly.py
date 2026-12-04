@@ -10,6 +10,7 @@ import argparse
 from contextlib import closing
 import json
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -123,7 +124,11 @@ def _run(args, db, side) -> int:
     # self-contained copy is read and retired before reference downloads begin.
     with tempfile.TemporaryDirectory(prefix=".ledger-input-", dir=work) as temporary:
         copy = Path(temporary) / "ledger.sqlite3"
-        domain_sources.backup_sqlite(domain_sources.LEDGER, copy)
+        try:
+            domain_sources.backup_sqlite(domain_sources.LEDGER, copy)
+        except (sqlite3.Error, OSError, TimeoutError) as error:
+            print(f"ledger snapshot unavailable ({type(error).__name__}); using DNS logs and learning store", flush=True)
+            copy = None
         hosts = domain_sources.collect_hosts(copy, domain_sources.dns_log_paths(), db, side)
     if not args.no_network:
         for step in (domain_sources.refresh_nrd, domain_sources.refresh_tranco, domain_sources.refresh_ip2asn):

@@ -12,16 +12,20 @@ const QUIET_FLAGS = ["--no-first-run", "--no-default-browser-check", "--disable-
   "--metrics-recording-only", "--disable-breakpad", "--password-store=basic", "--use-mock-keychain"];
 
 /** Launch Chrome with a throwaway profile. Headed mode is opt-in for native permission prompts. */
-export function launch({bin = DEFAULT_CHROME, profile, args = [], timeout = 90000, headless = true}) {
+export function launch({bin = DEFAULT_CHROME, profile, args = [], timeout = 90000, headless = true, detached = true}) {
   if (!profile || !fs.existsSync(profile)) throw new Error("launch needs an existing throwaway profile directory");
   const child = spawn(bin, [...(headless ? ["--headless"] : []), "--remote-debugging-pipe", "--enable-unsafe-extension-debugging", `--user-data-dir=${profile}`,
-    ...QUIET_FLAGS, ...args, "about:blank"], {stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], detached: true});
+    ...QUIET_FLAGS, ...args, "about:blank"], {stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], detached});
   let stderr = "";
   child.stderr.on("data", (d) => { stderr += d; if (stderr.length > 200000) stderr = stderr.slice(-100000); });
   const toChrome = child.stdio[3], fromChrome = child.stdio[4];
   let inbox = Buffer.alloc(0), nextId = 0;
   const waiting = new Map();
   const listeners = new Map();
+  child.once("exit", () => {
+    for (const pending of waiting.values()) pending.reject(new Error("Chrome exited"));
+    waiting.clear();
+  });
   fromChrome.on("data", (chunk) => {
     inbox = Buffer.concat([inbox, chunk]);
     let end;
@@ -51,7 +55,7 @@ export function launch({bin = DEFAULT_CHROME, profile, args = [], timeout = 9000
   async function close() {
     try { await Promise.race([cdp("Browser.close"), sleep(5000)]); } catch {}
     await sleep(500);
-    try { process.kill(-child.pid, "SIGKILL"); } catch { try { child.kill("SIGKILL"); } catch {} }
+    try { if (detached) process.kill(-child.pid, "SIGKILL"); else child.kill("SIGKILL"); } catch {}
   }
   return {cdp, on, evaluate, close, child, stderr: () => stderr};
 }
@@ -71,4 +75,19 @@ export async function waitFor(fn, ms = 20000, step = 200) {
   const end = Date.now() + ms;
   while (Date.now() < end) { try { if (await fn()) return true; } catch {} await sleep(step); }
   return false;
+}
+
+/** A target can exist before a large MV3 bundle has evaluated its final hook. */
+export async function waitForBackground(browser, sessionId, {timeout = 20000, step = 100} = {}) {
+  const failures = [];
+  browser.on("Runtime.exceptionThrown", (params, sourceSession) => {
+    if (sourceSession !== sessionId || failures.length >= 3) return;
+    const detail = params.exceptionDetails;
+    failures.push(String(detail?.exception?.description || detail?.text || "startup exception").slice(0, 240));
+  });
+  await browser.cdp("Runtime.enable", {}, sessionId);
+  const present = await waitFor(() => browser.evaluate(sessionId,
+    "Boolean(globalThis.__EGBackground&&typeof globalThis.__EGBackground.ready?.then==='function')"), timeout, step);
+  if (!present) throw Error("Companion background startup hook unavailable after bounded wait" + (failures.length ? ": " + failures.join("; ") : "."));
+  return browser.evaluate(sessionId, "globalThis.__EGBackground.ready.then(()=>true)");
 }

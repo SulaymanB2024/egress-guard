@@ -12,11 +12,13 @@
  *     preserved.
  * Worker JavaScript is outside this script, so HTTP/JS agreement is not asserted for workers.
  *
- * Shaped like a native accessor as far as is cheap: an enumerable, configurable getter on Navigator.prototype (never an
- * own property of navigator), whose function is a bound native function (Boolean bound to true). So its toString()
- * reads "function () { [native code] }", it has no prototype and length 0, its name is set to the native-looking
- * "get globalPrivacyControl", and calling it never puts an extension frame on the stack. A script can still tell it
- * from a native getter (the toString lacks the name; it does not throw on a foreign receiver).
+ * Receiver validation delegates to a captured native Navigator getter. No
+ * instanceof/prototype guess is used: real cross-realm Navigators remain valid,
+ * while forged objects, null and undefined follow the native brand check. When
+ * Chrome supplies the false GPC getter, its original getter is the validator;
+ * otherwise the native userAgent getter supplies the platform-object check.
+ * Existing true values and unmodifiable/explicit choices remain preserved.
+ * The replacement remains detectable JavaScript, not native stealth.
  * This is an extension-defined signal, NOT native GPC, fingerprint resistance,
  * proof of a site's compliance, or a worker shim. No DNT preference is changed. */
 (function () {
@@ -34,8 +36,27 @@
     } else if ("globalPrivacyControl" in navigator) {
       return;
     }
-    const get = Boolean.bind(null, true);
-    Object.defineProperty(get, "name", {value: "get globalPrivacyControl", configurable: true});
+    const native = getter => typeof getter === "function" && Function.prototype.toString.call(getter).includes("[native code]");
+    const invoke = Reflect.apply;
+    const branded = getter => {
+      if (!native(getter)) return false;
+      try { invoke(getter, navigator, []); } catch { return false; }
+      // Bound JavaScript also stringifies as native. It cannot be accepted as
+      // the validator unless it actually rejects a non-platform receiver.
+      try { invoke(getter, {}, []); return false; } catch (error) { return error instanceof TypeError; }
+    };
+    const nativeGpc = existing && branded(existing.get) ? existing.get : null;
+    const nativeBrand = nativeGpc || Object.getOwnPropertyDescriptor(proto, "userAgent")?.get;
+    // Without a genuine platform getter, leave the property alone rather than
+    // silently installing an accessor that accepts arbitrary JavaScript objects.
+    if (!branded(nativeBrand)) return;
+    const get = nativeGpc ? new Proxy(nativeGpc, {apply(target, receiver) {
+      invoke(target, receiver, []);
+      return true;
+    }}) : Object.getOwnPropertyDescriptor({get globalPrivacyControl() {
+      invoke(nativeBrand, this, []);
+      return true;
+    }}, "globalPrivacyControl").get;
     Object.defineProperty(proto, "globalPrivacyControl", {get, set: undefined, configurable: true, enumerable: true});
   } catch (e) { /* frozen prototype: nothing to do */ }
 })();

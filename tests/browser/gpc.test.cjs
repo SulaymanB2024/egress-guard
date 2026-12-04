@@ -5,7 +5,9 @@ const fs = require("node:fs"), path = require("node:path"), vm = require("node:v
 const source = fs.readFileSync(path.join(__dirname, "../../browser/page-gpc.js"), "utf8");
 function realm(setup = "") {
   const ctx = vm.createContext({});
-  vm.runInContext("class Navigator {}\nglobalThis.Navigator = Navigator; globalThis.navigator = new Navigator();\n" + setup, ctx);
+  // Map's native size getter provides a genuine VM platform-brand stand-in.
+  // Actual Navigator and cross-realm behavior is qualified in real Chrome.
+  vm.runInContext("class Navigator extends Map {}\nObject.defineProperty(Navigator.prototype,'userAgent',{get:Object.getOwnPropertyDescriptor(Map.prototype,'size').get,configurable:true});\nglobalThis.Navigator = Navigator; globalThis.navigator = new Navigator();\n" + setup, ctx);
   return ctx;
 }
 const evaluate = (ctx, code) => vm.runInContext(code, ctx);
@@ -86,8 +88,20 @@ test("frozen prototypes, missing document Navigator and re-injection fail safely
   assert.equal(evaluate(twice, "Object.getOwnPropertyDescriptor(Navigator.prototype, 'globalPrivacyControl').get === first"), true);
 });
 
-test("GPC fallback remains explicitly distinguishable from a native branded accessor", () => {
+test("GPC fallback validates receivers through the captured native brand getter", () => {
   const ctx = realm(); evaluate(ctx, source);
-  assert.equal(evaluate(ctx, "Object.getOwnPropertyDescriptor(Navigator.prototype, 'globalPrivacyControl').get.call({})"), true,
-    "this known WebIDL-brand difference must not be described as native stealth or full conformance");
+  for (const receiver of ["{}", "null", "undefined", "Navigator.prototype", "Object.create(Navigator.prototype)"]) {
+    assert.throws(() => evaluate(ctx, `Reflect.apply(Object.getOwnPropertyDescriptor(Navigator.prototype,'globalPrivacyControl').get,${receiver},[])`), /incompatible|Illegal|called on/i);
+  }
+  assert.equal(evaluate(ctx, "Object.getOwnPropertyDescriptor(Navigator.prototype,'globalPrivacyControl').get.call(navigator)"), true);
+  const absent = realm("delete Navigator.prototype.userAgent;");
+  evaluate(absent, source);
+  assert.equal(evaluate(absent, "'globalPrivacyControl' in navigator"), false, "without a genuine brand getter, no unbranded replacement is installed");
+});
+
+test("a Boolean-bound accessor is not mistaken for a branded native GPC getter", () => {
+  const ctx = realm("Object.defineProperty(Navigator.prototype,'globalPrivacyControl',{get:Boolean.bind(null,false),configurable:true});");
+  evaluate(ctx, source);
+  assert.equal(evaluate(ctx, "navigator.globalPrivacyControl"), true);
+  assert.throws(() => evaluate(ctx, "Object.getOwnPropertyDescriptor(Navigator.prototype,'globalPrivacyControl').get.call({})"), /incompatible|Illegal|called on/i);
 });

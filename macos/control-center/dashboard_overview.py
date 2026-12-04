@@ -94,22 +94,33 @@ def app_name(process):
 
 
 class Cached:
-    """One value per key, recomputed after `ttl` seconds. Errors are not cached."""
+    """Bounded values with per-entry expiry. Errors are not cached."""
 
-    def __init__(self, clock):
+    def __init__(self, clock, max_entries=64):
         self.clock = clock
         self.lock = threading.Lock()
         self.values = {}
+        self.max_entries = max_entries
+
+    def _expire(self, now):
+        for key, (expires, _) in list(self.values.items()):
+            if expires <= now:
+                del self.values[key]
 
     def get(self, key, ttl, compute):
         now = self.clock()
         with self.lock:
+            self._expire(now)
             hit = self.values.get(key)
-            if hit and now - hit[0] < ttl:
+            if hit:
                 return hit[1]
         value = compute()
         with self.lock:
-            self.values[key] = (now, value)
+            self._expire(self.clock())
+            self.values.pop(key, None)
+            while len(self.values) >= self.max_entries:
+                del self.values[next(iter(self.values))]
+            self.values[key] = (self.clock() + ttl, value)
         return value
 
 
@@ -276,8 +287,12 @@ class Overview:
         now = self.clock()
         today = self.today()
         blocked = today.get("by_layer", {}).get("proxy") if today.get("available") else None
-        return self.cache.get(("layers", json.dumps(proxy, sort_keys=True), blocked), 20, lambda: [
-            self._companion_layer(now), self._proxy_layer(proxy, now, blocked), self._dns_layer(now)])
+        # Probe health by routing state, not by a monotonically increasing count.
+        state = {key: bool(proxy.get(key)) for key in ("system_ok", "route_ok", "paused")}
+        layers = self.cache.get(("layers", json.dumps(state, sort_keys=True)), 20, lambda: [
+            self._companion_layer(now), self._proxy_layer(state, now, None), self._dns_layer(now)])
+        # A fresh count must not mutate the cached probe result.
+        return [{**row, "value": blocked} if row["id"] == "proxy" else dict(row) for row in layers]
 
     # ---------- Today ----------
 
@@ -293,8 +308,11 @@ class Overview:
 
     @staticmethod
     def _reason(host, process, layer, learned, classify):
-        if host in learned or any(host.endswith("." + item) for item in learned if item):
-            return "learned"
+        suffix = host
+        while suffix:
+            if suffix in learned:
+                return "learned"
+            suffix = suffix.partition(".")[2]
         try:
             source = classify(host, process) if classify else None
         except Exception:
@@ -346,6 +364,7 @@ class Overview:
         if rows is None:
             return {"available": False, "day": day}
         before = self._today_counts(yesterday) or []
+        dns = self._dns_counts(day)
         learned = self._learned_hosts()
         try:
             classify = self.classifier()
@@ -356,6 +375,10 @@ class Overview:
         by_layer = {"proxy": 0, "dns": 0}
         memo = {}
         for process, host, side, count in self._dedupe(rows, day):
+            # Filter telemetry replaces the ledger's partial DNS observations in
+            # every breakdown, not just the layer total.
+            if side == "dns" and dns is not None:
+                continue
             by_layer[side] += count
             key = (host, side, process)
             if key not in memo:
@@ -368,14 +391,8 @@ class Overview:
             if side == "proxy":  # the DNS filter cannot tell which app asked
                 name = app_name(process)
                 apps[name] = apps.get(name, 0) + count
-        dns = self._dns_counts(day)
         if dns is not None:
             # Replace the ledger's partial DNS rows with the filter's own count: threats first, the rest as DNS lists.
-            for key in ("dns",):
-                reasons[key] = {"count": 0, "hosts": set()}
-            for host, entry in list(hosts.items()):
-                if entry["reason"] == "dns":
-                    del hosts[host]
             refused, threats = dns
             reasons["threats"]["count"] += threats
             reasons["dns"]["count"] = max(0, refused - threats)

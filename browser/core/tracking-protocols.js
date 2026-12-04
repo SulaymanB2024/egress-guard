@@ -8,7 +8,7 @@
   "use strict";
 
   const SCHEMA = 1;
-  const MAX_RULES = 32;
+  const MAX_RULES = 40;
   const MAX_INTEGER = 2147483647;
   const OBSERVED = "2026-11-22";
   const COLLECT = ["image", "xmlhttprequest", "ping"];
@@ -44,7 +44,8 @@
         source("https://developers.google.com/static/tag-platform/learn/images/incoming-request.png"),
         source("https://developers.google.com/tag-platform/tag-manager/server-side/send-data"),
       ],
-      limitations: ["Literal v/tid query fields only; renamed, encoded, and body-only fields are not recognized.",
+      limitations: ["Literal v/tid fields and bounded single-percent-encoded field names/version are recognized; measurement IDs stay literal. Renamed and body-only fields are not recognized.",
+        "Like the existing literal rules, this uses field presence, not an assumption about first/last-key server parsing. Measurement-ID values are not decoded.",
         "The 4–16 uppercase-alphanumeric ID suffix is a conservative policy bound, not a universal vendor guarantee.",
         "Matching fields do not prove every request is tracking; the existing category and site controls apply."],
     },
@@ -154,7 +155,20 @@
     const orders = permutations(query.map((_, i) => i));
     // Separate order alternatives keep every individual regex below Chrome's compiled-memory limit.
     // Do not widen a value predicate, omit a required field, or use an allow rule to save regex slots.
-    return orders.map((order) => `${prefix}${order.map((index) => `${query[index].key}=${query[index].valuePattern}`).join(`&${SKIP_FIELDS}`)}${FIELD_END}`);
+    const literal = orders.map((order) => `${prefix}${order.map((index) => `${query[index].key}=${query[index].valuePattern}`).join(`&${SKIP_FIELDS}`)}${FIELD_END}`);
+    return entry.id === "ga4-query" ? [...literal, ...encodedGa4Patterns()] : literal;
+  }
+
+  function encodedGa4Patterns() {
+    // Four disjoint ID-length ranges, in two orders: eight bounded rules, never
+    // a combinatorial enumeration of encoded spellings. Keeping the short
+    // ranges separate satisfies Chrome's 2 KB compiled-program limit.
+    // Query parsing decodes each name/value once. Required field names and the
+    // exact version may use that encoding; the bounded literal ID is unchanged.
+    return [[4, 10], [11, 12], [13, 14], [15, 16]].flatMap(([low, high]) => {
+      const fields = ["(?:v|%76)=(?:2|%32)", `(?:t|%74)(?:i|%69)(?:d|%64)=G-[A-Z0-9]{${low},${high}}`];
+      return [[0, 1], [1, 0]].map(order => `${ANY_HTTP_QUERY}${SKIP_FIELDS}${fields[order[0]]}&${SKIP_FIELDS}${fields[order[1]]}${FIELD_END}`);
+    });
   }
 
   function singletonIdentityPatterns(entry) {

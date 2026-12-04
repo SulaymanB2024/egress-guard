@@ -26,3 +26,15 @@ structured status; older installations retain a bounded legacy-log fallback.
 See [the architecture audit](../../docs/audits/architecture-2026-12-03.md) for the
 remaining live/package differences and [privacy evaluations](../../docs/privacy-evaluation.md)
 for repeatable tests and interpretation.
+
+The native client reads `/api/connection` for one selected hostname: saved policy,
+bounded historical proxy decisions and attribution are separate fields. Unknown
+counts stay null; DNS totals do not identify apps or prove a proxy decision was
+stopped. Rule changes use the existing authenticated, CSRF-scoped action endpoint
+after explicit UI confirmation.
+
+Next consolidation boundary: extract the loopback admission, challenge/session
+and bounded request decoding into one shared transport module, with separate
+route adapters for the wheel and this runtime. Keep runtime-specific policy,
+scanner and maintenance imports out of that module. This increment shares the
+bounded JSON decoder; it does not merge the two application contracts.

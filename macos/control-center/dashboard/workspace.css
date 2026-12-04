@@ -1,0 +1,96 @@
+/* The investigation workspace shares the system tokens; no second design system. */
+.monitor-workspace {display:grid;grid-template-columns:minmax(0,1fr) 326px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--raised);min-height:660px}
+.monitor-destinations {min-width:0;display:flex;flex-direction:column}
+.monitor-controls {padding:20px 20px 16px;border-bottom:1px solid var(--line)}
+.monitor-search-form {display:flex;gap:8px;margin-bottom:16px}
+.monitor-search-form input {flex:1;background:var(--paper);border-color:transparent;min-height:36px}
+.monitor-search-form .btn {font-weight:400}
+.monitor-filters {display:flex;gap:4px;flex-wrap:wrap}
+.monitor-filters button {border:0;background:transparent;font:inherit;padding:6px 10px;color:var(--muted);border-radius:5px;cursor:pointer}
+.monitor-filters button[aria-pressed=true] {background:var(--sunken);color:var(--ink);font-weight:600}
+.monitor-list-head {display:flex;justify-content:space-between;gap:16px;padding:12px 20px 8px;font-size:12px;color:var(--muted)}
+.destination {width:100%;display:flex;align-items:center;gap:12px;text-align:left;background:transparent;color:var(--ink);border:0;border-bottom:1px solid var(--line);padding:12px 20px;min-height:62px;font:inherit;cursor:pointer}
+.destination:hover {background:var(--select)}
+.destination[aria-pressed=true] {background:var(--fill-primary);color:var(--on-primary)}
+.destination[aria-pressed=true] .muted {color:inherit;opacity:.78}
+.destination-symbol {flex:0 0 18px;font-size:22px;font-weight:400}
+.destination-identity {min-width:0;flex:1;display:grid;gap:2px}
+.destination-identity strong {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:500}
+.destination-identity .caption {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.destination-record {display:grid;text-align:right;gap:2px;font-variant-numeric:tabular-nums;flex:none}
+.monitor-list {max-height:640px;overflow:auto}
+.monitor-footer {padding:12px 20px;border-top:1px solid var(--line);margin-top:auto}
+.monitor-footer .text-link {display:inline-block;margin-top:6px}
+.monitor-inspector {background:var(--paper);border-left:1px solid var(--line);min-width:0}
+#monitor-detail {padding:24px;position:sticky;top:0}
+.inspector-placeholder-icon {font-size:32px;color:var(--muted);margin:24px 0 16px}
+#monitor-detail>h2 {font-size:18px;margin-bottom:8px}
+.inspector-title h2 {font-size:20px;line-height:1.4;overflow-wrap:anywhere;font-weight:600;letter-spacing:-.02em}
+.eyebrow {font-size:10px;letter-spacing:.08em;font-weight:600;color:var(--muted);margin-bottom:6px}
+.inspector-section {padding:20px 0;border-bottom:1px solid var(--line)}
+.inspector-section:last-child {border:0}
+.inspector-section h3 {font-size:12px;color:var(--muted);margin-bottom:10px;font-weight:500}
+.policy-decision {font-size:17px;font-weight:600;margin-bottom:8px}
+.inspector-actions {display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 8px}
+.inspector-actions .btn {white-space:normal;line-height:1.3;padding:6px 10px;font-weight:400}
+.inspector-counts {display:flex;gap:32px;margin:14px 0}
+.inspector-counts>div {display:grid;gap:2px}
+.inspector-counts strong {font-size:22px;font-weight:500;font-variant-numeric:tabular-nums}
+.decision-meter {height:4px;background:var(--line);margin:0 0 16px;border-radius:2px;overflow:hidden}
+.decision-meter span {height:100%;display:block;background:var(--ink)}
+.inspector-fact {margin-bottom:10px}
+.inspector-fact dt {font-size:12px;color:var(--muted);margin-bottom:2px}
+.inspector-fact dd {overflow-wrap:anywhere}
+.inspector-limitations {margin-top:16px;font-size:12px;color:var(--muted)}
+.inspector-limitations summary {cursor:pointer}
+.inspector-limitations p {margin-top:8px}
+.monitor-back {display:none}
+.workspace-archive {margin-top:24px;color:var(--muted)}
+.workspace-archive>summary {cursor:pointer;padding:12px 0;font-size:13px}
+.workspace-archive[open]>summary {margin-bottom:16px}
+.workspace-archive .block {color:var(--ink)}
+.lab-intro {max-width:640px;margin-bottom:24px}
+.lab-intro h2 {font-size:24px;letter-spacing:-.025em;margin-bottom:8px}
+.lab-intro p {color:var(--muted)}
+.lab-summary {display:flex;gap:24px;flex-wrap:wrap;margin:20px 0}
+.lab-summary>div {display:grid;gap:3px}
+.lab-summary strong {font-size:24px;font-weight:500;font-variant-numeric:tabular-nums}
+.lab-summary span {font-size:12px;color:var(--muted)}
+.lab-table th,.lab-table td {font-size:12px;vertical-align:top;padding:10px 12px}
+.lab-table td:first-child {font-weight:500}
+.lab-meta {display:flex;gap:16px;flex-wrap:wrap;margin:12px 0;color:var(--muted);font-size:12px}
+@media(min-width:1000px) {
+  .app-shell {grid-template-columns:190px minmax(0,1fr);max-width:none}
+  main {padding:0 32px 48px;max-width:none;min-width:0}
+  .topbar {height:76px;margin-bottom:0;border-bottom:1px solid var(--line)}
+  .topbar h1 {font-size:20px}
+  .sidebar {padding:24px 16px}
+  #overview>.status-block {padding:18px 0;margin-bottom:0;align-items:center}
+  #overview .status-main {display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+  #overview .status-line .word {font-size:14px;line-height:20px;letter-spacing:0}
+  #overview .status-line .dot {width:8px;height:8px}
+  #overview .status-fact {max-width:520px;font-size:12px;line-height:18px}
+  #overview .status-actions .btn {font-size:12px}
+}
+@media(max-width:999px) {
+  .monitor-workspace {grid-template-columns:minmax(0,1fr) 300px}
+  #monitor-detail {padding:20px}
+}
+@media(max-width:700px) {
+  .monitor-workspace {display:block;min-height:540px;margin:0 -20px}
+  .monitor-inspector {display:none;border:0}
+  .monitor-workspace.show-inspector .monitor-inspector {display:block}
+  .monitor-workspace.show-inspector .monitor-destinations {display:none}
+  .monitor-back {display:inline-flex;margin-bottom:24px;min-height:44px}
+  .monitor-list {max-height:none}
+  .monitor-controls {padding:16px 20px}
+  .monitor-filters {gap:0;justify-content:space-between}
+  .monitor-filters button {padding:8px;font-size:12px;min-height:40px}
+  .monitor-search-form input {min-height:44px;width:0}
+  .monitor-search-form .btn {min-height:44px}
+  .destination {min-height:68px}
+  #monitor-detail {position:static;min-height:620px;padding:20px}
+  .inspector-title h2 {font-size:22px}
+  .lab-intro h2 {font-size:22px}
+  .lab-summary {gap:16px}
+}

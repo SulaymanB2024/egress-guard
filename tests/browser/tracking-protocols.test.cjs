@@ -29,11 +29,11 @@ test("compiler emits only bounded static blocks with explicit methods/types and 
   const a = protocols.compile({firstId: 200, priority: 6});
   const b = protocols.compile({firstId: 200, priority: 6});
   assert.deepEqual(a, b);
-  assert.equal(a.rules.length, 29);
+  assert.equal(a.rules.length, 37);
   assert.equal(a.stats.families, 5);
   assert.equal(a.stats.signatures, 7);
   assert.equal(a.stats.regexRules, a.rules.length);
-  assert.deepEqual(a.rules.map((r) => r.id), Array.from({length: 29}, (_, i) => 200 + i));
+  assert.deepEqual(a.rules.map((r) => r.id), Array.from({length: 37}, (_, i) => 200 + i));
   for (const rule of a.rules) {
     assert.equal(rule.priority, 6);
     assert.deepEqual(rule.action, {type: "block"});
@@ -61,7 +61,7 @@ test("invalid allocation or priority fails before emitting any authority", () =>
     assert.throws(() => protocols.compile({priority}), /Invalid protocol priority/);
   }
   assert.throws(() => protocols.compile({firstId: 2147483647}), /budget/);
-  assert.equal(protocols.compile({firstId: 2147483619}).rules.at(-1).id, 2147483647);
+  assert.equal(protocols.compile({firstId: 2147483611}).rules.at(-1).id, 2147483647);
   for (const options of [null, [], 1, "test"]) assert.throws(() => protocols.compile(options));
 });
 
@@ -211,9 +211,8 @@ test("tracker-shaped strings inside a value, path, or fragment are not separate 
   }
 });
 
-test("encoded field names and opaque payloads remain explicit unrecognized cases", () => {
+test("other families' encoded field names and opaque payloads remain explicit unrecognized cases", () => {
   for (const [url, type] of [
-    ["https://shop.example/measure?%76=2&tid=G-12345678", "xmlhttprequest"],
     ["https://shop.example/loader?%69d=GTM-ABC123", "script"],
     ["https://shop.example/tr?%69d=123456789012345&ev=PageView", "image"],
     ["https://shop.example/visit?idsite=17&rec=1&%5Fid=0123456789abcdef", "image"],
@@ -222,6 +221,21 @@ test("encoded field names and opaque payloads remain explicit unrecognized cases
   for (const endpoint of ["/rpc", "/visit", "/e/", "/api/events", "/collect", "/upload", "/v1/t"]) {
     assert.equal(blocked(`https://shop.example${endpoint}`, "xmlhttprequest", "post"), false, endpoint);
   }
+});
+
+test("GA4 single-decoded field equivalence covers every tid spelling without growing rule count exponentially", () => {
+  const tids = ["t", "%74"].flatMap(t => ["i", "%69"].flatMap(i => ["d", "%64"].map(d => t+i+d)));
+  for (const length of [4, 10, 11, 12, 13, 14, 15, 16]) for (const key of tids) for (const v of ["v", "%76"]) for (const version of ["2", "%32"]) {
+    for (const query of noisyQueries([`${v}=${version}`, `${key}=G-${"A".repeat(length)}`])) {
+      assert.equal(blocked(`https://shop.example/collect?${query}&cid=synthetic`), true, query);
+    }
+  }
+  assert.equal(compiled.rules.length - 29, 8, "a constant eight rules cover all spellings and the original ID bounds");
+  for (const query of ["%76=%2532&tid=G-ABCD", "%2576=2&tid=G-ABCD", "%56=2&tid=G-ABCD", "%76=1&tid=G-ABCD", "%76=2&%74id=G-abcde", "%76=2&tid=G-ABC", "%76=2&tid=G-ABCDEFGHIJKLMNOPQ", "%76=2&tid=G-%41BCD"]) {
+    assert.equal(blocked(`https://shop.example/collect?${query}`), false, query);
+  }
+  assert.equal(blocked("https://shop.example/authorize?redirect_uri=https%3A%2F%2Fx.test%2Fcollect%3F%2576%3D2%26tid%3DG-ABCD&signature=keep%2Bdata"), false);
+  assert.equal(blocked("https://shop.example/collect?v=9&%76=%32&%74id=G-ABCD"), true, "decoded aliases preserve existing presence semantics for duplicate fields");
 });
 
 test("presence matching makes no unsupported claim about duplicate-field server semantics", () => {
