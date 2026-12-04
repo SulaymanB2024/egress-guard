@@ -61,9 +61,8 @@ needs Python and some comfort with the Terminal. See the
 [technical overview](docs/technical-overview.md#install-on-macos) for installation, the full feature list, every
 block reason and the known limits.
 
-For anonymity below the browser, [os/macos](os/macos/README.md) adds an input shaper and four Chrome policies.
-The shaper puts Chrome's mouse, scroll and key timing on fixed grids, so behavioural fingerprinting sees the
-grid rather than you. The policies close WebRTC address, third-party cookie and payment-method exposure.
+[os/macos](os/macos/README.md) adds two Chrome policies that block third-party cookies and Chrome's reporting to
+Google, and change nothing a page can read.
 
 ## For developers
 
