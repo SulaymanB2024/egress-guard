@@ -54,6 +54,9 @@
   const EMAIL_DIRECT = new Set(["ses", "substack", "mandrill"]);   // email click trackers that carry the destination
   // The local guard's learning endpoint: the reserved name only the system proxy answers (CSP connect-src names it).
   const LEARN_URL = "http://egress-guard.invalid/learn";
+  // The name resolves nowhere, so whatever proxy Chrome uses answers it. Batches go out only when that proxy says it is
+  // the local guard: a different system proxy (a company's, say) never receives what this browser learned.
+  const HEALTH_URL = "http://egress-guard.invalid/health";
   const BLOCK_WINDOW = 10 * 60000, RELOAD_WINDOW = 5000, MAX_SITE_BLOCKS = 32, MAX_BLOCK_SITES = 300;
   const tabTop = new Map();         // tabId -> registrable domain of the top-level page
   const siteMemo = new Map();       // host -> registrable domain (PSL lookups are the hot path's main cost)
@@ -289,6 +292,13 @@
     if (acting) sync().catch(() => {});
   }
   /** Send what has been collected to the local guard. Nobody answering (no proxy, an older guard) drops the batch. */
+  async function localGuardAnswers() {
+    try {
+      const reply = await fetch(HEALTH_URL, {credentials: "omit", cache: "no-store", redirect: "error"});
+      const body = await reply.json();
+      return Boolean(body && body.guard === "egress-guard");
+    } catch { return false; }
+  }
   async function flushTelemetry(now = Date.now()) {
     if (!agg) return {sent: 0};
     await aggLoaded;
@@ -296,7 +306,8 @@
     const old = agg;
     if (telemetryApi.stale(agg, now)) agg = telemetryApi.create(now);
     let sent = 0;
-    for (let i = 0; i < 8; i++) {
+    const local = await localGuardAnswers();
+    for (let i = 0; local && i < 8; i++) {
       const body = telemetryApi.drain(old);
       if (!body) break;
       try {
