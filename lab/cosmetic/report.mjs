@@ -8,7 +8,7 @@ const arms = ["chrome", "standard-before", "standard-after"];
 const names = ["Plain Chrome", "Standard before", "Standard after"];
 const esc = s => String(s ?? "").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
 const usable = c => c && !c.error && !c.refused && !c.auditError && c.audit;
-const qualified = c => usable(c) && c.audit.bottomReached && !c.audit.nodeLimit && !c.audit.proceduralOverflow &&
+const qualified = c => usable(c) && !c.visualIssue && c.audit.bottomReached && !c.audit.nodeLimit && !c.audit.proceduralOverflow &&
   !(c.audit.settledPolicy?.observed && (!c.audit.settledPolicy.ready || c.audit.settledPolicy.pending));
 const view = c => c.audit.settledTop || c.audit.bottom || c.audit.top;
 const pages = record.sites.flatMap((s,i) => ["home","detail"].map(type => ({site:s, i, type, ...s[type]})));
@@ -34,7 +34,7 @@ function cell(p, arm) {
   }).join("");
   if(!usable(c)) return `<td class="unknown">${esc(c?.error||c?.refused||c?.auditError||(p.url?"Not measured":"No public detail found"))}<div class="shots">${images}</div></td>`;
   const a = c.audit, v = view(c);
-  return `<td><b>${a.ad} / ${a.placeholder} / ${a.overlay}</b><br><small>${v.composedText ?? v.text} text · ${v.mainText} main · nav ${v.nav} · search ${v.search} · sign-in ${v.signIn} · cart ${v.cart}</small>${qualified(c)?"":'<br><small class="unknown">Scroll or selector coverage incomplete</small>'}<div class="shots">${images}</div></td>`;
+  return `<td><b>${a.ad} / ${a.placeholder} / ${a.overlay}</b><br><small>${v.composedText ?? v.text} text · ${v.mainText} main · nav ${v.nav} · search ${v.search} · sign-in ${v.signIn} · cart ${v.cart}</small>${qualified(c)?"":'<br><small class="unknown">'+esc(c.visualIssue||"Scroll or selector coverage incomplete")+'</small>'}<div class="shots">${images}</div></td>`;
 }
 const html = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Egress cosmetic audit</title>
 <style>body{font:14px/1.5 system-ui,sans-serif;color:#172121;margin:24px;background:#fff}h1,h2{line-height:1.15}table{border-collapse:collapse;width:100%;table-layout:fixed}th,td{padding:8px;border:1px solid #ddd;vertical-align:top;overflow-wrap:anywhere}th{background:#e9eeee;text-align:left;position:sticky;top:0}th:first-child{width:16%}th:last-child{width:12%}.shots{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:5px}.shots img{width:100%;height:auto;border:1px solid #eee}.unknown{color:#965b18}small{color:#555}</style>
