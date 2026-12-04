@@ -79,7 +79,7 @@ Google, and change nothing a page can read.
 
 - Build the companion from source and choose its block lists: [browser companion](docs/browser-companion.md).
 - Package a release build for the steps above: `node scripts/package-companion.mjs` (after
-  `node scripts/build-browser.mjs`).
+  `node scripts/build-browser.mjs --redistributable`; see [filter-list coverage](docs/filter-list-coverage.md) and the notices).
 - Design system and the principles we build by: [docs/design](docs/design/DESIGN.md),
   [principles](docs/design/principles.md).
 - Tests: `node --test tests/browser/*.test.cjs` and `node tests/browser/chrome-headless.mjs`.
