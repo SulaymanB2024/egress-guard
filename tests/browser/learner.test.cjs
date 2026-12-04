@@ -29,6 +29,27 @@ test("browser constants are not identifiers: the user agent and client-hint bran
   assert.equal(L.learned(s).length, 0);
 });
 
+test("page-written lists are not identifiers: Google Fonts family values and polyfill feature lists", () => {
+  for (const no of ["Roboto:wght@400;500;700;900", "Open Sans:ital,wght@0,400;0,700;1,400", "Roboto:400,700|Open Sans:400italic",
+    "Material Symbols Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200", "Noto Sans JP:wght@400;700|IBM Plex Mono",
+    "default,es2015,es2016,Array.prototype.includes,Object.entries,IntersectionObserver,Intl.~locale.en,fetch|always"]) {
+    assert.equal(L.identifierLike(no), false, no);
+  }
+  // Ids that only look a little like those still count.
+  for (const yes of ["Ab:x7Kq9Zp2LmN4wQ", "aB3dE5fG7h,iJ9kL1mN3o", "Zx81kP0qL2mN7rT4"]) assert.equal(L.identifierLike(yes), true, yes);
+  assert.deepEqual(L.queryIdentifiers("https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700;900&display=swap"), []);
+});
+
+test("a site's own static and API domains are its company, not third parties", () => {
+  for (const [site, party] of [["theguardian.com", "guim.co.uk"], ["target.com", "targetimg1.com"], ["foxnews.com", "strike.fox"], ["piano.io", "tinypass.com"]]) {
+    assert.equal(L.related(site, party), true, `${site} ${party}`);
+    const s = L.createState();
+    for (let i = 0; i < 4; i++) L.observe(s, {site, party, type: "xmlhttprequest", cookie: true, now: NOW});
+    assert.equal(s.parties[party], undefined, `${party} is never recorded on ${site}`);
+  }
+  assert.equal(L.related("bbc.com", "piano.io"), false, "Piano is still a third party on the sites that use it");
+});
+
 test("google.com is never learned: reCAPTCHA and Google sign-in live there, and its tracking paths are on the lists", () => {
   const s = L.createState();
   for (const site of ["a.example", "b.example", "c.example", "d.example"]) {

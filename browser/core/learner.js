@@ -36,6 +36,14 @@
   // Chromium;158.0.1" in a query, or the Sec-CH-UA form). The same from every site, so they never link one browser.
   const BROWSER_CONSTANT = [/^Mozilla\/\d/, /^[^;|]{1,80};\d+(?:\.\d+)*(?:\|[^;|]{1,80};\d+(?:\.\d+)*)+$/,
     /^(?:"[^"]{1,80}";\s*v="\d+(?:\.\d+)*"\s*,?\s*)+$/];
+  // Fixed lists a site writes into its own page, the same for every visitor: Google Fonts' family value ("Roboto:wght@
+  // 400;700", "Open Sans:ital,wght@0,400|Lato") and polyfill feature lists ("default,es2015,Array.prototype.includes").
+  const FONT_FAMILY = "(?:[A-Z][a-z]+|[A-Z]{1,4})(?:[+ ](?:[A-Z][a-z]+|[A-Z0-9]{1,4}|\\d+[a-z]*))*";
+  const FONT_WEIGHT = "(?:\\d{3}(?:i|italic)?|regular|italic|bold|bolditalic)";
+  const FONT_AXES = `:(?:[A-Za-z]{3,4}(?:,[A-Za-z]{3,4})*@[\\d.,;-]+|${FONT_WEIGHT}(?:,${FONT_WEIGHT})*)`;
+  const FONT_SPEC = new RegExp(`^${FONT_FAMILY}(?:${FONT_AXES})?(?:\\|${FONT_FAMILY}(?:${FONT_AXES})?)*$`);
+  const FEATURE = "~?[A-Za-z]+\\d*(?:\\.~?[A-Za-z]+\\d*)*(?:\\|[a-z]+)*";
+  const FEATURE_LIST = new RegExp(`^${FEATURE}(?:,${FEATURE})+$`);
   // Cookie names that record a choice, never an identity (core/cookies.js NEVER).
   const CHOICE_COOKIE = /opt-?out|optout|opt_out|consent|gdpr|ccpa|usprivacy|donottrack|do_not_track|euconsent|optanon|cookieyes|cookielaw/i;
 
@@ -58,6 +66,11 @@
     ["yahoo.com", "yimg.com", "aol.com"],
     ["salesforce.com", "force.com", "salesforceliveagent.com", "sfdcstatic.com"],
     ["shopify.com", "shopifycdn.com", "shopifysvc.com", "myshopify.com", "shop.app"],
+    // A site's own static and API domains (the lab's real-site study, Dec 4 2026), and Piano under its older name.
+    ["theguardian.com", "guardian.co.uk", "guim.co.uk"],
+    ["target.com", "targetimg1.com"],
+    ["foxnews.com", "foxbusiness.com", "foxweather.com", "fox.com", "foxsports.com", "strike.fox"],
+    ["piano.io", "tinypass.com"],
   ];
   const ENTITY_OF = new Map(ENTITIES.flatMap((members, i) => members.map((domain) => [domain, i])));
 
@@ -106,6 +119,7 @@
     const v = value.trim();
     if (v.length < 10 || v.length > 400) return false;
     if (BROWSER_CONSTANT.some((re) => re.test(v))) return false;                     // the same for everyone on this browser
+    if (FONT_SPEC.test(v) || FEATURE_LIST.test(v)) return false;                       // font and polyfill lists from the page
     if (/^\d{1,13}(\.\d+)?$/.test(v) || /^\d{4}-\d{2}-\d{2}/.test(v)) return false;   // counters, timestamps, dates
     if (/^[a-z]+(?:[-_ .][a-z]+)*$/i.test(v)) return false;                            // words and slugs
     if (/^(?:https?:|\/|[a-z]+:\/\/)/i.test(v) || /^[\w.-]+\.[a-z]{2,}$/i.test(v)) return false; // URLs, paths, host names
