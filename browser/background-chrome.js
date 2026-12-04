@@ -291,7 +291,6 @@
     const acting = changes.some((c) => c.action === "demote" ? c.from !== "T0" : c.tier !== "T0");
     if (acting) sync().catch(() => {});
   }
-  /** Send what has been collected to the local guard. Nobody answering (no proxy, an older guard) drops the batch. */
   async function localGuardAnswers() {
     try {
       const reply = await fetch(HEALTH_URL, {credentials: "omit", cache: "no-store", redirect: "error"});
@@ -299,6 +298,7 @@
       return Boolean(body && body.guard === "egress-guard");
     } catch { return false; }
   }
+  /** Send what has been collected to the local guard. Nobody answering (no proxy, an older guard) drops the batch. */
   async function flushTelemetry(now = Date.now()) {
     if (!agg) return {sent: 0};
     await aggLoaded;
@@ -1493,6 +1493,10 @@
   }
 
   // ---- events (registered synchronously so they wake the worker) ----------------
+  // A first install opens the welcome page; an update or a Chrome restart does not.
+  if (C.runtime.onInstalled) C.runtime.onInstalled.addListener((details) => {
+    if (details && details.reason === "install" && C.tabs && C.tabs.create) C.tabs.create({url: `${OWN}welcome.html`}).catch(() => {});
+  });
   if (C.declarativeNetRequest.onRuleMatchedDebug) C.declarativeNetRequest.onRuleMatchedDebug.addListener((info) => { onMatched(info).catch(() => {}); });
   if (C.declarativeNetRequest.setExtensionActionOptions) C.declarativeNetRequest.setExtensionActionOptions({displayActionCountAsBadgeText: true}).catch(() => {});
   if (C.action && C.action.setBadgeBackgroundColor) C.action.setBadgeBackgroundColor({color: "#19382e"}).catch(() => {});
@@ -1602,6 +1606,9 @@
   const fromPopup = (sender) => extensionUrl(sender, "popup.html");
   const fromWarning = (sender) => sender.tab && Number.isInteger(sender.tab.id) && extensionUrl(sender, "warning.html");
   const fromUnwrap = (sender) => sender.tab && Number.isInteger(sender.tab.id) && sender.frameId === 0 && extensionUrl(sender, "unwrap.html");
+  // The first-run page reads the protection check and changes only the three settings it shows.
+  const fromWelcome = (sender) => sender.tab && Number.isInteger(sender.tab.id) && sender.frameId === 0 && extensionUrl(sender, "welcome.html");
+  const WELCOME_TYPES = new Set(["welcome-state", "set-default-mode", "consent-set", "learner-set"]);
   /** The scanner link the unwrap page in `sender` shows: its own link, or the scanner a link tracker led to. */
   function scannerShownBy(sender) {
     let hash;
@@ -1663,12 +1670,23 @@
   function listsSummary() {
     return Object.entries(LISTS.lists || {}).map(([id, meta]) => ({id, ...meta}));
   }
+  /** Which of the build's block lists Chrome reports switched on: "protection is on" is Chrome's answer, not ours. */
+  async function protectionCheck() {
+    if (!loaded || policy.state === "pending") return {state: "checking"};
+    const resources = ((C.runtime.getManifest().declarative_net_request || {}).rule_resources || []).filter((r) => r.enabled);
+    const enabled = new Set(await C.declarativeNetRequest.getEnabledRulesets());
+    const expected = [...new Set(resources.map((r) => listKind(r.id)))];
+    const missing = [...new Set(resources.filter((r) => !enabled.has(r.id)).map((r) => listKind(r.id)))];
+    const entries = Object.values(LISTS.lists || {}).reduce((sum, meta) => sum + (Number(meta.domains) || 0), 0);
+    return {state: missing.length || policy.state !== "applied" ? "reduced" : "on", expected: expected.length,
+      enabled: expected.length - missing.length, missing: missing.map((id) => (dnr.CATEGORIES[id] && dnr.CATEGORIES[id].label) || id), entries};
+  }
 
   async function handleMessage(message, sender) {
     await ready;
     if (!message || typeof message !== "object") return {error: "Bad message."};
     if (sender.id !== C.runtime.id) return {error: "Unknown sender."};
-    if ((!loaded || !restoredSessions) && message.type !== "popup-state" && message.type !== "retry-policy") await apply();
+    if ((!loaded || !restoredSessions) && !["popup-state", "welcome-state", "retry-policy"].includes(message.type)) await apply();
     if (sender.tab && Number.isInteger(sender.tab.id) && sender.frameId === 0 && typeof sender.url === "string") knownTabs.set(sender.tab.id, {id: sender.tab.id, url: sender.url});
     const pageHost = senderTopHost(sender);
     switch (message.type) {
@@ -1792,8 +1810,11 @@
         return {ok: true, url: target.url};
       }
     }
-    if (!fromPopup(sender)) return {error: "Not allowed from a page."};
+    if (!fromPopup(sender) && !(fromWelcome(sender) && WELCOME_TYPES.has(message.type))) return {error: "Not allowed from a page."};
     switch (message.type) {
+      case "welcome-state":
+        return {check: await protectionCheck(), requestedDefaultMode: modes.defaultMode, consent: await consentOn(),
+          learning: learnerApi ? !((await learnerLoaded) || {}).off : null};
       case "retry-policy": {
         await apply(); await broadcast();
         return {ok: true, policy: {...policy}, coverage: LISTS.coverage || {complete: false, missing: ["build metadata"]}};

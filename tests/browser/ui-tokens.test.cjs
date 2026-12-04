@@ -43,7 +43,7 @@ test("ui.css carries docs/design/tokens.css byte for byte, so every surface shar
   for (const f of CSS_FILES.filter((x) => x !== "browser/ui.css")) {
     assert.doesNotMatch(read(f), /--(paper|raised|sunken|ink|muted|faint|line|edge|fill-primary|focus|protected|reduced|unprotected|s[1-8]|t-[a-z]+)\s*:/, `${f} redefines a design token`);
   }
-  for (const f of ["browser/popup.html", "browser/warning.html", "browser/unwrap.html", "browser/privacy.html"]) {
+  for (const f of ["browser/popup.html", "browser/welcome.html", "browser/warning.html", "browser/unwrap.html", "browser/privacy.html"]) {
     assert.match(read(f), /<link rel="stylesheet" href="ui\.css">/, `${f} loads ui.css`);
   }
 });
