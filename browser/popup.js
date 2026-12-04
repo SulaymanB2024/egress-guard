@@ -423,10 +423,15 @@
     let text = null, details = true;
     if (!policyState.issue && state && state.site && typeof state.paused !== "number") {
       const stale = (coverage && coverage.stale || []).length, missing = (coverage && coverage.missing || []).length;
+      const params = coverage && coverage.parameters && coverage.parameters.reduced ? coverage.parameters : null;
+      const kept = params ? (params.quarantined || []).length : 0;
+      // The most specific reason wins; "not fully checked" is only for a build that names no reason.
       if (missing) text = "Built without some block lists.";
-      else if (coverage && !coverage.complete) text = "Built without the usual list checks.";
       else if (stale) text = `Built with ${fmt(stale)} out-of-date block ${plural(stale, "list", "lists")}.`;
-      else if (coverage && (coverage.cosmetics && coverage.cosmetics.reduced || coverage.parameters && coverage.parameters.reduced)) text = "Some hiding or link-cleaning rules could not be used.";
+      else if (params && params.disabled) text = "Link cleaning is off in this copy.";
+      else if (kept) text = `${fmt(kept)} link ${plural(kept, "parameter is", "parameters are")} kept to avoid breaking sites.`;
+      else if (coverage && coverage.cosmetics && coverage.cosmetics.reduced) text = "Some hiding rules are held back to avoid breaking sites.";
+      else if (coverage && (!coverage.complete || coverage.development)) text = "This copy was built without the usual checks.";
       else if (contentIssue) { text = "Some ad hiding could not run on this page."; details = false; }
     }
     $("cause").hidden = !text;

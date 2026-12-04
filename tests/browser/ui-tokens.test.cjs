@@ -386,6 +386,8 @@ test("popup: what was stopped is grouped into plain reasons with why, who it cam
   assert.equal(stale.text("cause-text"), "Built with 2 out-of-date block lists.");
   userClick(stale.$("cause-more"));
   assert.equal(stale.$("tab-settings").getAttribute("aria-selected"), "true", "Details opens the lists");
+  const kept = await popupWith({...STATE, policy: {state: "applied"}, coverage: {complete: false, missing: [], stale: [], parameters: {reduced: true, disabled: false, quarantined: ["analytics_trace_id"]}}});
+  assert.equal(kept.text("cause-text"), "1 link parameter is kept to avoid breaking sites.", "the specific reason, not a generic one");
   const fine = await popupWith({...STATE, policy: {state: "applied"}, coverage: {complete: true, missing: [], stale: []}});
   assert.equal(fine.text("status-word"), "Protected");
   assert.equal(fine.$("cause").hidden, true);
