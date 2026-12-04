@@ -273,7 +273,11 @@ test("ad-block recovery: Admiral is stopped by its server on any domain it rotat
   const hit = (url, server, type = "script") => outcome(rules, {url, initiator: "weather.example", type, ...(server ? {responseHeaders: {server}} : {})}) === "block";
   assert.ok(hit("https://freshname.example/static/js/o51yc4r3a/kyx", "hoothoot/3105853112"), "a domain nobody has listed");
   assert.ok(hit("https://freshname.example/iaz44kwy2ijugr672z7tlw58", "hoothoot/3105853112", "xmlhttprequest"));
-  for (const host of ["almostunited.com", "cantpass.com", "tenfashions.com"]) assert.ok(hit(`https://${host}/x`, null), `${host} before it answers`);
+  for (const host of ["almostunited.com", "cantpass.com", "succeedscene.com", "tenfashions.com"])
+    for (const type of ["script", "xmlhttprequest", "ping"]) assert.ok(hit(`https://${host}/x`, null, type), `${host} ${type} before it answers`);
+  // EasyList allows succeedscene.com scripts as a decoy; the hand rule outranks that allow, so no id leaves by name.
+  const decoy = {id: 900, priority: dnr.PRIORITY.easylistAllow, action: {type: "allow"}, condition: {urlFilter: "||succeedscene.com^", resourceTypes: ["script"]}};
+  assert.equal(outcome([...rules, decoy], {url: "https://succeedscene.com/admr/main.ads-lazy.js", initiator: "weather.example", type: "script"}), "block");
   assert.ok(!hit("https://cdn.example/app.js", "nginx"));
   assert.ok(!hit("https://cdn.example/app.js", "AmazonS3"));
   assert.ok(!hit("https://cdn.example/app.js", null));
