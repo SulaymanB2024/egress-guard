@@ -41,12 +41,17 @@ const server = http.createServer((req, res) => {
 });
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 const port = server.address().port;
-const browser = launch({bin: DEFAULT_CHROME, profile, args: ["--host-resolver-rules=MAP site-a.test 127.0.0.1, MAP site-b.test 127.0.0.1, MAP * ~NOTFOUND", "--no-proxy-server"], timeout: 45000});
+const bin = process.argv.includes("--chrome") ? process.argv[process.argv.indexOf("--chrome") + 1] : DEFAULT_CHROME;
+const browser = launch({bin, profile, args: ["--host-resolver-rules=MAP site-a.test 127.0.0.1, MAP site-b.test 127.0.0.1, MAP * ~NOTFOUND", "--no-proxy-server"], timeout: 45000});
 try {
   await browser.cdp("Browser.getVersion");
   await setUpCompanion(browser, path.join(out, "chrome"), "standard", []);
   const {targetId} = await browser.cdp("Target.createTarget", {url: "about:blank"});
   const page = (await browser.cdp("Target.attachToTarget", {targetId, flatten: true})).sessionId;
+  let contentContext = null;
+  browser.on("Runtime.executionContextCreated", (p, s) => { if (s === page && p.context.name.includes("Egress Guard")) contentContext = p.context.id; });
+  browser.on("Runtime.executionContextsCleared", (_, s) => { if (s === page) contentContext = null; });
+  await browser.cdp("Runtime.enable", {}, page);
   await browser.cdp("Page.enable", {}, page);
   const state = () => browser.evaluate(page, `Object.fromEntries(["paid","organic","upward","checkout","reserve","login","overlay","nav","main"].map(id=>[id,document.getElementById(id)?getComputedStyle(document.getElementById(id)).display!=="none":null]))`);
   const until = async (predicate, label) => {
@@ -57,7 +62,8 @@ try {
       if (last && predicate(last)) { console.log("PASS", label); return last; }
       await sleep(250);
     }
-    throw new Error(`${label}: ${JSON.stringify(last)}`);
+    const diagnostics = contentContext && await browser.cdp("Runtime.evaluate", {contextId: contentContext, expression: "globalThis.__EGCosmetic?.status()", returnByValue: true}, page).catch(() => null);
+    throw new Error(`${label}: ${JSON.stringify(last)}; content status ${JSON.stringify(diagnostics?.result?.value || "unavailable")}`);
   };
   await browser.cdp("Page.navigate", {url: `http://site-a.test:${port}/`}, page);
   const actual = await until(s => ["paid","upward","reserve","overlay"].every(id=>s[id]===false), "native nested text, upward, style and ad reservation hide");
