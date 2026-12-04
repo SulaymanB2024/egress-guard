@@ -42,6 +42,12 @@
       "url": "https://arxiv.org/pdf/2311.08769",
       "population": "about 161k browser fingerprints collected through ad campaigns in Europe and elsewhere, Feb to Jun 2022, May 2023, Sep 2023; per device configuration",
       "table": "Table II (cardinality |S| and normalized entropy h per device configuration). Paper's formula: h = H / log2(M), M = number of values of the attribute, so bits = h x log2(|S|). Column used: Chrome on Windows."
+    },
+    "CR133": {
+      "cite": "Chromium blink-dev, Web-Facing Change PSA: Predictable reported storage quota, Dec 5, 2024 (feature predictable-reported-quota)",
+      "url": "https://groups.google.com/a/chromium.org/g/blink-dev/c/7q0YGQNVkjs/m/mpYkQVWpAQAJ",
+      "population": "every Chrome from milestone 133, regular and incognito: an origin without unlimited storage is told its usage + 10 GiB",
+      "table": "the PSA's rule, checked in the lab: a fresh origin reads 10,737,418,240 bytes in headless Chrome 158 and in a desktop Chrome 158 (Dec 4, 2026)"
     }
   },
   "attributes": {
@@ -108,7 +114,7 @@
     "devices.gamepads": {"bits": 1.98, "source": "A21", "row": "N.getGamepads() 0.090", "group": "gamepads", "caveat": "Lab reads the gamepad count; A21 the returned list (18 distinct values)."},
     "devices.mediaDevices": {"bits": 0.85, "source": "ADF24", "row": "Media devices, Chrome Windows: |S|=66, h=0.14 -> 0.14 x log2(66)", "group": "mediaDevices", "caveat": "2022-23, Chrome on Windows only; lab keeps counts per kind plus two flags. Same row on Chrome Android is 39 values, h=0.17 (1.0 bit)."},
     "devices.permissions": {"bits": 0.89, "source": "ADF24", "row": "User Permissions state, Chrome Windows: |S|=113, h=0.13 -> 0.13 x log2(113)", "group": "permissions", "caveat": "2022-23, Chrome on Windows only; permission list differs from the lab's 27 names. Chrome Linux h=0.22."},
-    "devices.storageQuota": {"bits": 11.75, "source": "ADF24", "row": "Storage: quota, Chrome Windows: |S|=23,271, h=0.81 -> 0.81 x log2(23,271)", "group": "storageQuota", "caveat": "Chrome on Windows only; quota tracks free disk so it is near-unique but changes over time (Safari macOS: |S|=20, h=0.02, 0.09 bits). Highly configuration dependent."},
+    "devices.storageQuota": {"bits": 0, "source": "CR133", "row": "Chrome 133 and later: usage + 10 GiB for every origin without unlimited storage, so a fresh origin reads the same 10 GiB on every machine", "group": "storageQuota", "caveat": "Says nothing the user agent does not already say. Before Chrome 133 the quota tracked free disk and was near-unique: ADF24, Chrome Windows, |S|=23,271, h=0.81 -> 11.75 bits (Safari macOS: |S|=20, h=0.02, 0.09 bits)."},
     "devices.battery": {"bits": 0.13, "source": "ADF24", "row": "Battery status: charging, Chrome Windows: |S|=3, h=0.08 -> 0.08 x log2(3)", "group": "battery", "caveat": "Lower bound: only the charging flag was measured; the lab also reads level and times, which the paper did not report."},
     "devices.hardwareApis": {"bits": 0.13, "source": "ADF24", "row": "Bluetooth availability, Chrome Windows: |S|=3, h=0.08 -> 0.08 x log2(3)", "group": "hardwareApis", "caveat": "Lower bound: one of the 11 APIs the lab tests."}
   }
