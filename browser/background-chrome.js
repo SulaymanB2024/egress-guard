@@ -1410,30 +1410,28 @@
     const r = L.unwrap(hash, {from: first && !first.open ? first.sites[0] : null});
     return r.url && L.scannerOf(r.url) ? r.url : null;
   }
-  let candidateBounceRules = null;
+  /**
+   * Which baseline header rules an exact email-candidate pass must carry: the ones Chrome would have applied to this
+   * navigation without it. Read from the enabled rulesets and the packaged bounce rules' domains, never from a page.
+   */
   async function candidateSanitation(host) {
     if (typeof C.declarativeNetRequest.getEnabledRulesets !== "function") throw new Error("Enabled header policies could not be checked.");
     const enabled = await C.declarativeNetRequest.getEnabledRulesets();
     if (!Array.isArray(enabled)) throw new Error("Enabled header policies could not be checked.");
-    const result = {bounce: false, referrer: enabled.includes("referrer")};
-    if (!enabled.includes("bounce")) return result;
-    if (!candidateBounceRules) {
-      const files = ((LISTS.lists || {}).bounce || {}).files || ["rules/bounce.json"];
-      if (!Array.isArray(files) || !files.length || files.length > 64 || files.some(file => !/^rules\/bounce(-[0-9]+)?\.json$/.test(file))) throw new Error("Packaged bounce policy is unavailable.");
-      candidateBounceRules = Promise.all(files.map(async file => {
-        const response = await fetch(OWN + file);
-        if (!response.ok) throw new Error("Packaged bounce policy is unavailable.");
-        const rules = await response.json();
-        if (!Array.isArray(rules) || rules.length > 10000) throw new Error("Packaged bounce policy is invalid.");
-        return rules;
-      })).then(groups => groups.flat()).catch(error => { candidateBounceRules = null; throw error; });
-    }
-    const covers = (domains, name) => Array.isArray(domains) && domains.some(domain => typeof domain === "string" && (name === domain || name.endsWith("." + domain)));
-    result.bounce = (await candidateBounceRules).some(rule => rule.action?.type === "modifyHeaders" &&
-      rule.action.requestHeaders?.some(header => header.header === "cookie" && header.operation === "remove") &&
-      rule.action.responseHeaders?.some(header => header.header === "set-cookie" && header.operation === "remove") &&
-      rule.condition?.resourceTypes?.includes("main_frame") && covers(rule.condition.requestDomains, host) && !covers(rule.condition.excludedRequestDomains, host));
-    return result;
+    return {bounce: enabled.includes("bounce") && dnr.bounceCovers(host, await packagedBounceRules()), referrer: enabled.includes("referrer")};
+  }
+  /** The packaged bounce rules, read for each pass (one per click) and not kept. */
+  async function packagedBounceRules() {
+    const files = ((LISTS.lists || {}).bounce || {}).files || ["rules/bounce.json"];
+    if (!Array.isArray(files) || !files.length || files.length > 64 || files.some(file => !/^rules\/bounce(-[0-9]+)?\.json$/.test(file))) throw new Error("Packaged bounce policy is unavailable.");
+    const groups = await Promise.all(files.map(async file => {
+      const response = await fetch(OWN + file);
+      if (!response.ok) throw new Error("Packaged bounce policy is unavailable.");
+      const rules = await response.json();
+      if (!Array.isArray(rules) || rules.length > 10000) throw new Error("Packaged bounce policy is invalid.");
+      return rules;
+    }));
+    return groups.flat();
   }
   const senderTopHost = (sender) => (sender.tab && sender.frameId === 0 && !extensionUrl(sender, "") ? hosts.hostOfUrl(sender.url || sender.tab.url) : null);
   const plain = (rule) => ({...rule, ...(rule.types ? {types: [...rule.types]} : {})});
