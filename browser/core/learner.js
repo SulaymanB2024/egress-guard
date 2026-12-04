@@ -74,6 +74,8 @@
     ["target.com", "targetimg1.com"],
     ["foxnews.com", "foxbusiness.com", "foxweather.com", "fox.com", "foxsports.com", "strike.fox"],
     ["piano.io", "tinypass.com"],
+    // OpenAI's app, API and static domains (the owner's telemetry, Dec 4 2026: openai.com assets on chatgpt.com pages).
+    ["openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com"],
   ];
   const ENTITY_OF = new Map(ENTITIES.flatMap((members, i) => members.map((domain) => [domain, i])));
 

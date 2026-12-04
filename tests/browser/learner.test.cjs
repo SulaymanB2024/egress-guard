@@ -77,6 +77,7 @@ test("the user's own sites are not learned: a site opened as the page on two day
   // chatgpt.com in its side panel on other sites: the owner's own session cookie went with every request (Dec 2026).
   for (const site of sites) L.observe(s, {site, party: "chatgpt.com", type: "xmlhttprequest", cookie: true, now: NOW});
   assert.deepEqual(L.learned(s, NOW).map((e) => e.party), ["chatgpt.com"], "learned on the third site, as before");
+  assert.equal(L.related("chatgpt.com", "oaistatic.com"), true, "OpenAI's static domain is OpenAI's company");
   assert.equal(L.visit(s, "chatgpt.com", NOW - DAY), false, "one day of visits is not enough: a bounce through a tracker is one visit");
   assert.equal(L.ownSite(s, "chatgpt.com", NOW - DAY), false);
   assert.equal(L.visit(s, "chatgpt.com", NOW - DAY + 3600000), false, "a second visit the same day is still one day");

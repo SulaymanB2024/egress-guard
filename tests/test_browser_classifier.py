@@ -136,13 +136,15 @@ class DatasetTest(unittest.TestCase):
         def row(site, party, path, day=None):
             r = obs(site, party, paths={path: 3}, types={"ping": 3}, hosts={f"x.{party}": 3}, beacon=3)
             return {"site": r["actor"], "party": r["host"], "count": r["count"], "blocked": 0, "features": r["features"], **({"day": day} if day else {})}
-        rows = [row(site, "withgoogle.com", "/csp/gws/cdt1") for site in ("google.com", "youtube.com", "gmail.com")]
+        rows = [row(site, "csp.withgoogle.com", "/csp/gws/cdt1") for site in ("google.com", "youtube.com", "gmail.com")]
+        rows += [row("chatgpt.com", "csp.withgoogle.com", "/csp/gws/cdt1")]
         rows += [row(site, "chatgpt.com", "/ces/v1/rgstr", "2026-12-03") for site in ("github.com", "coinbase.com", "youtube.com")]
         rows += [row("chatgpt.com", "oaistatic.com", "/assets/app.js", day) for day in ("2026-12-02", "2026-12-03")]
         rows += [row(site, "newtracker.example", "/v1/e", "2026-12-03") for site in ("a.example", "b.example")]
         samples = bc.build_dataset(rows)
         by = {s["party"]: s for s in samples}
-        self.assertEqual(by["withgoogle.com"]["third_party_sites"], 0, "Google's pages are Google's company")
+        self.assertEqual(by["csp.withgoogle.com"]["third_party_sites"], 1, "Google's pages are Google's company, even under a public suffix")
+        self.assertFalse(bc.related("google.com", "evilwithgoogle.com", bc.entities()), "a name merely ending in a company's name is not its")
         self.assertEqual(by["chatgpt.com"]["third_party_sites"], 3)
         own = bc.own_sites(rows)
         self.assertEqual(own, {"chatgpt.com"}, "a top site on two days; a crawl row without a day never counts")

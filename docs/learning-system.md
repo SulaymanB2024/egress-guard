@@ -50,7 +50,8 @@ named there check them.
    as a tracker, in this Mac's own traffic. A list label alone never promotes: lists train the models, but a decision also
    needs what this Mac saw.
 2. **More than one site, and a real third party.** The companion learner needs three sites and the classifier two. Sites
-   where the party is the page's own company (`learner.js` ENTITIES) do not count.
+   where the party is the page's own company (`learner.js` ENTITIES, including names under a company's domain such as
+   csp.withgoogle.com) do not count.
 3. **Never learned.** These are never learned:
    - sign-in, payments, bot and fraud checks, consent tools and google.com (`learner.js` NEVER_LEARN, which the classifier reads);
    - the user's own sites: a site the user opened as the page itself on two different days in the last 30

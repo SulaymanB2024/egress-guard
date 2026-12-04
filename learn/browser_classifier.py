@@ -116,8 +116,22 @@ def entities() -> dict[str, int]:
     return {domain: i for i, group in enumerate(groups) for domain in re.findall(r'"([a-z0-9.-]+\.[a-z]+)"', group)}
 
 
+def entity_of(domain: str, groups: dict[str, int]) -> int | None:
+    """The company group of `domain`, or of the company domain it sits under: csp.withgoogle.com is its own registrable
+    domain (withgoogle.com is a public suffix) but still Google's."""
+    labels = domain.split(".")
+    for i in range(len(labels) - 1):
+        group = groups.get(".".join(labels[i:]))
+        if group is not None:
+            return group
+    return None
+
+
 def related(site: str, party: str, groups: dict[str, int]) -> bool:
-    return site == party or (site in groups and groups.get(site) == groups.get(party))
+    if site == party:
+        return True
+    group = entity_of(site, groups)
+    return group is not None and group == entity_of(party, groups)
 
 
 OWN_DAYS = 2   # learner.js OWN_DAYS
