@@ -247,6 +247,12 @@ test("hand-written fingerprinting, session-replay and first-party tracker filter
   for (const url of ["https://metrics.shop.example/web/v3/abc?apiKey=AbCdEf123456&version=3&loaderVersion=3.11.0", "https://cdn.jsdelivr.net/npm/@fingerprintjs/fingerprintjs@4/dist/fp.min.js",
     "https://shop.example/hotjar-123456.js?sv=7", "https://shop.example/s/fs.js", "https://shop.example/static/array.js", "https://sgtm.shop.example/x7.js?id=GTM-ABC123",
     "https://shop.example/events.js?sdkid=C1&lib=ttq"]) assert.ok(hit(url), url);
+  // Fingerprint.com's v4 agent, served first-party under random paths (as on its own demo)
+  assert.ok(hit("https://shop.example/DBqbMN7zXxwl4Ei8/web/v4/jxtiFTDnTOrUU9NryTqx?ci=jsl/4.1.6"), "v4 loader");
+  assert.ok(hit("https://shop.example/DBqbMN7zXxwl4Ei8?region=us&ci=js/4.1.6-beta.5&q=jxtiFTDnTOrUU9NryTqx", "xmlhttprequest"), "v4 identification, ci not first");
+  assert.ok(hit("https://metrics.shop.example/?ci=js/3.11.2", "xmlhttprequest"), "v3 identification");
+  assert.ok(!hit("https://shop.example/web/v2/docs/getting-started"), "an ordinary versioned path");
+  assert.ok(!hit("https://shop.example/search?ci=jsx&q=react", "xmlhttprequest"), "a ci parameter that is not the agent's");
   assert.ok(hit("https://shop.example/fp/tags?org_id=abc&session_id=1", "image"));
   assert.ok(hit("https://shop.example/tr/?id=1234567890&ev=PageView", "image"));
   assert.ok(hit("https://shop.example/proxy/tr?id=1234567890&ev=CustomVendorEvent", "ping"), "legacy custom event coverage is retained");
