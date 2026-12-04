@@ -72,6 +72,53 @@ test("a party learned before it joined NEVER_LEARN is forgotten and never compil
   assert.ok(s.parties["newtracker.example"]);
 });
 
+test("the user's own sites are not learned: a site opened as the page on two days is the user's session, not a tracker", () => {
+  const DAY = 86400000, s = L.createState(), sites = ["github.com", "coinbase.com", "youtube.com"];
+  // chatgpt.com in its side panel on other sites: the owner's own session cookie went with every request (Dec 2026).
+  for (const site of sites) L.observe(s, {site, party: "chatgpt.com", type: "xmlhttprequest", cookie: true, now: NOW});
+  assert.deepEqual(L.learned(s, NOW).map((e) => e.party), ["chatgpt.com"], "learned on the third site, as before");
+  assert.equal(L.related("chatgpt.com", "oaistatic.com"), true, "OpenAI's static domain is OpenAI's company");
+  assert.equal(L.visit(s, "chatgpt.com", NOW - DAY), false, "one day of visits is not enough: a bounce through a tracker is one visit");
+  assert.equal(L.ownSite(s, "chatgpt.com", NOW - DAY), false);
+  assert.equal(L.visit(s, "chatgpt.com", NOW - DAY + 3600000), false, "a second visit the same day is still one day");
+  assert.equal(L.visit(s, "chatgpt.com", NOW), true, "the second day makes it the user's own site");
+  assert.equal(L.ownSite(s, "chatgpt.com", NOW), true);
+  assert.equal(s.parties["chatgpt.com"], undefined, "its learned evidence is dropped");
+  assert.deepEqual(L.learned(s, NOW), []);
+  for (const site of sites) assert.equal(L.observe(s, {site, party: "chatgpt.com", type: "ping", cookie: true, now: NOW}), null);
+  assert.equal(s.parties["chatgpt.com"], undefined, "and no new evidence is kept");
+  // A stored decision for it compiles to nothing; another learned party still compiles.
+  for (const site of sites) L.observe(s, {site, party: "newtracker.example", type: "ping", cookie: true, now: NOW});
+  s.parties["chatgpt.com"] = {seen: NOW, total: 9, content: 0, sites: {}, ids: {}, learnedAt: NOW, action: "block"};
+  const enforced = [{subject: "chatgpt.com", tier: "T2", off: []}, {subject: "newtracker.example", tier: "T2", off: []}];
+  assert.deepEqual(L.compile(s, {firstId: 1, priority: 5, enforced, now: NOW}).flatMap((r) => r.condition.requestDomains), ["newtracker.example"]);
+  assert.equal(L.prune(s, NOW), 1, "prune drops a learned record of an own site");
+  // An undone party keeps its record (the user's Allow is remembered) when it becomes an own site.
+  for (const site of sites) L.observe(s, {site, party: "undone.example", type: "ping", cookie: true, now: NOW});
+  L.undo(s, "undone.example");
+  L.visit(s, "undone.example", NOW - DAY);
+  assert.equal(L.visit(s, "undone.example", NOW), true);
+  assert.equal(s.parties["undone.example"].undone, true);
+  // Visits older than VISIT_DAYS expire: the site can be learned again once the user stops opening it.
+  const later = NOW + (L.VISIT_DAYS + 1) * DAY;
+  assert.equal(L.ownSite(s, "chatgpt.com", later), false);
+  L.prune(s, later);
+  assert.equal(s.visits["chatgpt.com"], undefined);
+  for (const site of sites) L.observe(s, {site, party: "chatgpt.com", type: "ping", cookie: true, now: later});
+  assert.deepEqual(L.learned(s, later).map((e) => e.party), ["chatgpt.com", "newtracker.example"]);
+});
+
+test("visit bookkeeping: bounded, only registrable names, and old state without visits still loads", () => {
+  const s = L.createState();
+  assert.equal(L.visit(s, "localhost", NOW), false);
+  assert.deepEqual(s.visits, {});
+  for (let i = 0; i < 450; i++) L.visit(s, `site${i}.example`, NOW + i);
+  assert.ok(Object.keys(s.visits).length <= 400);
+  const old = L.validState({schema: 1, parties: {}});
+  assert.deepEqual(old.visits, {});
+  assert.equal(L.ownSite(old, "x.example", NOW), false);
+});
+
 test("query identifiers skip version, size and page-state names", () => {
   const ids = L.queryIdentifiers(`https://t.tracker.example/p?uid=${ID}&v=Zx81kP0qL2mN7rT4&w=300&page=2`);
   assert.deepEqual(ids, [ID]);

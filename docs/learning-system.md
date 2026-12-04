@@ -41,12 +41,65 @@ lines naming the model and time. Written only through `store.write_feed` (atomic
 learned feed while `feeds/OFF` exists. Consumers: the DNS list builder reads `learned-dns-T3`; the proxy reads
 `learned-proxy-*`; the companion build reads `learned-browser-T1` (strip) and `learned-browser-T2` (block).
 
+## Promotion rule
+
+A learned decision acts only when all of these hold. Each layer applies them in its own code (named below), and the tests
+named there check them.
+
+1. **Behaviour on this Mac.** The party, address or host was seen receiving an identifier or a beacon, or (DNS) contacted
+   as a tracker, in this Mac's own traffic. A list label alone never promotes: lists train the models, but a decision also
+   needs what this Mac saw.
+2. **More than one site, and a real third party.** The companion learner needs three sites and the classifier two. Sites
+   where the party is the page's own company (`learner.js` ENTITIES, including names under a company's domain such as
+   csp.withgoogle.com) do not count.
+3. **Never learned.** These are never learned:
+   - sign-in, payments, bot and fraud checks, consent tools and google.com (`learner.js` NEVER_LEARN, which the classifier reads);
+   - the user's own sites: a site the user opened as the page itself on two different days in the last 30
+     (`learner.js` `ownSite`, `browser_classifier.own_sites`). Its cookies inside other sites' pages are the user's own
+     session, such as an assistant side panel, an embedded account or a sign-in. A party learned earlier is dropped the
+     day the site becomes the user's own.
+4. **Shadow first, one step at a time.** A decision starts at T0 (logged only). It moves up one tier after 7 days at its
+   tier, provided it fired on at least one site in that time and there was no breakage signal (`tiers.js` `tick`).
+   - T1 strips cookies and parameters. Every kind can reach it.
+   - T2 blocks third-party subresources. Only a party that receives nothing but beacons and pixels, or a classifier address
+     on such a party, can reach T2. It never blocks a page navigation.
+   - The classifier's addresses also wait 7 nights of predictions with no breakage feedback before they reach a feed
+     (`browser_classifier.publish`).
+   - The classifier's threshold is the lowest score with at least 95% out-of-fold list-label precision and 20 positives.
+     With fewer than 20 positives above it, nothing is proposed.
+   - DNS T3 needs the calibrated threshold plus a second, independent signal, and it holds popular, sensitive and
+     user-allowed hosts (`domain_policy.py`).
+5. **A tested way back down.**
+   - One breakage signal on a site lifts the decision there and restarts its clock.
+   - A second signal within 7 days demotes it everywhere.
+   - The user's Allow ends it for good (`tiers.js`, `tests/browser/tiers.test.cjs`).
+   - Switching off "Learn trackers from what sites send" in the popup stops every learned rule at once. Switching it on
+     brings them back at their tiers (`policy.js` `compileLearned`, `tests/browser/chrome-adapter.test.cjs`).
+   - `feeds/OFF` makes every consumer ignore every learned feed (`tests/browser/build.test.cjs`, `tests/test_learn_store.py`).
+
+### What is enforced, and why (Dec 4, 2026)
+
+Nothing yet, and that is correct for now: no shadow decision on this Mac meets the rule. The public lists already block
+nearly every tracker the owner's browsing reaches. The unlisted hosts that received identifiers in the week to Dec 4 are
+the owner's own services, sign-in, payments, bot checks and content: Google, OpenAI and ChatGPT, Stripe, auth0,
+Cloudflare, PerimeterX, Google Fonts and image CDNs. What sat in shadow:
+
+| Learner | In shadow on Dec 4 | Evidence | Why it is not promoted |
+| --- | --- | --- | --- |
+| Companion cross-site learner | `chatgpt.com` since Dec 3; `google.com` undone by the owner on Dec 3 | The owner's ChatGPT session cookie went with the side-panel requests on github.com, coinbase.com, youtube.com and google.com: 116 fires | It is the owner's own site. It would have started stripping its cookies on about Dec 10. It is now dropped by rule 3. Link decorations and first-party cookies: nothing learned. |
+| URL classifier | No predictions on any night | AUC 0.85. The top 20 out-of-fold scores are all listed; precision falls to 0.90 by the top 30 | The threshold sits at the 20-positive line, so some nights it passes and others it does not. At any threshold, the unlisted candidates with evidence are bot checks (never learned), Google's CSP reports on Google's own pages (dropped by rule 2) and page content. |
+| Domain risk model | 621 hosts at T0; 7 at or above the calibrated threshold 0.975 | Name, ASN and CNAME features | Five are popular (kwcdn.com, wix.com, bambuser and others). One is a consent host (condenastdigital.com) and one is a test name with no second signal. The single T3 host (Dec 1) was dropped when a list added it. |
+| Proxy app telemetry | Two proposals since Dec 1: `ephemeralcounters.api.roblox.com` (RobloxPlayer) and `logging.googleapis.com` (language_server) | The name says telemetry, and the lists already block Roblox's other telemetry hosts | Neither app has been seen since Dec 1. The proxy promotes only through `learn.py block HOST`. |
+
+Decisions become enforceable when the evidence appears, with no change to the bar. The nightly republishes the feeds
+every night. The companion promotes on its own alarm.
+
 ## Performance budget
 
 Measured Dec 1, 2026 on the live proxy: a connection decision takes about 0.06 ms (p50) and at most about 1 ms (p99),
 at 4% CPU. Every change must keep p99 at or under 1 ms, add under 1 point of CPU, and leave page loads unchanged within
 noise. Learned feeds are sets and DNR rules; regex rules are not used for learned entries (the companion's regex budget
-is 921 of 1000).
+is 936 of 1000).
 
 ## Measurement
 

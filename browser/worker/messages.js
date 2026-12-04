@@ -406,6 +406,7 @@
           await learnerLoaded;
           if (message.on) delete learn.learnerState.off; else learn.learnerState.off = true;
           saveLearner(true);
+          await afterChange();   // learned decisions stop (or resume) acting at once
           return {ok: true};
         }
         case "remove-rule": { const ok = await store.removeRule(message.id); if (ok) await afterChange(); return {ok}; }

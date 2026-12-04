@@ -1531,6 +1531,50 @@ test("a party learned before it joined NEVER_LEARN (google.com) stops watching a
   assert.deepEqual(Object.keys(w.api.learning.state().tiers.decisions), ["party:newtracker.example"]);
 });
 
+test("a learned party the user opens as a site on a second day stops acting at once (the owner's chatgpt.com, Dec 2026)", async () => {
+  const L = require("../../browser/core/learner.js"), T = require("../../browser/core/tiers.js");
+  const learner = L.createState(), tiers = T.createState(), long = START - 30 * 86400000, now = Date.now();
+  for (const party of ["chatgpt.com", "newtracker.example"]) {
+    learner.parties[party] = {seen: START, total: 40, content: 30, sites: {"a.example": {at: long, why: ["cookie"]}}, ids: {}, learnedAt: long, action: "strip"};
+    T.propose(tiers, {kind: "party", subject: party, max: "T1", now: long});
+    Object.assign(tiers.decisions[`party:${party}`], {tier: "T1", since: long});
+  }
+  L.visit(learner, "chatgpt.com", now - 86400000);   // opened yesterday
+  const w = await worker({learning: true, extraLocal: {egressGuardLearner: learner, egressGuardLearning: {tiers}}});
+  await w.api.learning.loaded();
+  await w.api.sync();
+  await settle();
+  const acting = () => w.dynamic().filter((r) => r.priority === dnr.PRIORITY.learned).flatMap((r) => r.condition.requestDomains).sort();
+  assert.deepEqual(acting(), ["chatgpt.com", "newtracker.example"], "one day of visits: still acting");
+  await w.chrome.webNavigation.onCommitted.fire({frameId: 0, tabId: 3, url: "https://chatgpt.com/c/abc", transitionType: "typed", documentLifecycle: "prerender"});
+  await settle();
+  assert.deepEqual(acting(), ["chatgpt.com", "newtracker.example"], "a prerendered page is not a visit");
+  await w.chrome.webNavigation.onCommitted.fire({frameId: 0, tabId: 3, url: "https://chatgpt.com/c/abc", transitionType: "typed", documentLifecycle: "active"});
+  await settle();
+  assert.deepEqual(acting(), ["newtracker.example"], "the second day makes it the user's own site: its rule is gone");
+  assert.deepEqual(Object.keys(w.api.learning.state().tiers.decisions), ["party:newtracker.example"]);
+});
+
+test("switching learning off stops every learned decision at once; switching it on restores them", async () => {
+  const L = require("../../browser/core/learner.js"), T = require("../../browser/core/tiers.js");
+  const learner = L.createState(), tiers = T.createState(), long = START - 30 * 86400000;
+  learner.parties["newtracker.example"] = {seen: START, total: 40, content: 30, sites: {"a.example": {at: long, why: ["cookie"]}}, ids: {}, learnedAt: long, action: "strip"};
+  T.propose(tiers, {kind: "party", subject: "newtracker.example", max: "T1", now: long});
+  Object.assign(tiers.decisions["party:newtracker.example"], {tier: "T1", since: long});
+  const w = await worker({learning: true, extraLocal: {egressGuardLearner: learner, egressGuardLearning: {tiers}}});
+  await w.api.learning.loaded();
+  await w.api.sync();
+  await settle();
+  const acting = () => w.dynamic().filter((r) => r.priority === dnr.PRIORITY.learned).length;
+  assert.equal(acting(), 1);
+  assert.deepEqual(await w.popup({type: "learner-set", on: false}), {ok: true});
+  await settle();
+  assert.equal(acting(), 0, "learning off: no learned rule acts");
+  assert.deepEqual(await w.popup({type: "learner-set", on: true}), {ok: true});
+  await settle();
+  assert.equal(acting(), 1, "learning on: the decision acts again at its tier");
+});
+
 test("this week: a rejected cookie prompt is counted once, kept in this profile with no site, and shown to the popup", async () => {
   const w = await worker();
   await w.page({type: "optOutResult", result: true});
