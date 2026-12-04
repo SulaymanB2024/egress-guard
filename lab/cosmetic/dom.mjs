@@ -198,7 +198,18 @@ export function installProbe({selectors, programs = [], hosts, party, failures})
     // Keep its original value and add visible open-root text for comparison.
     const shadowText = openRoots.reduce((n, r) => n + [...r.children].filter(e => shown(e)).reduce((m,e)=>m+(e.innerText?.length||0),0), 0);
     const text = body?.innerText.length || 0;
-    return {text, composedText: text + shadowText, shadowText, mainText: main?.innerText.length || 0, ...controls, y: Math.round(scrollY), height: document.scrollingElement?.scrollHeight || 0, viewport: innerHeight, scrollLocked: [body, document.documentElement].some(e => e && /^(hidden|clip)$/.test(getComputedStyle(e).overflowY))};
+    let mid = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+    for (let i = 0; mid?.shadowRoot?.elementFromPoint && i < 8; i++) {
+      const deeper = mid.shadowRoot.elementFromPoint(innerWidth / 2, innerHeight / 2);
+      if (!deeper || deeper === mid) break; mid = deeper;
+    }
+    // A gray sad-frame can cover an otherwise responsive document. Record
+    // its host, not its URL or contents, to distinguish it from renderer loss.
+    const centerFrame = mid && /^(IFRAME|FRAME|EMBED|OBJECT)$/.test(mid.tagName) ? {
+      selector: signature(mid), host: resource(mid).host || null, adHost: adHost(mid), failed: failed.has(resource(mid).key),
+      width: Math.round(rect(mid).width), height: Math.round(rect(mid).height), covers: rect(mid).width >= .8*innerWidth && rect(mid).height >= .8*innerHeight
+    } : null;
+    return {text, composedText: text + shadowText, shadowText, mainText: main?.innerText.length || 0, ...controls, centerFrame, y: Math.round(scrollY), height: document.scrollingElement?.scrollHeight || 0, viewport: innerHeight, scrollLocked: [body, document.documentElement].some(e => e && /^(hidden|clip)$/.test(getComputedStyle(e).overflowY))};
   }
   function summary() {
     const buckets = {ad: 0, placeholder: 0, overlay: 0};
