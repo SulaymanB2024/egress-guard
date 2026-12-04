@@ -125,10 +125,14 @@ export function privacyStub(empty = false) {
   };
   const days = Object.fromEntries([80, 138, 212, 95, 320, 244, 195].map((blocked, i) => [localDay(6-i),
     {blocked, threats: i === 2 || i === 5 ? 1 : 0, links: 26+i*3, cookies: 4+i, consent_rejected: i+1, consent_confirmed: i}]));
-  const parties = Object.fromEntries(Array.from({length: 9}, (_, i) => ["party"+i+".example", {seen: ago(i%6), total: 6,
-    sites: {"publisher.example": {at: ago(i%6), why: ["cookie"]}}, ids: {}}]));
-  const decisions = Object.fromEntries(Array.from({length: 6}, (_, i) => ["party:p"+i+".example", {kind: "party", tier: i < 4 ? "T1" : "T0",
-    max: "T2", created: ago(i < 4 ? 14 : 2), since: ago(i < 2 ? 1 : i < 4 ? 9 : 2)}]));
+  // Companies the learner saw receive an identifier, on how many sites, and what learning has done about each.
+  const SEEN = [["bing.com", 7, "T2"], ["criteo.com", 6, "T2"], ["tiktok.com", 5, "T1"], ["adnxs.com", 5, "T1"], ["pinterest.com", 4, "T0"],
+    ["taboola.com", 3, "T0"], ["hubspot.com", 3, null], ["klaviyo.com", 2, null], ["rubiconproject.com", 2, null]];
+  const SITES = ["news.example", "shop.example", "recipes.example", "travel.example", "forum.example", "weather.example", "sports.example"];
+  const parties = Object.fromEntries(SEEN.map(([domain, n], i) => [domain, {seen: ago(i % 6), total: n,
+    sites: Object.fromEntries(SITES.slice(0, n).map((site, j) => [site, {at: ago((i + j) % 6), why: [j % 2 ? "shared-id" : "cookie"]}])), ids: {}}]));
+  const decisions = Object.fromEntries(SEEN.filter(([, , tier]) => tier).map(([domain, , tier], i) => ["party:" + domain, {kind: "party", tier,
+    max: "T2", created: ago(tier === "T0" ? 2 : 14), since: ago(tier === "T2" ? 1 : tier === "T1" ? 3 : 2)}]));
   const local = empty ? {} : {egressGuardWeek: {schema: 1, days}, egressGuardLearner: {schema: 1, parties},
     egressGuardLearning: {tiers: {schema: 1, decisions}}};
   const session = empty ? {} : {egressGuardReportContext: {at: now, sources: [{name: "EasyList", at: ago(1)},
@@ -166,3 +170,26 @@ export const PAGES = [
   ["privacy-settings", "privacy.html", "", privacyStub(), "document.getElementById('profile-controls').open = true"],
   ["unread", "unwrap.html", "#https://www.google.com/url?q=not-a-web-address-Zm9vYmFyLWVuY29kZWQtcGF5bG9hZC10aGF0LWNhbm5vdC1iZS1kZWNvZGVk&sa=D", UNWRAP_STUB],
 ];
+
+/** A typical news page: the companies people know, Chrome's own match counts, two ad spaces hidden. */
+const REAL_BLOCKED = [
+  {host: "securepubads.g.doubleclick.net", path: "/pagead/managed/js/gpt/m202611180101/pubads_impl.js", type: "script", list: "trackers", count: 6},
+  {host: "pagead2.googlesyndication.com", path: "/pagead/show_ads_impl.js", type: "script", list: "easylist", count: 3},
+  {host: "www.google-analytics.com", path: "/g/collect", type: "ping", list: "easyprivacy", count: 3},
+  {host: "c.amazon-adsystem.com", path: "/aax2/apstag.js", type: "script", list: "trackers", count: 4},
+  {host: "connect.facebook.net", path: "/en_US/fbevents.js", type: "script", list: "trackers", count: 2},
+  {host: "www.facebook.com", path: "/tr/", type: "image", list: "easyprivacy", count: 2},
+  {host: "news.example", path: "/sgtm/gtm.js", type: "script", list: "fp-trackers", count: 1},
+  {host: "news.example", path: "/g/collect", type: "ping", list: "fp-trackers", count: 3},
+  {host: "static.criteo.net", path: "/js/ld/publishertag.js", type: "script", list: "easylist", count: 3},
+  {host: "cdn.taboola.com", path: "/libtrc/news/loader.js", type: "script", list: "easylist", count: 3},
+  {host: "sb.scorecardresearch.com", path: "/b", type: "image", list: "easyprivacy", count: 2},
+  {host: "ib.adnxs.com", path: "/getuid", type: "image", list: "trackers", count: 2},
+  {host: "script.hotjar.com", path: "/modules.js", type: "script", list: "replay", count: 1},
+  {host: "fastlane.rubiconproject.com", path: "/a/api/fastlane.json", type: "xmlhttprequest", list: "trackers", count: 1},
+];
+export const REAL = {...BASE, host: "www.news.example", site: "news.example", blocked: REAL_BLOCKED, cleaning: {on: true, links: 11, cookies: 3},
+  exceptions: [], week: {blocked: 1284, threats: 2, links: 245, cookies: 49, consent_rejected: 18, consent_confirmed: 16}};
+export const REAL_PAGE = {...PAGE, site: "news.example", generic: {available: true, on: true, wanted: true, slots: 2}};
+export const REAL_THREAT = {...REAL, blocked: [{host: "cdn.bad-fixture.example", path: "/payload/loader.js", type: "script", list: "threats", count: 1}, ...REAL_BLOCKED.slice(0, 5)]};
+export const REAL_CLEAN = {...REAL, host: "docs.python.org", site: "python.org", blocked: [], cleaning: {on: true, links: 0, cookies: 0}};

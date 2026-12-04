@@ -5,7 +5,7 @@
   // A dated, included benchmark, not an estimate of this profile's traffic.
   // lab/lib/report.mjs realLead(latestReal(DEFAULT_DIR)): 2026-12-04T20:00:46.286Z-609ee90.
   // Only the aggregate from the paired real-site run is included; no hosts, paths or identifiers.
-  const LAB_SNAPSHOT = Object.freeze({date: "Dec 4, 2026", loaded: 34, attempted: 60, standard: 25, chrome: 28,
+  const LAB_SNAPSHOT = Object.freeze({date: "Dec 4", loaded: 34, attempted: 60, standard: 25, chrome: 28,
     previousStandard: 29, source: "609ee90"});
   // Read existing, bounded worker stores. No report-side measurement, new browsing records or worker messages.
   const REPORT_KEYS = ["egressGuardWeek", "egressGuardLearner", "egressGuardLearning"];
@@ -16,6 +16,8 @@
   const compact = value => value < 10000 ? fmt(value) : Intl.NumberFormat("en-US", {notation:"compact", maximumFractionDigits:1}).format(value);
   const dateLabel = date => date.toLocaleDateString("en-US", {month:"short", day:"numeric"});
   const plural = (n, one, many) => n === 1 ? one : many;
+
+  const TIER_STATE = {T2: "blocked", T1: "stripped", T0: "watching"};
 
   function summarizeReport(local, context, now = Date.now(), reportsMatches = false) {
     local = local || {};
@@ -31,88 +33,171 @@
       const day = W && hasDays && week.days[W.dayOf(date.getTime())];
       return {date, stops: reportsMatches && day ? day.blocked || 0 : null};
     });
-    const learner = local.egressGuardLearner;
-    const knownLearner = record(learner) && learner.schema === 1 && record(learner.parties);
-    // These are retained party-level evidence timestamps, from outgoing requests, not receipt or complete traffic counts.
-    const receivers = knownLearner ? Object.values(learner.parties).filter(p => record(p) && record(p.sites) &&
-      Object.values(p.sites).some(e => record(e) && recent(e.at, start, now) &&
-        Array.isArray(e.why) && e.why.some(why => why === "cookie" || why === "shared-id"))).length : null;
     const tiers = local.egressGuardLearning && local.egressGuardLearning.tiers;
     const knownTiers = record(tiers) && tiers.schema === 1 && record(tiers.decisions);
-    const decisions = knownTiers ? Object.values(tiers.decisions).filter(d => record(d) &&
-      ["T0", "T1", "T2"].includes(d.tier) && Number.isFinite(d.since)) : null;
-    const active = decisions && decisions.filter(d => !d.undone && !d.demoted && (d.tier === "T1" || d.tier === "T2"));
-    const learning = decisions ? {active: active.length, entered: active.filter(d => recent(d.since, start, now)).length,
-      trial: decisions.filter(d => !d.undone && !d.demoted && d.tier === "T0").length,
-      newCandidates: decisions.filter(d => !d.undone && recent(d.created, start, now)).length} : null;
-    // Context comes only from the toolbar's existing list metadata; a date is a source snapshot, not a new install.
+    const live = knownTiers ? Object.entries(tiers.decisions).filter(([, d]) => record(d) &&
+      ["T0", "T1", "T2"].includes(d.tier) && Number.isFinite(d.since) && !d.undone && !d.demoted) : null;
+    const tierOf = new Map((live || []).filter(([key]) => key.startsWith("party:")).map(([key, d]) => [key.slice(6), d.tier]));
+    const learning = live ? {watching: live.filter(([, d]) => d.tier === "T0").length, stripped: live.filter(([, d]) => d.tier === "T1").length,
+      blocked: live.filter(([, d]) => d.tier === "T2").length, entered: live.filter(([, d]) => d.tier !== "T0" && recent(d.since, start, now)).length} : null;
+    if (learning) learning.active = learning.stripped + learning.blocked;
+    const learner = local.egressGuardLearner;
+    const knownLearner = record(learner) && learner.schema === 1 && record(learner.parties);
+    // Parties seen receiving a cookie or a shared identifier this week, from outgoing requests, with the sites they were on.
+    const parties = knownLearner ? Object.entries(learner.parties).filter(([, p]) => record(p) && record(p.sites)).map(([domain, p]) => {
+      const sites = Object.values(p.sites).filter(e => record(e) && recent(e.at, start, now) && Array.isArray(e.why) &&
+        e.why.some(why => why === "cookie" || why === "shared-id")).length;
+      return {domain, sites, total: Number.isInteger(p.total) ? p.total : sites, state: TIER_STATE[tierOf.get(domain)] || "seen"};
+    }).filter(p => p.sites > 0).sort((a, b) => b.total - a.total || b.sites - a.sites || a.domain.localeCompare(b.domain)) : null;
+    // Context comes only from the toolbar's existing list metadata.
     const sources = record(context) && recent(context.at, now - 86400000, now) && Array.isArray(context.sources) ?
-      [...new Map(context.sources.filter(s => record(s) && typeof s.name === "string").map(s => [s.name, s])).values()] : null;
-    const lists = sources && sources.length ? {dated: sources.filter(s => Number.isFinite(s.at) && s.at > 0 && s.at <= now).length,
-      fresh: sources.filter(s => recent(s.at, start, now)).length, total: sources.length, at: context.at} : null;
+      context.sources.filter(s => record(s) && Number.isFinite(s.at) && s.at > 0 && s.at <= now) : [];
+    const listsAt = sources.length ? Math.max(...sources.map(s => s.at)) : null;
     return {dates, daily, totals, reportsMatches, recordedStops: reportsMatches && totals ? totals.blocked : null,
-      recordedThreats: reportsMatches && totals ? totals.threats : null, receivers, learningOff: knownLearner && learner.off === true,
-      learning, lists};
+      recordedThreats: reportsMatches && totals ? totals.threats : null, receivers: parties ? parties.length : null, parties,
+      learningOff: knownLearner && learner.off === true, learning, listsAt};
   }
 
-  function putCount(id, value, missing = "Not recorded yet") {
-    const node = $(id), known = value !== null && value !== undefined;
-    node.textContent = known ? fmt(value) : missing;
-    node.dataset.state = known ? "normal" : "unknown";
-    node.title = known ? fmt(value) : missing;
+  const direction = () => document.documentElement.dataset.direction === "b" ? "b" : "a";
+  function el(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = String(text);
+    return n;
+  }
+  const weekday = date => date.toLocaleDateString("en-US", {weekday: "long"});
+  const ICONS = {
+    links: "M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1",
+    cookies: "M12 3a9 9 0 1 0 9 9 3 3 0 0 1-3-3 3 3 0 0 1-3-3 3 3 0 0 1-3-3ZM8.5 11.5h.01M11 16h.01M15.5 14.5h.01",
+    consent: "M4 5h16v10H4zM8 19h8M7 12h4",
+    threats: "M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6l-8-3ZM12 8v5M12 16h.01",
+    email: "M4 6h16v12H4zM4 7l8 6 8-6",
+  };
+  function icon(name) {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg"), p = document.createElementNS(NS, "path");
+    svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true"); svg.setAttribute("class", "icon");
+    p.setAttribute("d", ICONS[name]); svg.append(p);
+    return svg;
+  }
+
+  function renderWeek(daily, total) {
+    const known = daily.filter(d => d.stops !== null);
+    const max = Math.max(1, ...known.map(d => d.stops));
+    const peak = known.slice(0, 6).reduce((best, d) => !best || d.stops > best.stops ? d : best, null);
+    $("week-days").replaceChildren(...daily.map(({date, stops}, i) => {
+      const li = el("li"), has = stops !== null;
+      const name = i === 6 ? "Today" : date.toLocaleDateString("en-US", {weekday: "short"});
+      li.setAttribute("aria-label", `${name}: ${has ? fmt(stops) : "no count"}`);
+      if (i === 6) li.dataset.today = "true";
+      if (peak && date === peak.date) li.dataset.peak = "true";
+      const bar = el("span", "bar");
+      bar.style.setProperty("--h", has ? `${Math.max(2, 100 * stops / max)}%` : "0%");
+      li.append(el("span", "value num", has ? compact(stops) : ""), el("span", "col"), el("span", "day", name));
+      li.querySelector(".col").append(bar);
+      return li;
+    }));
+    $("week-peak").textContent = peak && peak.stops > 0 ? `Busiest day: ${weekday(peak.date)}, with ${fmt(peak.stops)}.` : "";
+    $("week-chart").hidden = total === null;
+  }
+
+  function renderCleanup(totals) {
+    const t = totals || {};
+    const facts = [
+      ["threats", t.threats, "dangerous site stopped", "dangerous sites stopped"],
+      ["links", t.links, "tracking link cleaned", "tracking links cleaned"],
+      ["cookies", t.cookies, "tracking cookie removed", "tracking cookies removed"],
+      ["consent", t.consent_rejected, "cookie pop-up refused for you", "cookie pop-ups refused for you"],
+      ["email", (t.email_direct || 0) + (t.email_stopped || 0), "email click tracker skipped", "email click trackers skipped"],
+    ].filter(([, n]) => n > 0);
+    $("cleanup").replaceChildren(...facts.map(([kind, n, one, many]) => {
+      const li = el("li", "fact");
+      li.dataset.kind = kind;
+      if (kind === "threats") li.dataset.state = "threat";
+      li.append(icon(kind), el("span", "n num", fmt(n)), el("span", "what", plural(n, one, many)));
+      return li;
+    }));
+    $("cleanup-section").hidden = !facts.length;
+  }
+
+  const STATE_WORD = {blocked: "Blocked", stripped: "Cookies removed", watching: "Watching", seen: "Watching"};
+  function renderParties(parties, learningOff) {
+    const shown = (parties || []).slice(0, 6);
+    $("following-section").hidden = !shown.length;
+    if (!shown.length) return;
+    const blocked = parties.filter(p => p.state === "blocked").length, stripped = parties.filter(p => p.state === "stripped").length;
+    $("following-h").textContent = `${fmt(parties.length)} ${plural(parties.length, "company", "companies")} caught following you across sites`;
+    const acted = blocked + stripped;
+    $("following-lede").textContent = acted ? `${fmt(acted)} of them ${plural(acted, "is", "are")} now cut off.` +
+      (learningOff ? " Learning is off." : "") : learningOff ? "Learning is off." : "Each one is watched before Egress Guard steps in.";
+    const max = Math.max(1, ...shown.map(p => p.sites));
+    $("parties").replaceChildren(...shown.map(p => {
+      const hit = root.EGCompanies && root.EGCompanies.lookup(p.domain);
+      const name = hit ? hit.name : p.domain;
+      const li = el("li", "party");
+      li.dataset.state = p.state;
+      const mark = el("span", "face", root.EGCompanies ? root.EGCompanies.initials(name, p.domain) : name[0]);
+      mark.dataset.purpose = hit ? hit.purpose : "tracking";
+      mark.setAttribute("aria-hidden", "true");
+      const who = el("span", "who");
+      who.append(el("span", "name", name), el("span", "where", `On ${fmt(p.sites)} ${plural(p.sites, "site", "sites")}`));
+      const reach = el("span", "reach");
+      const fill = el("i"); fill.style.setProperty("--w", `${100 * p.sites / max}%`); reach.append(fill);
+      reach.setAttribute("aria-hidden", "true");
+      li.append(mark, who, reach, el("span", "verdict", STATE_WORD[p.state]));
+      return li;
+    }));
+  }
+
+  function renderLearning(learning) {
+    const any = learning && (learning.watching + learning.active) > 0;
+    $("learning").hidden = !any;
+    if (!any) return;
+    $("learning-lede").textContent = learning.entered ? `${fmt(learning.entered)} learned ${plural(learning.entered, "protection", "protections")} started working this week.`
+      : `${fmt(learning.active)} learned ${plural(learning.active, "protection is", "protections are")} working.`;
+    const steps = [["watching", learning.watching, "Watching", "Seen on several sites"], ["stripped", learning.stripped, "Cookies removed", "After a quiet week"],
+      ["blocked", learning.blocked, "Blocked", "After a second week"]];
+    const total = Math.max(1, learning.watching + learning.active);
+    $("learning-flow").replaceChildren(...steps.map(([key, n, word, when]) => {
+      const li = el("li", "step");
+      li.dataset.step = key;
+      li.style.setProperty("--share", String(n / total));
+      li.append(el("span", "n num", fmt(n)), el("span", "word", word), el("span", "when", when));
+      return li;
+    }));
+  }
+
+  function renderLab() {
+    const lab = LAB_SNAPSHOT, max = Math.max(lab.chrome, lab.standard);
+    $("lab-caption").replaceChildren(el("strong", "", `${fmt(lab.chrome - lab.standard)} fewer trackers got an ID`),
+      document.createTextNode(` on ${fmt(lab.loaded)} popular sites we test, compared with Chrome on its own. Tested ${lab.date}.`));
+    $("lab-bars").replaceChildren(...[["Chrome on its own", lab.chrome, "chrome"], ["With Egress Guard", lab.standard, "guard"]].map(([label, n, key]) => {
+      const li = el("li");
+      li.dataset.bar = key;
+      const track = el("span", "track"), fill = el("i");
+      fill.style.setProperty("--w", `${100 * n / max}%`);
+      track.append(fill);
+      li.append(el("span", "label", label), track, el("span", "n num", fmt(n)));
+      return li;
+    }));
   }
 
   function renderReport(data) {
-    const {dates, daily, totals, reportsMatches, recordedStops, recordedThreats, receivers, learningOff, learning, lists} = data;
-    $("report-period").textContent = `${dateLabel(dates[0])} – ${dateLabel(dates[6])} · Last 7 days, this profile`;
-    putCount("week-blocked", recordedStops, "–");
-    $("week-note").textContent = recordedStops === null ? (reportsMatches ? "Weekly network stops are not recorded in this profile yet." :
-      "This Chrome build does not report all matches over time. Individual sites may still show counts.") :
-      "Includes ads, trackers, known threats and other stops. Today is partial.";
-    $("week-ad-trackers").dataset.state = "unknown";
-    putCount("week-threats", recordedThreats);
-    putCount("week-links", totals ? totals.links : null);
-    putCount("week-cookies", totals ? totals.cookies : null);
-    $("week-chart").hidden = recordedStops === null;
-    if (recordedStops !== null) {
-      const max = Math.max(1, ...daily.map(d => d.stops || 0));
-      $("week-days").replaceChildren(...daily.map(({date, stops}, i) => {
-        const li = document.createElement("li"), v = document.createElement("span"), track = document.createElement("span"),
-          bar = document.createElement("span"), name = document.createElement("span");
-        const known = stops !== null;
-        li.title = `${dateLabel(date)}: ${known ? fmt(stops) + " recorded stops" : "No stored count"}${i === 6 ? " (partial day)" : ""}`;
-        v.className = "day-value"; v.textContent = known ? compact(stops) : "–";
-        track.className = "day-track"; track.dataset.missing = String(!known); track.setAttribute("aria-hidden", "true");
-        if (known && stops > 0) { bar.className = "day-bar"; bar.style.setProperty("height", `${100 * stops / max}%`); track.append(bar); }
-        name.className = "day-name"; name.textContent = i === 6 ? "Today" : date.toLocaleDateString("en-US", {weekday:"short"});
-        li.setAttribute("aria-label", li.title); li.append(v, track, name);
-        return li;
-      }));
-    }
-    putCount("local-receivers", receivers);
-    if (receivers !== null) $("local-receivers").textContent = `${fmt(receivers)} third ${plural(receivers, "party", "parties")}`;
-    $("local-receivers-note").textContent = receivers === null ?
-      "A local identifier count isn't available yet." :
-      "With recent outgoing cookie or shared-identifier evidence. Server receipt is not confirmed; other trackers may go undetected." +
-        (learningOff ? " Learning is off; earlier evidence is retained." : "");
-    const lab = LAB_SNAPSHOT;
-    $("lab-scope").textContent = `Real-site lab test · ${lab.date}`;
-    $("lab-receivers").textContent = `${fmt(lab.standard)} vs ${fmt(lab.chrome)} third parties`;
-    $("lab-note").textContent = `Received an identifier in Standard vs plain Chrome. ${lab.loaded} of ${lab.attempted} test sites loaded in both modes. Includes allowed functional services.`;
-    $("lab-change").hidden = false;
-    $("lab-change").textContent = `Previous Standard build: ${fmt(lab.previousStandard)} → ${fmt(lab.standard)} on those same sites.`;
-    $("lab-source").hidden = false;
-    $("lab-source").textContent = `Included lab run · ${lab.source} · not this profile`;
-    putCount("learned-active", learning && learning.active);
-    if (learning) $("learned-active").textContent = `${fmt(learning.active)} learned ${plural(learning.active, "protection", "protections")} acting`;
-    $("learned-note").textContent = learning ? `${fmt(learning.trial)} on trial, not blocking or removing anything yet.` : "Learned decisions will appear here when recorded.";
-    $("learned-change").hidden = !learning;
-    $("learned-change").textContent = learning ?
-      `This week: ${fmt(learning.entered)} acting ${plural(learning.entered, "decision entered its", "decisions entered their")} current level; ${fmt(learning.newCandidates)} new ${plural(learning.newCandidates, "candidate", "candidates")} recorded.` : "";
-    putCount("lists-fresh", lists && lists.dated ? lists.fresh : null, "Dates not available");
-    if (lists && lists.dated) $("lists-fresh").textContent = `${fmt(lists.fresh)} list ${plural(lists.fresh, "source", "sources")} dated this week`;
-    $("lists-note").textContent = lists ? `${fmt(lists.dated)} of ${fmt(lists.total)} source dates known · toolbar, ${dateLabel(new Date(lists.at))}.` :
-      "Open this report from the toolbar to read the current list source dates.";
+    const {dates, daily, totals, recordedStops, parties, learningOff, learning, listsAt} = data;
+    $("report-period").textContent = `${dateLabel(dates[0])} – ${dateLabel(dates[6])}`;
+    $("week-blocked").textContent = recordedStops === null ? "–" : fmt(recordedStops);
+    $("week-blocked").dataset.state = recordedStops === null ? "unknown" : "normal";
+    $("hero-words").textContent = recordedStops === null ? "Blocking is on. Your week fills in as you browse." :
+      `${plural(recordedStops, "ad or tracker", "ads and trackers")} blocked this week`;
+    $("hero-title").dataset.empty = String(recordedStops === null);
+    renderWeek(daily, recordedStops);
+    renderCleanup(totals);
+    renderParties(parties, learningOff);
+    renderLearning(learning);
+    renderLab();
+    $("better-section").hidden = false;
+    $("lists-note").hidden = !listsAt;
+    $("lists-note").textContent = listsAt ? `Block lists updated ${dateLabel(new Date(listsAt))}.` : "";
   }
 
   async function refreshReport() {
@@ -125,6 +210,7 @@
       Boolean(C.declarativeNetRequest && C.declarativeNetRequest.onRuleMatchedDebug)));
   }
 
+  try { if (new URLSearchParams(root.location.search).get("d") === "b") document.documentElement.dataset.direction = "b"; } catch {}
   let current = null, hardeningCurrent = null, busy = false, dirty = false, hardeningDirty = false;
   const bad = error => { $("error").textContent = String(error && error.message || error).slice(0, 500); $("error").hidden = false; };
   const clearError = () => { $("error").textContent = ""; $("error").hidden = true; };
