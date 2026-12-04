@@ -1,6 +1,5 @@
-/* Popup: answers three questions at a glance. This site: is it protected (status, and the cause when it is not
- * fully), how much was blocked and what it was, in plain words. Blocked: every address, with your rules and page
- * tools. Learning: what Egress Guard worked out by itself and what it did this week. Settings: defaults and lists.
+/* Popup: the everyday view is this site's state, its blocked count and one pause/resume action.
+ * Details & settings reveals the protection levels, reasons, address list, local learning and defaults.
  * Tabs follow the ARIA tabs pattern. Layout and wording follow docs/design/DESIGN.md section 12 and
  * docs/design/principles.md.
  * Works in Firefox (browser.*) and Chrome (chrome.*). All page-derived strings are set with textContent. */
@@ -52,6 +51,7 @@
   let genericOn = true;
   let categories = {};
   let lastState = null;
+  let advanced = false;
 
   function el(tag, text, className) {
     const node = document.createElement(tag);
@@ -147,27 +147,7 @@
     const panel = $(`panel-${currentTab}`);
     if (!panel || panel.hidden) return;
     for (const row of panel.querySelectorAll(".row")) fitRow(row);
-    if (currentTab === "page") fitStopped();
-  }
-  /**
-   * The level control stays above the fold: when a callout, a cause or long names make this view taller than the
-   * popup, the least-blocked reasons move behind "N more in Blocked", one at a time, keeping at least one. The week
-   * at a glance (one tab away) takes only room that is left over: it never costs a reason.
-   */
-  function fitStopped() {
-    const main = document.querySelector("main"), list = $("stopped"), glance = $("glance-line");
-    const over = () => main.scrollHeight > main.clientHeight + 1;
-    glance.hidden = true;
-    let reasons = list.querySelectorAll("[data-reason]");
-    while (reasons.length > 1 && over()) {
-      reasons[reasons.length - 1].remove();
-      setMore(++list.__rest);
-      reasons = list.querySelectorAll("[data-reason]");
-    }
-    if (glance.dataset.want === "1" && !over()) {
-      glance.hidden = false;
-      if (over()) glance.hidden = true;
-    }
+    // Details may scroll; the everyday view never grows to fit an advanced list.
   }
   function fitHeader() {
     const site = $("site");
@@ -255,7 +235,20 @@
 
   // ---- tabs (ARIA tabs pattern: arrows, Home and End move and select; one tab stop) -----------------------------
   let currentTab = "page";
+  function setAdvanced(open, focus = false) {
+    advanced = Boolean(open);
+    document.body.setAttribute("data-advanced", String(advanced));
+    $("tabs").hidden = !advanced;
+    $("page-details").hidden = !advanced;
+    $("mode-options").hidden = !advanced;
+    $("advanced-toggle").setAttribute("aria-expanded", String(advanced));
+    $("advanced-label").textContent = advanced ? "Back to simple view" : "Details & settings";
+    if (!advanced) selectTab("page");
+    if (focus) $(advanced ? `tab-${currentTab}` : "advanced-toggle").focus();
+    fitVisible();
+  }
   function selectTab(name, focus = false) {
+    if (name !== "page" && !advanced) setAdvanced(true);
     currentTab = name;
     for (const id of TABS) {
       const t = $(`tab-${id}`), on = id === name;
@@ -291,6 +284,9 @@
     // While the site is paused the control shows the level that comes back, and cannot be changed.
     const paused = typeof state.paused === "number";
     const current = (paused ? state.resumeMode : state.mode) || "standard";
+    const label = MODES.find(([id]) => id === current);
+    $("mode-summary").textContent = paused ? `${label ? label[1] : "Standard"} resumes automatically`
+      : `${label ? label[1] : "Custom"}${current === state.defaultMode ? " · Default" : " · This site"}`;
     // Isolation is a separate, deliberate step (Blocked › On this page), so the levels stay four segments.
     $("modes").replaceChildren(...(supported ? MODES : []).filter(([id]) => id !== "isolated").map(([id, label, about]) => {
       const button = el("button", label);
@@ -322,7 +318,7 @@
     $("preparation-note").textContent = preparation.state === "held"
       ? preparation.canPrepare === false
         ? String(preparation.reason || "This address cannot be scoped safely. Strict continues to hold active resources here.") + " Change the default to Standard in Settings if you need to use this address."
-        : "Strict is holding scripts, frames, fonts and plug-ins until this site's rules are installed. Prepare the site, then use Chrome's Reload button if the page is incomplete."
+        : "Strict is holding scripts and embeds. Prepare this site, then use Chrome's Reload button if the page is incomplete."
       : preparation.state === "prepared"
       ? "Strict site rules are installed. If initial resources were held and the page is incomplete, use Chrome's Reload button."
       : "Strict preparation could not be verified. Retry the policy update before relying on it.";
@@ -388,7 +384,8 @@
 
   function renderFocal(sum, feedback) {
     $("blocked-count").textContent = feedback === "badge" ? "–" : fmt(sum);
-    $("blocked-unit").textContent = feedback === "badge" ? "The blocked count is on the toolbar badge" : "blocked on this page";
+    $("blocked-unit").textContent = feedback === "badge" ? "Count not reported here" : "blocked on this page";
+    $("focal").setAttribute("title", feedback === "badge" ? "See the blocked count on the extension’s toolbar badge." : "Requests blocked during this page load.");
     $("blocked-tab-count").textContent = feedback === "badge" ? "" : fmt(sum);
   }
 
@@ -590,6 +587,22 @@
     return {issue, reduced};
   }
 
+  async function connectLocalLearning() {
+    const button = $("learning-native-connect"), note = $("learning-native-note");
+    button.disabled = true;
+    try {
+      if (!B.permissions || typeof B.runtime.sendNativeMessage !== "function") throw new Error();
+      const granted = await B.permissions.request({permissions: ["nativeMessaging"]});
+      if (!granted) throw new Error();
+      const value = await B.runtime.sendNativeMessage("org.egress_guard.learning", {schema: 1, command: "capabilities"});
+      if (!value || value.schema !== 1 || value.ok !== true || value.product !== "egress-guard" ||
+          value.transport !== "native" || value.learning !== true) throw new Error();
+      note.textContent = "Connected. Browser learning stays on this Mac.";
+    } catch {
+      note.textContent = "Local learning is not connected. Browser protection continues.";
+    } finally { button.disabled = false; }
+  }
+
   async function checkNative() {
     const button = $("native-check"), note = $("native-note");
     button.disabled = true;
@@ -720,13 +733,16 @@
     const paused = Boolean(page && page.paused);   // element hiding restored on this page (Blocked › Restore)
     // Timed pause of the whole site: one callout with the filled Resume; the stale-lists callout waits.
     const sitePaused = typeof state.paused === "number";
+    if (sitePaused && state.feedback !== "badge") $("blocked-unit").textContent = "blocked before pausing";
     renderBroke(state, sitePaused);
     $("paused").hidden = !sitePaused;
     $("paused-note").hidden = !sitePaused;
+    $("site-control").hidden = sitePaused;
     if (sitePaused) $("paused-text").replaceChildren(document.createTextNode("Paused on this site until "), el("strong", clock(state.paused), "num"));
     $("rebuilt").hidden = sitePaused || policyState.issue || state.rebuilt !== true;
     $("pause").hidden = sitePaused;
     $("pause").disabled = isolationSelected(state);
+    $("mode-summary").textContent = isolationSelected(state) ? "Isolated · Change level in details" : $("mode-summary").textContent;
     $("pause").setAttribute("aria-describedby", isolationSelected(state) ? "isolation-note" : "pause-desc");
     for (const id of ["clean-toggle", "generic"]) $(id).disabled = sitePaused;
     const contentIssue = Boolean(page && (page.generic && (page.generic.error || page.generic.pending) ||
@@ -863,6 +879,7 @@
     const suspect = state && state.suspect, box = $("broke");
     const hosts = suspect && Array.isArray(suspect.hosts) ? suspect.hosts.filter((h) => typeof h === "string" && h) : [];
     box.hidden = sitePaused || !hosts.length;
+    $("broke-pause").hidden = typeof state.mode === "string";
     if (box.hidden) return;
     $("who").hidden = true;   // the callout names what was blocked; the "From …" line would say it twice
     const rest = hosts.length - 1;
@@ -966,11 +983,13 @@
     buildTypeBoxes();
     tab = await currentTabOf();
     for (const id of TABS) $(`tab-${id}`).addEventListener("click", () => selectTab(id));
+    $("advanced-toggle").addEventListener("click", () => setAdvanced(!advanced, true));
     $("glance").addEventListener("click", () => selectTab("learning", true));
     $("tabs").addEventListener("keydown", onTabKey);
     document.addEventListener("keydown", (event) => {
       // Escape closes the open sheet (the endpoint form), and focus returns to what opened it.
       if (event.key === "Escape" && !$("add-rule").hidden) { event.preventDefault(); openForm(false); }
+      else if (event.key === "Escape" && advanced) { event.preventDefault(); setAdvanced(false, true); }
     });
     $("pick").addEventListener("click", async () => { await tabMessage({type: "start-picker"}); root.close(); });
     $("semantic-review").addEventListener("click", async () => {
@@ -981,6 +1000,8 @@
     $("prepare-site").addEventListener("click", () => act({type: "prepare-strict-site"}));
     $("native-group").hidden = IS_FIREFOX || typeof B.runtime.sendNativeMessage !== "function";
     $("native-check").addEventListener("click", checkNative);
+    $("learning-native-group").hidden = IS_FIREFOX || typeof B.runtime.sendNativeMessage !== "function";
+    $("learning-native-connect").addEventListener("click", connectLocalLearning);
     $("privacy-group").hidden = IS_FIREFOX;
     $("privacy-open").addEventListener("click", async () => {
       try { await B.tabs.create({url: B.runtime.getURL("privacy.html")}); root.close(); }

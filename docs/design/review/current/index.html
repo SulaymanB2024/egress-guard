@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Egress Guard · Current companion review</title>
+<link rel="stylesheet" href="../../tokens.css">
+<style>
+body { background: var(--paper); }
+main { max-width: 1328px; margin: auto; padding: 48px 24px 64px; }
+header { max-width: 720px; }
+h1 { font-size: var(--t-headline); line-height: var(--lh-headline); }
+header p, section > p { color: var(--muted); margin-top: 12px; max-width: 72ch; }
+section { margin-top: 48px; }
+h2 { font-size: var(--t-title); line-height: var(--lh-title); }
+.pair, .states { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; margin-top: 16px; align-items: start; }
+.popups { max-width: 804px; }
+.states { grid-template-columns: repeat(3,minmax(0,1fr)); }
+figure { min-width: 0; }
+img { display: block; max-width: 100%; height: auto; background: var(--raised); box-shadow: 0 0 0 1px var(--line); }
+figcaption { margin-top: 8px; color: var(--muted); font-size: var(--t-caption); line-height: var(--lh-caption); }
+a { color: inherit; }
+.desktop img { width: 100%; }
+.phone { max-width: 828px; }
+@media(max-width:700px) { main { padding: 32px 16px; } .states { grid-template-columns: 1fr 1fr; } .pair { gap: 12px; } }
+</style>
+<main>
+<header>
+  <h1>A quieter Chrome companion</h1>
+  <p>December 4, 2026. Actual extension pages with synthetic local fixtures. The default view answers what happened on this site; protection levels, learning and settings open on demand. Before is source commit <code>b5a1f10</code>.</p>
+  <p><a href="product-overview.png">Current product image</a> · <a href="../capture-product.mjs">Reproduce the captures</a> · <a href="../index.html">Earlier design review</a></p>
+</header>
+<section>
+  <h2>Popup · 360 px</h2>
+  <div class="pair popups">
+    <figure><a href="popup-before-360-light.png"><img src="popup-before-360-light.png" alt="Previous popup with visible tabs, per-reason details and protection levels" width="720" height="848"></a><figcaption>Before · tabs, detailed counts and four modes visible.</figcaption></figure>
+    <figure><a href="popup-after-360-light.png"><img src="popup-after-360-light.png" alt="Current popup showing publisher.example, Protected, 8 blocked and Pause 15 min" width="720" height="718"></a><figcaption>Current · site, status, count and one site action.</figcaption></figure>
+  </div>
+</section>
+<section>
+  <h2>Popup · 390 px viewport, dark mode</h2>
+  <div class="pair popups">
+    <figure><a href="popup-before-390-dark.png"><img src="popup-before-390-dark.png" alt="Previous popup in dark mode" loading="lazy"></a><figcaption>Before · 390 px viewport.</figcaption></figure>
+    <figure><a href="popup-after-390-dark.png"><img src="popup-after-390-dark.png" alt="Current monochrome popup in dark mode" loading="lazy"></a><figcaption>Current · native 360 px popup in the same viewport.</figcaption></figure>
+  </div>
+</section>
+<section>
+  <h2>First run · 390 px</h2>
+  <div class="pair phone">
+    <figure><a href="welcome-before-390.png"><img src="welcome-before-390.png" alt="Previous first-run page with expanded explanations and settings" loading="lazy"></a><figcaption>Before.</figcaption></figure>
+    <figure><a href="welcome-after-390.png"><img src="welcome-after-390.png" alt="Current first-run page confirming protection with pinning and browsing steps and collapsed settings" loading="lazy"></a><figcaption>Current · confirmation, two steps and Start browsing.</figcaption></figure>
+  </div>
+</section>
+<section>
+  <h2>First run · 1440 px</h2>
+  <div class="pair desktop">
+    <figure><a href="welcome-before-1440.png"><img src="welcome-before-1440.png" alt="Previous desktop first-run page" loading="lazy"></a><figcaption>Before.</figcaption></figure>
+    <figure><a href="welcome-after-1440.png"><img src="welcome-after-1440.png" alt="Current desktop first-run page" loading="lazy"></a><figcaption>Current.</figcaption></figure>
+  </div>
+</section>
+<section>
+  <h2>Controls and honest states</h2>
+  <p>Pause retains malware and phishing protection. An unreported count stays unreported. Pending rules and incomplete checks stay visible in the simple view. Keyboard navigation opens details, selects tabs and returns to the simple view with Escape.</p>
+  <div class="states">
+    <figure><a href="popup-details-360.png"><img src="popup-details-360.png" alt="Expanded site details with keyboard focus on the current tab" loading="lazy"></a><figcaption>Details and protection levels.</figcaption></figure>
+    <figure><a href="popup-paused-360.png"><img src="popup-paused-360.png" alt="Paused site with Resume and the retained threat-protection note" loading="lazy"></a><figcaption>Pause → Resume, with focus retained.</figcaption></figure>
+    <figure><a href="popup-unreported-390.png"><img src="popup-unreported-390.png" alt="Count not reported here shown instead of a zero" loading="lazy"></a><figcaption>Unreported stays unreported.</figcaption></figure>
+    <figure><a href="popup-pending-390.png"><img src="popup-pending-390.png" alt="Pending protection update disclosed in the simple popup" loading="lazy"></a><figcaption>Pending protection remains visible.</figcaption></figure>
+    <figure><a href="welcome-settings-390.png"><img src="welcome-settings-390.png" alt="First-run settings expanded and Strict selected after readback" loading="lazy"></a><figcaption>Settings opened by keyboard.</figcaption></figure>
+    <figure><a href="welcome-unavailable-390.png"><img src="welcome-unavailable-390.png" alt="First-run page says protection could not be checked" loading="lazy"></a><figcaption>An unavailable check earns no confirmation.</figcaption></figure>
+  </div>
+</section>
+</main>
+</html>

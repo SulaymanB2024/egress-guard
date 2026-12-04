@@ -53,9 +53,11 @@ The November 21 source snapshot preserves `analytics_trace_id` globally because 
 node scripts/build-browser.mjs --feeds /path/to/verified-state \
   --filters /path/to/verified-state/browser-filters --offline \
   --allow-parameter-quarantine analytics_trace_id --out /absolute/build
+node scripts/package-companion.mjs --from /absolute/build/chrome --out /absolute/release \
+  --allow-parameter-quarantine analytics_trace_id
 ```
 
-The acknowledgment does not make the coverage receipt complete and does not waive missing sources, ineffective compilation, unsafe/disabled parameter policy, unreviewed names or reduced cosmetics. Avoid `--allow-missing` for a release qualification. The [parameter record](parameters-0.9.md) explains the accepted subset, prefix coarsening, deferred native names and preserved query forms.
+The build and packaging acknowledgments do not make the coverage receipt complete and do not waive missing sources, ineffective compilation, unsafe/disabled parameter policy, unreviewed names or reduced cosmetics. Packaging requires every acknowledged name to be recorded in both `quarantined` and `reviewedQuarantined`, with every quarantined name explicitly acknowledged; the receipt is included unchanged. Avoid `--allow-missing` for a release qualification. The [parameter record](parameters-0.9.md) explains the accepted subset, prefix coarsening, deferred native names and preserved query forms.
 
 ## Additional 0.9 target qualification
 
