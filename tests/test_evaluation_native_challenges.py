@@ -10,7 +10,7 @@ from egress_guard import evaluations as e
 
 
 class NativeChallengeRegistrationTests(unittest.TestCase):
-    def evaluate_browser(self, mutate=None):
+    def evaluate_browser(self, mutate=None, fail_command=None):
         calls = []
         root = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as directory:
@@ -18,6 +18,8 @@ class NativeChallengeRegistrationTests(unittest.TestCase):
             def run(argv, source, *, timeout=120):
                 calls.append((argv, timeout))
                 result = {"exit_code": 0, "timeout": False, "spawn_error": False, "output": "", "duration_ms": 12}
+                if len(argv) > 1 and Path(argv[1]).name == fail_command:
+                    return {**result, "exit_code": 1, "output": "receiver assertion failed"}
                 if "--out" not in argv:
                     return result
                 script = Path(argv[1]).name
@@ -39,6 +41,17 @@ class NativeChallengeRegistrationTests(unittest.TestCase):
                     if Path(argv[1]).name == "ga4-encoding-native.mjs":
                         self.assertEqual(argv[argv.index("--baseline") + 1], str(extension.resolve()))
             return report, calls
+
+    def test_receiver_regressions_run_in_browser_profile_and_failures_are_not_exposures(self):
+        for script, identifier in (("chrome-hygiene.mjs", "browser-hygiene"),
+                                   ("native-learning.mjs", "browser-local-learning")):
+            with self.subTest(script=script), patch.object(e.sys, "platform", "darwin"):
+                report, calls = self.evaluate_browser(fail_command=script)
+                row = next(row for row in report["checks"] if row["id"] == identifier)
+                self.assertEqual(row["status"], "FAIL")
+                runs = [(argv, timeout) for argv, timeout in calls if len(argv) > 1 and Path(argv[1]).name == script]
+                self.assertEqual(len(runs), 1)
+                self.assertLessEqual(runs[0][1], 120)
 
     def test_both_challenges_are_bounded_and_registered_against_the_supplied_artifact(self):
         report, calls = self.evaluate_browser()

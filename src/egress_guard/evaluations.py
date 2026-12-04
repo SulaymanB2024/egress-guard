@@ -186,6 +186,15 @@ def evaluate(root, profiles, *, python=sys.executable, chrome=None, extension=No
             if profile == "browser":
                 command("browser-behaviors", "browser", "Native companion behavior and functional controls",
                         [node, "tests/browser/chrome-headless.mjs", "--chrome", str(Path(chrome).absolute())], 240)
+                command("browser-hygiene", "browser", "Popup names, nested referrers and redirect cookie identities",
+                        [node, "tests/browser/chrome-hygiene.mjs", "--chrome", str(Path(chrome).absolute())], 120)
+                if sys.platform == "darwin":
+                    command("browser-local-learning", "browser", "Chrome native pipe and isolated learning store",
+                            [node, "tests/browser/native-learning.mjs", "--chrome", str(Path(chrome).absolute()),
+                             "--python", str(Path(python).absolute())], 90)
+                else:
+                    rows.append(check("browser-local-learning", "browser", "Chrome native pipe and isolated learning store",
+                                      "NOT_TESTED", "The native learning fixture currently qualifies macOS Chrome only."))
                 native_challenge("browser-ga4", "ga4-encoding-native.mjs", "Native GA4 encoded-field delivery and functional controls",
                                  minimum_checks=9, baseline=True)
                 native_challenge("browser-gpc", "gpc-native.mjs", "Native GPC receiver and realm controls", minimum_checks=12)
