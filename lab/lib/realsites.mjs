@@ -66,7 +66,7 @@ export function byHost(requests, pageParty) {
     if (!/^https?:/.test(r.url)) continue;
     const party = siteOf(host) || host;
     const h = out[host] || (out[host] = {party, third: party !== pageParty, attempted: 0, reached: 0, extension: 0, network: 0, cancelled: 0, failed: 0, pending: 0,
-      id: 0, idReached: 0, idExtension: 0, idNames: {}, idRequests: {}, types: {}});
+      id: 0, idReached: 0, idExtension: 0, idNetwork: 0, idNames: {}, idRequests: {}, types: {}});
     // r.cookie is the identifying cookies' names (older records and tests may give true).
     const cookies = Array.isArray(r.cookie) ? r.cookie.map((n) => `cookie ${n}`) : r.cookie ? ["cookie"] : [];
     const names = [...queryNames(r.url).map((n) => `query ${n}`), ...cookies];
@@ -74,7 +74,7 @@ export function byHost(requests, pageParty) {
     h.attempted++;
     h[end]++;
     h.types[r.type] = (h.types[r.type] || 0) + 1;
-    if (id) { h.id++; if (end === "reached") h.idReached++; if (end === "extension") h.idExtension++; }
+    if (id) { h.id++; if (end === "reached") h.idReached++; if (end === "extension") h.idExtension++; if (end === "network") h.idNetwork++; }
     if (end !== "reached" || !id) continue;
     for (const n of names) if (n in h.idNames || Object.keys(h.idNames).length < MAX_NAMES) h.idNames[n] = (h.idNames[n] || 0) + 1;
     const sample = `${r.type} ${redactPath(r.url)} [${names.join(", ")}]`;
@@ -110,9 +110,10 @@ export const PAGE_PROBE = `(() => {
 
 /**
  * Load `url` once in a fresh profile and record every request the page and its frames and workers attempt.
- * Returns {chrome, status, finalHost, refused, loadMs, hosts, errors}.
+ * Returns {chrome, status, finalHost, refused, loadMs, view, hosts, errors}, and with `raw` the requests themselves, for
+ * looking into one party by hand (full addresses: never saved in a record).
  */
-export async function loadRealSite({chrome, profile, url, extension = null, level = null, settleMs = 6000, timeout = 30000, shot = null}) {
+export async function loadRealSite({chrome, profile, url, extension = null, level = null, settleMs = 6000, timeout = 30000, shot = null, raw = false}) {
   const browser = launch({bin: chrome, profile, args: ["--window-size=1440,900", "--lang=en-US"], timeout: 30000});
   try {
     const {cdp, on, evaluate} = browser;
@@ -191,7 +192,7 @@ export async function loadRealSite({chrome, profile, url, extension = null, leve
     const refused = !main ? "the page did not load" : main.status >= 400 ? `HTTP ${main.status}` : REFUSAL.test(title || "") ? "a bot challenge" : null;
     const errors = {};
     for (const r of list) if (r.error) errors[r.error] = (errors[r.error] || 0) + 1;
-    return {chrome: version, status: main?.status ?? null, finalHost, refused, loadMs, view, hosts: byHost(list, siteOf(new URL(url).hostname)), errors};
+    return {chrome: version, status: main?.status ?? null, finalHost, refused, loadMs, view, hosts: byHost(list, siteOf(new URL(url).hostname)), errors, ...(raw ? {requests: list} : {})};
   } finally {
     await browser.close();
   }
@@ -222,39 +223,45 @@ export function referenceLists(hosts, feedsDir) {
   return out;
 }
 
-// Per configuration, over third parties: distinct hosts (a page that re-requests a blocked address thousands of times
-// would swamp request counts) and requests that reached the network.
-const ZERO = () => ({hosts: 0, hostsReached: 0, reached: 0, extHosts: 0, netHosts: 0, idHosts: 0, idReached: 0,
+// Per configuration, over third parties. Requests: attempted by the browser, blocked by the extension, stopped by this
+// Mac's DNS or proxy filter, reached a server, and the same four for requests carrying an identifier. Hosts: distinct
+// hosts, since a page that re-requests a blocked address thousands of times would swamp request counts.
+const ZERO = () => ({attempted: 0, extension: 0, network: 0, reached: 0, id: 0, idExtension: 0, idNetwork: 0, idReached: 0,
+  hosts: 0, hostsReached: 0, extHosts: 0, netHosts: 0, idHosts: 0, idParties: 0,
   listedHosts: 0, listedExt: 0, listedNet: 0, listedReached: 0, malwareHosts: 0, malwareReached: 0});
 // A host attempted this many times in one load is a retry loop, reported on its own.
 const LOOP = 500;
 
 /**
  * The score: sites that loaded in both configurations (refusals are listed, not counted); per configuration, third-party
- * hosts the page contacted, those any request reached, those the companion blocked and those this Mac's DNS or proxy
- * filter stopped, requests that reached the network, hosts and requests that received an identifier, and hosts on the
- * reference ad/tracker and malware lists; per-site rows; reference-listed hosts still reached with the companion on;
- * the unlisted parties that still received identifiers with it on (candidates for its learner); and retry loops.
+ * requests and hosts, what the companion blocked and what this Mac's DNS or proxy filter stopped, what reached a server,
+ * requests, hosts and parties that received an identifier, and hosts on the reference ad/tracker and malware lists;
+ * per-site rows; every party that still received an identifier with the companion on, with its sites, the requests that
+ * carried it and the review's verdict; reference-listed hosts still reached; the unlisted parties that still received
+ * identifiers (candidates for its learner); and retry loops. `reviews` maps a party to {verdict, reason}.
  */
-export function realSummary(record, {base = "chrome", product = "standard", top = 15} = {}) {
+export function realSummary(record, {base = "chrome", product = "standard", top = 15, reviews = {}} = {}) {
   const names = [base, product];
   const ads = new Set(record.reference?.ads || []), malware = new Set(record.reference?.malware || []);
   const refused = [], rows = [], loops = [], totals = Object.fromEntries(names.map((n) => [n, ZERO()]));
   const parties = new Map(), listedReached = new Map(), malwareReached = new Map();
+  const everyIdParty = Object.fromEntries(names.map((n) => [n, new Set()]));
+  const add = (into, from) => { for (const [k, v] of Object.entries(from || {})) into[k] = (into[k] || 0) + v; };
   for (const site of record.sites) {
     const configs = names.map((n) => site.configs[n]);
     const why = configs.map((c, i) => !c ? `${names[i]}: not run` : c.error ? `${names[i]}: ${c.error}` : c.refused ? `${names[i]}: ${c.refused}` : null).filter(Boolean);
     if (why.length) { refused.push({url: site.url, category: site.category, why: why.join("; ")}); continue; }
     const row = {url: site.url, category: site.category};
     for (const n of names) {
-      const t = ZERO();
+      const t = ZERO(), siteParties = new Set();
       for (const [host, h] of Object.entries(site.configs[n].hosts)) {
         if (!h.third) continue;
-        t.hosts++; t.reached += h.reached; t.idReached += h.idReached;
+        t.hosts++;
+        for (const k of ["attempted", "extension", "network", "reached", "id", "idExtension", "idNetwork", "idReached"]) t[k] += h[k] || 0;
         if (h.reached) t.hostsReached++;
         if (h.extension) t.extHosts++;
         if (h.network) t.netHosts++;
-        if (h.idReached) t.idHosts++;
+        if (h.idReached) { t.idHosts++; siteParties.add(h.party); everyIdParty[n].add(h.party); }
         if (ads.has(host)) {
           t.listedHosts++;
           if (h.reached) t.listedReached++;
@@ -263,29 +270,40 @@ export function realSummary(record, {base = "chrome", product = "standard", top 
         if (malware.has(host)) { t.malwareHosts++; if (h.reached) t.malwareReached++; }
         if (h.attempted >= LOOP) loops.push({url: site.url, config: n, host, attempts: h.attempted, blockedBy: h.extension ? "companion" : h.network ? "network filter" : null});
         if (n !== product) continue;
-        const p = parties.get(h.party) || {party: h.party, sites: new Set(), idReached: 0, extension: 0, listed: false, names: {}};
+        const p = parties.get(h.party) || {party: h.party, sites: new Set(), hosts: new Set(), idReached: 0, extension: 0, listed: false, names: {}, requests: {}};
         p.idReached += h.idReached; p.extension += h.extension; p.listed ||= ads.has(host);
-        for (const [k, v] of Object.entries(h.idNames || {})) p.names[k] = (p.names[k] || 0) + v;
-        if (h.idReached) p.sites.add(site.url);
+        add(p.names, h.idNames); add(p.requests, h.idRequests);
+        if (h.idReached) { p.sites.add(site.url); p.hosts.add(host); }
         parties.set(h.party, p);
         if (h.reached && ads.has(host)) listedReached.set(host, (listedReached.get(host) || 0) + 1);
         if (h.reached && malware.has(host)) malwareReached.set(host, (malwareReached.get(host) || 0) + 1);
       }
+      t.idParties = siteParties.size;
       row[n] = t;
       for (const k of Object.keys(t)) totals[n][k] += t[k];
     }
     rows.push(row);
   }
-  rows.sort((a, b) => b[product].idHosts - a[product].idHosts || b[product].hostsReached - a[product].hostsReached || a.url.localeCompare(b.url));
+  // Across the sample a party counts once, however many sites it is on.
+  for (const n of names) totals[n].idParties = everyIdParty[n].size;
+  rows.sort((a, b) => b[product].idReached - a[product].idReached || b[product].reached - a[product].reached || a.url.localeCompare(b.url));
+  const most = (map, n) => Object.entries(map).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, n).map(([k]) => k);
+  const receivers = [...parties.values()].filter((p) => p.idReached).map((p) => ({party: p.party, sites: [...p.sites].sort(), hosts: [...p.hosts].sort(),
+    idReached: p.idReached, listed: p.listed, names: most(p.names, 4), requests: most(p.requests, 4), verdict: reviews[p.party]?.verdict || null, reason: reviews[p.party]?.reason || null}))
+    .sort((a, b) => b.sites.length - a.sites.length || b.idReached - a.idReached || a.party.localeCompare(b.party));
   // Unlisted: the companion blocked nothing from the party on any site, and it still received identifiers on two or more.
   // Parties the learner never learns (bot checks, payments, sign-in, consent) are left out: they are not candidates.
   const unlisted = [...parties.values()].filter((p) => p.extension === 0 && p.sites.size >= 2 && !NEVER_LEARN.has(p.party))
-    .map((p) => ({party: p.party, sites: p.sites.size, idReached: p.idReached, reference: p.listed,
-      names: Object.entries(p.names).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3).map(([n]) => n)}))
+    .map((p) => ({party: p.party, sites: p.sites.size, idReached: p.idReached, reference: p.listed, names: most(p.names, 3)}))
     .sort((a, b) => b.sites - a.sites || b.idReached - a.idReached || a.party.localeCompare(b.party)).slice(0, top);
   const ranked = (map) => [...map].map(([host, sites]) => ({host, sites})).sort((a, b) => b.sites - a.sites || a.host.localeCompare(b.host));
   return {date: record.sample?.date, started: record.started, chrome: record.chrome, settleMs: record.settleMs, lists: record.reference?.lists || {},
-    sites: rows.length, of: record.sites.length, sample: record.sample?.sites || record.sites.length, stopped: record.stopped || null, totals, rows, refused, unlisted,
+    sites: rows.length, of: record.sites.length, sample: record.sample?.sites || record.sites.length, stopped: record.stopped || null, totals, rows, refused, receivers, unlisted,
     listedReached: ranked(listedReached).slice(0, top), listedReachedHosts: listedReached.size, malwareReached: ranked(malwareReached),
     loops: loops.sort((a, b) => b.attempts - a.attempts)};
+}
+
+/** The review of identifier-receiving parties (lab/data/real-sites-id-hosts.json) as {party: {verdict, reason}}. */
+export function loadReviews(file = new URL("../data/real-sites-id-hosts.json", import.meta.url)) {
+  try { return Object.fromEntries((JSON.parse(fs.readFileSync(file, "utf8")).parties || []).map((p) => [p.party, {verdict: p.verdict, reason: p.reason}])); } catch { return {}; }
 }
