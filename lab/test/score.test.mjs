@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
-import {bitsFor, entropyOf, entropySources, fingerprintScore, linkability, suiteScore, costScore, UNIQUE_BITS} from "../lib/score.mjs";
+import {bitsFor, entropyOf, entropySources, fingerprintScore, linkability, suiteScore, costScore, surfaces, UNIQUE_BITS} from "../lib/score.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -81,4 +81,21 @@ test("a visit whose collector did not finish is left out of linkability, unless 
   const blocked = linkability(grid.map((g) => ({...g, ran: false, attributes: {"navigator.userAgent": "ua"}})), keys);
   assert.equal(blocked.failedVisits, 0);
   assert.equal(blocked.profiles.rate, 0, "scripts blocked everywhere: nothing links");
+});
+
+test("surfaces rank what the profile links rest on and count how many must stop matching", () => {
+  const keys = Object.keys(attrs());
+  const grid = (noise) => [0, 1, 2].flatMap((profile) => ["a", "b"].map((site) => ({profile, site, attributes: attrs(noise(profile))})));
+  const plain = linkability(grid(() => ({})), keys).profiles.surfaces;
+  assert.deepEqual(plain.rows.map((r) => [r.group, r.attribute]).slice(0, 3), [["canvas", "canvas.image"], ["user-agent", "navigator.userAgent"], ["fonts", "fonts.installed"]]);
+  assert.equal(plain.total, Math.round(plain.rows.reduce((a, r) => a + r.bits, 0) * 10) / 10);
+  assert.ok(plain.rows.every((r, i) => i === 0 || r.left <= plain.rows[i - 1].left), "what is left only falls");
+  // 9.23 (canvas) + 8.66 (user agent) must go before the rest falls under 21.98.
+  assert.equal(plain.cover, 2);
+  assert.ok(plain.rows[0].left >= UNIQUE_BITS && plain.rows[1].left < UNIQUE_BITS);
+  const noisy = linkability(grid((profile) => ({"canvas.image": `c${profile}`})), keys).profiles.surfaces;
+  assert.equal(noisy.rows.some((r) => r.group === "canvas"), false, "per-profile canvas noise takes canvas out of the profile links");
+  assert.equal(noisy.cover, 1);
+  assert.equal(surfaces([]), null);
+  assert.equal(surfaces([{groups: {screen: 4.847}, top: {screen: "display.screen"}}]).cover, 0, "already under the line");
 });
