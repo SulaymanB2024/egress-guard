@@ -162,7 +162,7 @@ async function inspectPage(browser, page, failures, ref, shotBase, discover, con
   await evalPage(`(${installProbe.toString()})(${JSON.stringify({...props, hosts: ref.hosts, failures: [...failures]})})`);
   const scan = () => evalPage(`__egCosmeticAudit.scan(${JSON.stringify([...failures])})`);
   const top = await scan();
-  const detail = discover ? pickDetail(await evalPage(`(${detailLinks.toString()})()`), href, discover) : null;
+  let detail = discover ? pickDetail(await evalPage(`(${detailLinks.toString()})()`), href, discover) : null;
   // Visit progressively so lazy ads have a chance to appear; scan all laid-out boxes at
   // intervals (including content below the fold). Infinite feeds are marked incomplete.
   let prior = top, bottomReached = false, stable = 0, scrolls = 0;
@@ -179,11 +179,13 @@ async function inspectPage(browser, page, failures, ref, shotBase, discover, con
   if (!bottomReached) { await evalPage("scrollTo(0, document.scrollingElement?.scrollHeight || 0)"); await sleep(500); }
   await sleep(650);
   const bottom = await scan();
+  if (discover && !detail) detail = pickDetail(await evalPage(`(${detailLinks.toString()})()`), href, discover);
   bottomReached = !bottom.scrollLocked && (bottomReached || (bottom.y + bottom.viewport >= bottom.height - 3 && bottom.height === prior.height));
   await photo("bottom").catch(() => {});
   // Return to the top for comparison after lazy hydration has had its chance.
   await evalPage("scrollTo(0, 0)"); await sleep(450);
   const settledTop = await scan();
+  if (discover && !detail) detail = pickDetail(await evalPage(`(${detailLinks.toString()})()`), href, discover);
   await photo("top").catch(() => {});
   const summary = await evalPage("__egCosmeticAudit.summary()");
   return {...summary, top, bottom, settledTop, bottomReached, scrolls, detail, initialPolicy, settledPolicy: await policyState()};
