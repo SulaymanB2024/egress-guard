@@ -80,7 +80,7 @@ Domains, list lag and malware:
   - Per party, each party held out: the rules mark 11 true and 26 false parties, the model 10 true and 18 false. The one lost (demdex.net) was marked by the rules through a value that was not an identifier; the model scores its real one (`d_mid`) at 0.90.
   - Kept the rules: cookies, where on the held-out crawl the rules scored F1 0.70 vs 0.63 and the model lost a true party; body values, ahead in one evaluation and behind in two. The rules' non-identifier names (`v`, `w`, `page`...) still veto the model: 48 fewer false and 7 fewer true positives, mostly `v`.
   - Dropped: gradient-boosted trees (PR-AUC about 0.03 better, not worth the size in the extension), separate models per surface (worse).
-  - Cost: about 0.7 µs per query parameter in the extension worker, off the proxy path.
+  - Cost: 7.4 µs instead of 6.9 µs per request with nine query parameters in the extension worker, off the proxy path.
   - Next: learn.id_nightly crawls 25 sites a night and records the model's and the rules' precision and recall as idmodel.*. Retraining stays a reviewed change.
 
 ## Techniques (Dec 1; what / features / model / reported numbers / open? / vantage / cost)

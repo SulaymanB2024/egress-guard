@@ -98,6 +98,16 @@ share that **no other list has yet**; almost every new name is a new owner (sibl
 about 27 to 42% recall at 1% false positives, which is the floor richer features (registration age, infrastructure, behaviour) have to beat. `newly_registered_14d` is not
 measured yet: it needs the `registrations` table. The HaGeZi rows are dated by Wayback captures (median gap 23 days, up to 145), so quote the conservative columns for them.
 
+## Identifier detector
+
+`learn/idcrawl/crawl.mjs` labels every value a page sends by behaviour (persistent: the same on a revisit, different in a
+second profile; constant; ephemeral). `python -m learn.id_model --test RUN` trains on the other runs and reports on RUN;
+`--write` refits on every run and writes the model into `browser/core/id-model.js`. Folds are grouped by receiving party.
+A surface ships with the model only when, at the hand rules' recall, it beats their precision in cross-validation and on
+a held-out crawl, and per party it marks no fewer real trackers. Baseline, Dec 4 (query values, held-out crawl): rules
+P 0.08 / R 0.69, model P 0.30 / R 0.61. Cookies and body values keep the rules. `learn.id_nightly` records both every
+night as `idmodel.*`.
+
 ## Weekly metrics and the report
 
 `learn.metrics` (nightly, after `learn.record_labels`, see `learn/nightly.py`) writes rolling seven-day numbers into the `metrics` table and renders
