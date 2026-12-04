@@ -211,6 +211,13 @@ def surface_thresholds(rows: list[dict], scores) -> dict:
     return out
 
 
+def not_ids() -> re.Pattern:
+    """learner.js NOT_IDS: query and body names that never hold an identifier (version, size, page state). The
+    companion vetoes the model on them, so the evaluation does too."""
+    m = re.search(r"const NOT_IDS = /(.*?)/i;", (ROOT / "browser" / "core" / "learner.js").read_text())
+    return re.compile(m.group(1), re.I)
+
+
 def threshold_for(thresholds, surface: str):
     """id-model.js thresholdFor: one number, or one per surface; None means the hand rules decide on that surface."""
     if isinstance(thresholds, (int, float)):
@@ -219,10 +226,15 @@ def threshold_for(thresholds, surface: str):
 
 
 def predicted(rows: list[dict], scores, thresholds) -> list[bool]:
+    """What the companion decides: the rules on surfaces without a threshold, else the model, never on a NOT_IDS name."""
+    veto = not_ids()
     out = []
     for r, sc in zip(rows, scores):
         t = threshold_for(thresholds, r["surface"])
-        out.append(bool(r["heur"]) if t is None else bool(sc >= t))
+        if t is None:
+            out.append(bool(r["heur"]))
+        else:
+            out.append(bool(sc >= t) and not (r["surface"] != "cookie" and veto.match(key_name(r))))
     return out
 
 

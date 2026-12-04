@@ -147,10 +147,9 @@
     if (typeof value !== "string") return false;
     const v = value.trim();
     if (v.length < ID_FLOOR || v.length > 400 || BROWSER_CONSTANT.some((re) => re.test(v))) return false;
-    if (surface === "cookie" && CHOICE_COOKIE.test(name)) return false;
+    if (surface === "cookie" ? CHOICE_COOKIE.test(name) : NOT_IDS.test(name)) return false;   // names that never hold one
     const verdict = model ? idModel.isIdentifier(v, name, surface, model) : null;
-    if (verdict !== null) return verdict;
-    return (surface === "cookie" || !NOT_IDS.test(name)) && identifierLike(v);
+    return verdict !== null ? verdict : identifierLike(v);
   }
 
   /** Identifier-like values from a query string (names that carry versions, sizes or page state are skipped).
