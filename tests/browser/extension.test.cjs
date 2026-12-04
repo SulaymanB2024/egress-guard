@@ -71,7 +71,9 @@ test("extension source has no HTML injection, eval or unapproved browser network
       .replace("fetch(OWN + file)", "OWN_BOUNCE_RULESET")
       // After the system proxy refused a page, the worker asks the local guard why, on the reserved name
       // egress-guard.invalid that only the proxy answers (CSP connect-src names exactly that origin).
-      .replace("fetch(WHY + encodeURIComponent(host)", "ASK_GUARD(")
+      .replace("fetch(WHY + encodeURIComponent(host)", "ASK_GUARD(");
+    // The learning layer (worker/learning.js) posts to the local guard; see the audit of those two reads below.
+    if (path.relative(path.join(root, "browser"), file) === path.join("worker", "learning.js")) code = code
       // Every few minutes the worker posts the learning layer's daily aggregates and feedback (core/telemetry.js: counts,
       // request types, paths and parameter names, never values) to the local guard's learning store on the same reserved
       // name. Nothing else: no other host, and a batch nobody answers is dropped.
