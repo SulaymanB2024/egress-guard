@@ -52,7 +52,7 @@ async function worker({stored = fixture, packed = false, extraLocal = {}, extraS
       getManifest: () => ({...manifest, ...(packed ? {update_url: "https://clients2.google.com/service/update2/crx"} : {})}), reload: () => { reloads.push(clock.now); }},
     storage: {local: area(local, "local"), session: area(session, "session")},
     alarms: {create: (name, info) => alarms.set(name, info), clear: async (name) => alarms.delete(name), get: async (name) => alarms.get(name), onAlarm: event()},
-    tabs: {created: [], create: async (props) => { chrome.tabs.created.push(props); return {id: 99, ...props}; }, get: async (id) => ({id, url: tabUrl}), update: async (id, props) => { updates.push({id, ...props}); return {id}; }, onUpdated: event(), onRemoved: event(), sendMessage: async (tabId, msg) => { tabMessages.push({tabId, msg}); }, query: async () => JSON.parse(JSON.stringify(tabs))},
+    tabs: {created: [], reloaded: [], reload: async (id) => { chrome.tabs.reloaded.push(id); }, create: async (props) => { chrome.tabs.created.push(props); return {id: 99, ...props}; }, get: async (id) => ({id, url: tabUrl}), update: async (id, props) => { updates.push({id, ...props}); return {id}; }, onUpdated: event(), onRemoved: event(), sendMessage: async (tabId, msg) => { tabMessages.push({tabId, msg}); }, query: async () => JSON.parse(JSON.stringify(tabs))},
     webNavigation: {onBeforeNavigate: event(), onCommitted: event(), onTabReplaced: event(), onErrorOccurred: event()},
     action: {setBadgeBackgroundColor: async () => {}},
     cookies: {onChanged: event(), remove: async (d) => { cookieCalls.push({op: "remove", ...d}); }, set: async (d) => { cookieCalls.push({op: "set", ...d}); }},
@@ -1541,6 +1541,21 @@ test("this week: list blocks, threats among them, cleaned links and removed cook
   await new Promise((resolve) => setTimeout(resolve, 350));
   assert.equal(w.local.egressGuardWeek.days[Object.keys(w.local.egressGuardWeek.days)[0]].blocked, 3, "written once the batch closes");
   assert.doesNotMatch(JSON.stringify(w.local.egressGuardWeek), /publisher|tracker|bad\.example/, "counts per day only, never a site");
+});
+
+test("Pause from the popup reloads the page it was pressed on; a plain pause or a resume does not", async () => {
+  const w = await worker();
+  const url = "https://publisher.example/article";
+  assert.equal((await w.popup({type: "popup-state", tabId: 1, tabUrl: url})).suspect, null, "no reload after a block, nothing to ask");
+  assert.equal((await w.popup({type: "pause-site", tabId: 1, tabUrl: url})).ok, true);
+  assert.deepEqual(w.chrome.tabs.reloaded, []);
+  await w.popup({type: "resume-site", tabId: 1, tabUrl: url});
+  const r = await w.popup({type: "pause-site", reload: true, tabId: 1, tabUrl: url});
+  assert.equal(r.ok, true);
+  assert.equal(typeof r.until, "number");
+  assert.deepEqual(w.chrome.tabs.reloaded, [1]);
+  await w.popup({type: "resume-site", tabId: 1, tabUrl: url});
+  assert.deepEqual(w.chrome.tabs.reloaded, [1], "resuming does not reload");
 });
 
 test("welcome page: reads Chrome's enabled lists and changes only its three settings", async () => {

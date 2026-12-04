@@ -557,9 +557,19 @@ try {
   await sleep(300);
   await until(page, "document.readyState === 'complete'", "reload on url-a");
   await waitFor(async () => ((await decision("url:learned-url.test/collect/v9")).off || []).includes("url-a.test"), 8000);
+  const urlTab = await swEval(`chrome.tabs.query({url: "http://url-a.test/*"}).then((t) => t[0] && t[0].id)`);
+  const suspect = await swEval(`__EGBackground.handle({type: "popup-state", tabId: ${urlTab}, tabUrl: "http://url-a.test:${port}/url-page"}, ${POPUP}).then((s) => s.suspect)`);
+  check("breakage: a reload just after a block makes the popup name what was blocked",
+    Boolean(suspect && suspect.hosts.includes("learned-url.test")), JSON.stringify(suspect));
   await loadUrlPage("url-b.test");
   await sleep(300);
-  await swEval(`__EGBackground.handle({type: "pause-site", tabUrl: "http://url-b.test:${port}/url-page"}, ${POPUP})`);
+  // The pause on url-b comes from Pause in the popup, which reloads the tab; that reload is not a breakage of its own.
+  await evaluate(page, "window.__egBeforePause = 1");
+  const pausedB = await swEval(`__EGBackground.handle({type: "pause-site", reload: true, tabId: ${urlTab}, tabUrl: "http://url-b.test:${port}/url-page"}, ${POPUP})`);
+  const reloadedB = await waitFor(async () => (await evaluate(page, "document.readyState === 'complete' && window.__egBeforePause === undefined").catch(() => false)) === true, 8000);
+  const afterB = await swEval(`__EGBackground.handle({type: "popup-state", tabId: ${urlTab}, tabUrl: "http://url-b.test:${port}/url-page"}, ${POPUP}).then((s) => ({paused: s.paused, suspect: s.suspect}))`);
+  check("breakage: Pause reloads the tab, and the popup stops asking once the site is paused",
+    Boolean(pausedB && pausedB.ok) && reloadedB && typeof afterB.paused === "number" && afterB.suspect === null, JSON.stringify({pausedB, reloadedB, afterB}));
   const demoted = await waitFor(async () => Boolean((await decision("url:learned-url.test/collect/v9")).demoted), 8000);
   hits.length = 0;
   await sleep(500);

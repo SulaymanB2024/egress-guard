@@ -31,7 +31,7 @@
   const learn = root.EGWorkerLearning.create({chrome: C, hosts, sync: () => sync()});
   const {learnerApi, tiersApi, telemetryApi, decoApi, fpApi, LEARN_ALARM, EMAIL_DIRECT,
     tabTop, partyCookie, matchedCategory, urlIndex, fpMemory, learnerLoaded, saveLearner, saveAggSoon, learningOn, countWeek, weekTotals,
-    siteOfHost, siteOfUrl, fired, recentBlocks, breakageSignal, flushTelemetry, learningTick, decisionState} = learn;
+    siteOfHost, siteOfUrl, fired, recentBlocks, breakageSignal, flushTelemetry, learningTick, decisionState, suspectOf, expectReload} = learn;
   // ---- cookie prompts (worker/consent.js): rejected, then read back from what the site saved ------------------
   const consent = root.EGWorkerConsent.create({chrome: C, hosts, whenReady: () => ready, ownUrl: OWN,
     autoconsent: root.EGAutoconsent || null, verify: root.EGConsentVerify || null, isPaused: (site) => pausedUntil(site), onOutcome: consentResult});
@@ -492,7 +492,7 @@
     preparationFor, weekTotals, rulesApi, isolationFor, savedModeFor, countsReady, counts, MAX_MODE_SITES, saveModes, copyClean, isolationSelected,
     requestedPausedUntil, endPauses, MAX_PAUSES, PAUSE_MINUTES, savePauses, clearWorkers, MAX_ALLOWED_HOSTS, tiersApi, saveLearner, decoApi, fpApi,
     MAX_GENERIC_OFF, GENERIC_KEY, EXCEPTION_MINUTES_MAX, dropEndpointsNow, serial, hardeningStatus, setHardeningNow, retryHardeningNow,
-    browserPrivacy, recentBlocks, breakageSignal, decisionState, urlIndex});
+    browserPrivacy, recentBlocks, breakageSignal, decisionState, urlIndex, suspectOf, expectReload});
   const {handle, broadcast, broadcastSite} = msg;
   // learning: for the real-Chrome check, which runs a tick at a chosen time (a week on) and sends telemetry at once.
   const learningHooks = Object.freeze({tick: (now) => learningTick(now), flush: () => flushTelemetry(), loaded: () => learnerLoaded.then(() => true),
