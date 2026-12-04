@@ -111,6 +111,7 @@ class FingerprintBoundaryTests(unittest.TestCase):
                        lambda value: value["lab"]["summary"].update(stable_cross_site=0),
                        lambda value: value["lab"]["probes"][0].update(status="PARTIAL"),
                        lambda value: value["configuration"].update(public_uploads=True),
+                       lambda value: value["configuration"].update(render_scheduler="unqualified"),
                        lambda value: value["configuration"].update(contexts=[["top"]]),
                        lambda value: value["lab"]["probes"][0].update(contexts=[{"context": "top", "status": "MEASURED", "persistence": "STABLE", "cross_profile": "STABLE"}] * 2),
                        lambda value: value["lab"].update(timing=[])):

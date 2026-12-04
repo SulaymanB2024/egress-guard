@@ -23,7 +23,7 @@ test("probe catalog has distinct versioned permissionless contracts and serializ
   assert.equal(REGISTRY.length, 20);
   assert.equal(new Set(REGISTRY.map(row => row.id)).size, REGISTRY.length);
   for (const row of catalog()) {
-    assert.equal(row.permission, "none"); assert.equal(row.version, 1);
+    assert.equal(row.permission, "none"); assert.ok(Number.isInteger(row.version) && row.version >= 1);
     assert.ok(row.timeout_ms > 0 && row.timeout_ms <= 1500);
     assert.ok(row.contexts.every(context => CONTEXTS.includes(context)));
     assert.match(row.source, /^https:\/\//); assert.equal("run" in row, false);

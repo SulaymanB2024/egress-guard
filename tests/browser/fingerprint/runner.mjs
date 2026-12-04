@@ -13,6 +13,7 @@ import {assessRegistry} from "./assessment.mjs";
 import {sourcePin, runCreep, compareCreep} from "./creepjs.mjs";
 import {artifactIdentity} from "./artifact.mjs";
 import {fixtureTargets} from "./targets.mjs";
+import {RENDER_FLAGS, RENDER_POLICY} from "./render-policy.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 export function parseOptions(args) {
@@ -39,7 +40,7 @@ export async function run(options) {
   const report = {schema: 1, engine: "egress-fingerprint-lab/2", generated_at: new Date().toISOString(), nativeExecuted: false, qualification: "FAIL",
     scope: "One-machine permissionless headless Chrome repeatability, fresh-profile linkability and explicit API invariants; no population entropy or anonymity estimate.",
     configuration: {profiles_per_arm: options.profiles, sites: 2, rounds: options.rounds, contexts: CONTEXTS, viewport: [1440, 900],
-      fixture_secure_context_override: true, nonproxied_webrtc_udp: false, public_uploads: false},
+      fixture_secure_context_override: true, nonproxied_webrtc_udp: false, public_uploads: false, render_scheduler: RENDER_POLICY},
     catalog: [...catalog(), NETWORK_PROBE], observations: [], contextRuns: [], arms: {}, checks: [], exposures: [],
     coverage_gaps: ["Population distributions and entropy", "IP/DNS/TLS routing and WebRTC egress", "Permission-prompted device access", "The owner's normal browser profile", "Cross-run linkage (the HMAC key is discarded)"]};
   const fd = fs.openSync(options.out, "wx", 0o600);
@@ -56,7 +57,7 @@ export async function run(options) {
       for (let profile = 0; profile < options.profiles; profile++) {
         const directory = path.join(work, `${arm}-${profile}`); fs.mkdirSync(directory);
         browser = launch({bin: options.chrome, profile: directory, timeout: 90000, detached: false,
-          args: ["--proxy-server=http=127.0.0.1:1;https=127.0.0.1:1", `--proxy-bypass-list=${HOSTS.join(";")};<-loopback>`,
+          args: [...RENDER_FLAGS, "--proxy-server=http=127.0.0.1:1;https=127.0.0.1:1", `--proxy-bypass-list=${HOSTS.join(";")};<-loopback>`,
             "--disable-quic", "--window-size=1440,900", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
             `--unsafely-treat-insecure-origin-as-secure=${HOSTS.map(name => `http://${name}:${host.port}`).join(",")}`,
             `--host-resolver-rules=${HOSTS.map(name => `MAP ${name} 127.0.0.1`).join(", ")}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`]});

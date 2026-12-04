@@ -67,6 +67,7 @@ def summarize_fingerprint(native):
         conf[key] = configuration[key]
     if conf["public_uploads"] or conf["nonproxied_webrtc_udp"]:
         raise ValueError("Public fingerprint collection is not supported")
+    conf["render_scheduler"] = _enum(configuration.get("render_scheduler", "default"), {"default", "unthrottled"})
     clean_catalog, clean_probes, ids = [], [], set()
     for entry, probe in zip(catalog, probes):
         if not isinstance(entry, dict) or not isinstance(probe, dict):

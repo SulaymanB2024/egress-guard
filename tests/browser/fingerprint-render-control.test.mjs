@@ -4,13 +4,13 @@ import vm from "node:vm";
 import {renderControl} from "./fingerprint/render-control.mjs";
 import {fixtureTargets} from "./fingerprint/targets.mjs";
 
-function renderFixture({visible = true, correctBox = true} = {}) {
+function renderFixture({visible = true, correctBox = true, stallAfter = Infinity} = {}) {
   const listeners = new Map(), stats = {boxReads: 0, frames: 0, removed: 0};
   const node = {style: {}, isConnected: false, getBoundingClientRect() { stats.boxReads++; return {width: correctBox ? 8 : 0, height: correctBox ? 8 : 0}; }, remove() { stats.removed++; this.isConnected = false; }};
   const document = {visibilityState: visible ? "visible" : "hidden", body: {isConnected: true, append(item) { item.isConnected = true; }},
     createElement() { return node; }, addEventListener(name, callback) { listeners.set(name, callback); }, removeEventListener(name) { listeners.delete(name); }};
   const realm = {document, performance, innerWidth: 1024, setTimeout, clearTimeout,
-    requestAnimationFrame(callback) { stats.frames++; return setTimeout(callback, 0); }, cancelAnimationFrame: clearTimeout};
+    requestAnimationFrame(callback) { stats.frames++; return setTimeout(callback, stats.frames > stallAfter ? 1000 : 0); }, cancelAnimationFrame: clearTimeout};
   return {stats, listeners, visible() { document.visibilityState = "visible"; listeners.get("visibilitychange")?.(); },
     run(timeout = 100) { return vm.runInNewContext(`(${renderControl.toString()})(${timeout})`, realm); }};
 }
@@ -18,13 +18,22 @@ function renderFixture({visible = true, correctBox = true} = {}) {
 test("render calibration waits for two frame opportunities and reads its sentinel exactly once", async () => {
   const fixture = renderFixture(), result = await fixture.run();
   assert.equal(result.status, "PASS"); assert.equal(result.facts.calibration_box_correct, true);
+  assert.equal(result.facts.first_frame_complete, true); assert.equal(result.facts.second_frame_complete, true);
   assert.equal(fixture.stats.frames, 2); assert.equal(fixture.stats.boxReads, 1); assert.equal(fixture.stats.removed, 1);
 });
 
 test("hidden documents fail the bounded precondition without measuring or rerolling", async () => {
   const fixture = renderFixture({visible: false}), result = await fixture.run(5);
   assert.equal(result.status, "CONTROL_FAILED"); assert.equal(result.reason, "fixture-render-timeout");
+  assert.equal(result.facts.first_frame_complete, false); assert.equal(result.facts.second_frame_complete, false);
   assert.equal(fixture.stats.boxReads, 0); assert.equal(fixture.stats.frames, 0); assert.equal(fixture.listeners.size, 0);
+});
+
+test("a visible document with a starved compositor reports the incomplete frame phase", async () => {
+  const fixture = renderFixture({stallAfter: 1}), result = await fixture.run(25);
+  assert.equal(result.status, "CONTROL_FAILED"); assert.equal(result.reason, "fixture-render-timeout");
+  assert.equal(result.facts.document_visible, true); assert.equal(result.facts.first_frame_complete, true); assert.equal(result.facts.second_frame_complete, false);
+  assert.equal(fixture.stats.boxReads, 0);
 });
 
 test("reactivation can satisfy readiness before measurement; an incorrect box still fails once", async () => {
