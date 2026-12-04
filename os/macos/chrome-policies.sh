@@ -1,6 +1,6 @@
 #!/bin/bash
-# Chrome policies that cut fingerprinting and tracking exposure without making this Chrome rarer than a stock
-# Chrome on the wire: no user-agent, client-hint, header or JS-feature changes. Idempotent.
+# Chrome policies that cut tracking exposure and change nothing a page can read about this Chrome: no
+# user-agent, client-hint, header, WebRTC or JS-feature changes. Idempotent.
 #
 #   chrome-policies.sh [apply]   write the policies to the com.google.Chrome user defaults
 #   chrome-policies.sh status    show what is set here
@@ -21,14 +21,9 @@ backup="$state_dir/policies-before.tsv"
 
 # name|type|value|pref it sets|value of that pref. Checked against Chromium's policy_definitions, Dec 2026.
 policies=(
-  # WebRTC gathers candidates only on the default route's public interface: no local addresses, and no
-  # Mullvad tunnel address, even on sites granted camera or microphone access.
-  "WebRtcIPHandling|string|default_public_interface_only|webrtc.ip_handling_policy|\"default_public_interface_only\""
   # Third-party cookies off by default in every profile (CookieControlsMode 1 = block third-party; 2, the
   # stock default, blocks them in Incognito only).
   "BlockThirdPartyCookies|bool|true|profile.cookie_controls_mode|1"
-  # PaymentRequest.canMakePayment() stops revealing whether payment methods are saved.
-  "PaymentMethodQueryEnabled|bool|false|payments.can_make_payment_enabled|false"
   # No connection-failure reports to Google.
   "DomainReliabilityAllowed|bool|false||"
 )
