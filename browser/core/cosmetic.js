@@ -17,7 +17,9 @@
 
   // Dedicated ad-serving frame hosts. A URL substring is not a hostname:
   // a perfectly good embed can have an ad domain in a query parameter.
-  const AD_FRAME_DOMAINS = Object.freeze(["googlesyndication.com", "doubleclick.net", "amazon-adsystem.com", "adnxs.com"]);
+  const AD_FRAME_DOMAINS = Object.freeze(["googlesyndication.com", "doubleclick.net", "amazon-adsystem.com", "adnxs.com",
+    // Dedicated host blocks in EasyList, not arbitrary tracking or mixed-use hosts.
+    "rubiconproject.com", "pubmatic.com", "openx.net", "adform.net", "smartadserver.com", "bidswitch.net", "contextweb.com"]);
   const AD_FRAME_HOSTS = ["googleads.g.doubleclick.net", "securepubads.g.doubleclick.net", "ad.doubleclick.net",
     "tpc.googlesyndication.com", "pagead2.googlesyndication.com", "aax.amazon-adsystem.com", "s.amazon-adsystem.com", "ib.adnxs.com"];
   const GENERIC_SELECTORS = Object.freeze([
@@ -52,12 +54,14 @@
   }
 
   // The real-site audit found these explicit, empty reservations after network
-  // blocking (CNN home and USA Today's home/article). They are site rules, not
+  // blocking (CNN, Fox and USA Today's home/article). They are site rules, not
   // global class guesses; the runtime requires an ad-only shell before collapse.
   const REVIEWED_SITE_SLOTS = Object.freeze([
     ["cnn.com", ".ad-slot-header__wrapper"], ["cnn.com", ".ad-slot__ad-wrapper"],
     ["cnn.com", ".container__ads"], ["cnn.com", ".stack__ads"], ["cnn.com", ".zone__ads"],
+    ["foxnews.com", ".vendor-unit"],
     ["usatoday.com", ".gnt_tb.gnt_tbb"], ["usatoday.com", ".gnt_tb.gnt_tbr"],
+    ["usatoday.com", ".gnt_x__c.gnt_x__bvd"], ["usatoday.com", ".gnt_x__c.gnt_x__lbl.gnt_x__st"],
   ]);
   const reviewedSiteRules = () => REVIEWED_SITE_SLOTS.map(([host, selector]) => `${host}##${selector}`).join("\n");
   const reviewedSlot = (host, selector) => REVIEWED_SITE_SLOTS.some(([scope, s]) => s === selector && matchesScope(host, scope));
@@ -71,7 +75,9 @@
     if (!src || /^about:blank(?:#.*)?$/i.test(src)) return /^google_ads_iframe(?:_|$)/.test(node.id || "");
     try {
       const u = new URL(src, "https://egress.invalid/");
-      return /^https?:$/.test(u.protocol) && AD_FRAME_DOMAINS.some(d => u.hostname === d || u.hostname.endsWith(`.${d}`));
+      const pageHost = root.location?.hostname || "";
+      const within = (h, d) => h === d || h.endsWith(`.${d}`);
+      return /^https?:$/.test(u.protocol) && AD_FRAME_DOMAINS.some(d => within(u.hostname, d) && !within(pageHost, d));
     } catch { return false; }
   }
   const SLOT_NAME = /^(?:div-gpt-ad(?:-|$)|google_ads_iframe(?:_|$)|adsbygoogle$|(?:dfp|gpt)[-_]ad(?:[-_]|$)|ad(?:s)?[-_](?:slot|unit|wrapper|wrap|container|box|placeholder|banner|spacer|rail|leaderboard|sticky|interstitial)(?:[-_]|$)|advertisement(?:[-_](?:container|wrapper|slot))?$)/i;
@@ -86,7 +92,8 @@
   }
   const slotLabel = text => {
     const label = String(text || "").trim();
-    return label.length <= 100 && /^(?:ad|ads|advertisements?|advertising|sponsored(?: content)?)(?:[\s:·-]+(?:ad|ads|advertisements?|advertising|sponsored(?: content)?))*$/i.test(label);
+    return label.length <= 100 && (/^(?:ad|ads|advertisements?|advertising|sponsored(?: content)?)(?:[\s:·-]+(?:ad|ads|advertisements?|advertising|sponsored(?: content)?))*$/i.test(label) ||
+      /^advertisements?[\s:·–-]+scroll to continue(?: reading)?$/i.test(label));
   };
   function adClose(node) {
     if (!node || node.localName !== "button" || node.getAttribute("type") === "submit" || node.hasAttribute("form") || node.hasAttribute("contenteditable") || node.hasAttribute("role")) return false;
