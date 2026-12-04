@@ -126,12 +126,26 @@ test("manifest (Chrome): MV3 service worker, DNR rulesets, minimal permissions, 
   assert.match(manifest.content_security_policy.extension_pages, /connect-src 'self' http:\/\/egress-guard\.invalid(;|$)/);
   assert.match(manifest.content_security_policy.extension_pages, /frame-ancestors 'none'/);
   assert.equal(ID.length, 32);
-  // The page-world script only defines navigator.globalPrivacyControl; everything else runs isolated, top frame only.
-  assert.equal(manifest.content_scripts[0].world, "MAIN");
-  assert.deepEqual(manifest.content_scripts[0].js, ["page-gpc.js"]);
-  assert.equal(manifest.content_scripts[1].world, undefined);
-  assert.equal(manifest.content_scripts[1].all_frames, false);
-  for (const file of [...WORKER, ...manifest.content_scripts[0].js, ...manifest.content_scripts[1].js, "popup.html", "warning.html", "refused.html", "refused.js", "unwrap.html"]) assert.ok(fs.existsSync(path.join(root, "browser", file)), file);
+  // Only GPC runs in the page world. Heavy content stays top-only; every frame gets lightweight meta hygiene.
+  const scripts = manifest.content_scripts;
+  const gpc = scripts.find(s => s.js.includes("page-gpc.js"));
+  const content = scripts.find(s => s.js.includes("content.js"));
+  const hygiene = scripts.find(s => s.js.includes("page-hygiene.js"));
+  assert.equal(gpc.world, "MAIN");
+  assert.deepEqual(gpc.js, ["page-gpc.js"]);
+  assert.equal(content.world, undefined);
+  assert.equal(content.all_frames, false);
+  assert.equal(content.run_at, "document_start");
+  assert.ok(content.js.includes("core/psl-data.js") && content.js.includes("core/hosts.js"));
+  assert.equal(hygiene.world, undefined);
+  assert.equal(hygiene.all_frames, true);
+  assert.equal(hygiene.match_origin_as_fallback, true);
+  assert.equal(hygiene.run_at, "document_start");
+  assert.deepEqual(hygiene.js, ["page-hygiene.js"]);
+  assert.ok(scripts.indexOf(content) < scripts.indexOf(hygiene), "top-frame hosts load before window.name hygiene");
+  assert.equal(scripts.filter(s => s.js.includes("core/psl-data.js")).length, 1, "PSL is injected once, top frame only");
+  assert.equal(scripts.filter(s => s.js.includes("core/hosts.js")).length, 1, "host helpers are injected once, top frame only");
+  for (const file of [...WORKER, ...scripts.flatMap(s => s.js), "popup.html", "warning.html", "refused.html", "refused.js", "unwrap.html"]) assert.ok(fs.existsSync(path.join(root, "browser", file)), file);
 });
 
 test("stored request rules become scoped dynamic DNR rules on start; cosmetic rules do not", async () => {

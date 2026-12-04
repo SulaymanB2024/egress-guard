@@ -13,10 +13,10 @@ Creating `feeds/OFF` in the learning folder switches it off on the next list bui
 
 | Step | Module | What it does |
 | --- | --- | --- |
-| Hosts | `learn/domain_sources.py` | Copies the guard ledger with SQLite's backup API (live reads hit its locks), reads the DNS filter's blocked-name logs and the shared store's `observations`; keeps each host's first sighting in its own cache so first-seen stays point-in-time after the ledger prunes. |
+| Hosts | `learn/domain_sources.py` | Copies the guard ledger with SQLite's backup API (live reads hit its locks), reads the DNS filter's blocked-name logs and the shared store's `observations`; keeps each host's first sighting and a private-destination exclusion flag after the input records prune. |
 | Labels | `learn/domain_sources.py` | Which label feeds list each host (suffix match; exact for CNAME alias lists), as of today or any past date from the store's label history; what the DNS filter's compiled lists block and allow. |
 | Reference data | `learn/domain_sources.py` | HaGeZi NRD as dated daily snapshots (domains entering the 7-day list, with their registration window; the first run seeds 35 days), Tranco top 1M, iptoasn ip2asn. Conditional downloads, last good copy kept. |
-| Resolution | `learn/domain_infra.py` | One cached, rate-limited batch a night (DoH to Cloudflare, an upstream the DNS filter already uses; one kept-alive connection per worker): addresses and CNAME chain, re-resolved after 7 days. Listed names get real answers this way, so every host's features come from one resolver. |
+| Resolution | `learn/domain_infra.py` | External enrichment is off by default. A local policy may authorize exact public hostnames and a chosen HTTPS DoH resolver. Internal namespaces and locally known private destinations are excluded before lookup. Eligible answers and CNAME chains are cached for 7 days. |
 | Features | `learn/domain_features.py` | Point-in-time rows (below). |
 | Model | `learn/domain_model.py` | Runs in `learn/env` (uv; numpy, scikit-learn, LightGBM), never in the shipped package. |
 | Policy | `learn/domain_policy.py` | T0 shadow predictions, T3 promotions, the learned feed. |
@@ -76,10 +76,44 @@ removes it on the next build.
 ## Running it
 
 ```bash
-python3 -B -m learn.domain_nightly                      # what the nightly job runs
+python3 -B -m learn.domain_nightly                      # local learning; external hostname enrichment defaults off
+python3 -B -m learn.domain_nightly --no-enrichment       # override even an enabled enrichment policy
+python3 -B -m learn.domain_nightly --no-network          # also skip public reference-data downloads
 python3 -B -m learn.domain_nightly --evaluate 2026-11-20  # plus the time-split evaluation
 uv run --project learn/env python -B -m unittest tests.test_learn_domain_model
 ```
+
+### Optional external DNS enrichment
+
+Local feature generation, cached infrastructure, model scoring and policy checks continue while enrichment is off.
+Reference-list downloads do not contain the collected hostnames; `--no-network` also disables those downloads.
+To opt in, create `domain/enrichment.json` under the learning folder (`$EGRESS_LEARN_DB`'s directory, otherwise
+`~/Library/Application Support/egress-guard/learn`). A different file can be selected with `--enrichment-config PATH`:
+
+```json
+{
+  "enabled": true,
+  "resolver_url": "https://resolver.example.net/dns-query",
+  "allow_hosts": ["public-tracker.example.net"],
+  "exclude_suffixes": ["company.example.net", "private-services.example.org"]
+}
+```
+
+Replace the example resolver and hostname with services you intend to use and disclose. Each `allow_hosts` entry
+permits that exact hostname to be sent to the selected resolver; it does not authorize subdomains, siblings, or CNAME
+targets as new queries. An unknown name remains excluded until explicitly authorized. A public suffix, blocklist label
+or cached public IP is insufficient to decide whether a split-DNS name is private. Cloudflare is the resolver default
+only when enrichment is explicitly enabled; a custom resolver's failure never falls back to Cloudflare.
+
+Exclusions override consent: single-label names, IP literals, internal namespace labels (`local`, `internal`,
+`intranet`, `corp`, `lan`, `home`, `private`, `localhost`, `localdomain`), special-use suffixes, and configured corporate
+suffixes are never queried. A non-public destination address from cached infrastructure or local source evidence also
+prevents lookup. Local evidence consumes optional ledger columns or observation-feature keys `resolved_ip`,
+`resolved_ips`, `destination_ip`, `destination_ips`, and `server_ip`; older collectors may provide none. The exclusion
+flag persists locally after source retention, without storing another copy of those addresses. No system DNS lookup
+is used to test eligibility, because that could itself disclose the name. Exact permission remains necessary when
+private destination evidence is unavailable. Invalid or unreadable policy disables enrichment while local learning
+continues. Set `"enabled": false` or use `--no-enrichment` to stop these disclosures.
 
 ## Results (December 1, 2026)
 

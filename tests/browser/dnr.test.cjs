@@ -550,3 +550,17 @@ test("Strict: third-party images and frames carry no Referer; the site's own, pa
   assert.ok(!dropsReferer({...req, url: `https://${dnr.FUNCTIONAL_HOSTS[0]}/a.png`}));
   assert.ok(!dropsReferer({...req, top: "other.example", initiator: "other.example"}), "Standard sites are untouched");
 });
+
+test("the network referrer ceiling covers parser and nested-frame loads while preserving same-site and functional scope", () => {
+  const all = dnr.compileReferrer();
+  const drop = all.find(r => r.action.requestHeaders?.some(h => h.header === "referer" && h.operation === "remove"));
+  assert.ok(drop);
+  for (const type of ["image", "script", "sub_frame", "stylesheet", "xmlhttprequest", "main_frame"]) {
+    assert.ok(matches(drop, {url: "https://receiver.example/pixel", type, initiator: "nested.source.example", top: "outer.example"}), type);
+  }
+  assert.ok(!matches(drop, {url: "https://cdn.source.example/photo", type: "image", initiator: "nested.source.example"}));
+  assert.ok(!matches(drop, {url: `https://${dnr.FUNCTIONAL_HOSTS[0]}/flow`, type: "sub_frame", initiator: "source.example"}));
+  assert.ok(drop.priority < dnr.PRIORITY.relax);
+  assert.ok(drop.priority < dnr.PRIORITY.exception);
+  assert.equal(new Set(all.map(r => r.id)).size, all.length);
+});

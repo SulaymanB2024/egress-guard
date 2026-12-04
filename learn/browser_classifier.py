@@ -41,6 +41,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from learn import abp, store
+from learn.path_privacy import decode_key
 
 MODEL = "browser-url-gbm"
 MIN_THRESHOLD_POSITIVES = 20
@@ -68,34 +69,6 @@ EXTENSIONS = {"js": 0, "gif": 1, "png": 1, "jpg": 1, "jpeg": 1, "webp": 1, "svg"
               "webm": 7, "mp3": 7, "txt": 8, "xml": 8}
 TYPES = ("script", "image", "xmlhttprequest", "ping", "sub_frame", "stylesheet", "font", "media", "other", "websocket", "csp_report")
 SAFE_PATH = re.compile(r"^/[A-Za-z0-9._~%!$&'()+,;=:@/-]{0,200}$")
-
-
-def decode_key(key: str) -> tuple[str | None, bool]:
-    """A telemetry feature key back to its path or name (browser/core/telemetry.js encodeKey): ":" is "/", "__" is "_",
-    "_hh" a byte, a trailing "_zz" marks a cut. Keys written before the encoding (raw paths starting "/") pass through.
-    Returns (text, truncated); (None, False) for a malformed key."""
-    if key.startswith("/"):
-        return key, False
-    out, i = bytearray(), 0
-    while i < len(key):
-        ch = key[i]
-        if ch == ":":
-            out.append(0x2F)
-        elif ch != "_":
-            out.extend(ch.encode())
-        elif key[i + 1:i + 2] == "_":
-            out.append(0x5F)
-            i += 1
-        elif key[i + 1:i + 3] == "zz":
-            return out.decode("utf-8", errors="replace"), True
-        else:
-            try:
-                out.append(int(key[i + 1:i + 3], 16))
-            except ValueError:
-                return None, False
-            i += 2
-        i += 1
-    return out.decode("utf-8", errors="replace"), False
 
 
 def never_learn() -> set[str]:
@@ -237,7 +210,7 @@ def build_dataset(rows: list[dict], matcher: abp.Matcher | None = None) -> list[
                 s["listed"] += n
     samples = []
     for (name, path), s in paths.items():
-        if not SAFE_PATH.match(path):
+        if not SAFE_PATH.match(path) or "_id" in path.split("/"):
             continue
         p = party[name]
         hosts = sorted(p["hosts"], key=lambda h: -p["hosts"][h]) or [name]

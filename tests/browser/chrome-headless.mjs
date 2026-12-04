@@ -55,7 +55,8 @@ console.log(`built in ${Date.now() - t0} ms: ${Object.entries(built.lists).map((
 
 // ---- fixture server ------------------------------------------------------------------
 const hits = [];
-const learnPosts = [];      // bodies the worker posted to the local guard's /learn
+const networkLearnPosts = []; // an impostor proxy must never receive browsing aggregates
+const learnPosts = []; // batches accepted by the isolated native-bridge fixture
 let learnStatus = 204;
 let healthGuard = "egress-guard";   // what the proxy answering egress-guard.invalid/health calls itself
 let port = 0;
@@ -77,7 +78,7 @@ const server = http.createServer((req, res) => {
   if (host === "egress-guard.invalid" && url.pathname === "/learn" && req.method === "POST") {
     let body = "";
     req.on("data", (chunk) => { body += chunk; });
-    req.on("end", () => { learnPosts.push({bytes: Buffer.byteLength(body), type: req.headers["content-type"], body}); res.writeHead(learnStatus); res.end(); });
+    req.on("end", () => { networkLearnPosts.push({bytes: Buffer.byteLength(body), type: req.headers["content-type"], body}); res.writeHead(learnStatus); res.end(); });
     return;
   }
   const send = (code, type, body) => { res.writeHead(code, {"content-type": type, "cache-control": "no-store"}); res.end(body); };
@@ -258,6 +259,22 @@ try {
   check("service worker started", Boolean(sw));
   check("service worker script initialised", await waitFor(async () => (await swEval("typeof __EGBackground")) === "object", 30000));
   await swEval("__EGBackground.ready.then(() => true)");
+  // Browser-side transport fixture. The actual native process/store is exercised by test_learning_host.py.
+  // The HTTP impostor below identifies as Egress Guard throughout; it must receive zero learning posts.
+  await swEval(`(() => {
+    globalThis.__nativePosts = []; globalThis.__nativeAccept = true; globalThis.__nativeAvailable = true;
+    const contains = chrome.permissions.contains.bind(chrome.permissions);
+    chrome.permissions.contains = p => p.permissions?.includes('nativeMessaging') ? Promise.resolve(true) : contains(p);
+    chrome.runtime.sendNativeMessage = async (host, message) => {
+      if (host !== 'org.egress_guard.learning' || !__nativeAvailable) throw new Error('fixture native host unavailable');
+      if (message.command === 'capabilities') return {schema:1,ok:true,product:'egress-guard',transport:'native',learning:true};
+      if (message.command !== 'ingest' || !__nativeAccept) return {schema:1,ok:false};
+      const body = JSON.stringify(message.batch);
+      __nativePosts.push({body,bytes:new TextEncoder().encode(body).length,type:'application/json'});
+      return {schema:1,ok:true};
+    };
+  })()`);
+  const readNativePosts = async () => { const posts = await swEval('__nativePosts'); learnPosts.splice(0, learnPosts.length, ...posts); };
   const enabled = await swEval("chrome.declarativeNetRequest.getEnabledRulesets()");
   check("static rulesets enabled: threats, trackers, cname, params", ["threats", "trackers", "cname", "params"].every((r) => enabled.includes(r)), enabled.join(","));
   // First install: the welcome page opens by itself and reports Chrome's own answer about the lists.
@@ -584,14 +601,15 @@ try {
     JSON.stringify(summary && summary.counts));
 
   // ---- telemetry to the local learning store -----------------------------------------------------------------------
-  // Every periodic pass (the week ticks above) already posted a batch; read them all.
+  // Every periodic pass (the week ticks above) already sent a native batch; read them all.
   const flushed = await swEval("__EGBackground.learning.flush()");
+  await readNativePosts();
   if (opt("--learn-dump")) fs.writeFileSync(opt("--learn-dump"), learnPosts.map((p) => p.body.replace(/\n/g, " ")).join("\n") + "\n");
   const batches = learnPosts.map((p) => JSON.parse(p.body));
   const observations = batches.flatMap((b) => b.observations), feedbackEvents = batches.flatMap((b) => b.feedback);
   const signals = feedbackEvents.map((f) => `${f.signal}:${f.host}`);
   const row = observations.find((o) => o.host === "learnme-tracker.test" && o.actor === "site-a.test");
-  check("telemetry: batches posted to egress-guard.invalid/learn in the store's contract, each under 256 KB",
+  check("telemetry: batches use the local native bridge in the store contract, each under 256 KB",
     learnPosts.length >= 1 && batches.every((b) => b.schema === 1 && Object.keys(b).join() === "schema,observations,feedback") &&
     learnPosts.every((p) => p.bytes <= 256 * 1024 && p.type === "application/json") &&
     row && row.layer === "browser" && row.count >= 1 && row.features.types && row.features.id_query >= 1 &&
@@ -605,23 +623,26 @@ try {
   const decided = observations.find((o) => o.features.learned && Object.keys(o.features.learned).some((k) => /_T[12]$/.test(k)));
   check("telemetry: blocks are counted by category, decisions by tier", Boolean(blockedRow && decided),
     String(JSON.stringify({blocked: blockedRow && blockedRow.features.blocked_by, learned: decided && decided.features.learned})).slice(0, 300));
-  learnStatus = 503;
+  await swEval("__nativeAccept = false");
   await visit(`http://site-a.test:${port}/learn-page?late=1`, 300);
   const refused = await swEval("__EGBackground.learning.flush()");
-  learnStatus = 204;
+  await swEval("__nativeAccept = true; __nativePosts.length = 0");
   learnPosts.length = 0;
   const next = await swEval("__EGBackground.learning.flush()");
+  await readNativePosts();
   // Only the companion's own snapshot row may go out next; the refused rows never come back.
   const resent = learnPosts.flatMap((p) => JSON.parse(p.body).observations).filter((o) => o.host !== "companion.invalid");
   check("telemetry: a batch the guard does not take is dropped, never queued", refused.sent === 0 && resent.length === 0, JSON.stringify({refused, next, resent}).slice(0, 300));
   // A proxy that is not the local guard (a company's, say) answers the reserved name too: it must receive nothing.
-  healthGuard = "some-other-proxy";
+  healthGuard = "egress-guard"; // the impostor supplies precisely the old trusted marker
+  await swEval("__nativeAvailable = false; __nativePosts.length = 0");
   learnPosts.length = 0;
   await visit(`http://site-a.test:${port}/learn-page?other=1`, 300);
   const foreign = await swEval("__EGBackground.learning.flush()");
-  healthGuard = "egress-guard";
-  check("telemetry: nothing is posted unless the proxy answering egress-guard.invalid identifies as the local guard",
-    foreign.sent === 0 && learnPosts.length === 0, JSON.stringify({foreign, posts: learnPosts.length}));
+  await readNativePosts();
+  await swEval("__nativeAvailable = true");
+  check("telemetry: an HTTP proxy claiming to be Egress Guard receives no aggregates when the native host is absent",
+    foreign.sent === 0 && learnPosts.length === 0 && networkLearnPosts.length === 0, JSON.stringify({foreign, native: learnPosts.length, network: networkLearnPosts.length}));
 
 
   // ---- cookie consent: reject, read back, never accept by script ---------------------------------------------------
@@ -701,7 +722,7 @@ try {
   await waitFor(async () => (await here()) === shortCandidate, 15000);
   const referrerProbe = await evaluate(page, "new Promise(resolve=>{const image=new Image();image.onload=image.onerror=()=>resolve(true);image.src='http://functional.mail.test/referrer-check';setTimeout(()=>resolve(false),5000)})");
   const referrerHit = hits.find(hit => hit.host === "functional.mail.test" && hit.path === "/referrer-check");
-  check("email: false-candidate continuation rewrites unsafe Referrer-Policy", referrerProbe && referrerHit?.referer === "http://click.mail.test/", JSON.stringify(referrerHit || null));
+  check("email: false-candidate continuation cannot leak a referrer cross-site", referrerProbe && referrerHit?.referer === null, JSON.stringify(referrerHit || null));
   // Bounce tracking: a redirector a page sends you through loses the id it set; one you navigate to yourself keeps it.
   const bounceUrl = "http://go.bounce.test/b?u=" + encodeURIComponent("http://functional.mail.test/cookie-control");
   const bounceJar = async () => (await cdp("Network.getCookies", {urls: ["http://go.bounce.test/"]}, page)).cookies.filter((c) => c.name === "eg_bt").length;
@@ -726,10 +747,9 @@ try {
   await waitFor(async () => hits.some((h) => h.host === "functional.mail.test" && h.query === "?meta=2"), 10000);
   const metaHit = (n) => hits.find((h) => h.host === "functional.mail.test" && h.query === `?meta=${n}`) || null;
   const metaContent = await evaluate(page, `document.querySelector('meta[name="referrer"]').content`).catch(() => "");
-  // The first image is preloaded by Chrome's parser with the page's own policy before any extension code runs, so only
-  // what the page fetches after its head was parsed is covered in Standard (Strict drops third-party image Referers).
-  check("meta referrer: a page asking for unsafe-url is rewritten, so what it fetches next sends third parties only its origin",
-    metaContent === "strict-origin-when-cross-origin" && metaHit(2)?.referer === `http://site-a.test:${port}/`, JSON.stringify({later: metaHit(2), metaContent}));
+  check("meta referrer: static and subsequent cross-site requests carry no referrer even with unsafe-url meta",
+    metaContent === "strict-origin-when-cross-origin" && metaHit(1)?.referer === null && metaHit(2)?.referer === null,
+    JSON.stringify({early: metaHit(1), later: metaHit(2), metaContent}));
   hits.length = 0;
   await cdp("Page.navigate", {url: "http://click.mail.test/?qs=" + "a".repeat(80)}, page);
   check("email: the next real SFMC tracker on the same host is stopped before the request",
@@ -739,6 +759,7 @@ try {
     await waitFor(async () => /tells SparkPost you clicked/.test(await bodyText()), 15000) && !hits.some(h => h.host === "spark.mail.test"));
   learnPosts.length = 0;
   await swEval("__EGBackground.learning.flush()");
+  await readNativePosts();
   const emailRows = learnPosts.flatMap((p) => JSON.parse(p.body).observations);
   const emailOut = (outcome) => emailRows.some((o) => o.features.email && o.features.email[outcome] >= 1);
   const snapshotRow = emailRows.find((o) => o.host === "companion.invalid");

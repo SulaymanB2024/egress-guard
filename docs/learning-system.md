@@ -119,17 +119,22 @@ The label history, benign set, backtest harness (`learn/backtest.py`), baselines
 | Labels and evaluation | Daily label history, backfill from public list history, benign set (Tranco), backtest harness, weekly metrics ([details](learning-evaluation.md)) | `learn/store.py`, `learn/record_labels.py`, `learn/labels.py`, `learn/history.py`, `learn/benign.py`, `learn/backtest.py`, `learn/metrics.py`, `learn/names.py` |
 | Domain risk and malware early warning ([design](learning-domain.md)) | Lexical, registration-age (NRD), DGA, look-alike (dnstwist permutations plus Unicode confusables) and infrastructure (IP, ASN, CNAME) features; calibrated model; DNS learned feed | `learn/domain*`, DNS builder integration |
 | Browser intelligence | Companion telemetry to the store, shadow/tiers/demotion in the extension, learned link-decoration stripping (PURL), offline URL classifier compiled to rules (AdFlush, URL-only), first-party tracking-cookie stripping (CookieGraph-lite) | `browser/` |
-| App telemetry (proxy) | Per-app connection features, explainable rules, proxy learned feed, the companion telemetry endpoint | live `guard.py` |
+| App telemetry (proxy) | Per-app connection features, explainable rules, proxy learned feed | live `guard.py` |
 
 Already in place: cross-site tracker learning in the companion (`browser/core/learner.js`), consent rejection with
 read-back, email click-tracker handling, and CNAME-target matching in the DNS filter.
 
-Browser intelligence (Dec 1, 2026): the companion reports per-site aggregates and feedback to `/learn`
+Browser intelligence: the companion optionally sends per-site aggregates and feedback over a registered local native pipe
 (`browser/core/telemetry.js`), runs every learned decision through shadow, T1 and T2 with per-site and global demotion
 (`browser/core/tiers.js`), learns link decorations (`browser/core/decorations.js`) and first-party tracking cookies
 (`browser/core/fp-cookies.js`), and enforces the offline URL classifier's addresses (`learn/browser_classifier.py`, uv
 environment `learn/browser`) through the off-by-default `learned-browser-T1/T2` rulesets. The learned-browser feeds hold a
 host or an exact host/path per line. Page-load cost is measured by `tests/browser/learner-perf.mjs`.
+
+The receiver, its validation, and transaction are in `learn/ingest.py` and `src/egress_guard/learning_host.py`.
+It is separate from the read-only receipt host. There is no HTTP fallback; missing native registration or permission
+leaves browser learning local. See [privacy data flow](privacy-data-flow.md) for setup, retention, path redaction, and
+the optional external DNS enrichment policy.
 
 ## Research basis
 

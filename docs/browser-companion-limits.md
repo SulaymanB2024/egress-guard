@@ -41,11 +41,24 @@ Method: take the Standard observations from a lab run, overwrite the 45 farbled 
 - *Browser.* Brave (farbling in the engine, workers included) or Firefox with `privacy.resistFingerprinting` (uniform values and letterboxing). Chrome has no setting for this.
 - *DNS and proxy.* Block fingerprinting vendors' hosts (done). A proxy that injects page scripts would carry the same lies as an extension, plus more.
 
-## #8 in Standard: a page's own `unsafe-url` meta referrer, for the first images
+## #8: early and nested-frame meta referrers
 
-**Shipped.** `page-hygiene.js` rewrites a leaky `<meta name="referrer">` to `strict-origin-when-cross-origin`. Strict drops third-party image and frame Referers.
+**Shipped.** The referrer ruleset removes cross-site `Referer` request headers in Standard, including parser-time
+resources and nested frames. `page-hygiene.js` also rewrites leaky meta policies in frames and remains active for
+dynamic tags. DNR cannot compute an origin-only replacement, so these requests omit the header altogether.
 
-**What stays open.** In Standard, the images and scripts Chrome's preload scanner fetches from the page's HTML still carry the full address. The scanner reads the meta tag from the network bytes, before any extension code runs. MV3 cannot trim a Referer to its origin per request: DNR can only set a fixed value or remove the header.
+**Scope.** Same-site requests and the established functional-host exceptions retain their existing referrer behavior.
+Explicit Relaxed or repair scopes can restore a referrer. These controls do not change every `document.referrer` value
+or remove addresses a page deliberately places inside a request body or URL.
 
-**Lever outside the extension.**
-- *Egress Guard proxy.* It can trim the `Referer` of cross-site requests (`Sec-Fetch-Site: cross-site`) to the origin, computed per request. That is exactly Chrome's default policy, and it closes this case in every mode.
+**Validation.** `node tests/browser/chrome-hygiene.mjs` qualifies plain-Chrome leaks, then checks static, dynamic, and
+late nested-frame requests at an actual HTTPS receiver. It also checks functional and same-origin controls, a source-scoped
+Relaxed setting, first-history cross-site popup names, and redirect cookies with distinct hosts, paths and partitions.
+
+## Popup names and bounce cookies
+
+First-history cross-site `window.open(url, name)` windows have their name cleared before inline page code runs.
+Same-site named popups are preserved; frame names are left intact for named form targets.
+Bounce cleanup covers cookies set by redirect response headers, matching their full domain, path, store and partition
+identity. Existing cookies and typed navigations are preserved. Script-set storage and unrelated first-party identifiers
+remain separate evaluation cases.

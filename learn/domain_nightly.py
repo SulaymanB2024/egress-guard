@@ -2,7 +2,7 @@
 new, build point-in-time features, train and score in the uv training environment, apply the promotion policy and
 record the numbers. Standard library only; the model step runs as a subprocess in learn/env.
 
-    python3 -B -m learn.domain_nightly [--no-network] [--evaluate CUTOFF] [--resolve-limit N]
+    python3 -B -m learn.domain_nightly [--no-network] [--no-enrichment] [--evaluate CUTOFF] [--resolve-limit N]
 """
 from __future__ import annotations
 
@@ -108,6 +108,8 @@ def prune(directory: Path, pattern: str, keep: int) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--no-network", action="store_true", help="use cached reference data and resolutions only")
+    ap.add_argument("--no-enrichment", action="store_true", help="disable external hostname enrichment even if configured")
+    ap.add_argument("--enrichment-config", type=Path, help="local enrichment policy (default: domain/enrichment.json; absent = off)")
     ap.add_argument("--resolve-limit", type=int, default=20_000, help="new lookups per night")
     ap.add_argument("--evaluate", metavar="CUTOFF", help="also run the time-split evaluation at this date")
     ap.add_argument("--skip-model", action="store_true")
@@ -137,9 +139,15 @@ def _run(args, db, side) -> int:
             except Exception as exc:  # noqa: BLE001 - stale reference data is better than no run
                 print(f"{step.__name__} failed: {exc}", flush=True)
     sample = malware_sample(db, hosts, now)
-    if not args.no_network:
-        print("resolve:", domain_infra.resolve_batch(side, list(hosts) + sample, limit=args.resolve_limit, log=None),
-              flush=True)
+    policy = domain_infra.EnrichmentPolicy()
+    if not args.no_network and not args.no_enrichment:
+        try:
+            policy = domain_infra.load_enrichment_policy(args.enrichment_config or work / "enrichment.json")
+        except (OSError, ValueError):
+            # Fail closed without disabling local features/training or logging names, paths or resolver credentials.
+            print("DNS enrichment disabled: invalid or unreadable local policy", flush=True)
+    print("resolve:", domain_infra.resolve_batch(side, list(hosts) + sample, policy=policy, local_hosts=hosts,
+                                                limit=args.resolve_limit, log=None), flush=True)
     tranco = domain_sources.load_tranco(work / "tranco-top-1m.csv.zip")
     asn = domain_infra.AsnDb(work / "ip2asn-combined.tsv.gz")
     sources = domain_sources.label_sources(db)

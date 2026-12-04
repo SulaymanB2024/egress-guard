@@ -100,14 +100,14 @@ def feeds_dir() -> Path:
     return learn_dir() / "feeds"
 
 
-def connect(path: Path | None = None) -> sqlite3.Connection:
+def connect(path: Path | None = None, *, timeout: float = 10) -> sqlite3.Connection:
     path = Path(path) if path else db_path()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    db = sqlite3.connect(path, timeout=10)
+    db = sqlite3.connect(path, timeout=timeout)
     os.chmod(path, 0o600)
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA synchronous=NORMAL")
-    db.execute("PRAGMA busy_timeout=10000")
+    db.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
     db.execute("PRAGMA journal_size_limit=268435456")  # a big write must not leave a multi-GB write-ahead log behind
     db.executescript(SCHEMA)
     if db.execute("SELECT 1 FROM list_sources LIMIT 1").fetchone() and not db.execute("SELECT 1 FROM list_snapshots LIMIT 1").fetchone():
