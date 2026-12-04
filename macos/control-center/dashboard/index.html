@@ -7,6 +7,9 @@
   <meta name="color-scheme" content="light dark">
   <title>Egress Guard</title>
   <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/workspace.css">
+  <script src="/monitor.js" defer></script>
+  <script src="/fingerprint-lab.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -15,18 +18,18 @@
     <header class="sidebar">
       <div class="brand"><span class="mark" aria-hidden="true"></span>Egress Guard</div>
       <nav id="dashboard-nav" aria-label="Dashboard" hidden>
-        <a href="#overview" aria-current="page"><span class="nav-icon icon-overview" aria-hidden="true"></span>Overview</a>
-        <a href="#learning"><span class="nav-icon icon-learning" aria-hidden="true"></span><span class="nav-long">Learning</span><span class="nav-short">Learning</span></a>
-        <a href="#activity"><span class="nav-icon icon-activity" aria-hidden="true"></span>Activity</a>
+        <a href="#overview" aria-current="page"><span class="nav-icon icon-activity" aria-hidden="true"></span>Monitor</a>
+        <a href="#checks"><span class="nav-icon icon-system" aria-hidden="true"></span>Protection</a>
         <a href="#rules"><span class="nav-icon icon-rules" aria-hidden="true"></span>Rules</a>
-        <a href="#checks"><span class="nav-icon icon-system" aria-hidden="true"></span>System</a>
+        <a href="#learning"><span class="nav-icon icon-learning" aria-hidden="true"></span>Diagnostics</a>
+        <a href="#activity"><span class="nav-icon icon-overview" aria-hidden="true"></span>History</a>
       </nav>
       <p class="local"><span class="dot" data-state="neutral" aria-hidden="true"></span>Runs on this Mac only</p>
     </header>
 
     <main id="main" tabindex="-1">
       <header class="topbar">
-        <h1 id="page-title" tabindex="-1">Overview</h1>
+        <h1 id="page-title" tabindex="-1">Monitor</h1>
         <div class="snapshot" id="snapshot" hidden>
           <span id="checked-at" class="muted num">Checking…</span>
           <button id="refresh" type="button" class="btn" hidden>Refresh</button>
@@ -39,7 +42,7 @@
       <div id="dashboard" hidden>
 
         <!-- ============ Overview ============ -->
-        <section id="overview" class="view" aria-label="Overview">
+        <section id="overview" class="view" aria-label="Monitor">
           <div class="status-block" id="status-block" data-state="neutral">
             <div class="status-main">
               <p class="status-line"><span class="dot hollow" aria-hidden="true"></span><span class="word" id="status-word">Checking…</span></p>
@@ -53,6 +56,30 @@
           </div>
 
 
+          <div class="monitor-workspace" id="monitor-workspace">
+            <section class="monitor-destinations" aria-label="Recorded destinations">
+              <div class="monitor-controls">
+                <form id="monitor-search-form" class="monitor-search-form">
+                  <label class="sr-only" for="monitor-search">Search or inspect a hostname</label>
+                  <input id="monitor-search" class="field" type="search" placeholder="Search destinations" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="253">
+                  <button type="submit" class="btn">Inspect</button>
+                </form>
+                <div id="monitor-filters" class="monitor-filters" role="group" aria-label="Destination view">
+                  <button type="button" data-filter="all" aria-pressed="true">All recent</button>
+                  <button type="button" data-filter="passed" aria-pressed="false">Passed</button>
+                  <button type="button" data-filter="blocked" aria-pressed="false">Blocked</button>
+                  <button type="button" data-filter="review" aria-pressed="false">Needs review</button>
+                </div>
+              </div>
+              <div class="monitor-list-head"><span id="monitor-count">Reading destinations…</span><span>Recorded</span></div>
+              <div id="monitor-list" class="monitor-list" aria-label="Destinations"></div>
+              <p id="monitor-empty" class="empty-line" hidden></p>
+              <footer class="monitor-footer"><p id="monitor-scope" class="muted caption"></p><a href="#insight-trackers" class="text-link caption">Explore tracker owners →</a></footer>
+            </section>
+            <aside class="monitor-inspector" aria-label="Destination inspector"><div id="monitor-detail" aria-live="polite"></div></aside>
+          </div>
+
+          <details class="workspace-archive"><summary>Traffic summaries & recording details</summary>
           <section id="exposure" class="block exposure-block" aria-labelledby="exposure-title">
             <div class="exposure-head">
               <div><h2 id="exposure-title">What is getting through</h2><p id="exposure-period" class="muted caption">Reading recorded proxy decisions…</p></div>
@@ -63,21 +90,7 @@
             <p class="exposure-detail muted caption">Hostname decisions from the filtering proxy. A passed connection is an exposure signal; encrypted content and identity transfer are not inspected.</p>
           </section>
 
-          <section class="block path-block" aria-labelledby="path-title">
-            <div class="block-head">
-              <h2 id="path-title" class="t-title">Protection layers</h2>
-              <p class="muted caption">Coverage and freshness for each layer</p>
-            </div>
-            <div id="path" class="path" role="group" aria-label="Protection layers">
-              <div class="path-end path-mac"><svg viewBox="0 0 32 24" aria-hidden="true"><rect x="5" y="3" width="22" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2 20h28" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>This Mac</span></div>
-              <ol id="path-layers" class="path-layers">
-                <li class="wall skeleton-wall"><span class="wall-bar" aria-hidden="true"></span><div class="wall-text"><span class="sk w60"></span><span class="sk w40"></span></div></li>
-                <li class="wall skeleton-wall"><span class="wall-bar" aria-hidden="true"></span><div class="wall-text"><span class="sk w60"></span><span class="sk w40"></span></div></li>
-                <li class="wall skeleton-wall"><span class="wall-bar" aria-hidden="true"></span><div class="wall-text"><span class="sk w60"></span><span class="sk w40"></span></div></li>
-              </ol>
-              <div class="path-end path-net"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2 12h20M12 2c3 3 4 6.5 4 10s-1 7-4 10c-3-3-4-6.5-4-10s1-7 4-10z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Internet</span></div>
-            </div>
-          </section>
+
 
           <section class="block today-block" aria-labelledby="today-title">
             <div class="block-head">
@@ -130,10 +143,20 @@
               </form>
             </section>
           </div>
+          </details>
         </section>
 
         <!-- ============ Getting better ============ -->
-        <section id="learning" class="view" aria-label="Getting better" hidden>
+        <section id="learning" class="view" aria-label="Diagnostics" hidden>
+          <section id="fingerprint-lab" class="block" aria-labelledby="lab-title">
+            <div class="lab-intro"><h2 id="lab-title">Fingerprint Lab</h2><p>Measure what a website can still learn. Compare fresh browser profiles with and without the companion, using local collectors and a pinned CreepJS baseline.</p></div>
+            <div id="lab-content"><p class="empty-line">Reading the latest local evaluation…</p></div>
+          </section>
+          <details class="workspace-archive"><summary>Privacy checks & delivery controls</summary><section id="evaluations" class="block" aria-labelledby="evaluations-title">
+            <div class="block-head"><h2 id="evaluations-title" class="t-title" tabindex="-1">Privacy evaluations</h2><p id="evaluations-date" class="muted caption">No evaluation loaded</p></div>
+            <div id="evaluations-content"><p class="empty-line">Reading the latest test run…</p></div>
+          </section></details>
+          <details class="workspace-archive"><summary>Learning pipeline & resource cost</summary>
           <div class="status-block" id="learn-status" data-state="neutral">
             <div class="status-main">
               <p class="status-line"><span class="dot" aria-hidden="true"></span><span class="word" id="learn-word">Checking…</span></p>
@@ -182,6 +205,7 @@
               <div id="cost-content"><p class="muted">Reading proxy timing…</p></div>
             </section>
           </div>
+          </details>
         </section>
 
         <!-- ============ Activity ============ -->
@@ -283,7 +307,23 @@
         </section>
 
         <!-- ============ System ============ -->
-        <section id="checks" class="view" aria-label="System" hidden>
+        <section id="checks" class="view" aria-label="Protection" hidden>
+          <div class="lab-intro"><h2>Coverage on this Mac</h2><p>Check which filtering layers are running and where setup or freshness needs attention.</p></div>
+          <section class="block path-block" aria-labelledby="path-title">
+            <div class="block-head">
+              <h2 id="path-title" class="t-title">Protection layers</h2>
+              <p class="muted caption">Coverage and freshness for each layer</p>
+            </div>
+            <div id="path" class="path" role="group" aria-label="Protection layers">
+              <div class="path-end path-mac"><svg viewBox="0 0 32 24" aria-hidden="true"><rect x="5" y="3" width="22" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2 20h28" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>This Mac</span></div>
+              <ol id="path-layers" class="path-layers">
+                <li class="wall skeleton-wall"><span class="wall-bar" aria-hidden="true"></span><div class="wall-text"><span class="sk w60"></span><span class="sk w40"></span></div></li>
+                <li class="wall skeleton-wall"><span class="wall-bar" aria-hidden="true"></span><div class="wall-text"><span class="sk w60"></span><span class="sk w40"></span></div></li>
+                <li class="wall skeleton-wall"><span class="wall-bar" aria-hidden="true"></span><div class="wall-text"><span class="sk w60"></span><span class="sk w40"></span></div></li>
+              </ol>
+              <div class="path-end path-net"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2 12h20M12 2c3 3 4 6.5 4 10s-1 7-4 10c-3-3-4-6.5-4-10s1-7 4-10z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Internet</span></div>
+            </div>
+          </section>
           <div class="system-grid">
             <div class="system-column">
               <section id="proxy-check" class="block" aria-labelledby="proxy-title">
@@ -294,27 +334,23 @@
                 <div class="block-head"><h2 id="feed-title" class="t-title" tabindex="-1">Block lists</h2><button id="refresh-filters" class="btn" type="button" hidden>Update lists…</button></div>
                 <ul class="list check-list" id="filters"></ul>
               </section>
+              <details class="workspace-archive"><summary>Canary diagnostics</summary>
               <section id="canary-check" class="block" aria-labelledby="canary-title">
                 <div class="block-head">
                   <h2 id="canary-title" class="t-title" tabindex="-1">Canary monitor</h2>
-                  <div class="button-group">
-                    <button id="pause-canaries" class="btn" type="button" hidden>Pause alerts…</button>
-                    <button id="resume-canaries" class="btn" type="button" hidden>Resume alerts…</button>
-                  </div>
                 </div>
                 <p class="muted caption" id="canary-note" hidden>Totals can include setup tests.</p>
                 <ul class="list check-list" id="canaries"></ul>
               </section>
+              </details>
+              <details class="workspace-archive"><summary>Advanced Mac checks</summary>
               <section id="security-section" class="block" aria-labelledby="security-title" hidden>
                 <div class="block-head"><h2 id="security-title" class="t-title" tabindex="-1">Mac security settings</h2></div>
                 <ul class="list check-list" id="security"></ul>
               </section>
+              </details>
             </div>
             <div class="system-column">
-              <section id="evaluations" class="block" aria-labelledby="evaluations-title">
-                <div class="block-head"><h2 id="evaluations-title" class="t-title" tabindex="-1">Protection evaluations</h2><p id="evaluations-date" class="muted caption">No evaluation loaded</p></div>
-                <div id="evaluations-content"><p class="empty-line">Reading the latest test run…</p></div>
-              </section>
               <section id="proxy-performance" class="block" aria-labelledby="performance-title">
                 <div class="block-head">
                   <h2 id="performance-title" class="t-title" tabindex="-1">Speed and resources</h2>
@@ -325,6 +361,7 @@
 
 
 
+              <details class="workspace-archive"><summary>File scan</summary>
               <section id="scanner-section" class="block scanner" aria-labelledby="scanner-title" hidden>
                 <div class="block-head"><h2 id="scanner-title" class="t-title" tabindex="-1">File scan</h2><span id="scanner-badge"></span></div>
                 <p id="scanner-detail" class="muted"></p>
@@ -336,11 +373,14 @@
                   <button id="update-signatures" class="btn" type="button" hidden>Update definitions</button>
                 </div>
               </section>
+              </details>
+              <details class="workspace-archive"><summary>Maintenance details</summary>
               <section id="maintenance-check" class="block" aria-labelledby="maintenance-title">
                 <div class="block-head"><h2 id="maintenance-title" class="t-title" tabindex="-1">Mac maintenance</h2></div>
                 <p class="muted caption" id="maintenance-date" hidden></p>
                 <ul class="list check-list" id="maintenance"></ul>
               </section>
+              </details>
             </div>
           </div>
         </section>

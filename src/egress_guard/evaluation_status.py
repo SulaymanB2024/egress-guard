@@ -12,6 +12,12 @@ import os
 from pathlib import Path
 import stat
 import time
+try:
+    from .evaluation_outcome import complete_checks, summarize
+    from .fingerprint_report import read_fingerprint_summary
+except ImportError:  # source-only legacy Mac adapter
+    from evaluation_outcome import complete_checks, summarize
+    from fingerprint_report import read_fingerprint_summary
 
 STALE_SECONDS = 36 * 3600
 MAX_BYTES = 1024 * 1024
@@ -74,14 +80,10 @@ def read_evaluations(state, *, now=None):
             or len({row["id"] for row in checks}) != len(checks)):
         result["detail"] = "The local evaluation report is invalid. Run the suite again."
         return result
-    checks = list(checks)
-    for profile in sorted(PROFILES - {row["profile"] for row in checks}):
-        checks.append({"id": "missing:" + profile, "profile": profile, "name": profile.title(),
-                       "status": "NOT_TESTED", "detail": "This profile has no recorded result in this run."})
+    checks = complete_checks(checks)
     # Recompute the outcome from individual checks; a forged or inconsistent summary is never trusted.
-    counts = {key: sum(row["status"] == key for row in checks) for key in CHECK_STATES}
-    status = ("FAIL" if counts["FAIL"] + counts["ERROR"] else "ATTENTION" if counts["LEAK"]
-              else "INCOMPLETE" if counts["NOT_TESTED"] else "PASS")
+    status, summary = summarize(checks)
+    counts = {key: summary[key.lower()] for key in CHECK_STATES}
     stale = now - generated > STALE_SECONDS
     suites = []
     for row in checks:
@@ -90,7 +92,7 @@ def read_evaluations(state, *, now=None):
                        "state": raw_status, "status": raw_status, "profile": _text(row.get("profile"), 40),
                        "passed": int(raw_status == "PASS"), "failed": int(raw_status in ("FAIL", "ERROR")),
                        "skipped": int(raw_status == "NOT_TESTED"), "leaks": int(raw_status == "LEAK"),
-                       "checked_at": generated, "detail": _text(row.get("detail"))})
+                       "checked_at": _moment(row.get("generated_at")) or generated, "detail": _text(row.get("detail"))})
     result.update(state="stale" if stale else "available", available=True, status=status, generated_at=generated, stale=stale,
                   profiles=profiles,
                   age_seconds=max(0, now - generated), suites=suites,
@@ -98,6 +100,17 @@ def read_evaluations(state, *, now=None):
                            "skipped": counts["NOT_TESTED"], "leaks": counts["LEAK"], "total": len(checks)},
                   detail=("Results are older than 36 hours. Run the suite again." if stale
                           else _text(data.get("interpretation")) or "Results apply to the listed test profiles."))
+    lab = read_fingerprint_summary(data.get("fingerprint_lab"))
+    lab_at = _moment(lab.get("generated_at")) if lab else None
+    if lab is not None and lab_at and lab_at <= now + 300:
+        lab["stale"] = now - lab_at > STALE_SECONDS
+        result["fingerprint_lab"] = lab
+    result["mixed_sources"] = data.get("mixed_sources") is True
+    runs = data.get("profile_runs")
+    if isinstance(runs, dict):
+        result["profile_runs"] = {profile: {"generated_at": _moment(row.get("generated_at")),
+                                              "status": _text(row.get("status"), 30)}
+                                  for profile, row in runs.items() if profile in PROFILES and isinstance(row, dict)}
     return result
 
 
@@ -113,7 +126,7 @@ def read_learning_health(state, *, now=None):
         return result
     steps = {}
     for name, step in data["steps"].items():
-        if not isinstance(step, dict) or step.get("status") not in ("running", "ok", "failed", "skipped"):
+        if not isinstance(step, dict) or step.get("status") not in ("pending", "running", "ok", "failed", "skipped"):
             return result
         steps[_text(name, 100)] = {"status": step["status"],
                                   "last_success_at": _moment(step.get("last_success_at")),

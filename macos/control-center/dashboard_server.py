@@ -20,6 +20,11 @@ import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
+try:
+    from bounded_json import loads as bounded_json_loads
+except ModuleNotFoundError:
+    from egress_guard.bounded_json import loads as bounded_json_loads
+
 HERE = Path(__file__).resolve().parent
 STATE = Path.home() / "Library/Application Support/egress-guard"
 PYTHON = Path.home() / ".local/share/uv/tools/mitmproxy/bin/python"
@@ -252,10 +257,27 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return session
 
+    def request_target(self):
+        try:
+            # BaseHTTPRequestHandler normalizes leading //; inspect the original
+            # target as well so authority-form input cannot become a route.
+            raw = self.requestline.split()[1]
+            target = urlsplit(raw)
+            if (not raw.startswith("/") or raw.startswith("//") or "\\" in raw
+                    or target.scheme or target.netloc or target.fragment):
+                raise ValueError("Use an origin-form control request")
+            return target
+        except (ValueError, IndexError):
+            self.reply(400, {"message": "Invalid control request target"})
+            self.close_connection = True
+            return None
+
     def do_GET(self):
         if not self.context_ok():
             return
-        parsed = urlsplit(self.path)
+        parsed = self.request_target()
+        if parsed is None:
+            return
         if parsed.path == "/api/challenge":
             try:
                 client = parse_qs(parsed.query, max_num_fields=1).get("client", [""])[0]
@@ -312,6 +334,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         routes = {"/": ("index.html", "text/html; charset=utf-8"),
                   "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+                  "/monitor.js": ("monitor.js", "text/javascript; charset=utf-8"),
+                  "/fingerprint-lab.js": ("fingerprint-lab.js", "text/javascript; charset=utf-8"),
+                  "/workspace.css": ("workspace.css", "text/css; charset=utf-8"),
                   "/app.css": ("app.css", "text/css; charset=utf-8")}
         if parsed.path not in routes:
             self.reply(404, {"message": "Not found"})
@@ -326,15 +351,19 @@ class Handler(BaseHTTPRequestHandler):
         if "Transfer-Encoding" in self.headers:
             raise ValueError("Streaming control requests are not supported")
         lengths = self.headers.get_all("Content-Length", [])
-        length = int(lengths[0]) if len(lengths) == 1 else -1
-        if not 0 <= length <= MAX_BODY:
+        if (len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdecimal()
+                or len(lengths[0]) > 10):
+            raise ValueError("Send one unambiguous control request size")
+        length = int(lengths[0])
+        if length > MAX_BODY:
             raise ValueError("The control request is too large or has no size")
-        if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
+        types = self.headers.get_all("Content-Type", [])
+        if len(types) != 1 or types[0].split(";", 1)[0].strip().lower() != "application/json":
             raise ValueError("Send a JSON control request")
         body = self.rfile.read(length)
         if len(body) != length:
             raise ValueError("Incomplete control request")
-        value = json.loads(body)
+        value = bounded_json_loads(body, limit=MAX_BODY, depth_limit=16)
         if not isinstance(value, dict):
             raise ValueError("Invalid control request")
         return value
@@ -343,7 +372,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self.context_ok(post=True):
             self.close_connection = True
             return
-        path = urlsplit(self.path).path
+        target = self.request_target()
+        if target is None:
+            return
+        path = target.path
         try:
             data = self.read_body()
         except (ValueError, OSError):

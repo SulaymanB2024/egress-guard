@@ -73,3 +73,57 @@ class EvaluationStatusTests(unittest.TestCase):
         self.assertEqual(report["status"], "degraded")
         self.assertFalse(report["stale"])
         self.assertEqual(report["steps"]["learn.domain_nightly"]["error_type"], "OperationalError")
+
+    def test_pending_steps_keep_mid_run_health_visible(self):
+        folder = self.state / "learn"
+        folder.mkdir()
+        data = {"schema_version": 1, "status": "running", "started_at": self.now - 90,
+                "steps": {"learn.current": {"status": "running"}, "learn.next": {"status": "pending"}}}
+        (folder / "health.json").write_text(json.dumps(data))
+        report = read_learning_health(self.state, now=self.now)
+        self.assertEqual(report["status"], "running")
+        self.assertEqual(report["steps"]["learn.next"]["status"], "pending")
+
+    def lab(self):
+        descriptor = {"id": "canvas", "version": 1, "family": "rendering", "scope": "device",
+                      "contexts": ["top"], "timeout_ms": 300, "permission": "none",
+                      "source": "https://html.spec.whatwg.org/multipage/canvas.html"}
+        return {"schema": 1, "engine": "egress-fingerprint-lab/2", "generated_at": "2027-01-15T07:59:00Z",
+                "artifact": {"sha256": "a" * 64, "file_count": 10, "total_bytes": 200, "manifest_version": "0.12"},
+                "probe_count": 1, "observation_count": 48, "context_counts": {"top": 8},
+                "context_status_counts": {"COMPLETE": 8}, "status_counts": {"MEASURED": 48},
+                "summary": {key: int(key in ("stable_cross_site", "stable_across_profiles")) for key in
+                            ("stable_cross_site", "stable_across_profiles", "variable", "incomplete", "inconsistent", "invariant_mismatches", "unsupported")},
+                "timing": {"total_ms": 14000, "p50_probe_ms": 1, "p95_probe_ms": 2, "scope": "Elapsed time"},
+                "configuration": {"profiles_per_arm": 2, "sites": 2, "rounds": 2, "contexts": ["top"], "viewport": [1440, 900],
+                                  "public_uploads": False, "nonproxied_webrtc_udp": False,
+                                  "fixture_secure_context_override": True, "raw_identity": "private"},
+                "catalog": [descriptor], "observations": [{"digest": "private"}],
+                "probes": [{**descriptor, "status": "MEASURED", "contexts_measured": ["top"],
+                            "persistence": "STABLE", "cross_profile": "STABLE", "samples": 48,
+                            "status_counts": {"MEASURED": 48}, "lattice_complete": True,
+                            "realm_consistency": "AGREES_WHERE_MEASURED", "lie_behavior": "NOT_TESTED",
+                            "unchanged_from_baseline_contexts": ["top"], "detail": "Measured synthetic fixture.",
+                            "contexts": [{"context": "top", "status": "MEASURED", "persistence": "STABLE", "cross_profile": "STABLE"}],
+                            "raw": "private", "digest": "private"}]}
+
+    def test_lab_exposes_only_bounded_presentation_metadata(self):
+        self.write([{"status": "PASS"}], fingerprint_lab=self.lab())
+        report = read_evaluations(self.state, now=self.now)
+        lab = report["fingerprint_lab"]
+        self.assertEqual(lab["probe_count"], 1)
+        self.assertEqual(lab["probes"][0]["persistence"], "STABLE")
+        self.assertNotIn("private", json.dumps(lab))
+        self.assertNotIn("observations", lab)
+
+    def test_malformed_lab_does_not_discard_valid_checks_or_raise(self):
+        for key, value in [("probes", [None]), ("probe_count", -1), ("probes", []), ("status_counts", [1])]:
+            lab = self.lab()
+            lab[key] = value
+            self.write([{"status": "LEAK"}], fingerprint_lab=lab)
+            report = read_evaluations(self.state, now=self.now)
+            self.assertEqual(report["status"], "ATTENTION")
+        lab = self.lab()
+        lab["probes"][0]["contexts_measured"] = [{}]
+        self.write([{"status": "PASS"}], fingerprint_lab=lab)
+        self.assertNotIn("fingerprint_lab", read_evaluations(self.state, now=self.now))

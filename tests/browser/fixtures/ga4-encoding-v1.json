@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "name": "Bounded GA4 URL decoding challenge",
+  "scope": "Single percent decoding of required field names and version only; literal bounded measurement IDs; field-presence policy, not first/last-key server semantics.",
+  "sources": ["https://url.spec.whatwg.org/#concept-urlencoded-parser", "https://developers.google.com/tag-platform/learn/sst-fundamentals/6-testing"],
+  "tracking": [
+    {"id": "literal", "query": "v=2&tid=G-LAB12345"},
+    {"id": "encoded-v-name", "query": "%76=2&tid=G-LAB12345"},
+    {"id": "encoded-tid-name", "query": "v=2&%74id=G-LAB12345"},
+    {"id": "encoded-version", "query": "v=%32&tid=G-LAB12345"},
+    {"id": "all-required-encoded", "query": "%76=%32&%74%69%64=G-LAB12345"},
+    {"id": "reverse-order", "query": "%74i%64=G-LAB12345&%76=%32"},
+    {"id": "interspersed-fields", "query": "cache=fixture&%76=%32&region=fixture&%74%69d=G-LAB12345&cid=synthetic"},
+    {"id": "length-4", "query": "%76=%32&%74%69%64=G-ABCD"},
+    {"id": "length-10", "query": "%76=%32&%74%69%64=G-ABCDEFGHIJ"},
+    {"id": "length-11", "query": "%76=%32&%74%69%64=G-ABCDEFGHIJK"},
+    {"id": "length-12", "query": "%76=%32&%74%69%64=G-ABCDEFGHIJKL"},
+    {"id": "length-13", "query": "%76=%32&%74%69%64=G-ABCDEFGHIJKLM"},
+    {"id": "length-14", "query": "%76=%32&%74%69%64=G-ABCDEFGHIJKLMN"},
+    {"id": "length-15", "query": "%76=%32&%74%69%64=G-ABCDEFGHIJKLMNO"},
+    {"id": "length-16", "query": "%76=%32&%74%69%64=G-ABCDEFGHIJKLMNOP"},
+    {"id": "presence-policy", "query": "v=9&%76=%32&%74id=G-LAB12345"}
+  ],
+  "functional": [
+    {"id": "version-one", "query": "%76=1&%74id=G-LAB12345"},
+    {"id": "double-encoded-name", "query": "%2576=2&tid=G-LAB12345"},
+    {"id": "double-encoded-version", "query": "%76=%2532&tid=G-LAB12345"},
+    {"id": "uppercase-key", "query": "%56=2&tid=G-LAB12345"},
+    {"id": "short-id", "query": "%76=2&%74id=G-ABC"},
+    {"id": "long-id", "query": "%76=2&%74id=G-ABCDEFGHIJKLMNOPQ"},
+    {"id": "different-id-type", "query": "%76=2&%74id=ORDER-12345678"},
+    {"id": "lowercase-id", "query": "%76=2&%74id=G-lab12345"},
+    {"id": "auth-redirect-value", "path": "/authorize", "query": "redirect_uri=https%3A%2F%2Fx.test%2F%3F%2576%3D2%26tid%3DG-LAB12345&signature=keep%2Bdata"},
+    {"id": "signed-session", "query": "purpose=session&signature=keep%2Bdata&v=1&%74id=G-LAB12345"}
+  ]
+}

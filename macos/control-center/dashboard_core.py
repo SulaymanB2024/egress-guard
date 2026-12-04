@@ -183,6 +183,8 @@ class Application:
         self.policy_path = Path(policy_path) if policy_path is not None else guard.POLICY
         self.canary_state = Path(canary_state) if canary_state is not None else CANARY_STATE
         self.lock = threading.RLock()
+        # Large feed parses must not hold the lock used by settings and controls.
+        self.policy_build_lock = threading.Lock()
         self.policy = None
         self.policy_stamp = None
         self.protected = set(CANARY_DOMAINS)
@@ -197,10 +199,36 @@ class Application:
         self.connection_observations = ConnectionObservations(self.state)
 
     def _policy(self):
+        # Serialize builders separately: a refresh can parse millions of names.
+        # Callers acquire the control lock only after this method returns.
+        with self.policy_build_lock:
+            stamp = self._policy_files_stamp()
+            if self.policy is None or self.policy_stamp != stamp:
+                if not hasattr(guard.Policy, "filter_decision"):
+                    raise ValueError("Domain controls need the updated filtering service.")
+                data = tomllib.loads(self.policy_path.read_text())
+                policy = guard.Policy(data, self.state)
+                allowed = data.get("block", {})
+                protected = {
+                    *CANARY_DOMAINS, "githubusercontent.com", "apple.com", "oneleet.com",
+                    *map(guard.norm_host, allowed.get("allow", [])),
+                    *map(guard.norm_host, allowed.get("system_proxy_allow", [])),
+                }
+                with self.lock:
+                    self.policy = policy
+                    self.policy_stamp = stamp
+                    self.protected = protected - {""}
+            return self.policy
+
+    def _policy_files_stamp(self):
         # Only list/policy edits trigger a full parse. TTL controls are small.
         paths = [self.policy_path, *(self.state / name for name in ("allow.txt", MANUAL_FILE, "approved.txt"))]
         lists = self.state / "blocklists"
         paths.extend(sorted([*lists.glob("*.txt"), *lists.glob("*.exact")]))
+        # Match Policy's actual learning-store location, including an explicit
+        # EGRESS_LEARN_DB override; this need not be under self.state.
+        feeds = guard.learn_store.feeds_dir()
+        paths.extend(feeds / name for name in ("learned-proxy-T2.txt", "OFF"))
         stamp = []
         for path in paths:
             try:
@@ -208,22 +236,7 @@ class Application:
                 stamp.append((path, info.st_mtime_ns, info.st_size, info.st_ino))
             except FileNotFoundError:
                 stamp.append((path, None, None, None))
-        if self.policy is None or self.policy_stamp != stamp:
-            if not hasattr(guard.Policy, "filter_decision"):
-                raise ValueError("Domain controls need the updated filtering service.")
-            data = tomllib.loads(self.policy_path.read_text())
-            policy = guard.Policy(data, self.state)
-            allowed = data.get("block", {})
-            protected = {
-                *CANARY_DOMAINS, "githubusercontent.com", "apple.com", "oneleet.com",
-                *map(guard.norm_host, allowed.get("allow", [])),
-                *map(guard.norm_host, allowed.get("system_proxy_allow", [])),
-            }
-            self.policy = policy
-            self.policy_stamp = stamp
-            self.protected = protected - {""}
-        self.policy.reload_filter_settings(self.state)
-        return self.policy
+        return stamp
 
     def _manual_lines(self):
         try:
@@ -231,8 +244,9 @@ class Application:
         except FileNotFoundError:
             return []
 
-    def _domain(self, host):
-        policy = self._policy()
+    def _domain(self, host, policy):
+        # Settings are tiny and refreshed while the caller holds the control lock.
+        policy.reload_filter_settings(self.state)
         verdict = policy.filter_decision(host, guard.SYSTEM_PROXY_PROCESS)
         source = verdict.get("source")
         manually_configured = any(manual_pattern(line) == host for line in self._manual_lines())
@@ -250,8 +264,10 @@ class Application:
         }
 
     def domain(self, hostname):
+        host = dns_host(hostname)
+        policy = self._policy()
         with self.lock:
-            return self._domain(dns_host(hostname))
+            return self._domain(host, policy)
 
     def connection(self, hostname):
         host = dns_host(hostname)
@@ -505,8 +521,9 @@ class Application:
         return {"events": events, "limit": limit, "available": True}
 
     def _classifier(self):
+        policy = self._policy()
         with self.lock:
-            policy = self._policy()
+            policy.reload_filter_settings(self.state)
         # Rules differ by app (an analytics exception can cover the system proxy but not an agent), so each block is
         # explained with the app label the guard recorded it under.
         return lambda host, process=guard.SYSTEM_PROXY_PROCESS: policy.filter_decision(host, process or guard.SYSTEM_PROXY_PROCESS).get("source")
@@ -565,6 +582,7 @@ class Application:
         if "minutes" in payload and (type(minutes) is not int or minutes not in DURATIONS):
             raise ValueError("Choose a duration displayed in Mac Protection.")
         host = dns_host(payload["host"]) if "host" in payload else None
+        policy = self._policy() if action in {"allow", "block"} else None
         with self.lock:
             if action == "refresh_filters":
                 return self._refresh_feeds()
@@ -584,7 +602,7 @@ class Application:
                 path = self.state / EXCEPTION_FILE
                 settings = read_control_json(path)
                 if action == "allow":
-                    if intersects(host, CANARY_DOMAINS) or not self._domain(host)["can_allow"]:
+                    if intersects(host, CANARY_DOMAINS) or not self._domain(host, policy)["can_allow"]:
                         raise PermissionError("This hostname is not eligible for a temporary allow.")
                     now = time.time()
                     settings = {name: expiry for name, expiry in settings.items() if timestamp(expiry) and now < expiry <= now + 86400}
@@ -600,7 +618,7 @@ class Application:
 
             lines = self._manual_lines()
             if action == "block":
-                if not self._domain(host)["can_block"]:
+                if not self._domain(host, policy)["can_block"]:
                     raise PermissionError("This hostname cannot be manually blocked here.")
                 content = "".join(lines)
                 separator = "\n" if content and not content.endswith("\n") else ""

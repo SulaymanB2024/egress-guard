@@ -26,12 +26,12 @@ const stateLabels = {
   unavailable: ['Unavailable', 'neutral'], unknown: ['Unknown', 'neutral'], definitions_pending: ['Definitions needed', 'reduced'],
   scan_running: ['Scanning', 'neutral'],
 };
-const routeTitles = {overview: 'Overview', learning: 'Learning', activity: 'Activity', rules: 'Rules', checks: 'System'};
+const routeTitles = {overview: 'Monitor', learning: 'Diagnostics', activity: 'History', rules: 'Rules', checks: 'Protection'};
 const sectionRoutes = {
   domain: 'rules', exceptions: 'rules', 'manual-rules': 'rules',
   'insight-trackers': 'activity', 'proxy-performance': 'checks',
   'proxy-check': 'checks', 'feed-check': 'checks', 'canary-check': 'checks',
-  'maintenance-check': 'checks', 'security-section': 'checks', 'scanner-section': 'checks', evaluations: 'checks', exposure: 'overview',
+  'maintenance-check': 'checks', 'security-section': 'checks', 'scanner-section': 'checks', evaluations: 'learning', 'fingerprint-lab': 'learning', exposure: 'overview',
 };
 const scanResults = {
   clean: 'No known threats found in this scan',
@@ -201,9 +201,12 @@ function renderRoute(moveFocus = false) {
   if (enteringTrackers) void refreshTracker();
   if (route === 'overview') void refreshExposure();
   if (enteringTiming) void refreshPerformance();
-  if (route === 'checks') void refreshEvaluations();
+  if (route === 'learning') void refreshEvaluations();
   if (!moveFocus) return;
   const section = Object.hasOwn(sectionRoutes, fragment) ? $(fragment) : null;
+  for (let parent = section?.parentElement; parent; parent = parent.parentElement) {
+    if (parent.tagName === 'DETAILS') parent.open = true;
+  }
   const target = section && !section.hidden ? (section.querySelector('[tabindex="-1"]') || $('page-title')) : $('page-title');
   target.focus({preventScroll: true});
   if (section && !section.hidden && route !== 'activity') section.scrollIntoView({block: 'start'});
@@ -328,7 +331,7 @@ function renderOverall() {
   if (protection.state === 'paused') {
     state = 'reduced';
     word = 'Paused';
-    fact = 'Ads and trackers can load until the pause ends. Malware is still blocked.';
+    fact = 'Ads and trackers can load until the pause ends.';
   } else if (layers.length) {
     if (down.length) {
       state = 'unprotected';
@@ -357,8 +360,6 @@ function renderOverall() {
     } else {
       fact = 'The checked protection layers are on.';
     }
-    const threats = overview?.today?.reasons?.find((row) => row.key === 'threats')?.count;
-    if (Number.isSafeInteger(threats) && threats > 0) fact += ' ' + plural(threats, 'threat', 'threats') + ' stopped today.';
   } else if (protection.state === 'degraded') {
     state = 'reduced';
     word = 'Needs attention';
@@ -389,8 +390,6 @@ function renderStatus() {
   $('pause').hidden = state !== 'active' || !durationOptions(controls.pause_minutes).length;
   $('resume').hidden = controls.resume !== true;
   $('refresh-filters').hidden = controls.refresh_filters !== true;
-  $('pause-canaries').hidden = controls.pause_canaries !== true;
-  $('resume-canaries').hidden = controls.resume_canaries !== true;
   renderOverall();
   renderLookupActions();
   renderAttention();
@@ -648,7 +647,7 @@ function renderLearning() {
     main.append(element('p', nightlySteps[step.step] || step.step, 'row-name'));
     if (step.state === 'ok') main.append(element('p', step.detail.replace(/^ok in /, 'Finished in '), 'row-detail'));
     else if (step.state === 'failed') main.append(element('p', step.detail, 'row-detail'));
-    const word = step.state === 'ok' ? stateWord('Done', 'protected') : step.state === 'failed' ? stateWord('Failed', 'unprotected') : stateWord('Being built', 'neutral', true);
+    const word = step.state === 'ok' ? stateWord('Done', 'protected') : step.state === 'failed' ? stateWord('Failed', 'unprotected') : stateWord(({pending: 'Waiting', running: 'Running', skipped: 'Skipped'})[step.state] || 'Not recorded', 'neutral', true);
     row.append(main, word);
     item.append(row);
     return item;
@@ -1080,6 +1079,7 @@ function exposureNumber(value, label, large = false) {
 }
 
 function renderExposure(data) {
+  window.EGMonitor.update({exposure: data});
   if (!changed('exposure', data)) return;
   const content = $('exposure-content');
   $('exposure-period').textContent = periodLabel(data?.window) || (data?.state === 'collecting' ? 'Collecting the first interval' : 'Recorded window unavailable');
@@ -1149,6 +1149,7 @@ function refreshExposure() {
 // ---------- Evaluation results ----------
 
 function renderEvaluations(data) {
+  window.EGFingerprint?.render(data);
   if (!changed('evaluations', data)) return;
   const content = $('evaluations-content');
   const checked = data?.generated_at || data?.checked_at;
@@ -1167,6 +1168,7 @@ function renderEvaluations(data) {
   const result = String(data.status || data.state || '').toUpperCase();
   const headline = stale ? 'Stale evaluation result' : ({PASS: 'Checks passed for this run', FAIL: 'Checks failed', ATTENTION: 'Exposure found', INCOMPLETE: 'Coverage incomplete'}[result] || 'Recorded evaluation');
   const nodes = [element('p', headline, 'subhead'), counts];
+  if (data.mixed_sources) nodes.push(element('p', 'Profiles were recorded against different source revisions. Each check retains its own run date.', 'muted caption'));
   if (stale) nodes.push(element('p', 'This result is over 36 hours old. Run the same profiles against the current artifact.', 'muted caption'));
   const suites = Array.isArray(data.suites) ? data.suites : [];
   for (const suite of suites) {
@@ -1175,6 +1177,7 @@ function renderEvaluations(data) {
     row.dataset.state = state;
     row.append(element('span', suite.name || 'Evaluation'), element('span', stale ? 'Stale' : state === 'LEAK' ? 'Exposure found' : ({PASS: 'Passed', FAIL: 'Failed', ATTENTION: 'Needs attention', ERROR: 'Error', NOT_TESTED: 'Not tested', INCOMPLETE: 'Incomplete'}[state] || state), 'eval-state'));
     if (suite.detail) row.append(element('p', suite.detail, 'caption'));
+    if (suite.checked_at) row.append(element('p', formattedDate(suite.checked_at), 'muted caption'));
     nodes.push(row);
   }
   if (data.detail) nodes.push(element('p', data.detail, 'muted caption'));
@@ -1446,7 +1449,7 @@ async function refresh(manual = false) {
     const extras = [];
     if (!$('insight-trackers').hidden) extras.push(refreshTracker());
     if (!$('overview').hidden) extras.push(refreshExposure());
-    if (!$('checks').hidden) extras.push(refreshEvaluations());
+    if (!$('learning').hidden) extras.push(refreshEvaluations());
     if (!$('checks').hidden || !$('learning').hidden) extras.push(refreshPerformance());
     const loaded = await Promise.allSettled([api('/api/status'), api('/api/activity')]);
     if (authExpired) return;
@@ -1467,10 +1470,12 @@ async function refresh(manual = false) {
       if (changed('activity', next)) {
         events = next;
         renderActivity();
+        window.EGMonitor.update({events});
       }
     }
     // The summaries read the block lists, which can take a few seconds after they change; ask once the quick
     // status and activity reads are back so they never compete with them.
+    if (!$('overview').hidden) extras.push(window.EGMonitor.refreshSelection());
     extras.push(refreshSummaries());
     if (manual) await Promise.allSettled(extras);
   })();
@@ -1488,7 +1493,7 @@ function actionDetails(action, host) {
   const controls = status.controls || {};
   switch (action) {
     case 'pause':
-      return ['Pause ad blocking?', 'Ads and trackers can load through the system proxy until the pause ends. Malware stays blocked.', 'Pause ad blocking', durationOptions(controls.pause_minutes)];
+      return ['Pause ad blocking?', 'Ads and trackers can load through the system proxy until the pause ends.', 'Pause ad blocking', durationOptions(controls.pause_minutes)];
     case 'resume':
       return ['Resume ad blocking?', 'Ends the pause and brings back the ad and tracker rules now.', 'Resume ad blocking'];
     case 'allow':
@@ -1501,10 +1506,6 @@ function actionDetails(action, host) {
       return ['Remove your block?', 'The proxy checks ' + host + ' against the remaining rules.', 'Remove block'];
     case 'refresh_filters':
       return ['Update block lists now?', 'Checks each list\'s source for a newer version. Lists also update on their own.', 'Update lists'];
-    case 'pause_canaries':
-      return ['Pause canary alerts for 15 minutes?', 'Alerts are muted for 15 minutes. The monitor keeps recording.', 'Pause alerts'];
-    case 'resume_canaries':
-      return ['Resume canary alerts?', 'New events show a notification again right away.', 'Resume alerts'];
     default:
       return null;
   }
@@ -1518,7 +1519,6 @@ function openAction(action, host) {
   if (options && !options.length) return;
   actionRequest = {action};
   if (host) actionRequest.host = host;
-  if (action === 'pause_canaries') actionRequest.minutes = 15;
   if (options) {
     $('duration').replaceChildren(...options.map((minutes) => {
       const option = element('option', minutes + ' minutes');
@@ -1530,7 +1530,7 @@ function openAction(action, host) {
   $('confirm-detail').textContent = detail;
   $('confirm-action').textContent = label;
   // Resuming protection is the safe choice, so it takes the filled button; everything else keeps Cancel filled.
-  const safe = action === 'resume' || action === 'resume_canaries';
+  const safe = action === 'resume';
   $('confirm-action').classList.toggle('primary', safe);
   $('cancel').classList.toggle('primary', !safe);
   $('duration-control').hidden = !options;
@@ -1686,7 +1686,7 @@ document.addEventListener('click', (event) => {
   }
   navigate(fragment);
 });
-for (const id of ['pause', 'resume', 'allow', 'block', 'unblock', 'refresh-filters', 'pause-canaries', 'resume-canaries']) {
+for (const id of ['pause', 'resume', 'allow', 'block', 'unblock', 'refresh-filters']) {
   $(id).addEventListener('click', () => {
     const host = ['allow', 'block', 'unblock'].includes(id) ? lookupResult?.host : undefined;
     openAction(id.replaceAll('-', '_'), host);
@@ -1734,4 +1734,5 @@ async function initialize() {
   }, 20000);
 }
 
+window.EGMonitor.attach({api, action: openAction});
 void initialize();

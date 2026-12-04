@@ -133,14 +133,17 @@ class SnapshotTests(unittest.TestCase):
         self.assertFalse(list(self.root.glob(".ledger-snapshot-*")))
 
     def test_nightly_input_failure_never_trains_from_yesterdays_copy(self):
+        class Collected(Exception):
+            pass
         with patch.dict(os.environ, {"EGRESS_LEARN_DB": str(self.root / "learn.sqlite3")}):
             work = domain_sources.domain_dir()
             previous = work / "ledger-copy.sqlite3"
             previous.write_bytes(b"a stale snapshot that must not become today's training input")
             with patch.object(domain_sources, "LEDGER", self.root / "missing.sqlite3"):
-                with patch.object(domain_nightly, "run_model") as model:
-                    with self.assertRaises(sqlite3.OperationalError):
+                with patch.object(domain_nightly, "run_model") as model, patch.object(domain_sources, "collect_hosts", side_effect=Collected) as collect:
+                    with self.assertRaises(Collected):
                         domain_nightly.main(["--no-network", "--skip-model"])
+                    self.assertIsNone(collect.call_args.args[0])
                     model.assert_not_called()
             self.assertFalse(list(work.glob(".ledger-input-*")))
             self.assertTrue(previous.exists())
