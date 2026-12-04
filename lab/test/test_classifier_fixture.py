@@ -4,9 +4,9 @@ The fixture is lab/data/learner-fixtures.json. Each case's requests go through b
 blocked, then drain, run in Node) and the learning store's merge (learn/store.py add_observations), and the classifier
 reads them back as it does each night. The companion's beacons rule blocks cdn.widgetly.test/collect as a ping, while
 the same address goes out as an image and a keepalive fetch. That rule blocks every third-party ping, so it proves the
-request type and nothing about the address: the classifier proposes a block for that exact host and path only when an
-EasyPrivacy filter names it on every site and for every request type, as broadly as the learned rule blocks. A dual-use
-endpoint the beacons rule alone blocked is held, and so is one a narrower filter names. A sibling host serving the same
+request type and nothing about the address: the classifier proposes a block for that exact host and path only when
+EasyPrivacy holds the very filter the learned rule will be, with no exception that might overlap it. A dual-use endpoint
+the beacons rule alone blocked is held, and so is one a narrower filter names. A sibling host serving the same
 path must not be blocked by it. Standard library and Node only (no model is
 trained):
 
@@ -28,9 +28,10 @@ FIXTURE = json.loads((ROOT / "lab" / "data" / "learner-fixtures.json").read_text
 CASE = {c["id"]: c for c in FIXTURE["cases"]}
 PIXEL, SIBLING = CASE["pixel:image (unlisted)"], CASE["sibling hosts: one path, two hosts (negative)"]
 DUAL, SCOPED = CASE["dual-use endpoint: beacons only (negative)"], CASE["scoped source rule (negative)"]
-# EasyPrivacy as the nightly loads it (abp.Matcher), naming one endpoint, or the path on every host of the party.
-NAMES_CDN = abp.Matcher([abp.parse("||cdn.widgetly.test/collect^")])
-NAMES_PARTY = abp.Matcher([abp.parse("||widgetly.test/collect^")])
+# EasyPrivacy as the nightly loads it (abp.Matcher), holding the learned rule's own filter for one endpoint, or for both
+# sibling hosts' /collect (so the negatives below test the exact-host join, not missing evidence).
+NAMES_CDN = abp.Matcher.from_text("||cdn.widgetly.test/collect^\n@@||widgetly-cdn.test/collect^")  # an unrelated host's exception
+NAMES_BOTH = abp.Matcher.from_text("||cdn.widgetly.test/collect^\n||api.widgetly.test/collect^")
 A, B, C, D = FIXTURE["sites"]
 NODE = shutil.which("node")
 REPLAY = r"""
@@ -109,11 +110,16 @@ class ThroughTelemetry(unittest.TestCase):
                 collect = next(s for s in self.samples(events(PIXEL, [A, B, C]), matcher) if s["path"] == "/collect")
                 self.assertEqual((collect["gap_hosts"], collect["gap_held"]), ({}, {"cdn.widgetly.test": 3}))
                 self.assertEqual(self.proposals([collect]), [])
-        # The out-of-scope request: the publisher-limited filter blocks the endpoint on site A only. With nothing
-        # proposed, no learned rule blocks it on site B either, where the list itself lets it through.
+        # Out-of-scope requests stay allowed: nothing was proposed, so no learned rule blocks what the source filter
+        # leaves alone. The publisher-limited filter blocks the endpoint on site A only; the end-anchored one blocks
+        # one URL, not the path's descendants or the host's subdomains that ||cdn.widgetly.test/collect^ would.
         only_a = abp.Matcher.from_text(SCOPED["rules"][0])
         self.assertIsNotNone(only_a.match(url, A))
         self.assertIsNone(only_a.match(url, B))
+        one_url = abp.Matcher.from_text(next(r for r in SCOPED["rules"] if r.endswith("|")))
+        self.assertIsNotNone(one_url.match(url, A))
+        self.assertIsNone(one_url.match(url + "/v2", A))
+        self.assertIsNone(one_url.match("https://eu.cdn.widgetly.test/collect", A))
 
     def test_a_block_by_another_list_on_another_site_is_held(self):
         image = next(e for e in events(PIXEL, [D], blocked=False) if e["type"] == "image")
@@ -124,15 +130,15 @@ class ThroughTelemetry(unittest.TestCase):
         self.assertEqual(self.proposals(samples), [])
 
     def test_a_sibling_host_elsewhere_does_not_widen_the_rule(self):
-        samples = self.samples(events(PIXEL, [A, B, C]) + events(SIBLING, [D], blocked=False), NAMES_PARTY)
+        samples = self.samples(events(PIXEL, [A, B, C]) + events(SIBLING, [D], blocked=False), NAMES_BOTH)
         self.assertEqual([e["address"] for e in self.proposals(samples)], ["cdn.widgetly.test/collect"])
 
     def test_a_block_on_one_host_and_a_pass_on_its_sibling_in_one_row_propose_nothing(self):
-        samples = self.samples(events(SIBLING, [A, B, C]), NAMES_PARTY)
+        samples = self.samples(events(SIBLING, [A, B, C]), NAMES_BOTH)
         self.assertEqual(self.proposals(samples), [], "the row mixes two hosts, so its block and its pass cannot be joined")
 
     def test_a_block_on_one_host_and_a_pass_on_its_sibling_on_other_sites_propose_nothing(self):
-        samples = self.samples(events(SIBLING, [A, B], requests=False) + events(SIBLING, [C, D], blocked=False), NAMES_PARTY)
+        samples = self.samples(events(SIBLING, [A, B], requests=False) + events(SIBLING, [C, D], blocked=False), NAMES_BOTH)
         collect = next(s for s in samples if s["path"] == "/collect")
         # What used to be enough: the party's /collect was list-blocked and also passed, on four sites.
         self.assertEqual((collect["label"], collect["party_sites"]), (1, 4))
@@ -144,14 +150,14 @@ class ThroughTelemetry(unittest.TestCase):
         evs = events(PIXEL, [A, B, C])
         evs += [{**e, "type": "ping", "by": None} for e in evs if e["type"] == "image"]
         evs = [{k: v for k, v in e.items() if not (k == "by" and v is None)} for e in evs]
-        self.assertEqual(self.proposals(self.samples(evs, NAMES_PARTY)), [], "a ping got through, so which type /collect went out in is unknown")
+        self.assertEqual(self.proposals(self.samples(evs, NAMES_BOTH)), [], "a ping got through, so which type /collect went out in is unknown")
 
     def test_an_endpoint_a_full_list_blocks_is_not_proposed_again(self):
         evs = [{**e, "by": "easyprivacy"} if "by" in e else e for e in events(PIXEL, [A, B, C])]
-        self.assertEqual(self.proposals(self.samples(evs, NAMES_PARTY)), [])
+        self.assertEqual(self.proposals(self.samples(evs, NAMES_BOTH)), [])
 
     def test_one_site_is_not_enough(self):
-        self.assertEqual(self.proposals(self.samples(events(PIXEL, [A]), NAMES_PARTY)), [])
+        self.assertEqual(self.proposals(self.samples(events(PIXEL, [A]), NAMES_BOTH)), [])
 
 
 if __name__ == "__main__":

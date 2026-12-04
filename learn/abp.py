@@ -161,17 +161,30 @@ class Matcher:
             return None
         return hit
 
-    def covering(self, url: str) -> Filter | None:
-        """A block filter for third-party requests to `url` that applies on every site and to every request type (no
-        $domain and no type options), when no exception filter for `url` exists on any site: a learned rule for the
-        address (browser/core/dnr.js compileLearnedUrl: third-party subresources of every type, every site) then blocks
-        nothing the list would let through. Else None."""
-        tokens = list(dict.fromkeys(TOKEN.findall(url.lower())))
-        hits = lambda index: (f for key in [*tokens, None] for f in index.get(key, ())  # noqa: E731
-                              if f.third_party is not False and f.regex.search(url))
-        if next(hits(self.allow), None) is not None:
+    def covering(self, host: str, path: str) -> Filter | None:
+        """The list's own `||host+path^` filter, the exact rule browser/core/dnr.js compileLearnedUrl emits for a learned
+        address (third-party subresources of every type on every site, the host's subdomains and the path's descendants
+        included), when the list holds it with no $domain and no type options and no exception filter could lift any
+        request in that scope. Else None. Conservative on purpose: a source filter broader or narrower than the emitted
+        one (an end anchor, a full URL, another host) and any exception not anchored to an unrelated host hold it."""
+        want = f"||{host}{path}^".lower()
+        hit = next((f for f in self.block.get(best_token(want), ()) if f.pattern.lower() == want and f.third_party is not False
+                    and not f.include and not f.exclude and not f.types), None)
+        if hit is None or any(self._may_overlap(f, host) for index in self.allow.values() for f in index):
             return None
-        return next((f for f in hits(self.block) if not f.include and not f.exclude and not f.types), None)
+        return hit
+
+    @staticmethod
+    def _may_overlap(f: Filter, host: str) -> bool:
+        """Whether exception `f` might apply somewhere under `||host`: unless it is first-party only or anchored to a
+        host that is neither `host`, one of its parent domains, nor one of its subdomains, assume it might."""
+        if f.third_party is False:
+            return False
+        m = re.match(r"^(?:\|\||\|https?://)([a-z0-9.-]+)(?=[/^:|?]|$)", f.pattern.lower())
+        if not m:
+            return True
+        anchor = m.group(1)
+        return anchor == host or host.endswith("." + anchor) or anchor.endswith("." + host)
 
     def blocked(self, url: str, site: str | None = None, third_party: bool = True) -> bool:
         return self.match(url, site, third_party) is not None

@@ -53,9 +53,9 @@ TRACKER_LISTS = {"trackers", "cname", "easyprivacy", "fp-trackers", "beacons", "
 TYPE_LIMITED_LISTS = {"beacons": frozenset({"ping"})}
 # Lists whose rules name a request type and no host or path: "beacons" blocks every third-party ping (browser/core/dnr.js
 # compilePrivacy). Their block proves the request type, not that the address is a tracker, so it never stands in for a
-# model score. A type-gap address is proposed only when an EasyPrivacy filter names that exact host and path for every
-# site and every request type, as the learned rule will block it (abp.Matcher.covering); otherwise it is held
-# (lab/data/learner-fixtures.json, "dual-use endpoint" and "scoped source rule").
+# model score. A type-gap address is proposed only when EasyPrivacy holds the very filter the learned rule will be,
+# `||host+path^` for every site and request type, and no exception might lift part of it (abp.Matcher.covering);
+# otherwise it is held (lab/data/learner-fixtures.json, "dual-use endpoint" and "scoped source rule").
 TYPE_WIDE_LISTS = frozenset({"beacons"})
 WORDS = ("track", "pixel", "collect", "beacon", "analytic", "event", "log", "stat", "metric", "ads", "adserv", "tag", "gtm",
          "impression", "click", "sync", "match", "cookie", "visit", "telemetry", "measure", "rum", "insight", "conversion",
@@ -206,16 +206,16 @@ def build_dataset(rows: list[dict], matcher: abp.Matcher | None = None) -> list[
                 label, why = 1, f"EasyPrivacy: {hit.text[:80]}"
         # A type-limited list blocked this path on a host in some request types, and it went out from that same host in a
         # type the list does not cover. That alone proves the type split, not a tracker: the host is proposed (gap_hosts,
-        # host -> number of sites with either half) only when an EasyPrivacy filter names the same host and path on every
-        # site and for every request type (gap_named, host -> the filter), so the learned rule blocks nothing the list
-        # would allow. Otherwise it is held (gap_held) and nothing is proposed for it: a block in the browser by another
-        # list says nothing about that rule's sites and types, and a filter scoped to some publishers or types is narrower
-        # than the rule the feed would emit.
+        # host -> number of sites with either half) only when EasyPrivacy holds the filter the learned rule will be,
+        # `||host+path^` with no $domain or type options, and no exception might overlap it (gap_named, host -> the
+        # filter), so the learned rule blocks nothing the list would allow. Otherwise it is held (gap_held) and nothing is
+        # proposed for it: a block in the browser by another list says nothing about that rule's scope, and a filter
+        # scoped to some publishers, types, one URL or another host is not the rule the feed would emit.
         gap_hosts, gap_named, gap_held = {}, {}, {}
         for h, e in sorted(gap.get((name, path), {}).items()):
             if not (e["listed"] and e["passed"]):
                 continue
-            rule = matcher.covering(f"https://{h}{path}") if matcher is not None else None
+            rule = matcher.covering(h, path) if matcher is not None else None
             if rule is not None:
                 gap_hosts[h], gap_named[h] = len(e["listed"] | e["passed"]), f"EasyPrivacy: {rule.text[:80]}"
             else:
@@ -320,8 +320,8 @@ def train(samples: list[dict], precision: float = 0.95, seed: int = 7) -> dict:
 
 def candidates(samples: list[dict], scores: list[float], threshold: float, *, min_sites: int = 2, limit: int = 500) -> list[dict]:
     """Unlisted addresses scored (out of fold) at or above the threshold, with behavioural evidence from this Mac. Also,
-    without a score: addresses that still go out in request types a type-limited list does not cover, where an EasyPrivacy
-    filter names that exact host and path for every site and request type (sample["type_gap"], build_dataset); that
+    without a score: addresses that still go out in request types a type-limited list does not cover, where EasyPrivacy
+    holds the very filter the learned rule will be (sample["type_gap"], build_dataset, abp.Matcher.covering); that
     filter, not the model, is the evidence for them. A type-wide block (beacons: every third-party ping) or a scoped
     filter never is: those hosts are held (sample["gap_held"]). Each proposal is the exact host the evidence was joined on, never the whole party: a
     sibling host may serve the same path."""

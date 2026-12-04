@@ -13,8 +13,8 @@
         {"type": "xmlhttprequest", "path": "/collect", "cookie": true, "query": ["t", "dl"]}
       ],
       "blocked": [{"type": "ping", "path": "/collect", "by": "beacons"}],
-      "mechanism": "learn/browser_classifier.py: a T2 rule for the exact host and path, cdn.widgetly.test/collect, once an EasyPrivacy filter names that address on every site and for every request type",
-      "why": "The on-device learner can only strip this party's cookies (learner.js actionFor): it serves page scripts, and an image without an identifier in its query counts as page content even when it carries the page address and a cookie. Stripped, the visit report still arrives. The beacons rule blocks /collect as a ping only, so the image and keepalive fetch forms of the same endpoint still go out. That rule blocks every third-party ping, so its block proves the request type, not a tracker: the classifier proposes the exact host and path only when an EasyPrivacy filter names it too, with no $domain and no type options, as broad as the learned rule (browser/core/dnr.js compileLearnedUrl: every site, every third-party subresource type). With the beacons block alone, or a narrower filter, it proposes nothing (the dual-use and scoped-rule cases)."
+      "mechanism": "learn/browser_classifier.py: a T2 rule for the exact host and path, cdn.widgetly.test/collect, once EasyPrivacy holds that very filter, ||cdn.widgetly.test/collect^, with no exception that might overlap it",
+      "why": "The on-device learner can only strip this party's cookies (learner.js actionFor): it serves page scripts, and an image without an identifier in its query counts as page content even when it carries the page address and a cookie. Stripped, the visit report still arrives. The beacons rule blocks /collect as a ping only, so the image and keepalive fetch forms of the same endpoint still go out. That rule blocks every third-party ping, so its block proves the request type, not a tracker: the classifier proposes the exact host and path only when EasyPrivacy holds the filter the learned rule will be (browser/core/dnr.js compileLearnedUrl: ||host/path^, every site, every third-party subresource type, the host's subdomains and the path's descendants) with no exception that might overlap it. With the beacons block alone, or a narrower filter, it proposes nothing (the dual-use and scoped-rule cases)."
     },
     {
       "id": "sibling hosts: one path, two hosts (negative)",
@@ -44,10 +44,12 @@
       "rules": [
         "||cdn.widgetly.test/collect^$domain=site-a.test",
         "||cdn.widgetly.test/collect^$image",
-        "||cdn.widgetly.test/collect^ with @@||cdn.widgetly.test/collect^$domain=site-b.test"
+        "||cdn.widgetly.test/collect^ with @@||cdn.widgetly.test/collect^$domain=site-b.test",
+        "|https://cdn.widgetly.test/collect|",
+        "||cdn.widgetly.test/collect^ with @@/collect/optout"
       ],
       "mechanism": "none: nothing is proposed, so a request the source rule leaves alone stays allowed",
-      "why": "Each source filter names the endpoint but blocks it on fewer sites or types than a learned rule would: the learned rule blocks the address for every third-party subresource type on every site. Proposing from a filter limited to one publisher would block the endpoint on every other site, and from an image-only filter it would block its fetch and script requests too. The classifier holds the address unless a filter as broad as the learned rule names it."
+      "why": "Each source filter names the endpoint but blocks less than a learned rule would: the learned rule (||host/path^) blocks the address for every third-party subresource type on every site, on the host's subdomains and the path's descendants too. An end-anchored filter covers one URL; an exception anywhere under the host, or one not anchored to a host at all, might lift part of the scope. Proposing from a filter limited to one publisher would block the endpoint on every other site, and from an image-only filter it would block its fetch and script requests too. The classifier holds the address unless the list holds the learned rule's own filter and no exception might overlap it."
     },
     {
       "id": "link-decoration:unknown parameter",
