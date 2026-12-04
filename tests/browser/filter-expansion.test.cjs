@@ -20,6 +20,9 @@ test("global $badfilter, MV3 branches and duplicate conditions preserve exact so
   coverage.validateRow({...one.stats.coverage, id: "one"});
   coverage.validateRow({...two.stats.coverage, id: "two"});
   assert.throws(() => abp.collectPolicy("!#if unrecognized_platform\n||bad.example^\n!#endif"), /unknown filter conditional/);
+  const uppercase = abp.compileFilters("||one.example^\n||one.example^$BADFILTER\n||two.example^$~important\n");
+  assert.equal(uppercase.block.length + uppercase.important.length, 0);
+  assert.equal(uppercase.stats.coverage.controlRows, 1);
 });
 
 test("method intersection, combined destination conditions, document exceptions never widen scope", () => {
