@@ -86,4 +86,17 @@ function compileCosmetics(inputs, {maxRules = MAX_RULES} = {}) {
   }
   return {schema: 1, rules, genericRules, exceptions, hideExceptions, fallback, stats};
 }
-module.exports = {compileCosmetics, canonicalSelector, MAX_RULES};
+/**
+ * Split compiled data between the page and the worker. Pages get the generic rules and the exceptions, which apply
+ * everywhere; site-scoped rules stay with the worker, which sends a page only its site's (worker/imported-cosmetic.js).
+ * Unscoped generic rules travel as one selector per line, which a page loads without building an object per rule.
+ */
+function splitForPage(data) {
+  const {rules, genericRules, ...shared} = data;
+  const unscoped = genericRules.every(r => !r.include.length && !r.exclude.length && !r.selector.includes("\n"));
+  return {
+    page: {...shared, rules: [], ...(unscoped ? {genericText: genericRules.map(r => r.selector).join("\n")} : {genericRules})},
+    worker: {...shared, rules, genericRules: []},
+  };
+}
+module.exports = {compileCosmetics, splitForPage, canonicalSelector, MAX_RULES};

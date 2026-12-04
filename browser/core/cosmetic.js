@@ -211,20 +211,34 @@
     return out;
   }
 
+  /**
+   * A host's scoped rules before any page exception, for the worker to send a page: the page applies its own policy
+   * (which can turn the scoped family off for a path) and its selector exceptions are the same as here.
+   */
+  function hostScopedRules(host, data, limit = 200) {
+    const policy = importPolicy(host, "", Object.assign({}, data, {hideExceptions: []}));
+    return policy.scoped ? scopedRules(host, data, limit, "", policy) : [];
+  }
+
   function genericIndex(host, href = "", data = root.EGCosmeticData) {
     const policy = importPolicy(host, href, data);
     const index = {ids: new Map(), classes: new Map(), rules: new Map(), policy};
     if (!policy.generic) return index;
-    const list = data.genericRules === undefined ? [] : data.genericRules;
+    // The page's copy holds unscoped generic rules as one selector per line (genericText), which costs nothing to
+    // load; the build keeps the object form when any generic rule is scoped.
+    const text = typeof data.genericText === "string" ? data.genericText : null;
+    const list = text !== null ? (text ? text.split("\n") : []) : data.genericRules === undefined ? [] : data.genericRules;
     if (!Array.isArray(list) || list.length > MAX_IMPORTED_RULES) { policy.generic = false; policy.degradedFamilies.push("generic"); policy.reasons.push("Generic cosmetic rule budget or data shape is invalid."); return index; }
     const seen = new Set();
     for (let i = 0; i < list.length; i++) {
-      const r = list[i];
-      if (!validScopes(r) || r.include.length || !applies(policy.host, r) || policy.excepted.has(r.selector) || seen.has(r.selector)) continue;
-      const token = selectors.simpleToken(r.selector);
+      // A line has no scope, so it passes the scope checks an object rule needs.
+      const selector = text !== null ? list[i] : list[i] && list[i].selector;
+      if (text === null && (!validScopes(list[i]) || list[i].include.length || !applies(policy.host, list[i]))) continue;
+      if (policy.excepted.has(selector) || seen.has(selector)) continue;
+      const token = selectors.simpleToken(selector);
       if (!token) continue;
-      seen.add(r.selector);
-      const rule = {id: `generic-${i}`, kind: "cosmetic", selector: r.selector, source: "generic"};
+      seen.add(selector);
+      const rule = {id: `generic-${i}`, kind: "cosmetic", selector, source: "generic"};
       index.rules.set(rule.id, rule);
       (token.kind === "id" ? index.ids : index.classes).set(token.value, rule);
     }
@@ -241,7 +255,7 @@
   }
 
   const api = Object.freeze({GENERIC_SELECTORS, MAX_SELECTORS, MAX_IMPORTED_RULES, MAX_SCOPE_NAMES, MAX_EXCEPTION_STEPS, stylesheet,
-    normalizeScope, matchesScope, patternProgram, matchesPattern, parseHideException, importPolicy, scopedRules, genericIndex, genericMatches});
+    normalizeScope, matchesScope, patternProgram, matchesPattern, parseHideException, importPolicy, scopedRules, hostScopedRules, genericIndex, genericMatches});
   if (isNode) module.exports = api;
   else root.EGCosmeticList = api;
 })(globalThis);
