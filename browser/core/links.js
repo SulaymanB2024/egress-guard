@@ -75,14 +75,20 @@
   // tracker, which records the click. They stop on the interstitial (kind "tracker"), which does not open them unless
   // the user chooses to. Formats seen in a Dec 1, 2026 survey of real marketing and account mail; `domains` empty means any host.
   const EMAIL_TRACKERS = Object.freeze([
-    {id: "sfmc", name: "Salesforce Marketing Cloud", domains: [], prefix: `^${B}click\\.[a-z0-9.-]+\\.[a-z]{2,}/\\?qs=[0-9a-f]{80,}`},
-    {id: "sparkpost", name: "SparkPost", domains: [], prefix: `^${B}[a-z0-9.-]+\\.[a-z]{2,}/f/a/[A-Za-z0-9_-]{22}~~/[A-Za-z0-9_-]+~/[A-Za-z0-9_~-]{40,}`},
+    // Long counted classes exceed Chrome's 2 KB compiled-regex budget. DNR
+    // routes only these distinctive candidates to local strict validation;
+    // short functional lookalikes are returned unchanged with a one-use pass.
+    {id: "sfmc", name: "Salesforce Marketing Cloud", domains: [], prefix: `^${B}click\\.[a-z0-9.-]+\\.[a-z]{2,}/\\?qs=[0-9a-f]{80,}`,
+      candidatePrefix: `^${B}click\\.[a-z0-9.-]+\\.[a-z]{2,}/\\?qs=[0-9a-f]+`},
+    {id: "sparkpost", name: "SparkPost", domains: [], prefix: `^${B}[a-z0-9.-]+\\.[a-z]{2,}/f/a/[A-Za-z0-9_-]{22}~~/[A-Za-z0-9_-]+~/[A-Za-z0-9_~-]{40,}`,
+      candidatePrefix: `^${B}[a-z0-9.-]+\\.[a-z]{2,}/f/a/[A-Za-z0-9_-]+~~/[A-Za-z0-9_-]+~/[A-Za-z0-9_~-]+`},
     {id: "sendgrid", name: "SendGrid", domains: [], prefix: `^${B}[a-z0-9.-]+\\.[a-z]{2,}/ls/click\\?upn=`},
     {id: "constantcontact", name: "Constant Contact", domains: ["rs6.net"], prefix: `^${B}([a-z0-9-]+\\.)*rs6\\.net/tn\\.jsp\\?`},
     {id: "eloqua", name: "Oracle Eloqua", domains: [], prefix: `^${B}[a-z0-9.-]+\\.[a-z]{2,}/e/er\\?[^#]*elq`},
     {id: "mailchimp", name: "Mailchimp", domains: ["list-manage.com"], prefix: `^${B}[a-z0-9-]+\\.list-manage\\.com/track/click\\?`},
     {id: "uber", name: "Uber email", domains: ["uber.com"], prefix: `^${B}tracking\\.ibt\\.uber\\.com/tracking/1/click/`},
-  ].map((w) => Object.freeze({...w, kind: "tracker", dnr: `${w.prefix}.*$`})));
+  ].map((w) => Object.freeze({...w, kind: "tracker", dnr: `${w.prefix}.*$`,
+    ...(w.candidatePrefix ? {candidateDnr: `${w.candidatePrefix}.*$`} : {})})));
   const MAX_DEPTH = 4;
   const MAX_LENGTH = 8192;
 
@@ -221,6 +227,14 @@
     return hit ? hit.w : null;
   }
 
+  const emailCandidates = EMAIL_TRACKERS.filter(w => w.candidateDnr).map(w => ({w, re: new RegExp(w.candidateDnr, "i")}));
+  /** A small DNR candidate is not proof that a link is tracking. */
+  function emailCandidateOf(href) {
+    if (typeof href !== "string" || href.length > MAX_LENGTH) return null;
+    const hit = emailCandidates.find(candidate => candidate.re.test(href));
+    return hit ? hit.w : null;
+  }
+
   /**
    * What a scanner link leads to, for the interstitial: {scanner, url, host} where url is the decoded destination
    * (null when the scanner keeps it on its server) and host the destination host (from url, or the host the scanner
@@ -286,7 +300,7 @@
     return labels.some((l) => l === null) ? null : labels.join(".");
   }
 
-  const api = Object.freeze({WRAPPERS, SCANNERS, EMAIL_TRACKERS, MAX_DEPTH, wrapperOf, scannerOf, scanned, allowedFrom, unwrap, safeDestination, unicodeHost});
+  const api = Object.freeze({WRAPPERS, SCANNERS, EMAIL_TRACKERS, MAX_DEPTH, wrapperOf, scannerOf, emailCandidateOf, scanned, allowedFrom, unwrap, safeDestination, unicodeHost});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.EGLinks = api;
 })(globalThis);

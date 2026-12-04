@@ -17,8 +17,10 @@
   const links = isNode ? require("./links.js") : root.EGLinks;
   const params = isNode ? require("./params.js") : root.EGParams;
 
+  // Tier 13 has two disjoint scopes: candidate headers are main-frame-only;
+  // explicit embed-cookie consent is subresources-only. They cannot compete.
   const PRIORITY = Object.freeze({easylist: 1, easylistAllow: 2, easyprivacy: 3, easyprivacyAllow: 4, filterImportant: 5, hand: 6,
-    mode: 7, embed: 8, params: 9, clean: 10, scanner: 11, scannerPass: 12, embedCookies: 13, relax: 14,
+    mode: 7, embed: 8, params: 9, clean: 10, scanner: 11, scannerPass: 12, candidateHeaders: 13, embedCookies: 13, relax: 14,
     learned: 16, list: 17, surrogate: 18, userAllow: 20, exception: 21, grantHeaders: 22, isolation: 24, threat: 30, continue: 31,
     continueHeaders: 32, userBlock: 40, modeHeaders: 45, isolationHeaders: 46, clientHints: 48, gpc: 50});
   // Each URL filter list's own block / exception pair.
@@ -194,7 +196,8 @@
    * Link trackers: a navigation to a known redirector whose destination sits in a parameter goes to the extension's
    * own unwrap page (`unwrapUrl`, chrome-extension://<id>/unwrap.html) with the whole address after "#". That page
    * decodes and checks the destination (core/links.js) and replaces itself with it; the redirector never sees the
-   * click. Main-frame only, and only for the strict patterns in links.js.
+   * click. Main-frame only; two compact email candidates undergo the strict
+   * links.js validation locally before any tracker verdict or continuation.
    */
   function compileLinks(unwrapUrl) {
     if (!/^chrome-extension:\/\/[a-p]{32}\/unwrap\.html$/.test(unwrapUrl || "")) throw new Error("link unwrapping needs the extension's unwrap page URL");
@@ -208,7 +211,7 @@
     // so parameter stripping never rewrites a scanner's signed address first.
     // Email click trackers that hide the destination stop on the same interstitial, which does not open them by itself.
     const scanners = [...links.SCANNERS, ...links.EMAIL_TRACKERS].map((w) => ({priority: PRIORITY.scanner, action: redirect,
-      condition: {regexFilter: w.dnr, ...(w.domains.length ? {requestDomains: [...w.domains]} : {}), resourceTypes: ["main_frame"]}}));
+      condition: {regexFilter: w.candidateDnr || w.dnr, ...(w.candidateDnr ? {requestMethods: ["get"]} : {}), ...(w.domains.length ? {requestDomains: [...w.domains]} : {}), resourceTypes: ["main_frame"]}}));
     return [...wrapped, ...scanners].map((r, i) => ({id: i + 1, ...r}));
   }
 
@@ -216,11 +219,42 @@
   function scannerPassRule(id, host, tabId, url = null) {
     const name = hosts.normalizeHost(host);
     // An email click tracker may run on any host; its pass names the exact tracker link the user chose to open.
-    const tracker = typeof url === "string" && links.scannerOf(url);
+    const tracker = typeof url === "string" && (links.scannerOf(url) || links.emailCandidateOf(url));
     const trackerHost = Boolean(name && tracker && tracker.kind === "tracker" && hosts.hostOfUrl(url) === name);
     if (!name || !(trackerHost || links.SCANNERS.some((s) => s.domains.some((d) => name === d || name.endsWith(`.${d}`))))) throw new Error("not a scanner host");
     if (!Number.isInteger(tabId) || tabId < 0 || !Number.isInteger(id) || id < 1) throw new Error("scanner pass needs a tab");
     return {id, priority: PRIORITY.scannerPass, action: {type: "allow"}, condition: {requestDomains: [name], resourceTypes: ["main_frame"], tabIds: [tabId]}};
+  }
+
+  /** Transparent false-candidate recovery is exact-URL, GET-only and tab-bound. */
+  function emailCandidatePassRule(id, host, tabId, url) {
+    const name = hosts.normalizeHost(host);
+    if (!name || !Number.isInteger(id) || id < 1 || !Number.isInteger(tabId) || tabId < 0 ||
+        typeof url !== "string" || url.length > 512 || links.safeDestination(url) !== url ||
+        hosts.hostOfUrl(url) !== name || !links.emailCandidateOf(url) || links.scannerOf(url) || links.wrapperOf(url)) {
+      throw new Error("not a bounded unmatched email candidate");
+    }
+    return {id, priority: PRIORITY.scannerPass, action: {type: "allow"}, condition: {
+      regexFilter: "^" + url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", isUrlFilterCaseSensitive: true,
+      requestDomains: [name], requestMethods: ["get"], resourceTypes: ["main_frame"], tabIds: [tabId]}};
+  }
+
+  /** An automatic allow must not suppress the baseline headers it crosses.
+   * The worker derives these flags from enabled packaged privacy rules, never
+   * from a page message. Every companion rule has the exact allow's scope.
+   */
+  function emailCandidatePassRules(id, host, tabId, url, sanitation) {
+    if (!sanitation || typeof sanitation.bounce !== "boolean" || typeof sanitation.referrer !== "boolean") throw new Error("missing candidate sanitation policy");
+    const allow = emailCandidatePassRule(id, host, tabId, url), out = [allow];
+    if (sanitation.bounce) out.push({id: id + 1, priority: PRIORITY.candidateHeaders,
+      action: {type: "modifyHeaders", requestHeaders: [{header: "cookie", operation: "remove"}], responseHeaders: [{header: "set-cookie", operation: "remove"}]},
+      condition: {...allow.condition}});
+    if (sanitation.referrer) {
+      const baseline = compilePrivacy().referrer[0];
+      out.push({id: id + 2, priority: PRIORITY.candidateHeaders, action: baseline.action,
+        condition: {...allow.condition, responseHeaders: baseline.condition.responseHeaders}});
+    }
+    return out;
   }
 
   // Third-party providers that sign-in, payment, captcha and public script CDNs need. Strict mode does not block
@@ -641,7 +675,7 @@
 
   const api = Object.freeze({PRIORITY, FILTER_PRIORITY, SUBRESOURCE_TYPES, TYPE_MAP, CHROME_TO_CORE, EXCEPTION_TYPE_MAP, ISOLATION_REQUEST_HEADERS, TRACKING_PARAMS, SCOPED_PARAMS, KEPT_PARAMS,
     LIST_KINDS, CATEGORIES, DEFAULT_CHUNK, FUNCTIONAL_HOSTS, TRACKER_COOKIE_HOSTS, BOUNCE_HOSTS, EMBEDS, SITE_MODES, MODE_BASE, HAND_FILTERS, SURROGATES,
-    endpointRegex, minimize, compileList, compileParams, compileLinks, scannerPassRule, compilePrivacy, compileHand, compileSurrogates, compileModes, embedRule, compileUserState, continueRules,
+    endpointRegex, minimize, compileList, compileParams, compileLinks, scannerPassRule, emailCandidatePassRule, emailCandidatePassRules, compilePrivacy, compileHand, compileSurrogates, compileModes, embedRule, compileUserState, continueRules,
     parseWarning, extensionIdFromHex, categoryOf, compileLearnedUrl, LEARNED_PATH});
   if (isNode) module.exports = api;
   else root.EGDnr = api;

@@ -8,11 +8,12 @@
 // resolution maps only the fixture names to loopback and everything else to NOTFOUND, with no proxy,
 // so nothing external is contacted. --shots writes popup and warning-page PNGs.
 import fs from "node:fs";
+import crypto from "node:crypto";
 import http from "node:http";
 import path from "node:path";
 import {spawn} from "node:child_process";
 import {fileURLToPath} from "node:url";
-import {build, loadLists, loadLearnedFeeds} from "../../scripts/build-browser.mjs";
+import {build, loadLists, loadLearnedFeeds, FILTER_LISTS} from "../../scripts/build-browser.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
@@ -40,7 +41,10 @@ if (realFeeds) {
 }
 const t0 = Date.now();
 // Learned addresses: a fixture feed standing in for learn/browser_classifier.py's output.
-const built = build({out: path.join(work, "dist"), lists, learned: loadLearnedFeeds(path.join(here, "fixtures/learned"))});
+const bounceFixtureSource = {...FILTER_LISTS.find(spec => spec.id === "adguard-clickthroughs"),
+  name: "Synthetic bounce cookie control", url: "fixture://email-cookie-control", stale: false, version: "synthetic-cookie-control",
+  fetched_at: Date.now() / 1000, sha256: crypto.createHash("sha256").update("click.mail.test\n").digest("hex")};
+const built = build({out: path.join(work, "dist"), lists, filters: {"adguard-clickthroughs": {text: "click.mail.test\n", source: bounceFixtureSource}}, learned: loadLearnedFeeds(path.join(here, "fixtures/learned"))});
 const ext = path.join(work, "dist", "chrome");
 console.log(`built in ${Date.now() - t0} ms: ${Object.entries(built.lists).map(([k, v]) => `${k} ${v.domains}`).join(", ")}`);
 
@@ -52,7 +56,11 @@ let port = 0;
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://fixture");
   const host = (req.headers.host || "").replace(/:\d+$/, "");
-  hits.push({host, path: url.pathname, query: url.search});
+  hits.push({host, path: url.pathname, query: url.search, gpc: req.headers["sec-gpc"] || null, cookie: req.headers.cookie || null, referer: req.headers.referer || null});
+  if (host === "click.mail.test" && url.pathname === "/" || host === "functional.mail.test" && url.pathname === "/cookie-control") {
+    res.writeHead(200, {"content-type": "text/html", "cache-control": "no-store", "set-cookie": "eg_eval_set=synthetic; Path=/; SameSite=Lax", "referrer-policy": "unsafe-url"});
+    res.end("<!doctype html><title>Functional cookie control</title><p>original request completed</p>"); return;
+  }
   if (host === "egress-guard.invalid" && url.pathname === "/learn" && req.method === "POST") {
     let body = "";
     req.on("data", (chunk) => { body += chunk; });
@@ -117,7 +125,7 @@ const FIXTURE_HOSTS = ["publisher.example", "metrics.publisher.example", "tracke
 // endpoint, and a host whose learned address rules (exact host and path) are tested.
 const PORT_FIXTURES = ["egress-guard.invalid", "learned-url.test"];
 // Email click-tracker hosts are served on the fixture port under their real (portless) addresses. None may be reached.
-const PORT_MAPPED = ["r1.us-east-2.awstrack.me", "links.mail.test", "news.substack.com"];
+const PORT_MAPPED = ["r1.us-east-2.awstrack.me", "links.mail.test", "news.substack.com", "click.mail.test", "spark.mail.test", "functional.mail.test"];
 
 // ---- headless Chrome over the DevTools pipe --------------------------------------------
 const profile = path.join(work, "profile");
@@ -168,7 +176,9 @@ async function navigate(sessionId, url) {
   await until(sessionId, "document.readyState === 'complete'", `loaded ${url}`);
 }
 async function click(sessionId, selector) {
-  const box = await evaluate(sessionId, `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()`);
+  const box = await evaluate(sessionId, `(async () => { const node = document.querySelector(${JSON.stringify(selector)}); node.scrollIntoView({block:'center',inline:'center',behavior:'instant'}); await new Promise(requestAnimationFrame); const r = node.getBoundingClientRect(); const x=r.left+r.width/2,y=r.top+r.height/2; const hit=document.elementFromPoint(x,y); return {x,y,width:r.width,height:r.height,hit:hit===node||node.contains(hit)}; })()`);
+  if (!box.width || !box.height || !box.hit) throw new Error(`Native click target is hidden or occluded: ${selector}`);
+  await cdp("Input.dispatchMouseEvent", {type: "mouseMoved", x: box.x, y: box.y}, sessionId);
   for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", {type, x: box.x, y: box.y, button: "left", clickCount: 1}, sessionId);
 }
 async function screenshot(sessionId, file, width) {
@@ -253,6 +263,7 @@ try {
   await cdp("Page.enable", {}, page);
   await cdp("Runtime.enable", {}, page);
 
+  if (!argv.includes("--email-only")) {
   // Control: on an IP origin the user rule's site does not apply, so /collect is sent.
   hits.length = 0;
   await navigate(page, CONTROL);
@@ -573,6 +584,7 @@ try {
   const consentState = await swEval(`chrome.storage.session.get(null).then((all) => Object.entries(all).filter(([k]) => k.startsWith("consent:")).map(([, v]) => v))`);
   check("consent: the popup's per-tab record names what happened", Array.isArray(consentState) && consentState.some((s) => s.vetoes >= 1), JSON.stringify(consentState).slice(0, 300));
 
+  }
   // ---- email click trackers: decodable ones skip the tracker, opaque ones stop -------------------------------------
   hits.length = 0;
   const bodyText = () => evaluate(page, "document.body ? document.body.innerText : ''").catch(() => "");
@@ -589,6 +601,34 @@ try {
   check("email: an opaque SendGrid link stops on a page that says the click would be reported",
     await waitFor(async () => /tells SendGrid you clicked/.test(await bodyText()), 15000), (await bodyText()).split("\n").slice(0, 4).join(" | "));
   check("email: the opaque tracker received nothing", !hits.some((h) => h.host === "links.mail.test"));
+  // Compact DNR candidate patterns must work in Chrome's real regex budget;
+  // strict runtime recognition keeps genuine long-token tracking links stopped.
+  const shortCandidate = "http://click.mail.test/?qs=ab12&signature=keep%2Bdata";
+  const functionalControl = "http://functional.mail.test/cookie-control";
+  const controlSeed = await cdp("Network.setCookie", {name: "eg_eval_seed", value: "synthetic", url: functionalControl}, page);
+  await cdp("Page.navigate", {url: functionalControl}, page);
+  const cookieControl = await waitFor(async () => (await here()) === functionalControl && hits.some(hit => hit.host === "functional.mail.test" && hit.cookie?.includes("eg_eval_seed=synthetic")), 10000);
+  const controlCookies = await cdp("Network.getCookies", {urls: [functionalControl]}, page);
+  check("email: ordinary functional origin can send and set the synthetic cookie", controlSeed.success && cookieControl && controlCookies.cookies.some(cookie => cookie.name === "eg_eval_set"));
+  const bounceSeed = await cdp("Network.setCookie", {name: "eg_eval_seed", value: "synthetic", url: shortCandidate}, page);
+  await cdp("Page.navigate", {url: shortCandidate}, page);
+  check("email: a short functional lookalike opens unchanged, once, with GPC intact",
+    await waitFor(async () => (await here()) === shortCandidate && hits.some(h => h.host === "click.mail.test" && h.query === "?qs=ab12&signature=keep%2Bdata" && h.gpc === "1"), 15000), await here());
+  const bounceCookies = await cdp("Network.getCookies", {urls: [shortCandidate]}, page);
+  check("email: exact false-candidate continuation preserves bounce Cookie and Set-Cookie stripping", bounceSeed.success &&
+    hits.some(hit => hit.host === "click.mail.test" && hit.query === "?qs=ab12&signature=keep%2Bdata" && hit.cookie === null) &&
+    bounceCookies.cookies.some(cookie => cookie.name === "eg_eval_seed") && !bounceCookies.cookies.some(cookie => cookie.name === "eg_eval_set"),
+    JSON.stringify({seeded: bounceSeed.success, received: hits.filter(hit => hit.host === "click.mail.test"), stored: bounceCookies.cookies.map(cookie => cookie.name)}));
+  const referrerProbe = await evaluate(page, "new Promise(resolve=>{const image=new Image();image.onload=image.onerror=()=>resolve(true);image.src='http://functional.mail.test/referrer-check';setTimeout(()=>resolve(false),5000)})");
+  const referrerHit = hits.find(hit => hit.host === "functional.mail.test" && hit.path === "/referrer-check");
+  check("email: false-candidate continuation rewrites unsafe Referrer-Policy", referrerProbe && referrerHit?.referer === "http://click.mail.test/", JSON.stringify(referrerHit || null));
+  hits.length = 0;
+  await cdp("Page.navigate", {url: "http://click.mail.test/?qs=" + "a".repeat(80)}, page);
+  check("email: the next real SFMC tracker on the same host is stopped before the request",
+    await waitFor(async () => /tells Salesforce Marketing Cloud you clicked/.test(await bodyText()), 15000) && !hits.some(h => h.host === "click.mail.test"));
+  await cdp("Page.navigate", {url: "http://spark.mail.test/f/a/" + "a".repeat(22) + "~~/xyz~/" + "b".repeat(40)}, page);
+  check("email: SparkPost's long-token link is stopped before the request",
+    await waitFor(async () => /tells SparkPost you clicked/.test(await bodyText()), 15000) && !hits.some(h => h.host === "spark.mail.test"));
   learnPosts.length = 0;
   await swEval("__EGBackground.learning.flush()");
   const emailRows = learnPosts.flatMap((p) => JSON.parse(p.body).observations);
@@ -603,7 +643,7 @@ try {
   const probe = await evaluate(page, `fetch("chrome-extension://${id}/warning.html").then(() => "readable", () => "refused")`);
   check("fingerprint: a site cannot fetch warning.html at the fixed extension id", probe === "refused", probe);
 
-  const external = hits.filter((h) => !FIXTURE_HOSTS.includes(h.host) && !PORT_FIXTURES.includes(h.host) && h.host !== "127.0.0.1");
+  const external = hits.filter((h) => !FIXTURE_HOSTS.includes(h.host) && !PORT_FIXTURES.includes(h.host) && !PORT_MAPPED.includes(h.host) && h.host !== "127.0.0.1");
   check("no unexpected hosts reached the fixture server", external.length === 0, JSON.stringify(external));
 } catch (error) {
   check("harness", false, error.stack || String(error));

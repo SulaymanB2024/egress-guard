@@ -203,6 +203,9 @@ def evaluate(root, profiles, *, python=sys.executable, chrome=None, extension=No
                 rows.append(check(profile, profile, "Native " + profile + " evaluation", "NOT_TESTED",
                                   "Provide an existing Chrome executable and built extension; no dependencies or artifacts are downloaded automatically."))
                 continue
+            if profile == "browser":
+                command("browser-behaviors", "browser", "Native companion behavior and functional controls",
+                        [node, "tests/browser/chrome-headless.mjs", "--chrome", str(Path(chrome).absolute())], 240)
             output = work / (profile + ".json")
             script = "chrome-collector-lab.mjs" if profile == "browser" else "fingerprint-lab.mjs"
             argv = [node, "tests/browser/" + script, "--chrome", str(Path(chrome).resolve()),
@@ -223,6 +226,11 @@ def evaluate(root, profiles, *, python=sys.executable, chrome=None, extension=No
                 native_checks = native.get("checks", [])
                 if not native.get("nativeExecuted") or not native_checks:
                     raise ValueError("No native checks")
+                if profile == "browser" and isinstance(native.get("artifact"), dict):
+                    report["browser_artifact"] = native["artifact"]
+                    attestation = native.get("nativeRegex", {})
+                    report["browser_regex"] = {key: attestation.get(key) for key in
+                                               ("browserProduct", "status", "expected", "checked", "rejected", "inventorySha256")}
                 for index, row in enumerate(native_checks):
                     status = row.get("status")
                     state = "NOT_TESTED" if status == "NOT COVERED" else status
