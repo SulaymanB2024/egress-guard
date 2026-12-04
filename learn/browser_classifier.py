@@ -51,6 +51,12 @@ TRACKER_LISTS = {"trackers", "cname", "easyprivacy", "fp-trackers", "beacons", "
 # Lists that block a tracker's address in some request types only, and those types: "beacons" blocks third-party pings, so
 # the same collection endpoint still goes out as an image or a keepalive fetch (the lab's gap #9, lab/data/learner-fixtures.json).
 TYPE_LIMITED_LISTS = {"beacons": frozenset({"ping"})}
+# Lists whose rules name a request type and no host or path: "beacons" blocks every third-party ping (browser/core/dnr.js
+# compilePrivacy). Their block proves the request type, not that the address is a tracker, so it never stands in for a
+# model score. A type-gap address is proposed only when a list that names hosts or paths (or EasyPrivacy) also names that
+# exact host and path; otherwise it is held (lab/data/learner-fixtures.json, "dual-use endpoint").
+TYPE_WIDE_LISTS = frozenset({"beacons"})
+NAMING_LISTS = frozenset(TRACKER_LISTS - TYPE_WIDE_LISTS)
 WORDS = ("track", "pixel", "collect", "beacon", "analytic", "event", "log", "stat", "metric", "ads", "adserv", "tag", "gtm",
          "impression", "click", "sync", "match", "cookie", "visit", "telemetry", "measure", "rum", "insight", "conversion",
          "px", "1x1", "count", "hit", "ping", "audience", "segment", "identify", "fingerprint", "fp", "uid", "user",
@@ -139,6 +145,17 @@ def exact_endpoints(r: dict) -> tuple[str, set[str], set[str]] | None:
     return next(iter(hosts)), decoded("blocked_paths"), decoded("paths")
 
 
+def named_blocks(r: dict) -> tuple[str, set[str]] | None:
+    """(host, paths) for a row whose requests all went to one host name and whose blocks all came from lists that name
+    hosts or paths (NAMING_LISTS): those lists named that host and those paths. Else None: a row counts its hosts, paths
+    and lists apart, so a mixed row cannot say which list named which path."""
+    f = r["features"]
+    hosts, by = f.get("hosts") or {}, f.get("blocked_by") or {}
+    if len(hosts) != 1 or sum(hosts.values()) != r["count"] or not by or not set(by) <= NAMING_LISTS:
+        return None
+    return next(iter(hosts)), {path for path, cut in map(decode_key, f.get("blocked_paths") or {}) if path and not cut}
+
+
 def build_dataset(rows: list[dict], matcher: abp.Matcher | None = None) -> list[dict]:
     """One sample per (party, path): label, the evidence behind it and everything the features need."""
     party = defaultdict(lambda: {"sites": set(), "count": 0, "types": defaultdict(int), "hosts": defaultdict(int),
@@ -147,7 +164,15 @@ def build_dataset(rows: list[dict], matcher: abp.Matcher | None = None) -> list[
     # Type-gap evidence joined on the exact host: (party, path) -> host -> sites where a type-limited list blocked it, and
     # sites where it went out in a type that list does not cover.
     gap = defaultdict(lambda: defaultdict(lambda: {"listed": set(), "passed": set()}))
+    # Independent evidence for the same endpoint: (party, path) -> host -> sites where a list that names hosts or paths
+    # blocked it on that exact host.
+    named = defaultdict(lambda: defaultdict(set))
     for r in rows:
+        naming = named_blocks(r)
+        if naming:
+            host, paths_named = naming
+            for path in paths_named:
+                named[(r["party"], path)][host].add(r["site"])
         exact = exact_endpoints(r)
         if exact:
             host, listed_paths, passed_paths = exact
@@ -198,11 +223,27 @@ def build_dataset(rows: list[dict], matcher: abp.Matcher | None = None) -> list[
             hit = next((m for m in (matcher.match(f"https://{h}{path}", site) for h in hosts[:3]) if m), None)
             if hit is not None:
                 label, why = 1, f"EasyPrivacy: {hit.text[:80]}"
-        # A type-limited list proved this path is a collection endpoint on a host, and it went out from that same host in a
-        # type the list does not cover: host -> number of sites with either half of that evidence.
-        gap_hosts = {h: len(e["listed"] | e["passed"]) for h, e in gap.get((name, path), {}).items() if e["listed"] and e["passed"]}
+        # A type-limited list blocked this path on a host in some request types, and it went out from that same host in a
+        # type the list does not cover. That alone proves the type split, not a tracker: the host is proposed (gap_hosts,
+        # host -> number of sites with either half) only when a list naming hosts or paths, or EasyPrivacy, names the
+        # same host and path (gap_named, host -> which); otherwise it is held (gap_held) and nothing is proposed for it.
+        gap_hosts, gap_named, gap_held = {}, {}, {}
+        for h, e in sorted(gap.get((name, path), {}).items()):
+            if not (e["listed"] and e["passed"]):
+                continue
+            sites = sorted(e["listed"] | e["passed"])
+            hit = None
+            if named[(name, path)].get(h):
+                hit = f"blocked by a list naming {h}{path} on {len(named[(name, path)][h])} site(s)"
+            elif matcher is not None:
+                rule = next((m for m in (matcher.match(f"https://{h}{path}", site) for site in sites) if m), None)
+                hit = rule and f"EasyPrivacy: {rule.text[:80]}"
+            if hit:
+                gap_hosts[h], gap_named[h] = len(sites), hit
+            else:
+                gap_held[h] = len(sites)
         samples.append({"party": name, "path": path, "cut": s["cut"], "host": hosts[0], "label": label, "why": why, "passed": s["seen"],
-                        "type_gap": bool(gap_hosts), "gap_hosts": gap_hosts,
+                        "type_gap": bool(gap_hosts), "gap_hosts": gap_hosts, "gap_named": gap_named, "gap_held": gap_held,
                         "blocked": s["blocked"], "path_sites": len(s["sites"]), "party_sites": len(p["sites"]),
                         "count": p["count"], "types": dict(p["types"]), "evidence": p["id_query"] + p["id_cookie"] + p["beacon"]})
     return samples
@@ -301,9 +342,11 @@ def train(samples: list[dict], precision: float = 0.95, seed: int = 7) -> dict:
 
 def candidates(samples: list[dict], scores: list[float], threshold: float, *, min_sites: int = 2, limit: int = 500) -> list[dict]:
     """Unlisted addresses scored (out of fold) at or above the threshold, with behavioural evidence from this Mac. Also,
-    without a score: addresses a type-limited list already proved are collection endpoints (sample["type_gap"]), which
-    still go out in the request types the list does not cover; the list, not the model, is the evidence for those. Each
-    of those is the exact host the evidence was joined on, never the whole party: a sibling host may serve the same path."""
+    without a score: addresses that still go out in request types a type-limited list does not cover, where a list that
+    names hosts or paths (or EasyPrivacy) names that exact host and path (sample["type_gap"], build_dataset); that list,
+    not the model, is the evidence for them. A type-wide block (beacons: every third-party ping) never is: those hosts
+    are held (sample["gap_held"]). Each proposal is the exact host the evidence was joined on, never the whole party: a
+    sibling host may serve the same path."""
     exempt = never_learn()
     picked = []
     for s, score in zip(samples, scores):
@@ -337,7 +380,7 @@ def write(db, fn, *, attempts: int = 8, wait: float = 15.0):
 
 def tier_for(sample: dict) -> str:
     """T2 (block) for a party that receives beacons and pixels; T1 (cookies stripped only) for one pages load content from.
-    A list-proved collection endpoint (type_gap) is T2 whatever else its party serves: the rule covers that path only."""
+    A list-named collection endpoint (type_gap) is T2 whatever else its party serves: the rule covers that path only."""
     if sample.get("type_gap"):
         return "T2"
     total = sum(sample["types"].values()) or 1
