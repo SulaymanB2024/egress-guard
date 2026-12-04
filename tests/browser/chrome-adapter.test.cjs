@@ -24,7 +24,7 @@ const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(setIm
 const THREATS = ["bad.example", "other-bad.example"];
 const isListed = (host) => THREATS.some((d) => host === d || host.endsWith(`.${d}`));
 
-async function worker({stored = fixture, packed = false, extraLocal = {}, extraSession = {}, initialDynamic = [], initialSession = [], now = START, faults = {}, threats = THREATS, why = null, tabUrl = null,
+async function worker({stored = fixture, packed = false, extraLocal = {}, extraSession = {}, initialDynamic = [], initialSession = [], now = START, faults = {}, threats = THREATS, why = null, tabUrl = null, bounceDomains = [],
   tabs = [{id: 1, url: "https://publisher.example/article"}]} = {}) {
   const clock = {now};
   const reloads = [];
@@ -58,6 +58,7 @@ async function worker({stored = fixture, packed = false, extraLocal = {}, extraS
     cookies: {onChanged: event(), remove: async (d) => { cookieCalls.push({op: "remove", ...d}); }, set: async (d) => { cookieCalls.push({op: "set", ...d}); }},
     browsingData: {remove: async (options, types) => { browsingCalls.push(JSON.parse(JSON.stringify({options, types}))); }},
     declarativeNetRequest: {
+      getEnabledRulesets: async () => ["bounce", "referrer"],
       getDynamicRules: async () => { fail("dynamicRead", dynamicRules); return dynamicRules.map((r) => ({...r})); },
       updateDynamicRules: async ({removeRuleIds = [], addRules = []}) => { fail("dynamicUpdate", {removeRuleIds, addRules}); dynamicUpdates.push(JSON.parse(JSON.stringify({removeRuleIds, addRules}))); dynamicRules = JSON.parse(JSON.stringify([...dynamicRules.filter((r) => !removeRuleIds.includes(r.id)), ...addRules])); },
       updateSessionRules: async ({removeRuleIds = [], addRules = []}) => { fail("sessionUpdate", {removeRuleIds, addRules}); sessionRules = JSON.parse(JSON.stringify([...sessionRules.filter((r) => !removeRuleIds.includes(r.id)), ...addRules])); },
@@ -82,6 +83,7 @@ async function worker({stored = fixture, packed = false, extraLocal = {}, extraS
       return {ok: true, json: async () => why(decodeURIComponent(url.split("host=")[1]))};
     }
     if (url === `${EXT}rules/build.json`) return {ok: true, json: async () => ({...disk})};
+    if (url === `${EXT}rules/bounce.json`) return {ok: true, json: async () => dnr.compilePrivacy({bounceDomains}).bounce};
     if (url !== `${EXT}rules/threats.json`) throw new Error(`unexpected fetch ${url}`);
     return {ok: true, json: async () => [{id: 1, priority: 2, action: {type: "block"}, condition: {requestDomains: threats}}]};
   };
@@ -398,6 +400,70 @@ test("unwrap page messages: only the unwrap page in a tab's top frame may check 
   assert.deepEqual(await w.popup({type: "set-scanned-direct", on: true}), {ok: true, on: true});
   assert.deepEqual(await w.unwrapPage({type: "unwrap-config"}, scanner), {scannedDirect: true});
   assert.ok((await w.popup({type: "set-noise", on: true})).error, "the fingerprint-noise switch is gone");
+});
+
+test("false email candidates require native-checked exact GET grants; pages and genuine trackers cannot obtain them", async () => {
+  const w = await worker(), short = "https://click.mail.example/?qs=ab12&signature=keep%2Bdata";
+  const full = "https://click.mail.example/?qs=" + "a".repeat(80);
+  const probe = {type: "unmatched-email-candidate", url: short};
+  assert.ok((await w.page(probe)).error);
+  assert.ok((await w.unwrapPage(probe, short, 6, 1)).error);
+  assert.ok((await w.unwrapPage({...probe, url: short + "x"}, short)).error);
+  assert.ok((await w.unwrapPage({...probe, url: full}, full)).error);
+  assert.equal((await w.unwrapPage(probe, short)).explicitChoice, true, "missing native validation never grants automatically");
+  w.chrome.declarativeNetRequest.isRegexSupported = async () => ({isSupported: false, reason: "memoryLimitExceeded"});
+  assert.equal((await w.unwrapPage(probe, short)).explicitChoice, true);
+  assert.equal(w.sessionRules().filter(row => row.priority === dnr.PRIORITY.scannerPass).length, 0);
+  w.chrome.declarativeNetRequest.isRegexSupported = async () => ({isSupported: true});
+  assert.deepEqual(await w.unwrapPage(probe, short), {ok: true});
+  const pass = w.sessionRules().find(row => row.priority === dnr.PRIORITY.scannerPass);
+  assert.equal(pass.condition.regexFilter, "^" + short.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$");
+  assert.equal(pass.condition.isUrlFilterCaseSensitive, true);
+  assert.deepEqual(pass.condition.requestMethods, ["get"]);
+  assert.deepEqual(pass.condition.tabIds, [6]);
+  assert.ok(pass.priority < dnr.PRIORITY.threat && pass.priority < dnr.PRIORITY.userBlock);
+  await w.chrome.tabs.onUpdated.fire(6, {url: short}, {}); await w.api.sync();
+  assert.equal(w.sessionRules().filter(row => row.priority === dnr.PRIORITY.scannerPass).length, 0);
+  const bad = "https://click.bad.example/?qs=ab12";
+  assert.ok((await w.unwrapPage({...probe, url: bad}, bad)).error, "threat host cannot receive automatic recovery");
+});
+
+test("automatic candidate grants retain only applicable baseline headers and revoke the whole group", async () => {
+  const host = "click.mail.example", short = `https://${host}/?qs=ab12&signature=keep%2Bdata`;
+  const w = await worker({bounceDomains: [host]});
+  w.chrome.declarativeNetRequest.isRegexSupported = async () => ({isSupported: true});
+  assert.deepEqual(await w.unwrapPage({type: "unmatched-email-candidate", url: short}, short), {ok: true});
+  const group = w.sessionRules().filter(row => row.condition.tabIds?.includes(6));
+  assert.equal(group.length, 3);
+  const allow = group.find(row => row.action.type === "allow");
+  const headers = group.filter(row => row.action.type === "modifyHeaders");
+  assert.ok(headers.every(row => row.priority > allow.priority && row.priority < dnr.PRIORITY.relax));
+  assert.ok(headers.some(row => row.action.requestHeaders?.some(header => header.header === "cookie" && header.operation === "remove") && row.action.responseHeaders.some(header => header.header === "set-cookie" && header.operation === "remove")));
+  assert.ok(headers.some(row => row.action.responseHeaders.some(header => header.header === "referrer-policy") && row.condition.responseHeaders));
+  assert.ok(headers.every(row => row.condition.regexFilter === allow.condition.regexFilter && row.condition.requestMethods[0] === "get"));
+  await w.chrome.tabs.onUpdated.fire(6, {url: short}, {}); await w.api.sync();
+  assert.equal(w.sessionRules().filter(row => row.condition.tabIds?.includes(6)).length, 0);
+  const clean = await worker(); clean.chrome.declarativeNetRequest.isRegexSupported = async () => ({isSupported: true});
+  await clean.unwrapPage({type: "unmatched-email-candidate", url: short}, short);
+  assert.equal(clean.sessionRules().some(row => row.action.requestHeaders?.some(header => header.header === "cookie")), false, "ordinary functional cookies are not newly stripped");
+});
+
+test("disabled candidate sanitation still reserves its IDs before a second tab receives a scanner pass", async () => {
+  const host = "click.mail.example", short = `https://${host}/?qs=ab12`;
+  const scanner = "https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fexample.org";
+  const w = await worker({bounceDomains: [host]});
+  w.chrome.declarativeNetRequest.isRegexSupported = async () => ({isSupported: true});
+  assert.deepEqual(await w.popup({type: "set-clean", on: false, tabUrl: "https://mail.example/"}), {ok: true, on: false});
+  assert.deepEqual(await w.unwrapPage({type: "unmatched-email-candidate", url: short}, short, 6), {ok: true});
+  assert.deepEqual(await w.unwrapPage({type: "scanner-continue", url: scanner}, scanner, 7), {ok: true});
+  const first = w.sessionRules().find(row => row.condition.tabIds?.includes(6));
+  const second = w.sessionRules().find(row => row.condition.tabIds?.includes(7));
+  assert.ok(second.id >= first.id + 3);
+  assert.deepEqual(await w.popup({type: "set-clean", on: true, tabUrl: "https://mail.example/"}), {ok: true, on: true});
+  const rules = w.sessionRules();
+  assert.equal(new Set(rules.map(row => row.id)).size, rules.length);
+  assert.equal(rules.filter(row => row.condition.tabIds?.includes(6)).length, 3);
+  assert.equal(rules.filter(row => row.condition.tabIds?.includes(7)).length, 1);
 });
 
 test("No scripts and Strict clear the site's service workers and Cache Storage for the origins the extension can name", async () => {

@@ -4,9 +4,21 @@ Local ad, tracker and threat filtering for macOS, with a portable Python core.
 
 Egress Guard runs a loopback proxy and a private control dashboard. HTTPS keeps the origin server's certificate and encrypted contents. No root daemon, browser certificate trust, or account credentials are needed for filtering.
 
-**0.12.0 is alpha software.** Feed updates now replay a pinned public probe corpus through the actual saved policy before publication, with separate checks for expired temporary grants. Activated tunnels recheck admission while idle. The browser adds bounded prefixed Prebid identity-sync detection, and the controlled collector separates functional and tracking requests sharing one original-TLS connection. A new native Chrome regex gate is implemented but remains unexecuted in this environment. New configurations retain no domain history by default. Read the [0.12 changes, evidence and remaining gaps](docs/release-0.12.md). Historical benchmarks remain separate evidence.
+**0.12.0 is alpha software.** Feed updates now replay a pinned public probe corpus through the actual saved policy before publication, with separate checks for expired temporary grants. Activated tunnels recheck admission while idle. The browser adds bounded prefixed Prebid identity-sync detection, and the controlled collector separates functional and tracking requests sharing one original-TLS connection. The native Chrome regex gate has now been exercised against the full production companion; see the December 3 audit and evaluation update below. New configurations retain no domain history by default. Read the [0.12 changes, evidence and remaining gaps](docs/release-0.12.md). Historical benchmarks remain separate evidence.
 
 The transport was previously exercised on macOS ARM64 with Python 3.12. The new transport work is qualified through isolated Linux tests and real loopback TLS fixtures; the experimental address guard requires a supported CPython selector loop and a successful startup self-test. Chrome's actual rule/setting APIs, macOS launchd, installed-browser native messaging and the local model still require target-device qualification. Windows dashboard authentication and verified health remain unavailable until a private ACL-backed identity store is implemented. Guided setup and native canary notifications are macOS features.
+
+## Product and evaluation update — December 3, 2026
+
+The Mac app and local control center now use neutral macOS styling, compact coverage states and an exposure-first overview. Passed hostname decisions, reference-list matches and confirmed identifier delivery remain distinct. Selecting a destination opens its evidence and current policy. Evaluation results are visible in the Mac app's Learning view and the local dashboard's System view.
+
+The [architecture audit](docs/audits/architecture-2026-12-03.md) maps the proxy, companion, DNS service, native UI, learning and their remaining differences. The [privacy evaluation framework](docs/privacy-evaluation.md) combines repeatable source, proxy, browser and cross-context fingerprint tests, including an optional pinned local CreepJS run. Results explicitly retain exposure, failed controls, unavailable profiles and age. Run it from the matching checkout:
+
+```sh
+python -B scripts/evaluate-privacy.py --profile all --extension /absolute/build/chrome
+```
+
+The installed Mac control center has [versioned adapters](macos/control-center/README.md); the portable wheel retains its separate API. Existing nightly learning now records structured health, takes self-contained SQLite snapshots, and requires seven actual prediction nights plus validation support before browser model publication. No new recurring job is installed by this update.
 
 ## What it does
 

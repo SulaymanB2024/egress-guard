@@ -2,7 +2,7 @@
 
 ## Supported release
 
-Version 0.10.x is the current alpha development line. Fixes target this line; consult the release page for published artifacts and the qualification record before upgrading. The application does not execute downloaded application updates automatically.
+Version 0.12.x is the current alpha development line. Fixes target this line; consult the release page for published artifacts and the qualification record before upgrading. The application does not execute downloaded application updates automatically.
 
 ## Report a vulnerability
 

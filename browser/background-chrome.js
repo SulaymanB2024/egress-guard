@@ -656,12 +656,12 @@
   // ---- "Continue through the scanner": one session allow for one scanner host in one tab ------------------------
   const PASS_BASE = 200000;
   const PASS_MS = 60000;
-  function addScannerPass(host, tabId, url = null) {
-    const tracker = url && root.EGLinks.scannerOf(url);
+  function addScannerPass(host, tabId, url = null, unmatched = false, sanitation = null) {
+    const tracker = url && (root.EGLinks.scannerOf(url) || root.EGLinks.emailCandidateOf(url));
     return changeGrantsNow((list) => {
       const kept = list.filter((e) => !(e.kind === "pass" && e.tabId === tabId));
-      return [...kept, {kind: "pass", id: nextGrantId(kept, PASS_BASE), tabId, host, ...(tracker && tracker.kind === "tracker" ? {url} : {}),
-        createdAt: Date.now(), expiresAt: Date.now() + PASS_MS}];
+      return [...kept, {kind: "pass", id: nextGrantId(kept, PASS_BASE, unmatched ? 3 : 1), tabId, host, ...(tracker && tracker.kind === "tracker" ? {url} : {}),
+        ...(unmatched ? {unmatched: true, sanitation} : {}), createdAt: Date.now(), expiresAt: Date.now() + (unmatched ? 15000 : PASS_MS)}];
     });
   }
   function dropPasses(test) { return changeGrants((list) => list.filter((e) => e.kind !== "pass" || !test(e))); }
@@ -950,18 +950,28 @@
 
   function rulesForGrant(entry) {
     if (entry.kind === "continue") return dnr.continueRules(entry.id, entry.host, entry.tabId);
-    if (entry.kind === "pass") return [dnr.scannerPassRule(entry.id, entry.host, entry.tabId, entry.url || null)];
+    if (entry.kind === "pass") {
+      if (entry.unmatched !== true) return [dnr.scannerPassRule(entry.id, entry.host, entry.tabId, entry.url || null)];
+      // Respect an explicit cleaning-off choice, including a running pause.
+      // The sanitation tier also stays below Relaxed's existing allow tier.
+      const cleanOff = effectiveModes().cleanOff.includes(hosts.siteOf(entry.host));
+      return dnr.emailCandidatePassRules(entry.id, entry.host, entry.tabId, entry.url,
+        cleanOff ? {bounce: false, referrer: false} : entry.sanitation);
+    }
     if (entry.kind === "embed") return [dnr.embedRule(entry.id, entry.embed, entry.tabId, {withCookies: entry.withCookies, topSite: entry.site})];
     throw new Error("Unknown permission kind.");
   }
+  const grantWidth = entry => entry.kind === "continue" ? 2 : entry.kind === "pass" && entry.unmatched === true ? 3 : 1;
+  const reservedGrantIds = entry => Array.from({length: grantWidth(entry)}, (_, offset) => entry.id + offset);
 
   function validGrant(entry, now) {
     if (!entry || typeof entry !== "object" || !Number.isInteger(entry.id) || !Number.isInteger(entry.tabId) || entry.tabId < 0 ||
         !Number.isFinite(entry.createdAt) || !Number.isFinite(entry.expiresAt) || entry.createdAt > now || entry.expiresAt <= now) return false;
     const limits = {continue: CONTINUE_MINUTES * 60000, pass: PASS_MS, embed: EMBED_MS};
     if (!limits[entry.kind] || entry.expiresAt - entry.createdAt > limits[entry.kind] || entry.expiresAt <= entry.createdAt) return false;
+    if (entry.unmatched === true && (entry.kind !== "pass" || entry.expiresAt - entry.createdAt > 15000)) return false;
     const ranges = {continue: [CONTINUE_BASE, PASS_BASE], pass: [PASS_BASE, EMBED_BASE], embed: [EMBED_BASE, ENDPOINT_BASE]};
-    if (entry.id < ranges[entry.kind][0] || entry.id + 1 >= ranges[entry.kind][1]) return false;
+    if (entry.id < ranges[entry.kind][0] || entry.id + grantWidth(entry) - 1 >= ranges[entry.kind][1]) return false;
     if (entry.kind === "embed" && (hosts.siteOf(entry.site) !== entry.site || typeof entry.withCookies !== "boolean")) return false;
     if (entry.kind !== "embed" && hosts.normalizeHost(entry.host) !== entry.host) return false;
     try { rulesForGrant(entry); return true; } catch { return false; }
@@ -1163,11 +1173,12 @@
         for (const entry of journal.entries.slice(0, MAX_GRANTS)) {
           if (!(await eligibleGrant(entry, tabs, now))) continue;
           const wanted = rulesForGrant(entry);
-          if (wanted.some((r) => ids.has(r.id))) continue;
+          const reserved = reservedGrantIds(entry);
+          if (reserved.some(id => ids.has(id))) continue;
           // Never resurrect a missing/revoked grant from stale metadata. In-flight
           // intents and partially installed groups are discarded on worker restart.
           if (!wanted.every((r) => currentSession.some((actual) => canonical(actual) === canonical(r)))) continue;
-          grants.push(entry); wanted.forEach((r) => ids.add(r.id));
+          grants.push(entry); reserved.forEach(id => ids.add(id));
         }
       }
       restoredSessions = true;
@@ -1312,7 +1323,7 @@
   function dropEndpoints(test) { return serial(() => dropEndpointsNow(test)); }
 
   const nextGrantId = (list, base, width = 1) => {
-    const used = new Set(list.flatMap(ruleIds));
+    const used = new Set(list.flatMap(reservedGrantIds));
     let id = base;
     while (Array.from({length: width}, (_, i) => id + i).some((n) => used.has(n))) id += width;
     return id;
@@ -1585,10 +1596,35 @@
     let hash;
     try { hash = new URL(sender.url).hash.slice(1); } catch { return null; }
     const L = root.EGLinks;
-    if (L.scannerOf(hash)) return hash;
+    if (L.scannerOf(hash) || L.emailCandidateOf(hash)) return hash;
     const first = L.wrapperOf(hash);
     const r = L.unwrap(hash, {from: first && !first.open ? first.sites[0] : null});
     return r.url && L.scannerOf(r.url) ? r.url : null;
+  }
+  let candidateBounceRules = null;
+  async function candidateSanitation(host) {
+    if (typeof C.declarativeNetRequest.getEnabledRulesets !== "function") throw new Error("Enabled header policies could not be checked.");
+    const enabled = await C.declarativeNetRequest.getEnabledRulesets();
+    if (!Array.isArray(enabled)) throw new Error("Enabled header policies could not be checked.");
+    const result = {bounce: false, referrer: enabled.includes("referrer")};
+    if (!enabled.includes("bounce")) return result;
+    if (!candidateBounceRules) {
+      const files = ((LISTS.lists || {}).bounce || {}).files || ["rules/bounce.json"];
+      if (!Array.isArray(files) || !files.length || files.length > 64 || files.some(file => !/^rules\/bounce(-[0-9]+)?\.json$/.test(file))) throw new Error("Packaged bounce policy is unavailable.");
+      candidateBounceRules = Promise.all(files.map(async file => {
+        const response = await fetch(OWN + file);
+        if (!response.ok) throw new Error("Packaged bounce policy is unavailable.");
+        const rules = await response.json();
+        if (!Array.isArray(rules) || rules.length > 10000) throw new Error("Packaged bounce policy is invalid.");
+        return rules;
+      })).then(groups => groups.flat()).catch(error => { candidateBounceRules = null; throw error; });
+    }
+    const covers = (domains, name) => Array.isArray(domains) && domains.some(domain => typeof domain === "string" && (name === domain || name.endsWith("." + domain)));
+    result.bounce = (await candidateBounceRules).some(rule => rule.action?.type === "modifyHeaders" &&
+      rule.action.requestHeaders?.some(header => header.header === "cookie" && header.operation === "remove") &&
+      rule.action.responseHeaders?.some(header => header.header === "set-cookie" && header.operation === "remove") &&
+      rule.condition?.resourceTypes?.includes("main_frame") && covers(rule.condition.requestDomains, host) && !covers(rule.condition.excludedRequestDomains, host));
+    return result;
   }
   const senderTopHost = (sender) => (sender.tab && sender.frameId === 0 && !extensionUrl(sender, "") ? hosts.hostOfUrl(sender.url || sender.tab.url) : null);
   const plain = (rule) => ({...rule, ...(rule.types ? {types: [...rule.types]} : {})});
@@ -1696,6 +1732,30 @@
           telemetryApi.email(agg, {party: siteOfUrl(shown), outcome: "opened"});
           saveAggSoon();
         }
+        return {ok: true};
+      }
+      case "unmatched-email-candidate": {
+        // Only our top-level interstitial may release its own original URL, and
+        // only after the full strict recognizers prove it is not a known tracker
+        // or security scanner. Never turn a shorter DNR pattern into a verdict.
+        if (!fromUnwrap(sender)) return {error: "Not allowed from a page."};
+        let shown;
+        try { shown = new URL(sender.url).hash.slice(1); } catch { return {error: "Bad address."}; }
+        const L = root.EGLinks;
+        if (message.url !== shown || !L.emailCandidateOf(shown) || L.scannerOf(shown) || L.wrapperOf(shown) || !L.safeDestination(shown)) {
+          return {error: "The address is not an unmatched email candidate."};
+        }
+        const host = hosts.hostOfUrl(shown);
+        if (!host || await isThreat(host)) return {error: "This host is on the threat list."};
+        let rule;
+        try { rule = dnr.emailCandidatePassRule(PASS_BASE, host, sender.tab.id, shown); } catch { return {error: "This link needs an explicit choice.", explicitChoice: true}; }
+        if (typeof C.declarativeNetRequest.isRegexSupported !== "function") return {error: "Chrome cannot validate an exact navigation exception.", explicitChoice: true};
+        const support = await C.declarativeNetRequest.isRegexSupported({regex: rule.condition.regexFilter, isCaseSensitive: true, requireCapturing: false});
+        if (!support || support.isSupported !== true) return {error: "Chrome cannot represent this exact navigation exception.", explicitChoice: true};
+        let sanitation;
+        try { sanitation = await candidateSanitation(host); } catch { return {error: "Baseline header protection could not be checked.", explicitChoice: true}; }
+        await addScannerPass(host, sender.tab.id, shown, true, sanitation);
+        await schedule();
         return {ok: true};
       }
       case "links-cleaned": {

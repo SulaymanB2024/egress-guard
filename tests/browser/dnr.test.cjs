@@ -66,7 +66,13 @@ test("priority ladder preserves threat/manual denies and independent credential 
     "each list's exceptions sit directly above its own blocks; hand-written filters and every cleaning rule sit above all list exceptions");
   assert.deepEqual(dnr.FILTER_PRIORITY.easylist, {block: p.easylist, allow: p.easylistAllow});
   assert.deepEqual(dnr.FILTER_PRIORITY.easyprivacy, {block: p.easyprivacy, allow: p.easyprivacyAllow});
-  assert.equal(new Set(Object.values(p)).size, Object.keys(p).length, "one tier per priority");
+  const {candidateHeaders, ...distinctTiers} = p;
+  assert.equal(candidateHeaders, p.embedCookies, "the credentials tier has explicitly disjoint navigation/embed scopes");
+  assert.equal(new Set(Object.values(distinctTiers)).size, Object.keys(distinctTiers).length, "no other priority aliases");
+  const embed = dnr.embedRule(1, "youtube", 1, {withCookies: true});
+  assert.ok(!embed.condition.resourceTypes.includes("main_frame"));
+  const candidate = dnr.emailCandidatePassRules(2, "click.mail.example", 1, "https://click.mail.example/?qs=ab12", {bounce: true, referrer: true});
+  for (const rule of candidate.slice(1)) assert.deepEqual(rule.condition.resourceTypes, ["main_frame"], "candidate sanitation never overlaps an embed grant");
 });
 
 test("list compiler chunks requestDomains, minimizes subdomains and never blocks navigation for ads/trackers", () => {

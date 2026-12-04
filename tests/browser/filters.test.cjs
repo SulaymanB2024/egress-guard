@@ -415,6 +415,54 @@ test("link unwrapping DNR rules: main frame only, redirect to the unwrap page, R
   assert.throws(() => dnr.scannerPassRule(1, "evil.example", 7), /scanner/);
 });
 
+test("compact email candidates retain strict validation and exact GET-only recovery", () => {
+  const short = "https://click.mail.example/?qs=ab12&signature=keep%2Bdata";
+  const full = "https://click.mail.example/?qs=" + "a".repeat(80);
+  assert.equal(links.emailCandidateOf(short).id, "sfmc");
+  assert.equal(links.scannerOf(short), null);
+  assert.equal(links.scannerOf(full).id, "sfmc");
+  const sparkShort = "https://mail.example/f/a/abc~~/xyz~/abc";
+  const sparkFull = "https://mail.example/f/a/" + "a".repeat(22) + "~~/xyz~/" + "b".repeat(40);
+  assert.equal(links.emailCandidateOf(sparkShort).id, "sparkpost");
+  assert.equal(links.scannerOf(sparkShort), null);
+  assert.equal(links.scannerOf(sparkFull).id, "sparkpost");
+  const rules = dnr.compileLinks(UNWRAP), pass = dnr.emailCandidatePassRule(200000, "click.mail.example", 7, short);
+  const req = {url: short, type: "main_frame", tabId: 7};
+  assert.equal(outcome([...rules, pass], req), "allow");
+  assert.equal(outcome([...rules, pass], {...req, url: full}), "redirect", "the next real tracker on that host is still intercepted");
+  assert.equal(outcome([...rules, pass], {...req, tabId: 8}), "redirect");
+  assert.equal(outcome([...rules, pass], {...req, method: "post"}), "none", "neither redirect nor recovery replays POST");
+  assert.equal(matches(pass, {...req, url: short + "&changed=1"}), false);
+  assert.equal(matches(pass, {...req, url: short.replace("ab12", "AB12")}), false, "original case is preserved");
+  assert.equal(pass.condition.regexFilter.includes("\\?"), true);
+  assert.deepEqual(pass.condition.requestMethods, ["get"]);
+  assert.ok(pass.priority < dnr.PRIORITY.threat && pass.priority < dnr.PRIORITY.userBlock && pass.priority < dnr.PRIORITY.gpc);
+  assert.throws(() => dnr.emailCandidatePassRule(1, "click.mail.example", 7, full), /unmatched/);
+  assert.throws(() => dnr.emailCandidatePassRule(1, "other.example", 7, short), /unmatched/);
+});
+
+test("automatic candidate sanitation stays exact and below deliberate Relaxed permissions", () => {
+  const host = "click.mail.example", url = `https://${host}/?qs=ab12&signature=keep%2Bdata`;
+  const pair = dnr.emailCandidatePassRules(200000, host, 7, url, {bounce: true, referrer: true});
+  const request = {url, type: "main_frame", tabId: 7};
+  assert.equal(outcome(pair, request), "allow");
+  assert.equal(headerRules(pair, request).length, 2, "both baseline header policies survive the winning allow");
+  const cookies = headerRules(pair, request).find(row => row.action.requestHeaders?.some(header => header.header === "cookie"));
+  assert.deepEqual(cookies.action.responseHeaders, [{header: "set-cookie", operation: "remove"}]);
+  const referrer = headerRules(pair, request).find(row => row.action.responseHeaders.some(header => header.header === "referrer-policy"));
+  assert.deepEqual(referrer.condition.responseHeaders, dnr.compilePrivacy().referrer[0].condition.responseHeaders);
+  assert.equal(headerRules(pair, {...request, url: url + "&next=1"}).length, 0);
+  assert.equal(headerRules(pair, {...request, tabId: 8}).length, 0);
+  assert.equal(headerRules(pair, {...request, method: "post"}).length, 0);
+  const relaxed = {id: 1, priority: dnr.PRIORITY.relax, action: {type: "allow"}, condition: {requestDomains: [host], resourceTypes: ["main_frame"]}};
+  assert.equal(headerRules([...pair, relaxed], request).length, 0);
+  for (const priority of [dnr.PRIORITY.threat, dnr.PRIORITY.userBlock]) {
+    assert.equal(outcome([...pair, {id: 2, priority, action: {type: "block"}, condition: {requestDomains: [host], resourceTypes: ["main_frame"]}}], request), "block");
+  }
+  assert.equal(dnr.emailCandidatePassRules(200000, host, 7, url, {bounce: false, referrer: false}).length, 1);
+  assert.throws(() => dnr.emailCandidatePassRules(200000, host, 7, url, null), /sanitation/);
+});
+
 // ---- link cleaning (query parameters) ----
 test("link cleaner: global names everywhere, ambiguous names only on their sites, the rest of the address untouched", () => {
   const params = require("../../browser/core/params.js");

@@ -103,6 +103,24 @@
       $("scan-back").hidden = false;
       $("scan-back").addEventListener("click", () => { if (root.history.length > 1) root.history.back(); else root.close(); });
     }
+    if (scan.scanner.kind === "candidate") {
+      $("scan-eyebrow").textContent = "Unverified email-style link";
+      $("scan-title").textContent = "Choose whether to open this link";
+      $("scan-host").textContent = scan.host || "Original address";
+      $("scan-body").hidden = false;
+      $("scan-body").textContent = "This address does not match a known click tracker. Check the full address before choosing to open it.";
+      $("through").textContent = "Open as entered";
+      $("through").className = "btn lg";
+      $("scan-back").className = "btn primary lg";
+      $("scan-back").hidden = false;
+      const address = $("scan-url").parentNode;
+      const disclosure = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "View full address";
+      address.parentNode.insertBefore(disclosure, address);
+      disclosure.append(summary, address);
+      $("scan-back").addEventListener("click", () => { if (root.history.length > 1) root.history.back(); else root.close(); });
+    }
     $("through").addEventListener("click", async () => {
       if (busy) return;
       busy = true; scanError("");
@@ -116,7 +134,7 @@
       const r = await go(scan.url, original);
       if (r && r.error) busy = false;
     });
-    (scan.scanner.kind === "tracker" ? $("scan-back") : $("through")).focus();
+    (["tracker", "candidate"].includes(scan.scanner.kind) ? $("scan-back") : $("through")).focus();
     return {scanner: scan.scanner.id, url: scan.url, host: scan.host};
   }
 
@@ -130,6 +148,16 @@
       const config = await send({type: "unwrap-config"});
       if (config && config.scannedDirect === true && scan.url) return go(scan.url, original);
       return interstitial(scan, original);
+    }
+    if (links.emailCandidateOf(original) && !links.wrapperOf(original)) {
+      // Chrome's compact candidate pattern intentionally omits expensive token
+      // counts. Full validation above did not identify a tracker: continue this
+      // exact original navigation once, preserving query/signature bytes.
+      const reply = await send({type: "unmatched-email-candidate", url: original});
+      if (reply && reply.explicitChoice) return interstitial({scanner: {id: "candidate", name: "Original address", kind: "candidate"}, url: null, host: links.safeDestination(original) ? new URL(original).hostname : null}, original);
+      if (!reply || !reply.ok) return fail(original, (reply && reply.error) || "The original link could not be opened safely");
+      root.location.replace(original);
+      return {url: original, unmatched: true};
     }
     // The navigation rule fired only because it started on the tracker's own site (or the tracker has no safety
     // check of its own), so its first layer may be unwrapped; inner layers only if they belong to that same site.
