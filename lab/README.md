@@ -20,7 +20,8 @@ configuration in disposable headless Chrome profiles, saves the run, compares it
 | `--only hsts` | Run only the tracking cases whose id starts with this |
 | `--loads 20` | Page loads for the score card's cost column (default 20) |
 | `--real-sites` | The real-site sample in Chrome and Standard; `--sites N` takes the first N, `--settle MS` the wait after load (6000) |
-| `--adversaries` | Public fingerprinting pages (CreepJS) in fresh profiles of Chrome, Standard and the shield: same ID every time? |
+| `--adversaries` | Public tracker pages (CreepJS, FingerprintJS, Fingerprint.com, ThumbmarkJS, BrowserScan, Pixelscan, incolumitas) in fresh profiles of Chrome, Standard and the shield: same ID every time, and the bot gate |
+| `--adversary fppro,browserscan` | Only these pages (implies `--adversaries`) |
 | `--profiles 3` | Fresh profiles per configuration for the linkability grid (default 3, at least 2) |
 | `--cost-study` | Instead of a run: Standard's page-load cost against Chrome as an interleaved study to a 5% interval, with a main-thread trace |
 | `--max-rounds 300` | Round limit for the cost study |
@@ -85,13 +86,20 @@ Chrome cannot grant the optional `privacy` permission, so blend runs load a lab-
 the run fails unless the companion confirms the settings and Chrome reads them back. `blend+shield` adds the native
 persona.
 
-**Adversaries.** `--adversaries` loads public fingerprinting pages in fresh profiles. If every fresh profile gets the
+**Adversaries.** `--adversaries` loads public tracker pages in fresh profiles, side by side. If every fresh profile gets the
 same ID, clearing everything did not make the visitor new. Chrome runs headless as itself, so headless scores are the
 same in every configuration; what matters is the difference a configuration makes. CreepJS also prints a hash per
 section (Navigator, Screen, Canvas 2d, Fonts and 19 more); the run sorts them per configuration into sections that vary
 between fresh profiles and sections that stay stable, and names the stable ones that are not stock Chrome's. With one
 person behind the browser a stable section links visits whether or not it matches stock Chrome, so the count to drive
 down is the stable one.
+
+**Bot gate.** Anonymity must never cost looking like a bot. Each page's own verdicts (bot, tampering, masking,
+automation, lies, privacy-settings and rare-device flags; BrowserScan's authenticity percentage; incolumitas's failed
+tests and Fingerprint.com's suspect score) are compared with plain Chrome's in the same honest-headless setup, which the
+run always includes. A configuration fails on a flag Chrome never got, an authenticity under Chrome's lowest, or a risk
+over Chrome's highest, and the run exits 2. Headless Chrome is itself flagged as a bot by some pages; what counts is
+that no defense makes it worse.
 
 **Behaviour.** `--behavior` replays one fixed session (a 1000 Hz mouse reaching and clicking a target, two trackpad
 swipes with inertia and sideways drift, a typed phrase) into `behavior/page.html`, through the DevTools Input domain
