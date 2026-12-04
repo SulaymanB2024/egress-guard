@@ -2,8 +2,14 @@
 // protection level. Callers see a few verbs: visit, load, restart, clearSiteData, close. Profiles are throwaway
 // directories; the user's own Chrome profile is never touched.
 import fs from "node:fs";
+import crypto from "node:crypto";
 import {execFileSync} from "node:child_process";
+import {createRequire} from "node:module";
 import {launch, attachWorker, waitFor, sleep} from "../../tests/browser/cdp.mjs";
+
+const require = createRequire(import.meta.url);
+const Shield = require("../../browser/core/shield.js");
+const {siteOf} = require("../../browser/core/hosts.js");
 
 const PROTECTION = new Set(["standard", "strict", "relaxed", "noscript", "isolated"]);
 const userAgents = new Map();
@@ -18,10 +24,43 @@ function personLike(chrome) {
 }
 
 /**
+ * Start the shield on a page session: a fresh seed, the plan applied to the page and, before they run, to every frame
+ * and worker it starts. Returns {seed, beforeNavigate(url)}: call it before each top-level navigation, for the values
+ * drawn for the site about to load.
+ */
+export async function shieldSession(browser, page) {
+  const seed = crypto.randomBytes(16).toString("hex");
+  const shielded = new Set([page]);
+  const real = await browser.evaluate(page, `(async () => ({userAgent: navigator.userAgent, viewport: {width: innerWidth, height: innerHeight},
+    uaData: navigator.userAgentData ? {...(await navigator.userAgentData.getHighEntropyValues(["architecture", "bitness", "fullVersionList", "platformVersion", "model"])),
+      brands: navigator.userAgentData.brands, platform: navigator.userAgentData.platform} : {}}))()`);
+  const plan = Shield.plan(real);
+  for (const [method, params] of plan.page) await browser.cdp(method, params, page);
+  browser.on("Target.attachedToTarget", async (p, parent) => {
+    if (!shielded.has(parent)) return;
+    shielded.add(p.sessionId);
+    const frame = p.targetInfo.type === "iframe";
+    for (const [method, params] of frame ? plan.page : plan.worker) await browser.cdp(method, params, p.sessionId).catch(() => {});
+    if (frame) await browser.cdp("Target.setAutoAttach", {autoAttach: true, waitForDebuggerOnStart: true, flatten: true}, p.sessionId).catch(() => {});
+    await browser.cdp("Runtime.runIfWaitingForDebugger", {}, p.sessionId).catch(() => {});
+  });
+  await browser.cdp("Target.setAutoAttach", {autoAttach: true, waitForDebuggerOnStart: true, flatten: true}, page);
+  async function beforeNavigate(url) {
+    let origin, host;
+    try { ({origin, hostname: host} = new URL(url)); } catch { return; }
+    if (!/^https?:/.test(origin)) return;
+    const site = siteOf(host) || host;
+    for (const [method, params] of Shield.forOrigin(origin, site, seed)) await browser.cdp(method, params).catch(() => {});
+    for (const [method, params] of Shield.forSite(site, seed, real)) await browser.cdp(method, params, page).catch(() => {});
+  }
+  return {seed, beforeNavigate};
+}
+
+/**
  * Open Chrome. `level` is null for plain Chrome, or a protection level for the companion in `extension`.
  * `sites` are the publisher sites a per-site level is applied to. `blockedHosts` simulates a DNS filter.
  */
-export async function openBrowser({chrome, profile, port, spki, extension = null, level = null, sites = [], blockedHosts = []}) {
+export async function openBrowser({chrome, profile, port, spki, extension = null, level = null, sites = [], blockedHosts = [], shield = false}) {
   if (level && !PROTECTION.has(level)) throw new Error(`unknown protection level ${level}`);
   if (level && !extension) throw new Error("a protection level needs the companion build");
   fs.mkdirSync(profile, {recursive: true});
@@ -32,6 +71,8 @@ export async function openBrowser({chrome, profile, port, spki, extension = null
   const network = {sent: 0, blocked: 0, failed: 0}, tracing = {events: null, done: null};
   // The page's requests still in flight: the tracker may only hear a keepalive fetch or a beacon after the page is done.
   const inflight = new Set();
+  // The shield's session: a fresh seed each time Chrome starts.
+  let shielding = null;
 
   async function start() {
     browser = launch({bin: chrome, profile, args, timeout: 30000});
@@ -56,7 +97,9 @@ export async function openBrowser({chrome, profile, port, spki, extension = null
     });
     browser.on("Tracing.dataCollected", (params) => { if (tracing.events) tracing.events.push(...params.value); });
     browser.on("Tracing.tracingComplete", () => tracing.done?.());
+    if (shield) shielding = await shieldSession(browser, page);
   }
+
   await start();
 
 
@@ -74,6 +117,7 @@ export async function openBrowser({chrome, profile, port, spki, extension = null
    */
   async function visit(url, {until = () => true, timeout = 20000} = {}) {
     inflight.clear();
+    if (shielding) await shielding.beforeNavigate(url);
     await browser.cdp("Page.navigate", {url}, page);
     const end = Date.now() + timeout;
     let lastHref = "", since = Date.now();
