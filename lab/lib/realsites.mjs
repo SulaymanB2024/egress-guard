@@ -16,16 +16,17 @@ import {constantValue} from "./identify.mjs";
 
 const require = createRequire(import.meta.url);
 const {siteOf} = require("../../browser/core/hosts.js");
-const {queryIdentifiers, cookieIdentifies, identifierLike, NEVER_LEARN} = require("../../browser/core/learner.js");
+const {identifies, cookieIdentifies, identifierLike, NEVER_LEARN} = require("../../browser/core/learner.js");
 
-/** Names, never values, of the query parameters whose value the companion judges an identifier, leaving out the values
- *  everyone sends alike (identify.mjs). */
+// The study counts a value that either the companion's learned detector or its hand rules call an identifier: the
+// strictest reading, so a count of zero does not depend on what one of them misses.
+const idAt = (value, name, surface) => identifies(value, name, surface) || identifies(value, name, surface, null);
+/** Names, never values, of the query parameters carrying an identifier, leaving out the values everyone sends alike
+ *  (identify.mjs). */
 export function queryNames(url, type = null) {
-  const values = new Set(queryIdentifiers(url));
-  if (!values.size) return [];
   try {
-    const parsed = new URL(url);
-    return [...new Set([...parsed.searchParams].filter(([n, v]) => values.has(v) && !constantValue(n, v, {host: parsed.hostname, path: parsed.pathname, type})).map(([n]) => n))];
+    const parsed = new URL(url), context = {host: parsed.hostname, path: parsed.pathname, type};
+    return [...new Set([...parsed.searchParams].slice(0, 100).filter(([n, v]) => idAt(v, n, "query") && !constantValue(n, v, context)).map(([n]) => n))];
   } catch { return []; }
 }
 /** Names, never values, of the cookies in a Cookie header that the companion judges identifying. */
@@ -46,7 +47,7 @@ export function bodyNames(body, context = {}) {
     if (depth > 6 || out.size >= BODY_NAMES) return;
     if (typeof value === "string") {
       if (/^\s*[[{]/.test(value)) { try { walk(JSON.parse(value), path, key, depth + 1); return; } catch {} }
-      if (queryIdentifiers(`https://body.invalid/?${encodeURIComponent(key || "text")}=${encodeURIComponent(value.slice(0, 401))}`).length && !constantValue(path || key, value, context)) out.add(path || "(whole)");
+      if (idAt(value.slice(0, 401), key || "text", "body") && !constantValue(path || key, value, context)) out.add(path || "(whole)");
     } else if (Array.isArray(value)) value.slice(0, 50).forEach((v) => walk(v, `${path}[]`, key, depth + 1));
     else if (value && typeof value === "object") for (const [k, v] of Object.entries(value).slice(0, 100)) walk(v, path ? `${path}.${label(k)}` : label(k), k, depth + 1);
   };

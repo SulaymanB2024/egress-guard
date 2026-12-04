@@ -123,7 +123,8 @@ everything it loaded and the next one tried) scrolled the same way, then the hom
 identifier set on the first visit shows when it comes back. Each page waits for the network to go quiet (at most 12 s). Every request the page,
 its frames and its workers attempt is recorded over CDP: host, type, whether the extension blocked it, whether this
 Mac's DNS filter or proxy stopped it (counted apart, never as the extension's work) and whether it carried an identifier
-in its address, cookies or JSON or form body (the extension's own tests, leaving out values every visitor sends alike:
+in its address, cookies or JSON or form body (the extension's own tests, counting a value that either its learned
+detector or its hand rules call an identifier, and leaving out values every visitor sends alike:
 font and feature lists, font subsets, file hashes, page titles and text, callback names, image sizes, browser names,
 public app keys and search settings, `lib/identify.mjs`).
 
