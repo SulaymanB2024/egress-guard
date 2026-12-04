@@ -453,11 +453,15 @@
           return result;
         }
         case "ease-block-again": {
-          // A rule eased here after it broke the page (worker/easing.js) blocks on this site again, for good.
+          // Rules eased here after they broke the page (worker/easing.js) block on this site again, for good.
           const site = hosts.siteOf(hosts.hostOfUrl(message.tabUrl) || "");
-          const target = hosts.normalizeHost(message.host);
-          if (!easing || !site || !target) return {error: "Bad message."};
-          return easing.again(site, target);
+          const named = Array.isArray(message.hosts) ? message.hosts.slice(0, 10) : [message.host];
+          const targets = named.map((h) => typeof h === "string" ? hosts.normalizeHost(h) : null);
+          if (!easing || !site || !targets.length || targets.some((t) => !t)) return {error: "Bad message."};
+          let changed = false;
+          for (const target of targets) changed = (await easing.again(site, target, {recompile: false})).had || changed;
+          if (changed) await afterChange();
+          return {ok: true, site, hosts: targets};
         }
         case "remove-exception": { const ok = await dropEndpointsNow((exc) => exc.id === message.id); if (ok) await broadcast(); return {ok}; }
         default: return {error: "Unknown message."};

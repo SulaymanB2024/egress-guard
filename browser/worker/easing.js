@@ -208,12 +208,13 @@
       if (expire(state, now)) { await save(); await sync().catch(() => {}); }
     }
 
-    async function again(site, host) {
+    /** Block again. `recompile` false when the caller recompiles itself (a popup message runs inside the policy's queue). */
+    async function again(site, host, {recompile = true} = {}) {
       await loaded;
       const had = blockAgain(state, site, host);
       await save();
-      if (had) await sync().catch(() => {});
-      return {ok: true, site, host};
+      if (had && recompile) await sync().catch(() => {});
+      return {ok: true, site, host, had};
     }
 
     /** What the popup shows for `site`: its eased rules, newest first. */

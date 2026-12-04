@@ -1663,3 +1663,23 @@ test("welcome page: reads Chrome's enabled lists and changes only its three sett
   assert.match((await welcome({type: "welcome-state"}, 3)).error, /Not allowed/);
   assert.match((await w.page({type: "welcome-state"})).error, /Not allowed/);
 });
+
+test("eased rules: compiled for their site, shown in the popup, gone after Block again", async () => {
+  const DAY = 86400000;
+  const easing = {schema: 1, evidence: {}, kept: {}, log: [], eased: {"publisher.example cdn.widget-fixture.test":
+    {site: "publisher.example", host: "cdn.widget-fixture.test", list: "trackers", at: START - DAY, until: START + 29 * DAY, why: "paused, 2 times"}}};
+  const w = await worker({extraLocal: {egressGuardEasing: easing}});
+  await settle();
+  const tabUrl = "https://publisher.example/article";
+  const eased = w.dynamic().filter((r) => r.id >= 700000 && r.id < 800000);
+  assert.deepEqual(eased.map((r) => [r.priority, r.action.type, r.condition.requestDomains[0], r.condition.topDomains[0]]),
+    [[19, "allow", "cdn.widget-fixture.test", "publisher.example"], [20, "modifyHeaders", "cdn.widget-fixture.test", "publisher.example"]]);
+  assert.deepEqual((await w.popup({type: "popup-state", tabId: 1, tabUrl})).eased.map((e) => e.host), ["cdn.widget-fixture.test"]);
+  assert.deepEqual((await w.popup({type: "popup-state", tabId: 1, tabUrl: "https://other.example/"})).eased, []);
+  assert.match((await w.popup({type: "ease-block-again", tabId: 1, tabUrl, hosts: ["not a host"]})).error, /Bad message/);
+  assert.equal((await w.popup({type: "ease-block-again", tabId: 1, tabUrl, hosts: ["cdn.widget-fixture.test"]})).ok, true);
+  await settle();
+  assert.deepEqual(w.dynamic().filter((r) => r.id >= 700000 && r.id < 800000), []);
+  assert.deepEqual((await w.popup({type: "popup-state", tabId: 1, tabUrl})).eased, []);
+  assert.ok(w.local.egressGuardEasing.kept["publisher.example cdn.widget-fixture.test"]);
+});
