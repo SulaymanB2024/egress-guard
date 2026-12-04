@@ -107,6 +107,9 @@ split the main thread's time by script file.
 **Score card.** Per configuration: fingerprint bits exposed, whether the fingerprint links sites, restarts and
 profiles, lies detected, tracking cases that work, and page-load cost.
 
+**Learner fixtures.** `data/learner-fixtures.json` maps each unlisted case to the learner that should catch it;
+`test/learners.test.mjs` and `test/test_classifier_fixture.py` drive the learners with it.
+
 ## How it works
 
 - `lib/server.mjs`: one loopback port answers both HTTPS and HTTP for every hostname. Chrome maps all names to it
@@ -145,4 +148,5 @@ ad-block detected) is shown as is.
 
 ```bash
 node --test lab/test/*.test.mjs
+python3 -m unittest lab/test/test_classifier_fixture.py
 ```
