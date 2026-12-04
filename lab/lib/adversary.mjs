@@ -40,12 +40,12 @@ export const ADVERSARIES = {
 };
 
 /** One fresh profile, one load of the adversary's page; the profile is deleted afterwards. */
-export async function meetAdversary({chrome, cacheDir, name, extension = null, level = null, shield = false}) {
+export async function meetAdversary({chrome, cacheDir, name, extension = null, level = null, shield = false, blend = false}) {
   const adversary = ADVERSARIES[name];
   const profile = fs.mkdtempSync(path.join(cacheDir, "adv-"));
   const browser = launch({bin: chrome, profile, args: ["--window-size=1440,900", "--lang=en-US"], timeout: 60000});
   try {
-    if (extension) await setUpCompanion(browser, extension, level, []);
+    if (extension) await setUpCompanion(browser, extension, level, [], {blend});
     const {targetId} = await browser.cdp("Target.createTarget", {url: "about:blank"});
     const page = (await browser.cdp("Target.attachToTarget", {targetId, flatten: true})).sessionId;
     await browser.cdp("Page.enable", {}, page);

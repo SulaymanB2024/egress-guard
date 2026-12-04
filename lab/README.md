@@ -13,7 +13,7 @@ configuration in disposable headless Chrome profiles, saves the run, compares it
 
 | Option | What it does |
 | --- | --- |
-| `--configs chrome,standard` | Run some configurations: `chrome`, `dns`, `relaxed`, `standard`, `standard+dns`, `strict`, `noscript`, `isolated`, `shield`, `standard+shield` |
+| `--configs chrome,standard` | Run some configurations: `chrome`, `dns`, `relaxed`, `standard`, `standard+dns`, `strict`, `noscript`, `isolated`, `shield`, `standard+shield`, `blend`, `blend+shield` |
 | `--ref origin/main` | Build the companion from another commit |
 | `--worktree` | Build it from the working tree, uncommitted changes included |
 | `--extension DIR` | Use an unpacked build you already have |
@@ -78,6 +78,12 @@ companion would use through `chrome.debugger`: Chrome itself then reports the va
 header, so there is nothing patched for a page to catch. Client hints keep only major versions; the screen is a real
 Mac screen and the viewport a few pixels inside the window, both drawn per top-level site and per session. Chrome's
 storage quota override does not change `navigator.storage.estimate()`, so quota is left to a script layer.
+
+**Blend.** `blend` is Standard plus the companion's Chrome privacy controls (`browser/core/browser-privacy.js`): WebRTC
+kept to proxied routes and Do Not Track off, set through `chrome.privacy`, so nothing a page reads is patched. Headless
+Chrome cannot grant the optional `privacy` permission, so blend runs load a lab-only copy of the build with it required;
+the run fails unless the companion confirms the settings and Chrome reads them back. `blend+shield` adds the native
+persona.
 
 **Adversaries.** `--adversaries` loads public fingerprinting pages in fresh profiles. If every fresh profile gets the
 same ID, clearing everything did not make the visitor new. Chrome runs headless as itself, so headless scores are the
