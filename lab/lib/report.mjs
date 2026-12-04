@@ -1,0 +1,199 @@
+// The readable report: one self-contained HTML page built from a run summary (sealed values only, never raw ones).
+// Pure: summary + changes + ranked findings in, HTML out.
+import {entropyOf, entropySources, UNIQUE_BITS} from "./score.mjs";
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"})[c]);
+const SHORT = {"chrome": "Chrome", "dns": "DNS", "relaxed": "Relaxed", "standard": "Standard", "standard+dns": "Std + DNS", "strict": "Strict", "noscript": "No JS", "isolated": "Isolated"};
+const short = (name, c) => SHORT[name] || c.label;
+const state = (tracked) => tracked === null || tracked === undefined ? "na" : tracked ? "hit" : "safe";
+const WORD = {hit: "tracked", safe: "protected", na: "inconclusive"};
+const mark = (s, title = "") => `<i class="m ${s}" title="${esc(title || WORD[s])}"><span>${WORD[s]}</span></i>`;
+const yesNo = (v) => v === null || v === undefined ? "–" : v ? "yes" : "no";
+const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+const ms = (v) => v === null || v === undefined ? "–" : String(Math.round(v * 10) / 10);
+
+function headline(C, base, main) {
+  if (base === main) return {title: `${C[main].label}: ${C[main].card.tracking.tracked} of ${C[main].card.tracking.testable} tracking techniques work`, lede: ""};
+  const was = new Map(C[base].tests.map((t) => [t.id, t.tracked]));
+  const baseTracked = C[base].tests.filter((t) => t.tracked).length;
+  const stopped = C[main].tests.filter((t) => was.get(t.id) && t.tracked === false).length;
+  const fp = C[main].card.fingerprint;
+  const where = fp.linksSites && fp.linksProfiles ? "across sites and fresh profiles" : fp.linksSites ? "across sites" : fp.linksProfiles ? "across profiles" : null;
+  return {
+    title: `${short(main, C[main])} stops ${stopped} of the ${baseTracked} tracking techniques that work in ${short(base, C[base])}${where ? `, but the fingerprint still links visits ${where}` : ", and the fingerprint no longer links visits"}`,
+    lede: `${plural(fp.lies, "lie")} in the browser's own APIs give the extension away to a fingerprinter. Every website and tracker below ran on this machine under its real hostname, so the real block lists applied and nothing left the computer.`,
+  };
+}
+
+function figures(C, base, main) {
+  const m = C[main].card, b = C[base].card, vs = base !== main;
+  const fig = (label, value, was, key = false) => `<div class="fig-n${key ? " key" : ""}"><b>${esc(value)}</b><span>${esc(label)}</span>${vs ? `<small>${esc(short(base, C[base]))}: ${esc(was)}</small>` : ""}</div>`;
+  return fig("tracking techniques still work", `${m.tracking.tracked} of ${m.tracking.testable}`, `${b.tracking.tracked} of ${b.tracking.testable}`, true)
+    + fig("fingerprint bits exposed", m.fingerprint.bits, b.fingerprint.bits)
+    + fig("lies a fingerprinter can see", m.fingerprint.lies, b.fingerprint.lies)
+    + fig("median page load, ms", ms(m.cost.loadMs), ms(b.cost.loadMs));
+}
+
+function linkHeading(C, names) {
+  const linking = names.filter((n) => C[n].card.fingerprint.linksSites);
+  if (!linking.length) return "No configuration leaves a fingerprint that links sites";
+  if (linking.length === names.length) return "Every configuration leaves a fingerprint that links sites";
+  const safe = names.filter((n) => !linking.includes(n)).map((n) => short(n, C[n]));
+  return `Only ${safe.join(" and ")} ${safe.length === 1 ? "stops" : "stop"} the fingerprint from linking sites`;
+}
+
+function scoreRows(C, names, main) {
+  const max = (f) => Math.max(1, ...names.map((n) => f(C[n].card) ?? 0));
+  const bitsMax = Math.max(max((c) => c.fingerprint.bits), UNIQUE_BITS), loadMax = max((c) => c.cost.loadMs);
+  // The fill leaves room for its value, which sits just past its end.
+  const bar = (v, of, text) => `<div class="bar"><i style="width:calc(${v == null ? 0 : Math.max(0.015, v / of).toFixed(3)} * (100% - 6.5em))"></i><em>${esc(text)}</em></div>`;
+  const rows = names.map((n) => {
+    const c = C[n].card;
+    return `<div class="sr${n === main ? " main" : ""}"><span class="lab">${esc(C[n].label)}</span>${bar(c.fingerprint.bits, bitsMax, `${c.fingerprint.bits} bits`)}`
+      + `${bar(c.tracking.tracked, c.tracking.testable, `${c.tracking.tracked} of ${c.tracking.testable}`)}${bar(c.cost.loadMs, loadMax, `${ms(c.cost.loadMs)} ms`)}`
+      + `<span class="yn">${yesNo(c.fingerprint.linksSites)}</span><span class="yn">${yesNo(c.fingerprint.linksProfiles)}</span></div>`;
+  }).join("");
+  return `<div class="sr head"><span class="lab">Configuration</span><span>Fingerprint bits exposed <small>(${UNIQUE_BITS} single out one browser in 4.1 million)</small></span><span>Tracking techniques that work</span><span>Median page load</span><span class="yn">Links sites</span><span class="yn">Links profiles</span></div>${rows}`;
+}
+
+function matrix(C, names, main) {
+  const cases = C[names[0]].tests;
+  const at = Object.fromEntries(names.map((n) => [n, new Map(C[n].tests.map((t) => [t.id, t]))]));
+  let category = null;
+  const body = cases.map((t) => {
+    const group = t.category !== category ? `<tr class="cat"><th colspan="${names.length + 1}">${esc((category = t.category))}</th></tr>` : "";
+    const cells = names.map((n) => { const r = at[n].get(t.id); return `<td>${r ? mark(state(r.tracked), `${short(n, C[n])}: ${WORD[state(r.tracked)]}. ${r.evidence || ""}`) : "–"}</td>`; }).join("");
+    return `${group}<tr><th><b>${esc(t.title)}</b> <span>${esc(t.id.split(":").slice(1).join(":"))}</span>${t.listed ? ' <em class="tag">on block lists</em>' : ""}</th>${cells}</tr>`;
+  }).join("");
+  const head = names.map((n) => `<th class="${n === main ? "main" : ""}">${esc(short(n, C[n]))}</th>`).join("");
+  return `<div class="scroll"><table class="mx"><thead><tr><th>Technique and case</th>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+function evidence(C, main) {
+  const tests = [...new Map(C[main].tests.map((t) => [t.id.split(":")[0], t])).values()];
+  const rows = C[main].tests.map((t) => `<tr><td>${mark(state(t.tracked))}</td><td><b>${esc(t.title)}</b> · ${esc(t.id.split(":").slice(1).join(":"))}</td><td>${esc(t.evidence)}</td></tr>`).join("");
+  const how = tests.map((t) => `<dt>${esc(t.title)}</dt><dd>${esc(t.mechanism)}</dd>`).join("");
+  return `<details><summary>What each technique does, and the evidence in ${esc(C[main].label)}</summary><dl class="how">${how}</dl><div class="scroll"><table class="ev"><tbody>${rows}</tbody></table></div></details>`;
+}
+
+function findingRows(findings, C, main) {
+  if (!findings.length) return "";
+  const at = new Map(C[main].tests.map((t) => [t.id, t]));
+  const where = short(main, C[main]);
+  // A finding is shown open or fixed from this run's own data: the suite cases it names, or one score-card fact.
+  const status = (f) => {
+    if (f.card) {
+      const value = f.card.split(".").reduce((o, k) => o?.[k], C[main].card);
+      const open = typeof value === "number" ? value > (f.above ?? 0) : Boolean(value);
+      return {open, text: `${open ? "Open" : "Fixed"} in ${where}: ${f.cardLabel} ${typeof value === "boolean" ? (value ? "yes" : "no") : value}`};
+    }
+    const cases = (f.tests || []).map((id) => at.get(id)).filter(Boolean);
+    const open = cases.filter((t) => t.tracked).length;
+    return {open: open > 0, text: `${open ? "Open" : "Fixed"} in ${where}: ${open} of ${cases.length} cases tracked`};
+  };
+  return `<ol class="gaps">${findings.map((f) => {
+    const s = status(f);
+    return `<li><h3>${esc(f.title)}</h3><p class="st ${s.open ? "open" : "done"}">${esc(s.text)}</p><p>${esc(f.why)}</p><p><b>Fix.</b> ${esc(f.fix)}</p><p class="own">Owner: ${esc(f.owner)}</p></li>`;
+  }).join("")}</ol>`;
+}
+
+function changeList(changes, C) {
+  if (!changes.length) return `<p class="quiet">No earlier run to compare with, or nothing changed.</p>`;
+  const word = (b) => b === true ? "better" : b === false ? "worse" : "changed";
+  return `<ul class="chg">${changes.map((c) => `<li class="${word(c.better)}"><span>${word(c.better)}</span> <b>${esc(C[c.config] ? short(c.config, C[c.config]) : c.config)}</b> ${esc(c.change)}</li>`).join("")}</ul>`;
+}
+
+function attributes(C, names, base) {
+  const rows = Object.entries(C[base].rows);
+  const tick = (v) => v === null || v === undefined ? "<td>–</td>" : `<td class="${v ? "ok" : "no"}">${v ? "same" : "changes"}</td>`;
+  const changedBy = (attr) => names.filter((n) => n !== base && C[n].rows[attr] && C[n].rows[attr].value !== C[base].rows[attr].value).map((n) => short(n, C[n])).join(", ");
+  const line = ([attr, r]) => { const e = entropyOf(attr);
+    return `<tr><th>${esc(attr)}</th><td class="n">${e ? e.bits.toFixed(2) : "–"}</td><td>${e ? esc(e.source) : "unknown"}</td>${tick(r.reload)}${tick(r.sites)}${tick(r.restart)}${tick(r.profiles)}<td>${esc(changedBy(attr))}</td></tr>`; };
+  const known = rows.filter(([a]) => entropyOf(a)).sort((x, y) => entropyOf(y[0]).bits - entropyOf(x[0]).bits), unknown = rows.filter(([a]) => !entropyOf(a));
+  const table = (list) => `<div class="scroll"><table class="at"><thead><tr><th>Attribute</th><th class="n">Bits</th><th>Source</th><th>Reload</th><th>Other site</th><th>Restart</th><th>New profile</th><th>Value differs from ${esc(short(base, C[base]))} in</th></tr></thead><tbody>${list.map(line).join("")}</tbody></table></div>`;
+  return `${table(known)}<details><summary>${unknown.length} more attributes collected, with no published population entropy</summary>${table(unknown)}</details>`;
+}
+
+function lieTable(C, names) {
+  const all = new Map();
+  for (const n of names) for (const l of C[n].lies || []) { const k = l.api; if (!all.has(k)) all.set(k, {checks: new Set(), in: []}); l.checks.forEach((c) => all.get(k).checks.add(c)); all.get(k).in.push(short(n, C[n])); }
+  if (!all.size) return `<p class="quiet">No configuration showed a lie.</p>`;
+  return `<div class="scroll"><table class="lies"><thead><tr><th>API</th><th>Failed checks</th><th>Seen in</th></tr></thead><tbody>${[...all].map(([api, v]) => `<tr><th>${esc(api)}</th><td>${esc([...v.checks].join("; "))}</td><td>${esc(v.in.join(", "))}</td></tr>`).join("")}</tbody></table></div>`;
+}
+
+const STYLE = `/* VOICE work: an audit of how trackable one browser is, read by the people who will fix it
+   IDEA an audit report: finding first, figures, then the evidence table
+   PICTURE the matrix of tracking techniques against configurations, one square per verdict
+   COLOUR white, ink #101418, slate, one slab of warm yellow behind the key figure; night #101418
+   TYPE Manrope 700 + Manrope
+   LAYOUT title and figures across the top, score bars, then the matrix full width; phone stacks */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#101418);--ink:light-dark(#101418,#eef1f4);--sl:light-dark(#5b6670,#9aa5af);--rule:light-dark(#e3e6ea,#2a3139);--soft:light-dark(#f3f5f7,#182028);--y:#ffd84a;--bad:light-dark(#c2361f,#ff8a73);--good:light-dark(#127a4a,#6fd39f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Manrope,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,3.6vw,46px);line-height:1.08;letter-spacing:-.02em;margin:0 0 14px;text-wrap:balance;max-width:24em}
+h2{font-size:26px;line-height:1.15;letter-spacing:-.01em;margin:0 0 8px;text-wrap:balance}h3{font-size:17px;margin:0 0 4px}
+p{max-width:70ch;margin:0 0 12px}.lede{color:var(--sl);font-size:17px}.quiet,small{color:var(--sl)}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(11em,1fr));border-top:2px solid var(--ink);margin-top:24px}
+.fig-n{padding:14px 16px 12px 0;border-bottom:1px solid var(--rule)}.fig-n b{display:block;font-size:clamp(30px,4vw,44px);line-height:1.05;white-space:nowrap}
+.fig-n span{display:block;font-weight:600}.fig-n small{display:block;font-size:14px}
+.fig-n.key b{background:var(--y);color:#101418;display:inline-block;padding:2px 10px;margin-left:-10px}
+.sr{display:grid;grid-template-columns:minmax(10em,1.3fr) repeat(3,minmax(0,1fr)) 4.5em 4.5em;gap:6px 18px;align-items:center;padding:7px 0;border-bottom:1px solid var(--rule)}
+.sr.head{font-size:13px;color:var(--sl);align-items:end;border-bottom:1px solid var(--ink)}.sr .lab{font-weight:600}.yn{text-align:right;white-space:nowrap}
+.bar{display:flex;align-items:center;gap:6px;height:22px}.bar i{display:block;height:100%;flex:none;background:color-mix(in srgb,var(--sl) 45%,transparent)}.sr.main .bar i{background:var(--ink)}
+.bar em{font-style:normal;font-size:13px;font-weight:700;white-space:nowrap}
+.sr.main{background:var(--soft)}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--rule);vertical-align:top}thead th{font-size:13px;color:var(--sl);border-bottom:1px solid var(--ink);white-space:nowrap}
+.mx td{text-align:center;width:4.4em}.mx thead th:not(:first-child){text-align:center}.mx thead th.main{color:var(--ink)}.mx th b{font-weight:600}.mx th span{color:var(--sl)}
+.mx tr.cat th{padding-top:18px;font-size:13px;color:var(--sl);border-bottom:1px solid var(--ink);font-weight:700}
+.m{display:inline-block;width:18px;height:18px;vertical-align:middle;border:2px solid var(--ink);border-radius:3px}.m span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.m.hit{background:var(--bad);border-color:var(--bad)}.m.safe{background:transparent;border-color:var(--sl)}.m.na{border-style:dashed;border-color:var(--sl)}
+.tag{font-style:normal;font-size:12px;border:1px solid var(--rule);padding:0 6px;border-radius:9px;color:var(--sl);white-space:nowrap}
+.key-l{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;color:var(--sl);margin:10px 0 4px}
+details{margin-top:14px}summary{cursor:pointer;font-weight:600;padding:8px 0}
+.how{display:grid;grid-template-columns:minmax(9em,14em) minmax(0,1fr);gap:4px 16px;font-size:14px}.how dt{font-weight:700}.how dd{margin:0;color:var(--sl)}
+.ev td:last-child{color:var(--sl);font-size:13px;overflow-wrap:anywhere}
+.gaps{padding-left:1.4em;display:grid;gap:18px;max-width:70em}.gaps li::marker{font-weight:700}.gaps p{margin:0 0 4px}.st{font-weight:700;font-size:14px}.st.open{color:var(--bad)}.st.done{color:var(--good)}.own{color:var(--sl);font-size:14px}
+.chg{list-style:none;padding:0;font-size:15px}.chg li{padding:4px 0;border-bottom:1px solid var(--rule)}.chg span{font-weight:700;display:inline-block;min-width:5em}.chg .better span{color:var(--good)}.chg .worse span{color:var(--bad)}
+.at td.n,.at th.n{text-align:right;font-variant-numeric:tabular-nums}.at td.no{color:var(--bad)}.at td.ok{color:var(--sl)}.at tbody th{font-weight:600;white-space:nowrap}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,30em),1fr));gap:24px 48px}
+.src{font-size:14px;color:var(--sl)}.src li{margin-bottom:6px}a{color:inherit}
+nav.scroll{display:flex;gap:18px;white-space:nowrap;font-size:14px;padding:10px max(5vw,16px);border-bottom:1px solid var(--rule)}nav a{flex:none}
+@media(max-width:720px){.sr{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 12px}.sr.head{display:none}.sr .lab{grid-column:1/-1}.sr .yn{text-align:left;font-size:13px}.sr .yn::before{color:var(--sl)}.sr .yn:nth-last-child(2)::before{content:"links sites: "}.sr .yn:last-child::before{content:"links profiles: "}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.how{grid-template-columns:1fr}}`;
+
+export function renderReport(summary, changes = [], findings = [], since = null) {
+  const C = summary.configs;
+  const names = Object.keys(C).filter((n) => C[n].card && C[n].tests);
+  const failed = Object.keys(C).filter((n) => !names.includes(n));
+  if (!names.length) return `<!DOCTYPE html><meta charset="utf-8"><title>Tracking lab report</title><p>No configuration completed: ${esc(failed.map((n) => `${n}: ${C[n].error}`).join("; "))}</p>`;
+  const base = names.includes("chrome") ? "chrome" : names[0];
+  const main = names.includes("standard") ? "standard" : names.find((n) => n !== base) || base;
+  const {title, lede} = headline(C, base, main);
+  const sources = Object.entries(entropySources()).map(([k, s]) => `<li><b>${esc(k)}</b>: ${esc(s.cite)}. ${esc(s.population)}; ${esc(s.table)}. <a href="${esc(s.url)}">${esc(s.url)}</a></li>`).join("");
+  const when = summary.started.slice(0, 16).replace("T", " ");
+  const commit = `${summary.source.commit.slice(0, 7)}${summary.source.dirty ? " with uncommitted changes" : ""}`;
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tracking lab report</title><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700&display=swap" rel="stylesheet">
+<style>${STYLE}</style></head><body>
+<header class="band"><div class="wrap"><h1>${esc(title)}</h1><p class="lede">${esc(lede)}</p>
+<p class="quiet">Egress Guard ${esc(commit)} · ${esc(summary.chrome || "Chrome")} headless · run ${esc(when)} UTC${failed.length ? ` · failed: ${esc(failed.join(", "))}` : ""}</p>
+<div class="figs">${figures(C, base, main)}</div></div></header>
+<nav class="scroll" aria-label="Sections"><a href="#scores">Score cards</a><a href="#tracking">Tracking tests</a><a href="#gaps">Gaps to fix</a><a href="#changes">Changes</a><a href="#fingerprint">Fingerprint</a><a href="#lies">Lies</a><a href="#method">Method</a></nav>
+<section class="band" id="scores"><div class="wrap"><h2>${esc(linkHeading(C, names))}</h2><p class="quiet">One row per configuration. Lower is better in every column.</p>${scoreRows(C, names, main)}</div></section>
+<section class="band" id="tracking"><div class="wrap"><h2>Which tracking techniques work, per configuration</h2>
+<p>Each row is one technique, played by a local tracker that reports what it could recover. A filled square means the tracker linked the visits or received the data.</p>
+<div class="key-l">${mark("hit")} tracked ${mark("safe")} protected ${mark("na")} inconclusive</div>${matrix(C, names, main)}${evidence(C, main)}</div></section>
+<section class="band" id="gaps"><div class="wrap"><h2>Gaps to fix, most trackable first</h2>${findingRows(findings, C, main) || '<p class="quiet">No ranked findings recorded for this run.</p>'}</div></section>
+<section class="band" id="changes"><div class="wrap"><h2>What changed since the previous run</h2>${since ? `<p class="quiet">Compared with the run of ${esc(since.started.slice(0, 16).replace("T", " "))} UTC, companion ${esc(since.source.commit.slice(0, 7))}.</p>` : ""}${changeList(changes, C)}</div></section>
+<section class="band" id="fingerprint"><div class="wrap"><h2>Fingerprint attributes, ranked by published entropy</h2>
+<p>Stability is measured in ${esc(C[base].label)}: the same value on reload, on another site, after a restart and in a new profile. An attribute counts toward the exposed bits only if it stays the same on reload, across sites and across profiles; within a group of near-duplicate attributes only the largest published value counts. Values are never shown; the last column names the configurations where it differs.</p>${attributes(C, names, base)}</div></section>
+<section class="band" id="lies"><div class="wrap"><h2>Lies a fingerprinter can detect</h2><p>A patched API that no longer looks native is itself a rare, identifying signal. Checks follow CreepJS's lie detection, plus value checks (a canvas or audio read that changes on every read) and cross-realm checks (page, iframe and worker disagree).</p>${lieTable(C, names)}</div></section>
+<section class="band" id="method"><div class="wrap cols"><div><h2>How this was measured</h2>
+<p>One loopback server plays every website and tracker under real hostnames, so block lists, DNS lists and CNAME lists apply exactly as they would online, and nothing leaves the computer. Each configuration gets two fresh headless Chrome profiles: the fingerprint is read on site A, again on A, on site B, after a restart, and in the second profile. The companion is built from the commit above with the production build command and the real lists.</p>
+<p>Two visits link when the matching attributes that stay the same on reload carry at least ${UNIQUE_BITS} bits of published entropy, log2 of the largest population studied, in the spirit of FP-Stalker's tolerant matching. Entropy is never guessed: attributes no study measured are listed as unknown. The total adds the largest value of each group as though the groups were independent, so it is an upper bound, and headless Chrome reports a few values a desktop browser would not: compare configurations with each other rather than reading the total as absolute. The IP address is not counted, because every request here stays on this machine.</p>
+<p class="quiet">Lie detection adapts CreepJS by abrahamjuliot (MIT). Run it again with <code>node lab/run.mjs</code>.</p></div>
+<div><h2>Entropy sources</h2><ul class="src">${sources}</ul></div></div></section>
+</body></html>`;
+}
