@@ -88,6 +88,7 @@ export const POPUP = [
     counts: {threats: 1, trackers: 24, cname: 3, replay: 6, links: 2, user: 1, noscript: 4}}, PAGE, null],
   ["paused", {...BASE, mode: "relaxed", resumeMode: "standard", paused: Date.UTC(2026, 10, 20, 21, 42)}, {...PAGE, hidden: 0, generic: {available: true, on: false, wanted: false, slots: 0}}, null],
   ["hiding-restored", BASE, {...PAGE, paused: true, reason: "Restored for this page load."}, null, "tab:blocked"],
+  ["broke", {...BASE, suspect: {hosts: ["cdn.widget-fixture.test", "api.checkout-fixture.test", "pixel.tracker-fixture.test"], at: day(0)}}, PAGE, "https://publisher.example/article/2026/council-plan"],
   ["learning", LEARNING, PAGE, "https://publisher.example/article/2026/council-plan"],
   ["learning-tab", null, null, null, "same:learning;tab:learning"],
   ["stale", {...BASE, coverage: {complete: true, missing: [], stale: ["easyprivacy", "easylist"]}}, PAGE, null],
@@ -108,6 +109,8 @@ export function popupStub(state, page, url) {
 export const WARNING_STUB = `window.chrome={runtime:{sendMessage:async(m)=>m.type==="warning-info"?{list:{label:"Malware and phishing",name:"HaGeZi Threat Intelligence (Medium)",published_at:${day(18)}},minutes:10}:{}},tabs:{update:async()=>{}}};`;
 export const UNWRAP_STUB = `window.chrome={runtime:{sendMessage:async(m)=>m.type==="unwrap-config"?{scannedDirect:false}:m.type==="check-destination"?{threat:false}:{ok:true}}};`;
 
+export const WELCOME_STUB = `window.chrome={runtime:{sendMessage:async(m)=>m.type==="welcome-state"?{check:{state:"on",enabled:17,expected:17,entries:2639722},requestedDefaultMode:"standard",consent:true,learning:true}:{ok:true}},action:{getUserSettings:async()=>({isOnToolbar:false})},tabs:{getCurrent:async()=>null}};`;
+
 const safelinks = (dest) => "https://nam02.safelinks.protection.outlook.com/?url=" + encodeURIComponent(dest) + "&data=05%7C02%7Cj.doe%40contoso.example%7C9f2c%7C0&sdata=kQ3vZ7&reserved=0";
 /** Page scenarios: [name, file, query+hash, stub]. */
 export const PAGES = [
@@ -117,5 +120,6 @@ export const PAGES = [
   ["interstitial", "unwrap.html", "#" + safelinks("https://calendar.partner-workspace.example.com/invite/accept?event=8f2c91d0-quarterly-review&tz=America%2FChicago"), UNWRAP_STUB],
   ["interstitial-idn", "unwrap.html", "#" + safelinks("https://xn--pypal-4ve.com/signin?session=expired"), UNWRAP_STUB],
   ["interstitial-server", "unwrap.html", "#https://protect-eu.mimecast.com/s/AbCdEfGhIjKlMn?domain=calendar.partner-workspace.example.com", UNWRAP_STUB],
+  ["welcome", "welcome.html", "", WELCOME_STUB],
   ["unread", "unwrap.html", "#https://www.google.com/url?q=not-a-web-address-Zm9vYmFyLWVuY29kZWQtcGF5bG9hZC10aGF0LWNhbm5vdC1iZS1kZWNvZGVk&sa=D", UNWRAP_STUB],
 ];

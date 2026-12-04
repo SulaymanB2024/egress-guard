@@ -267,7 +267,7 @@ async function extension() {
         if (s === "add") await ev(`document.getElementById('rule-add').click()`);
       }
       await sleep(250);
-      const main = /^(main|idn|threat|packed|badge|reduced|paused|unsupported|firefox|longhost)$/.test(name);
+      const main = /^(main|broke|idn|threat|packed|badge|reduced|paused|unsupported|firefox|longhost)$/.test(name);
       if (scheme === "light") judge(`popup-${name}`, await ev(extAudit()), {budget: !extBefore && main ? 520 : 0});
       const h = await ev(`Math.ceil(document.body.getBoundingClientRect().height)`);
       await shot(sessionId, {x: 0, y: 0, width: 360, height: h}, path.join(dir, `popup-${name}-${scheme}.png`));
