@@ -17,6 +17,40 @@ test("identifier-like values: random ids yes; numbers, dates, words, URLs and sh
   }
 });
 
+test("browser constants are not identifiers: the user agent and client-hint brand lists are the same for everyone", () => {
+  for (const no of ["Google Chrome;158.0.8127.108|Not.A/Brand;99.0.0.0|Chromium;158.0.8127.108",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    '"Chromium";v="158", "Not.A/Brand";v="99", "Google Chrome";v="158"']) {
+    assert.equal(L.identifierLike(no), false, no);
+  }
+  // As Google's tags send it (uafvl) to the same party from two sites: no shared identifier.
+  const s = L.createState(), url = (site) => `https://ads.example/collect?uafvl=${encodeURIComponent("Google Chrome;158.0.8127.108|Chromium;158.0.8127.108")}&dt=${site}`;
+  for (const site of ["a.example", "b.example", "c.example"]) L.observe(s, {site, party: "ads.example", type: "xmlhttprequest", ids: L.queryIdentifiers(url(site)), now: NOW});
+  assert.equal(L.learned(s).length, 0);
+});
+
+test("google.com is never learned: reCAPTCHA and Google sign-in live there, and its tracking paths are on the lists", () => {
+  const s = L.createState();
+  for (const site of ["a.example", "b.example", "c.example", "d.example"]) {
+    assert.equal(L.observe(s, {site, party: "google.com", type: "sub_frame", cookie: true, now: NOW}), null);
+  }
+  assert.equal(L.learnable("google.com"), false);
+  assert.equal(L.learned(s).length, 0);
+});
+
+test("a party learned before it joined NEVER_LEARN is forgotten and never compiled", () => {
+  const s = L.createState();
+  s.parties["google.com"] = {seen: NOW, total: 40, content: 30, sites: {"a.example": {at: NOW, why: ["cookie"]}}, ids: {}, learnedAt: NOW, action: "strip"};
+  for (const site of ["a.example", "b.example", "c.example"]) L.observe(s, {site, party: "newtracker.example", type: "ping", cookie: true, now: NOW});
+  const enforced = [{subject: "google.com", tier: "T1", off: []}, {subject: "newtracker.example", tier: "T1", off: []}];
+  const rules = L.compile(s, {firstId: 1, priority: 5, enforced});
+  assert.deepEqual(rules.flatMap((r) => r.condition.requestDomains), ["newtracker.example"]);
+  assert.deepEqual(L.learned(s).map((e) => e.party), ["newtracker.example"]);
+  assert.equal(L.prune(s, NOW), 1);
+  assert.equal(s.parties["google.com"], undefined);
+  assert.ok(s.parties["newtracker.example"]);
+});
+
 test("query identifiers skip version, size and page-state names", () => {
   const ids = L.queryIdentifiers(`https://t.tracker.example/p?uid=${ID}&v=Zx81kP0qL2mN7rT4&w=300&page=2`);
   assert.deepEqual(ids, [ID]);

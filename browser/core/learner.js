@@ -32,6 +32,10 @@
     "ping", "csp_report", "media", "websocket", "webtransport", "webbundle", "other"]);
   // Query names that carry build versions, cache busters or page state, not a person.
   const NOT_IDS = /^(v|ver|version|rev|build|hash|cb|_|t|ts|time|timestamp|rnd|random|nonce|lang|locale|hl|format|size|w|h|width|height|q|query|page|sig|signature|token|key|apikey|api_key|client|client_id|clientid|appid|app_id|site|siteid|site_id|pid|tid|cid_v)$/i;
+  // Values every user of the same browser build sends: the user agent and client-hint brand lists ("Google Chrome;158.0.1|
+  // Chromium;158.0.1" in a query, or the Sec-CH-UA form). The same from every site, so they never link one browser.
+  const BROWSER_CONSTANT = [/^Mozilla\/\d/, /^[^;|]{1,80};\d+(?:\.\d+)*(?:\|[^;|]{1,80};\d+(?:\.\d+)*)+$/,
+    /^(?:"[^"]{1,80}";\s*v="\d+(?:\.\d+)*"\s*,?\s*)+$/];
   // Cookie names that record a choice, never an identity (core/cookies.js NEVER).
   const CHOICE_COOKIE = /opt-?out|optout|opt_out|consent|gdpr|ccpa|usprivacy|donottrack|do_not_track|euconsent|optanon|cookieyes|cookielaw/i;
 
@@ -66,6 +70,10 @@
     "riskified.com", "kount.net", "iesnare.com", "iovation.com", "online-metrix.net", "signifyd.com", "fpjs.io", "fpcdn.io", "seon.io",
     "nethone.io", "incognia.com", "biocatch.com", "neuro-id.com", "socure.com", "cb-device-intelligence.com", "incapsula.com",
     "awswaf.com", "kasada.io", "hs-cdn.com", "friendlycaptcha.com", "geetest.com", "turnstile.com",
+    // google.com serves reCAPTCHA (/recaptcha/, its _GRECAPTCHA cookie) and Google sign-in (accounts.google.com). Its
+    // tracking paths (/pagead/, /ccm/collect, /rmkt/collect, /ads/ga-audiences) are on EasyPrivacy, so learning the
+    // whole party would only take cookies from the captcha and the sign-in.
+    "google.com",
     // payments
     "stripe.com", "stripe.network", "paypal.com", "paypalobjects.com", "braintreegateway.com", "braintree-api.com", "adyen.com",
     "adyenpayments.com", "squareup.com", "plaid.com", "affirm.com", "klarna.com", "klarnaservices.com", "afterpay.com", "checkout.com",
@@ -97,6 +105,7 @@
     if (typeof value !== "string") return false;
     const v = value.trim();
     if (v.length < 10 || v.length > 400) return false;
+    if (BROWSER_CONSTANT.some((re) => re.test(v))) return false;                     // the same for everyone on this browser
     if (/^\d{1,13}(\.\d+)?$/.test(v) || /^\d{4}-\d{2}-\d{2}/.test(v)) return false;   // counters, timestamps, dates
     if (/^[a-z]+(?:[-_ .][a-z]+)*$/i.test(v)) return false;                            // words and slugs
     if (/^(?:https?:|\/|[a-z]+:\/\/)/i.test(v) || /^[\w.-]+\.[a-z]{2,}$/i.test(v)) return false; // URLs, paths, host names
@@ -228,7 +237,8 @@
   function prune(state, now = Date.now()) {
     let removed = 0;
     for (const [name, p] of Object.entries(state.parties)) {
-      if (!p.learnedAt && !p.undone && now - p.seen > STALE_DAYS * DAY) { delete state.parties[name]; removed++; }
+      // A party added to NEVER_LEARN after it was learned is forgotten too, learned or not.
+      if (!learnable(name) || (!p.learnedAt && !p.undone && now - p.seen > STALE_DAYS * DAY)) { delete state.parties[name]; removed++; }
     }
     return removed;
   }
@@ -242,7 +252,7 @@
   }
 
   function learned(state) {
-    return Object.entries(state.parties).filter(([, p]) => p.learnedAt && !p.undone && (p.action === "block" || p.action === "strip"))
+    return Object.entries(state.parties).filter(([party, p]) => p.learnedAt && !p.undone && (p.action === "block" || p.action === "strip") && learnable(party))
       .map(([party, p]) => ({party, action: p.action, learnedAt: p.learnedAt,
         sites: Object.keys(p.sites).sort(), why: [...new Set(Object.values(p.sites).flatMap((s) => s.why))].sort()}))
       .sort((a, b) => a.party.localeCompare(b.party));
@@ -258,7 +268,7 @@
   function compile(state, {firstId, priority, enforced = null}) {
     if (!Number.isSafeInteger(firstId) || !Number.isSafeInteger(priority)) throw new Error("learner rules need an id and a priority");
     const acting = enforced
-      ? enforced.filter((e) => { const p = state.parties[e.subject]; return p && p.learnedAt && !p.undone; })
+      ? enforced.filter((e) => { const p = state.parties[e.subject]; return p && p.learnedAt && !p.undone && learnable(e.subject); })
         .map((e) => ({party: e.subject, action: e.tier === "T2" && state.parties[e.subject].action === "block" ? "block" : "strip", off: e.off || []}))
       : learned(state).map(({party, action}) => ({party, action, off: []}));
     const groups = new Map();
