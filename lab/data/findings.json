@@ -4,10 +4,11 @@
     {
       "title": "The fingerprint links every visit across sites, restarts and new profiles",
       "card": "fingerprint.linkability.profiles.linked",
-      "cardLabel": "pairs of fresh profiles the fingerprint links:",
+      "cardLabel": "fresh-profile pairs the fingerprint links:",
       "why": "Only blocking known fingerprinting vendors helps today. Canvas, window size, fonts, layout, language, screen and GPU are untouched at every level except No scripts, and any script that reads them gets far more than the 22 bits needed to single out one browser among 4 million.",
       "fix": "Start with the largest groups the lab measures: per-site, per-session noise on canvas, WebGL and audio readbacks (Brave's approach), applied at document_start in every frame and patched so it passes the lab's lie checks (no prototype, illegal invocation on a foreign receiver, same value in page, iframe and worker). Ship it in Strict first and gate it on this lab: profile and site pairs linked must fall to zero (the Linkability and lies table), lies must stay at zero.",
-      "owner": "Companion product lane; measured by this lab"
+      "owner": "Companion product lane; measured by this lab",
+      "of": "fingerprint.linkability.profiles.pairs"
     },
     {
       "title": "Third-party cookies from unlisted trackers still work in Standard, and cookie syncing rides on them",

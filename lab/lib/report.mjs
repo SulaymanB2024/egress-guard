@@ -97,7 +97,8 @@ function findingRows(findings, C, main, cost = null) {
     if (f.card) {
       const value = f.card.split(".").reduce((o, k) => o?.[k], C[main].card);
       const open = typeof value === "number" ? value > (f.above ?? 0) : Boolean(value);
-      return {open, text: `${open ? "Open" : "Fixed"} in ${where}: ${f.cardLabel} ${typeof value === "boolean" ? (value ? "yes" : "no") : value}`};
+      const total = f.of ? f.of.split(".").reduce((o, k) => o?.[k], C[main].card) : null;
+      return {open, text: `${open ? "Open" : "Fixed"} in ${where}: ${f.cardLabel} ${typeof value === "boolean" ? (value ? "yes" : "no") : value}${total != null ? ` of ${total}` : ""}`};
     }
     const cases = (f.tests || []).map((id) => at.get(id)).filter(Boolean);
     const open = cases.filter((t) => t.tracked).length;
@@ -115,27 +116,34 @@ function linkTable(C, names) {
     const fp = C[n].card.fingerprint, l = fp.linkability;
     const cell = (k) => l?.[k] ? `${l[k].linked} of ${l[k].pairs}` : "–";
     const bits = (k) => l?.[k] ? `${ms(l[k].medianBits)}` : "–";
-    return `<tr><th>${esc(C[n].label)}</th><td>${cell("sites")}</td><td>${cell("profiles")}</td><td>${bits("profiles")}</td><td>${esc(fp.lies)}</td></tr>`;
+    return `<tr><th>${esc(short(n, C[n]))}</th><td>${cell("sites")}</td><td>${cell("profiles")}</td><td>${bits("profiles")}</td><td>${esc(fp.lies)}</td></tr>`;
   }).join("");
-  return `<div class="scroll"><table class="lies"><thead><tr><th>Configuration</th><th>Site pairs linked</th><th>Profile pairs linked</th><th>Median bits matching across profiles</th><th>Lies</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div class="scroll"><table class="lies link"><thead><tr><th></th><th>Site pairs</th><th>Profile pairs</th><th>Bits</th><th>Lies</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
-const PAGES = {trackers: "Page with ten trackers", clean: "Same page, no third parties"};
+const PAGES = {trackers: "Ten trackers", clean: "No third parties"};
+const plainLabel = (label) => String(label).replace(/^Egress Guard · /, "");
+// Trace items in plain words; the file stays, since it is what the fix touches.
+const workLabel = (key) => key.replace(/^script \(extension (.+)\)$/, "extension script $1").replace(/^script \(page\)$/, "the page's own script")
+  .replace(/^other \((.+)\)$/, "$1");
 function costSection(cost) {
   const s = cost?.study;
   if (!s) return `<p class="quiet">No cost study yet: run <code>node lab/run.mjs --cost-study</code>.</p>`;
-  const label = (arm) => s.labels?.[arm] || arm;
-  const arms = Object.keys(s.arms), pages = Object.keys(PAGES).filter((p) => s.arms[arms[0]]?.[p]);
-  const rows = pages.map((page) => `<tr><th>${esc(PAGES[page])}</th>${arms.map((arm) => { const i = s.arms[arm][page]; return `<td>${ms(i.median)} ms <small>(${ms(i.low)} to ${ms(i.high)})</small></td>`; }).join("")}`
-    + `${arms.filter((a) => a !== s.base).map((arm) => { const d = s.overhead[arm][page]; return `<td><b>+${ms(d.difference)} ms</b> <small>(${ms(d.low)} to ${ms(d.high)})</small></td>`; }).join("")}</tr>`).join("");
-  const head = `<tr><th>Page</th>${arms.map((a) => `<th>${esc(label(a))}, median</th>`).join("")}${arms.filter((a) => a !== s.base).map((a) => `<th>${esc(label(a))} adds</th>`).join("")}</tr>`;
-  const work = s.work ? arms.filter((a) => a !== s.base).map((arm) => {
-    const items = Object.entries(s.work[arm]?.clean || {}).slice(0, 6);
-    return `<p><b>${esc(label(arm))}, page with no third parties, main-thread work per load:</b> ${esc(items.map(([k, v]) => `${k} ${ms(v)} ms`).join(", "))}.</p>`;
+  const label = (arm) => plainLabel(s.labels?.[arm] || arm);
+  const arms = Object.keys(s.arms), others = arms.filter((a) => a !== s.base), pages = Object.keys(PAGES).filter((p) => s.arms[arms[0]]?.[p]);
+  const ci = (low, high) => `<small class="ci">${ms(low)} to ${ms(high)}</small>`;
+  const rows = pages.map((page) => `<tr><th>${esc(PAGES[page])}</th>${arms.map((arm) => { const i = s.arms[arm][page]; return `<td>${ms(i.median)} ms${ci(i.low, i.high)}</td>`; }).join("")}`
+    + `${others.map((arm) => { const d = s.overhead[arm][page]; return `<td><b>+${ms(d.difference)} ms</b>${ci(d.low, d.high)}</td>`; }).join("")}</tr>`).join("");
+  const head = `<tr><th>Page</th>${arms.map((a) => `<th>${esc(label(a))}</th>`).join("")}${others.map((a) => `<th>${esc(label(a))} adds</th>`).join("")}</tr>`;
+  // Shares, not milliseconds: tracing slows a load, so its times run above the untraced medians.
+  const work = s.work ? others.map((arm) => {
+    const items = Object.entries(s.work[arm]?.clean || {}), total = items.reduce((sum, [, v]) => sum + v, 0) || 1;
+    const top = items.slice(0, 5).map(([k, v]) => `<tr><th>${esc(workLabel(k))}</th><td>${Math.round(v / total * 100)}%</td></tr>`).join("");
+    return `<h3>Where ${esc(label(arm))}'s time goes on the page with no third parties</h3><p class="quiet">Share of the page's main-thread time in five traced loads.</p><div class="scroll"><table class="lies work"><tbody>${top}</tbody></table></div>`;
   }).join("") : "";
   const stamp = cost.started ? cost.started.slice(0, 16).replace("T", " ") : "";
-  return `<p>${s.rounds} rounds of interleaved loads (the arms alternate order every round, so drift on the machine falls on all of them alike), stopping once every median's 95% interval is within ${Math.round(s.target * 100)}% of it${s.converged ? "" : "; it stopped at the round limit first"}. Medians with 95% intervals from order statistics; the added time with a bootstrap interval. Cache disabled, every load uncached.</p>`
-    + `<div class="scroll"><table class="lies"><thead>${head}</thead><tbody>${rows}</tbody></table></div>${work}`
+  return `<p>${s.rounds} rounds of interleaved loads: the configurations alternate order every round, so drift on the machine falls on all of them alike. Sampling stopped once every median's 95% interval was within ${Math.round(s.target * 100)}% of it${s.converged ? "" : " (it reached the round limit first)"}. Every load is uncached; small figures are 95% intervals.</p>`
+    + `<div class="scroll"><table class="lies cost"><thead>${head}</thead><tbody>${rows}</tbody></table></div>${work}`
     + `<p class="quiet">Study of ${esc(stamp)} UTC, companion ${esc(cost.source?.commit?.slice(0, 7) || "")}, ${esc(s.chrome || "Chrome")} headless.</p>`;
 }
 
@@ -202,6 +210,8 @@ details{margin-top:14px}summary{cursor:pointer;font-weight:600;padding:8px 0}
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,30em),1fr));gap:24px 48px}
 .src{font-size:14px;color:var(--sl)}.src li{margin-bottom:6px}a{color:inherit}
 nav.scroll{display:flex;gap:18px;white-space:nowrap;font-size:14px;padding:10px max(5vw,16px);border-bottom:1px solid var(--rule)}nav a{flex:none}
+.ci{display:block;font-size:12px;color:var(--sl);font-weight:400}table.work th{font-weight:400}table.work td{text-align:right;width:4em}
+section h3{margin-top:32px}table.link td{white-space:nowrap}
 @media(max-width:720px){.sr{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 12px}.sr.head{display:none}.sr .lab{grid-column:1/-1}.sr .yn{text-align:left;font-size:13px}.sr .yn::before{color:var(--sl)}.sr .yn:nth-last-child(2)::before{content:"links sites: "}.sr .yn:last-child::before{content:"links profiles: "}}
 @media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.how{grid-template-columns:1fr}}`;
 
@@ -231,7 +241,7 @@ export function renderReport(summary, changes = [], findings = [], since = null,
 <section class="band" id="changes"><div class="wrap"><h2>What changed since the previous run</h2>${since ? `<p class="quiet">Compared with the run of ${esc(since.started.slice(0, 16).replace("T", " "))} UTC, companion ${esc(since.source.commit.slice(0, 7))}.</p>` : ""}${changeList(changes, C)}</div></section>
 <section class="band" id="fingerprint"><div class="wrap"><h2>Fingerprint attributes, ranked by published entropy</h2>
 <p>Stability is measured in ${esc(C[base].label)}: the same value on reload, on another site, after a restart and in a new profile. An attribute counts toward the exposed bits only if it stays the same on reload, across sites and across profiles; within a group of near-duplicate attributes only the largest published value counts. Values are never shown; the last column names the configurations where it differs.</p>${attributes(C, names, base)}</div></section>
-<section class="band" id="lies"><div class="wrap"><h2>Linkability and lies: the measure for anti-fingerprinting work</h2><p>Every profile visits both sites, and each pair of visits is put to the same linker as the score cards. Site pairs are one profile on two sites, which per-site noise must break; profile pairs are two fresh profiles on this machine, which per-profile noise must break. A defense succeeds when both reach zero with no new lies; the median matching bits show progress before a pair stops linking.</p>${linkTable(C, names)}
+<section class="band" id="lies"><div class="wrap"><h2>Linkability and lies: the measure for anti-fingerprinting work</h2><p>Every profile visits both sites, and each pair of visits is put to the same linker as the score cards. Site pairs are one profile on two sites, which per-site noise must break; profile pairs are two fresh profiles on this machine, which per-profile noise must break. A defense succeeds when both reach zero with no new lies. Bits: the median published entropy still matching between two profiles, which shows progress before a pair stops linking (${UNIQUE_BITS} or more links).</p>${linkTable(C, names)}
 <h3>Lies a fingerprinter can detect</h3><p>A patched API that no longer looks native is itself a rare, identifying signal. Checks follow CreepJS's lie detection, plus value checks (a canvas or audio read that changes on every read), noise traps whose native answer is exact (a silent oscillator renders zeros, random opaque pixels read back unchanged, a moved box returns to the same place) and cross-realm checks (page, iframe and worker disagree).</p>${lieTable(C, names)}</div></section>
 <section class="band" id="cost"><div class="wrap"><h2>What protection costs a page load</h2>${costSection(cost)}</div></section>
 <section class="band" id="method"><div class="wrap cols"><div><h2>How this was measured</h2>
