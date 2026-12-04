@@ -5,6 +5,7 @@ import path from "node:path";
 import {fileURLToPath} from "node:url";
 import {launch, waitFor, DEFAULT_CHROME} from "./cdp.mjs";
 import {HOSTS, startHost, restrictRequests} from "./fingerprint/host.mjs";
+import {RENDER_FLAGS} from "./fingerprint/render-policy.mjs";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const option = name => { const index = process.argv.indexOf(name); return index < 0 ? null : process.argv[index + 1]; };
 const output = option("--out"); assert(output, "Use --out /new/private/result.json");
@@ -14,7 +15,7 @@ let browser, host;
 try {
   host = await startHost();
   browser = launch({bin: option("--chrome") || DEFAULT_CHROME, profile: work, detached: false, timeout: 10000,
-    args: ["--proxy-server=http=127.0.0.1:1;https=127.0.0.1:1", `--proxy-bypass-list=${HOSTS.join(";")};<-loopback>`,
+    args: [...RENDER_FLAGS, "--proxy-server=http=127.0.0.1:1;https=127.0.0.1:1", `--proxy-bypass-list=${HOSTS.join(";")};<-loopback>`,
       `--host-resolver-rules=${HOSTS.map(name => `MAP ${name} 127.0.0.1`).join(", ")}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`]});
   const version = await browser.cdp("Browser.getVersion"); report.nativeExecuted = true; report.browser = version.product;
   const main = await browser.cdp("Target.createTarget", {url: "about:blank", background: true});

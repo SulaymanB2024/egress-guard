@@ -52,7 +52,7 @@ export function assessRegistry(observations, catalog, {profiles, rounds, total_m
       return rows.length === profiles * 2 * rounds * 2 && new Set(rows.map(row => row.digest)).size === 1;
     });
     const invalid = all.filter(row => !measured(row) && !unavailable(row));
-    const failureDetail = invalid.length ? ` ${invalid.length} invalid cell(s): ` + invalid.slice(0, 3).map(row => `${row.arm}/profile${row.profile}/${row.site}/round${row.round}/${row.context} ${row.status}`).join("; ") + "." : "";
+    const failureDetail = invalid.length ? ` ${invalid.length} invalid cell(s): ` + invalid.slice(0, 3).map(row => `${row.arm}/profile${row.profile}/${row.site}/round${row.round}/${row.context} ${row.status}${row.reason ? " (" + row.reason + ")" : ""}`).join("; ") + "." : "";
     return {id: probe.id, version: probe.version, family: probe.family, scope: probe.scope, status,
       contexts_measured: [...new Set(usable.map(row => row.context))].sort(), samples: usable.length, lattice_complete: latticeComplete,
       status_counts: counts(all.map(row => row.status)), persistence, cross_profile: crossProfile, realm_consistency: realmConsistency,

@@ -5,10 +5,10 @@ import {renderControl} from "./render-control.mjs";
 
 export const CONTEXTS = Object.freeze(["top", "same-frame", "cross-frame", "dedicated-worker", "shared-worker", "service-worker"]);
 const ALL = [...CONTEXTS], DOC = CONTEXTS.slice(0, 3);
-const make = (id, family, scope, contexts, timeout_ms, run, source) => Object.freeze({id, version: 1, family, scope,
+const make = (id, family, scope, contexts, timeout_ms, run, source, version = 1) => Object.freeze({id, version, family, scope,
   contexts: Object.freeze(contexts), timeout_ms, permission: "none", source, run});
 export const REGISTRY = Object.freeze([
-  make("canvas2d-render", "rendering", "device", ALL, 700, rendering.canvas2d, "https://html.spec.whatwg.org/multipage/canvas.html"),
+  make("canvas2d-render", "rendering", "device", ALL, 1500, rendering.canvas2d, "https://html.spec.whatwg.org/multipage/canvas.html", 2),
   make("canvas-text-metrics", "rendering", "device", ALL, 500, rendering.textMetrics, "https://html.spec.whatwg.org/multipage/canvas.html"),
   make("canvas-png-roundtrip", "integrity", "device", ALL, 1200, rendering.canvasRoundtrip, "https://html.spec.whatwg.org/multipage/canvas.html"),
   make("webgl-capabilities-precision", "gpu", "device", ALL, 1000, rendering.webglParameters, "https://registry.khronos.org/webgl/specs/latest/1.0/"),
