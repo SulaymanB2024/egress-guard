@@ -13,8 +13,16 @@
         {"type": "xmlhttprequest", "path": "/collect", "cookie": true, "query": ["t", "dl"]}
       ],
       "blocked": [{"type": "ping", "path": "/collect", "by": "beacons"}],
-      "mechanism": "learn/browser_classifier.py: a path-level T2 rule for cdn.widgetly.test/collect",
+      "mechanism": "learn/browser_classifier.py: a T2 rule for the exact host and path, cdn.widgetly.test/collect",
       "why": "The on-device learner can only strip this party's cookies (learner.js actionFor): it serves page scripts, and an image without an identifier in its query counts as page content even when it carries the page address and a cookie. Stripped, the visit report still arrives. The beacons rule blocks /collect as a ping only; the classifier then labels /collect as listed and drops it from its candidates, so the image and keepalive fetch forms of the same endpoint are never proposed. A path a type-limited list proved to be a beacon endpoint, still passing in another request type, should be a candidate."
+    },
+    {
+      "id": "sibling hosts: one path, two hosts (negative)",
+      "party": "widgetly.test",
+      "requests": [{"host": "api.widgetly.test", "type": "xmlhttprequest", "path": "/collect", "cookie": true}],
+      "blocked": [{"host": "cdn.widgetly.test", "type": "ping", "path": "/collect", "by": "beacons"}],
+      "mechanism": "none: nothing is proposed for either host",
+      "why": "The beacons rule proves cdn.widgetly.test/collect is a collection endpoint; api.widgetly.test/collect is another endpoint that shares the path. Telemetry rows are per party, so the classifier may join the list's block to a passed request only on the exact host, and only where the row shows that request went out in a type the list does not cover. A rule written for the party would block the sibling's endpoint."
     },
     {
       "id": "link-decoration:unknown parameter",

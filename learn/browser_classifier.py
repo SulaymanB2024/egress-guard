@@ -48,9 +48,9 @@ COMPANION_HOST = "companion.invalid"   # the companion's own snapshot row (brows
 ROOT = Path(__file__).resolve().parent.parent
 # Lists whose blocks count as tracker labels (browser/core/dnr.js categories). Not "learned" (our own output), not modes.
 TRACKER_LISTS = {"trackers", "cname", "easyprivacy", "fp-trackers", "beacons", "replay", "easylist"}
-# Lists that block a tracker's address in one request type only: "beacons" blocks third-party pings, so the same
-# collection endpoint still goes out as an image or a keepalive fetch (the lab's gap #9, lab/data/learner-fixtures.json).
-TYPE_LIMITED_LISTS = {"beacons"}
+# Lists that block a tracker's address in some request types only, and those types: "beacons" blocks third-party pings, so
+# the same collection endpoint still goes out as an image or a keepalive fetch (the lab's gap #9, lab/data/learner-fixtures.json).
+TYPE_LIMITED_LISTS = {"beacons": frozenset({"ping"})}
 WORDS = ("track", "pixel", "collect", "beacon", "analytic", "event", "log", "stat", "metric", "ads", "adserv", "tag", "gtm",
          "impression", "click", "sync", "match", "cookie", "visit", "telemetry", "measure", "rum", "insight", "conversion",
          "px", "1x1", "count", "hit", "ping", "audience", "segment", "identify", "fingerprint", "fp", "uid", "user",
@@ -123,12 +123,38 @@ def read_rows(db=None, days: int = 30, batches: list[Path] | None = None) -> lis
     return rows
 
 
+def exact_endpoints(r: dict) -> tuple[str, set[str], set[str]] | None:
+    """(host, paths a type-limited list blocked, paths that went out in a type it does not cover) for a row that proves
+    all three on one host, else None. A row is per party and counts its host names, paths, lists and types apart, so it
+    proves them only when every request went to one host name, every block came from a type-limited list, and no
+    request of a type those lists block went out (each blocked request was such a type; each passed one was not)."""
+    f = r["features"]
+    hosts, by, types = f.get("hosts") or {}, f.get("blocked_by") or {}, f.get("types") or {}
+    if len(hosts) != 1 or sum(hosts.values()) != r["count"] or not set(by) <= TYPE_LIMITED_LISTS.keys() or sum(by.values()) != r["blocked"]:
+        return None
+    covered = set().union(*(TYPE_LIMITED_LISTS[name] for name in (by or TYPE_LIMITED_LISTS)))
+    if sum(types.get(t, 0) for t in covered) != r["blocked"]:
+        return None
+    decoded = lambda name: {path for path, cut in map(decode_key, f.get(name) or {}) if path and not cut}  # noqa: E731
+    return next(iter(hosts)), decoded("blocked_paths"), decoded("paths")
+
+
 def build_dataset(rows: list[dict], matcher: abp.Matcher | None = None) -> list[dict]:
     """One sample per (party, path): label, the evidence behind it and everything the features need."""
     party = defaultdict(lambda: {"sites": set(), "count": 0, "types": defaultdict(int), "hosts": defaultdict(int),
                                  "id_query": 0, "id_cookie": 0, "beacon": 0})
-    paths = defaultdict(lambda: {"seen": 0, "blocked": 0, "listed": 0, "listed_by": set(), "sites": set(), "cut": False})
+    paths = defaultdict(lambda: {"seen": 0, "blocked": 0, "listed": 0, "sites": set(), "cut": False})
+    # Type-gap evidence joined on the exact host: (party, path) -> host -> sites where a type-limited list blocked it, and
+    # sites where it went out in a type that list does not cover.
+    gap = defaultdict(lambda: defaultdict(lambda: {"listed": set(), "passed": set()}))
     for r in rows:
+        exact = exact_endpoints(r)
+        if exact:
+            host, listed_paths, passed_paths = exact
+            for path in listed_paths:
+                gap[(r["party"], path)][host]["listed"].add(r["site"])
+            for path in passed_paths:
+                gap[(r["party"], path)][host]["passed"].add(r["site"])
         p, f = party[r["party"]], r["features"]
         p["sites"].add(r["site"])
         p["count"] += r["count"]
@@ -158,7 +184,6 @@ def build_dataset(rows: list[dict], matcher: abp.Matcher | None = None) -> list[
             s["sites"].add(r["site"])
             if tracker_block:
                 s["listed"] += n
-                s["listed_by"] |= listed
     samples = []
     for (name, path), s in paths.items():
         if not SAFE_PATH.match(path):
@@ -173,9 +198,11 @@ def build_dataset(rows: list[dict], matcher: abp.Matcher | None = None) -> list[
             hit = next((m for m in (matcher.match(f"https://{h}{path}", site) for h in hosts[:3]) if m), None)
             if hit is not None:
                 label, why = 1, f"EasyPrivacy: {hit.text[:80]}"
-        # A list proved this address collects tracking data but blocks it in one request type only, and it went out in another.
-        type_gap = bool(s["listed"]) and s["listed_by"] <= TYPE_LIMITED_LISTS and s["seen"] > 0
-        samples.append({"party": name, "path": path, "cut": s["cut"], "host": hosts[0], "label": label, "why": why, "passed": s["seen"], "type_gap": type_gap,
+        # A type-limited list proved this path is a collection endpoint on a host, and it went out from that same host in a
+        # type the list does not cover: host -> number of sites with either half of that evidence.
+        gap_hosts = {h: len(e["listed"] | e["passed"]) for h, e in gap.get((name, path), {}).items() if e["listed"] and e["passed"]}
+        samples.append({"party": name, "path": path, "cut": s["cut"], "host": hosts[0], "label": label, "why": why, "passed": s["seen"],
+                        "type_gap": bool(gap_hosts), "gap_hosts": gap_hosts,
                         "blocked": s["blocked"], "path_sites": len(s["sites"]), "party_sites": len(p["sites"]),
                         "count": p["count"], "types": dict(p["types"]), "evidence": p["id_query"] + p["id_cookie"] + p["beacon"]})
     return samples
@@ -275,12 +302,19 @@ def train(samples: list[dict], precision: float = 0.95, seed: int = 7) -> dict:
 def candidates(samples: list[dict], scores: list[float], threshold: float, *, min_sites: int = 2, limit: int = 500) -> list[dict]:
     """Unlisted addresses scored (out of fold) at or above the threshold, with behavioural evidence from this Mac. Also,
     without a score: addresses a type-limited list already proved are collection endpoints (sample["type_gap"]), which
-    still go out in the request types the list does not cover; the list, not the model, is the evidence for those."""
+    still go out in the request types the list does not cover; the list, not the model, is the evidence for those. Each
+    of those is the exact host the evidence was joined on, never the whole party: a sibling host may serve the same path."""
     exempt = never_learn()
-    picked = [{**s, "score": float(score)} for s, score in zip(samples, scores)
-              if (s.get("type_gap") or score >= threshold and s["label"] == 0 and not s["blocked"]) and not s["cut"] and s["path"] not in ("/", "")
-              and s["party"] not in exempt and s["party_sites"] >= min_sites and s["evidence"] > 0]
-    picked.sort(key=lambda s: (-s["score"], s["party"], s["path"]))
+    picked = []
+    for s, score in zip(samples, scores):
+        if s["cut"] or s["path"] in ("/", "") or s["party"] in exempt or s.get("evidence", 0) <= 0:
+            continue
+        if s.get("type_gap"):
+            picked += [{**s, "score": float(score), "address": f"{host}{s['path']}"}
+                       for host, sites in sorted(s["gap_hosts"].items()) if sites >= min_sites]
+        elif score >= threshold and s["label"] == 0 and not s["blocked"] and s["party_sites"] >= min_sites:
+            picked.append({**s, "score": float(score), "address": f"{s['party']}{s['path']}"})
+    picked.sort(key=lambda s: (-s["score"], s["party"], s["path"], s["address"]))
     return picked[:limit]
 
 
@@ -312,7 +346,7 @@ def tier_for(sample: dict) -> str:
 
 def record(db, picked: list[dict], metrics: dict, *, version: str, dry_run: bool = False) -> dict:
     """Tonight's predictions go to the store (the store-side shadow); `publish` decides what reaches the feeds."""
-    entries = [f"{s['party']}{s['path']}" for s in picked]
+    entries = [s.get("address") or f"{s['party']}{s['path']}" for s in picked]
     report = {"model": MODEL, "version": version, "metrics": metrics, "entries": [
         {"address": e, "score": round(s["score"], 4), "sites": s["party_sites"], "tier": tier_for(s)} for e, s in zip(entries, picked)]}
     if dry_run:
