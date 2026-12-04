@@ -5,8 +5,9 @@
  * frameworks themselves use (AdSense, Google Publisher Tag, Prebid, AMP, Taboola, Outbrain) or an
  * explicit "advertisement" label; never a word that ordinary content uses ("sponsored", "promo",
  * "banner"). Prefer class, id-prefix or tag-qualified attribute selectors: Chrome matches those from
- * a bucket, so the cost scales with matching elements, not with the whole page. No :has(), no
- * universal attribute selectors. MAX_SELECTORS caps the set; tests enforce both. */
+ * a bucket, so the cost scales with matching elements, not with the whole page. No broad :has()
+ * queries or universal attribute selectors; a few exact measured reservations use a native
+ * protected-descendant veto. MAX_SELECTORS caps the set. */
 (function (root) {
   "use strict";
   const isNode = typeof module !== "undefined" && module.exports;
@@ -22,6 +23,11 @@
     "rubiconproject.com", "pubmatic.com", "openx.net", "adform.net", "smartadserver.com", "bidswitch.net", "contextweb.com"]);
   const AD_FRAME_HOSTS = ["googleads.g.doubleclick.net", "securepubads.g.doubleclick.net", "ad.doubleclick.net",
     "tpc.googlesyndication.com", "pagead2.googlesyndication.com", "aax.amazon-adsystem.com", "s.amazon-adsystem.com", "ib.adnxs.com"];
+  // Measured repeated reservations (Food Network gallery, Taste of Home,
+  // Epicurious/Bon Appétit). Native CSS handles >25 identical empty slots
+  // without a per-element record; an explicit protected descendant vetoes it.
+  const GUARDED_RESERVATIONS = Object.freeze(["div.slide-ad-wrapper", "section.tp-display-ad", "div[class^=\"AdsSpacer-\"]", "div.ad.ad--hero.should-hold-space"]);
+  const RESERVATION_GUARD = ':not(:has(main,article,nav,header,footer,form,input,textarea,select,button,video,audio,dialog,iframe,frame,object,embed,a[href],h1,h2,h3,[role="navigation"],[role="search"],[contenteditable="true"]))';
   const GENERIC_SELECTORS = Object.freeze([
     // Google AdSense and Publisher Tag (GPT) slots.
     "ins.adsbygoogle",
@@ -45,16 +51,17 @@
     // Reserved wrappers, not general banners, players or content recommendations.
     "div.ad-slot-header__wrapper", "div.ad-slot__ad-wrapper", "div.ad-slot-dynamic", "div.ad-slot-top", "div.ad-slot-bottom",
     "div.ad-sticky-footer", "div.ad-sticky-slot", "div.ad-banner-wrapper", "div[data-ad-unit]",
+    ...GUARDED_RESERVATIONS,
   ]);
   const MAX_SELECTORS = 80;
 
   /** One stylesheet. Each selector is its own rule so a selector Chrome rejects cannot void the others. */
-  function stylesheet(selectors = GENERIC_SELECTORS) {
-    return selectors.slice(0, MAX_SELECTORS).map((s) => `${s}{display:none!important}`).join("\n");
-  }
+  const cssSelectors = (selectors = GENERIC_SELECTORS) => selectors.slice(0, MAX_SELECTORS).map(s =>
+    GUARDED_RESERVATIONS.includes(s) ? s + RESERVATION_GUARD : s);
+  function stylesheet(selectors = GENERIC_SELECTORS) { return cssSelectors(selectors).map((s) => `${s}{display:none!important}`).join("\n"); }
 
   // The real-site audit found these explicit, empty reservations after network
-  // blocking (CNN, Fox and USA Today's home/article). They are site rules, not
+  // blocking (CNN, Fox, USA Today, AOL, NPR and MSN). They are site rules, not
   // global class guesses; the runtime requires an ad-only shell before collapse.
   const REVIEWED_SITE_SLOTS = Object.freeze([
     ["cnn.com", ".ad-slot-header__wrapper"], ["cnn.com", ".ad-slot__ad-wrapper"],
@@ -62,9 +69,31 @@
     ["foxnews.com", ".vendor-unit"],
     ["usatoday.com", ".gnt_tb.gnt_tbb"], ["usatoday.com", ".gnt_tb.gnt_tbr"],
     ["usatoday.com", ".gnt_x__c.gnt_x__bvd"], ["usatoday.com", ".gnt_x__c.gnt_x__lbl.gnt_x__st"],
+    ["aol.com", "#m-banner-bannerAd"],
+    ["npr.org", "aside.ad-wrap"],
+    ["msn.com", "#displayAdCard"], ["msn.com", 'cs-responsive-card[id^="nativead"]'],
+    ["msn.com", "div.ad-banner-wrapper"], ["msn.com", ".native-ad-container"],
+    ["msn.com", ".consumption-page-banner-wrapper"],
   ]);
-  const reviewedSiteRules = () => REVIEWED_SITE_SLOTS.map(([host, selector]) => `${host}##${selector}`).join("\n");
+  // MSN's measured open components contain ads that a document-origin CSS
+  // sheet cannot reach. Admit only these observed root/selector pairs, not
+  // arbitrary imported rules inside every component on every site.
+  const MSN_PAID_TILE = ".me-stripe-tile-content:has(.me-stripe-title-subtitle:has-text(/^ad$/i))";
+  const REVIEWED_SHADOW = Object.freeze([
+    ["cs-responsive-feed-layout", "#displayAdCard", false],
+    ["cs-responsive-feed-layout", 'cs-responsive-card[id^="nativead"]', false],
+    ["entry-point", "div.ad-banner-wrapper", false],
+    ["views-native-ad", ".native-ad-container", false],
+    ["me-stripe-tile", MSN_PAID_TILE, true],
+  ]);
+  const reviewedSiteRules = () => [...REVIEWED_SITE_SLOTS.map(([host, selector]) => `${host}##${selector}`), `msn.com#?#${MSN_PAID_TILE}`].join("\n");
   const reviewedSlot = (host, selector) => REVIEWED_SITE_SLOTS.some(([scope, s]) => s === selector && matchesScope(host, scope));
+  const isShadowSite = host => matchesScope(host, "msn.com");
+  function shadowRule(host, shadowHostTag, selector) {
+    if (!isShadowSite(host)) return null;
+    const entry = REVIEWED_SHADOW.find(([tag, s]) => tag === shadowHostTag && s === selector);
+    return entry ? {paid: entry[2], collapseHost: entry[2]} : null;
+  }
 
   // Only a real URL hostname, or a GPT-owned id on a not-yet-loaded frame, can
   // establish that a frame is an ad. Unknown media/login/checkout frames stay.
@@ -92,7 +121,7 @@
   }
   const slotLabel = text => {
     const label = String(text || "").trim();
-    return label.length <= 100 && (/^(?:ad|ads|advertisements?|advertising|sponsored(?: content)?)(?:[\s:·-]+(?:ad|ads|advertisements?|advertising|sponsored(?: content)?))*$/i.test(label) ||
+    return label.length <= 100 && (/^(?:ad|ads|advertisements?|advertising|sponsored(?: content)?|sponsor message)(?:[\s:·-]+(?:ad|ads|advertisements?|advertising|sponsored(?: content)?|sponsor message))*$/i.test(label) ||
       /^advertisements?[\s:·–-]+scroll to continue(?: reading)?$/i.test(label));
   };
   function adClose(node) {
@@ -320,8 +349,8 @@
     return out;
   }
 
-  const api = Object.freeze({GENERIC_SELECTORS, MAX_SELECTORS, MAX_IMPORTED_RULES, MAX_SCOPE_NAMES, MAX_EXCEPTION_STEPS, stylesheet,
-    AD_FRAME_DOMAINS, adFrame, slotMarker, slotLabel, adClose, reviewedSiteRules, reviewedSlot,
+  const api = Object.freeze({GENERIC_SELECTORS, MAX_SELECTORS, MAX_IMPORTED_RULES, MAX_SCOPE_NAMES, MAX_EXCEPTION_STEPS, stylesheet, cssSelectors,
+    AD_FRAME_DOMAINS, adFrame, slotMarker, slotLabel, adClose, reviewedSiteRules, reviewedSlot, isShadowSite, shadowRule,
     normalizeScope, matchesScope, patternProgram, matchesPattern, parseHideException, importPolicy, scopedRules, hostScopedRules, genericIndex, genericMatches});
   if (isNode) module.exports = api;
   else root.EGCosmeticList = api;

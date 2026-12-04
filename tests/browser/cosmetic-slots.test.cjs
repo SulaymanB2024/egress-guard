@@ -56,6 +56,34 @@ test("observed publisher vendor and sticky reservations collapse without touchin
   today.t.flush(); assert.equal(today.hidden("sticky"), true); assert.equal(today.hidden("news-player"), false);
 });
 
+test("AOL's measured banner reservation may collapse in a header without suppressing its navigation", async () => {
+  const p = await page({host: "www.aol.com", markup: '<header><div id="m-banner-bannerAd" style="height:102px">Advertisement</div><nav><a id="news" href="/news">News</a></nav></header>'});
+  p.t.flush(); assert.equal(p.hidden("m-banner-bannerAd"), true); assert.equal(p.hidden("news"), false);
+});
+
+test("NPR's measured empty sponsor-message reservations collapse without hiding a story", async () => {
+  const p = await page({host: "www.npr.org", markup: '<aside class="ad-wrap" id="ad-centerstage-wrap" style="min-height:250px">Sponsor Message</aside><article id="story"><h1>Story</h1><p>Keep reading.</p></article>'});
+  p.t.flush(); assert.equal(p.hidden("ad-centerstage-wrap"), true); assert.equal(p.hidden("story"), false);
+});
+
+test("shadow admission is exact to the reviewed site, component root and selector", () => {
+  assert.ok(C.isShadowSite("www.msn.com"));
+  assert.equal(C.isShadowSite("msn.com.example"), false);
+  assert.deepEqual(C.shadowRule("www.msn.com", "cs-responsive-feed-layout", "#displayAdCard"), {paid: false, collapseHost: false});
+  assert.equal(C.shadowRule("www.msn.com", "unknown-component", "#displayAdCard"), null);
+  assert.equal(C.shadowRule("another.example", "cs-responsive-feed-layout", "#displayAdCard"), null);
+  assert.equal(C.shadowRule("www.msn.com", "me-stripe-tile", ".me-stripe-tile-content:has(a[href*=\"?\"] .me-stripe-title-subtitle)"), null);
+});
+
+test("repeated publisher reservations use bounded native CSS and a protected-descendant veto", () => {
+  const css = C.cssSelectors();
+  for (const selector of ["div.slide-ad-wrapper", "section.tp-display-ad", 'div[class^="AdsSpacer-"]', "div.ad.ad--hero.should-hold-space"]) {
+    const actual = css.find(s => s.startsWith(selector));
+    assert.ok(actual.includes(":not(:has(main,article,nav,header,footer,form,"));
+  }
+  assert.ok(!css.some(s=>s.includes("grid-layout--adrail")), "mixed editorial/ad-rail grid is not an ad slot");
+});
+
 test("imported selectors cannot hide links in navigation/header or named account, search and purchase controls", async () => {
   const data = compileCosmetics(["##.ambiguous", "nbcnews.com##.ambiguous"]);
   const p = await page({host: "www.nbcnews.com", data, markup: '<header><div class="ambiguous" id="header-links"><a href="/section">News</a></div></header><div role="navigation"><span class="ambiguous" id="nav-links">Sports</span></div><div class="ambiguous" id="login"><a href="/account/signin">Continue</a></div><div class="ambiguous" id="cart"><a role="button" aria-label="Add to cart">Buy</a></div><div class="ambiguous" id="search"><a href="/search?q=">Find</a></div><div class="ambiguous" id="ad">Paid placement</div>'});
