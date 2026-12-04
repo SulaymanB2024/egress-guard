@@ -11,6 +11,7 @@
 <header class="bar">
   <span class="mark" aria-hidden="true"></span>
   <span class="brand">Egress Guard</span>
+  <button type="button" class="btn quiet report-entry" id="report-open">Privacy report <span aria-hidden="true">›</span></button>
 </header>
 <div id="tabs" class="tabs" role="tablist" aria-label="Protection details" hidden>
   <button type="button" role="tab" id="tab-page" aria-controls="panel-page" aria-selected="true">This site</button>
@@ -33,20 +34,32 @@
     <button type="button" class="btn" id="prepare-site" hidden>Prepare this site</button>
   </div>
   <div id="page-view">
-    <div id="broke" class="callout" data-state="reduced" role="status" hidden>
-      <p><strong class="state-text">Page not working?</strong> <span id="broke-text"></span></p>
-      <button type="button" class="btn" id="broke-pause">Pause and reload</button>
-    </div>
     <p class="metric focal" id="focal">
-      <span class="value t-display" id="blocked-count">0</span>
-      <span class="label" id="blocked-unit">blocked on this page</span>
+      <span class="value t-display" id="blocked-count">–</span>
+      <span class="label" id="blocked-unit">Checking this page…</span>
     </p>
+    <dl class="site-breakdown" aria-label="Stops by kind">
+      <div><dt class="t-caption muted">Ads</dt><dd class="t-title num" id="ads-count">–</dd></div>
+      <div><dt class="t-caption muted">Trackers</dt><dd class="t-title num" id="tracker-count">–</dd></div>
+      <div><dt class="t-caption muted">Threats</dt><dd class="t-title num" id="threat-count">–</dd></div>
+    </dl>
+    <p class="t-caption muted outcome-note" id="kind-note" hidden></p>
+    <p class="t-caption muted outcome-note" id="hiding-note" hidden></p>
     <div id="rebuilt" class="callout" data-state="reduced" role="status" hidden>
       <p><strong class="state-text">Newer lists have been built.</strong> Reload Egress Guard in chrome://extensions to use them.</p>
     </div>
     <div id="policy-issue" class="callout" data-state="reduced" role="status" hidden>
       <p id="policy-note"></p>
       <button type="button" class="btn" id="policy-retry">Retry</button>
+    </div>
+    <section class="exposure" aria-labelledby="exposure-heading">
+      <h2 class="t-body strong" id="exposure-heading">What still gets through</h2>
+      <p class="t-caption muted" id="exposure-note">Not measured on this page.</p>
+      <p class="t-caption muted" id="allow-note" hidden></p>
+    </section>
+    <div id="broke" class="callout" data-state="reduced" role="status" hidden>
+      <p><strong class="state-text">Possible breakage.</strong> <span id="broke-text"></span></p>
+      <button type="button" class="btn" id="broke-pause">Pause and reload</button>
     </div>
     <div id="paused" class="callout" data-state="reduced" hidden>
       <p id="paused-text">Paused on this site</p>
@@ -55,7 +68,7 @@
     <p id="paused-note" class="paused-note t-caption muted" hidden>Malware and phishing blocking stays on.</p>
     <div class="control" id="protection">
       <div class="head" id="site-control">
-        <div><h2>Site protection</h2><p class="t-caption muted" id="mode-summary">Checking…</p></div>
+        <div><h2>Page not working?</h2><p class="t-caption muted" id="mode-summary">Checking…</p></div>
         <button type="button" class="btn" id="pause" aria-describedby="pause-desc" title="For 15 minutes: Relaxed level, no element hiding and no link or cookie cleaning on this site, and the page reloads. Malware and phishing blocking stays on.">Pause 15 min</button>
         <span id="pause-desc" hidden>Pauses protection on this site for 15 minutes and reloads the page. Malware and phishing blocking stays on.</span>
       </div>
@@ -164,9 +177,9 @@
     </details>
   </section>
   <section class="group" id="privacy-group" hidden>
-    <h2>Browser privacy</h2>
-    <p class="note t-caption muted">Speculative loading, WebRTC, third-party cookies and Chrome's own tracking settings for this profile.</p>
-    <button type="button" class="btn" id="privacy-open">Review browser privacy</button>
+    <h2>Privacy report</h2>
+    <p class="note t-caption muted">See your week, what the blocker learned, and Chrome's optional privacy controls.</p>
+    <button type="button" class="btn" id="privacy-open">Open privacy report</button>
   </section>
   <section class="group" id="learning-native-group" hidden>
     <h2>Local learning</h2>

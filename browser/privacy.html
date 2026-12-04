@@ -3,15 +3,81 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Browser privacy · Egress Guard</title>
+<title>Privacy report · Egress Guard</title>
 <link rel="stylesheet" href="ui.css">
 <link rel="stylesheet" href="privacy.css">
 </head>
 <body>
+<header class="report-bar">
+  <span class="mark" aria-hidden="true"></span><span class="t-body brand">Egress Guard</span>
+  <button type="button" class="btn quiet" id="show-controls">Privacy controls <span aria-hidden="true">↓</span></button>
+</header>
 <main class="privacy">
+  <header class="report-intro">
+    <h1 class="t-headline">Your privacy report</h1>
+    <p class="muted" id="report-period">Last 7 days · This Chrome profile</p>
+  </header>
+  <section class="report-section week-report" aria-labelledby="week-heading">
+    <div class="week-hero">
+      <div class="week-lead">
+        <p id="week-blocked" class="t-display num" title="Not recorded yet">–</p>
+        <h2 class="t-title" id="week-heading">Network stops recorded</h2>
+        <p class="muted report-detail" id="week-note">Reading local counts…</p>
+      </div>
+      <figure class="week-chart" id="week-chart" hidden>
+        <figcaption class="t-caption muted">Daily recorded stops</figcaption>
+        <ol id="week-days" class="week-days" aria-label="Recorded stops each day"></ol>
+      </figure>
+    </div>
+    <dl class="report-facts">
+      <div><dt>Ads and trackers</dt><dd id="week-ad-trackers">Not counted separately yet</dd></div>
+      <div><dt>Known threats stopped</dt><dd class="num" id="week-threats">Not recorded yet</dd></div>
+      <div><dt>Tracking links cleaned</dt><dd class="num" id="week-links">Not recorded yet</dd></div>
+      <div><dt>Tracking cookies removed</dt><dd class="num" id="week-cookies">Not recorded yet</dd></div>
+    </dl>
+  </section>
+  <div class="report-columns">
+    <section class="report-section" aria-labelledby="reaching-heading">
+      <h2 class="t-title" id="reaching-heading">What still gets through</h2>
+      <div class="report-reading">
+        <p class="t-caption muted" id="local-evidence-label">In this profile · Last 7 days</p>
+        <p class="t-headline num" id="local-receivers">Not recorded yet</p>
+        <p id="local-receivers-note" class="report-detail muted">Reading the local learning store…</p>
+      </div>
+      <div class="report-reading">
+        <p class="t-caption muted" id="lab-scope">Real-site lab test</p>
+        <p class="t-headline num" id="lab-receivers">Not measured yet</p>
+        <p class="report-detail muted" id="lab-note">A comparison with unmodified Chrome, separate from your browsing.</p>
+        <p class="t-caption muted" id="lab-source" hidden></p>
+      </div>
+    </section>
+    <section class="report-section" aria-labelledby="better-heading">
+      <h2 class="t-title" id="better-heading">Getting better</h2>
+      <div class="report-reading">
+        <p class="t-caption muted">Local learning</p>
+        <p class="t-headline num" id="learned-active">Not recorded yet</p>
+        <p class="report-detail muted" id="learned-note">Reading learned protections…</p>
+        <p class="report-detail" id="learned-change" hidden></p>
+      </div>
+      <div class="report-reading">
+        <p class="t-caption muted">Block lists</p>
+        <p class="t-headline num" id="lists-fresh">Not recorded yet</p>
+        <p class="report-detail muted" id="lists-note">Reading source dates…</p>
+        <p class="t-caption muted" id="lists-change">Lists added or removed since last week: not measured yet.</p>
+      </div>
+    </section>
+  </div>
+  <details class="report-disclosure" id="measurement">
+    <summary>How these numbers are counted</summary>
+    <p>Network stops are matched blocks or interceptions recorded by Chrome, not unique ads or companies. Mixed ad/tracker lists and other stops are included; known threats are a subset, not an additional total. Visual ad hiding is separate.</p>
+    <p>The learner retains bounded evidence of outgoing identifying traffic. It cannot verify that a server received it and does not observe every tracker. The lab tests a separate sample of websites, counting third parties that actually received an identifying request in that test.</p>
+    <p>Learning timestamps show recent changes to retained decisions, not a net change in protection from last week. List source dates describe the packaged snapshots, not when a list was added.</p>
+  </details>
+  <details class="report-disclosure profile-controls" id="profile-controls">
+    <summary id="profile-summary">Chrome privacy controls <span class="t-caption muted">Optional profile settings</span></summary>
+    <div class="profile-settings">
   <header>
-    <p class="t-caption muted">Egress Guard</p>
-    <h1 class="t-headline">Browser privacy</h1>
+    <h2 class="t-title">Manage Chrome privacy</h2>
     <p>Choose which Chrome settings Egress Guard should manage for this profile. Review the tradeoffs, then apply your choices.</p>
   </header>
   <p class="t-caption muted">These controls affect the browser profile across sites. Incognito can have separate overrides. They do not install a VPN, hide your public IP address or verify proxy routing.</p>
@@ -52,7 +118,11 @@
     <h2 id="signals-heading" class="t-title">Privacy signals and boundaries</h2>
     <p>Egress Guard’s request rules send Sec-GPC: 1. Its document script makes navigator.globalPrivacyControl agree with that header: it supplies the property where none exists and replaces Chrome’s own accessor when it reads false (Chrome itself sends no GPC). A value that is already true, or one that cannot be replaced, is kept; worker JavaScript is outside that script. This is an opt-out signal, not proof that a site honors it. Egress Guard changes Do Not Track only when you select Stop sending Do Not Track above, and only to turn it off.</p>
   </section>
+    </div>
+  </details>
+  <p class="t-caption muted report-foot">Counts are read from this Chrome profile. Learning stays on this computer. The lab result is a separate, dated test.</p>
 </main>
+<script src="core/weekly.js"></script>
 <script src="core/browser-privacy.js"></script>
 <script src="core/privacy-hardening.js"></script>
 <script src="privacy.js"></script>

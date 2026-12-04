@@ -8,26 +8,42 @@
 <link rel="stylesheet" href="welcome.css">
 </head>
 <body>
-<header class="bar"><span class="mark" aria-hidden="true"></span>Egress Guard</header>
+<header class="bar"><span class="mark" aria-hidden="true"></span>Egress Guard <a class="btn quiet report-entry" href="privacy.html">Privacy report <span aria-hidden="true">›</span></a></header>
 <main class="page welcome" id="check" data-state="neutral" aria-labelledby="title">
-  <div class="welcome-intro">
-    <p class="kind" role="status" aria-live="polite"><span class="dot hollow" id="check-dot" aria-hidden="true"></span><span id="check-word">Checking with Chrome…</span></p>
-    <h1 id="title" class="t-display">Checking protection</h1>
-    <p class="fact" id="check-fact">Asking Chrome which block lists are on.</p>
-  </div>
-
-  <section class="next-step" aria-labelledby="pin-h" id="pin">
-    <span class="step-number" aria-hidden="true">1</span>
-    <div>
-      <div class="step-heading"><h2 id="pin-h" class="t-title">Keep the shield in reach</h2><p class="status t-caption" id="pin-status" data-state="neutral"><span class="dot hollow" aria-hidden="true"></span><span class="word">Not pinned yet</span></p></div>
-      <p id="pin-how">Click the puzzle-piece button in Chrome’s toolbar, then the pin next to Egress Guard.</p>
+  <div class="welcome-body">
+    <div class="welcome-intro">
+      <p class="kind" role="status" aria-live="polite"><span class="dot hollow" id="check-dot" aria-hidden="true"></span><span id="check-word">Checking with Chrome…</span></p>
+      <h1 id="title" class="t-display">Checking protection</h1>
+      <p class="fact" id="check-fact">Asking Chrome which block lists are on.</p>
+      <p id="error" class="inline-error" role="alert" hidden></p>
+      <div class="actions"><button id="done" class="btn primary lg" type="button">Start browsing</button></div>
+      <p class="privacy-note t-caption muted">No account or subscription. Counts and learning stay on this computer.</p>
     </div>
-  </section>
-
-  <section class="next-step" aria-labelledby="browse-h">
-    <span class="step-number" aria-hidden="true">2</span>
-    <div><h2 id="browse-h" class="t-title">Browse as usual</h2><p>Ads and trackers are blocked, tracking is removed from links, and cookie prompts are rejected. The toolbar menu shows what happened on each site.</p></div>
-  </section>
+    <div class="welcome-guide">
+      <h2 class="t-title guide-heading">See your protection at work</h2>
+      <section class="next-step" aria-labelledby="pin-h" id="pin">
+        <span class="step-number" aria-hidden="true">1</span>
+        <div>
+          <div class="step-heading"><h3 id="pin-h" class="t-body">Pin the shield in Chrome</h3><p class="status t-caption" id="pin-status" data-state="neutral"><span class="dot hollow" aria-hidden="true"></span><span class="word">Not pinned yet</span></p></div>
+          <p id="pin-how">Click the puzzle-piece button in Chrome’s toolbar, then the pin next to Egress Guard.</p>
+        </div>
+      </section>
+      <section class="next-step" aria-labelledby="browse-h">
+        <span class="step-number" aria-hidden="true">2</span>
+        <div>
+          <div class="step-heading"><h3 id="browse-h" class="t-body">Check any site</h3></div>
+          <p>Open the shield for ads, trackers and threats stopped on that page. If a page breaks, choose Pause 15 min to reload with lighter protection.</p>
+        </div>
+      </section>
+      <section class="next-step" aria-labelledby="report-h">
+        <span class="step-number" aria-hidden="true">3</span>
+        <div>
+          <div class="step-heading"><h3 id="report-h" class="t-body">Follow your week</h3></div>
+          <p>Open <a class="text-link" href="privacy.html">the privacy report</a> to see recorded stops, identifier evidence and changes in learned protection.</p>
+        </div>
+      </section>
+    </div>
+  </div>
 
   <div class="welcome-details">
     <details class="settings-disclosure" id="choices">
@@ -60,9 +76,6 @@
     </details>
   </div>
 
-  <p id="error" class="inline-error" role="alert" hidden></p>
-  <div class="actions"><button id="done" class="btn primary lg" type="button">Start browsing</button></div>
-  <p class="privacy-note t-caption muted">No account. No subscription. Your browsing history and learned trackers stay on this computer.</p>
 </main>
 <script src="welcome.js"></script>
 </body>
