@@ -6,7 +6,7 @@
 //   node lab/run.mjs --rerender               rebuild the report from the latest saved run
 //   node lab/run.mjs --extension DIR --out r.json   as the privacy evaluation runner's "tracking" profile
 //   node lab/run.mjs --cost-study [--max-rounds N]   page-load cost of Standard against Chrome, to a 5% interval
-//   node lab/run.mjs --real-sites [--sites N] [--jobs 2] [--shots DIR] [--before DIR]   the real sites in lab/data/real-sites.json
+//   node lab/run.mjs --real-sites [--sites N] [--jobs 2] [--shots DIR] [--before DIR] [--resume FILE]   the real sites in lab/data/real-sites.json
 //   node lab/run.mjs --adversaries [--adversary fppro,browserscan] [--profiles N]   public tracker pages: same ID? bot gate
 //   node lab/run.mjs --behavior        input timing a page can measure, raw and through the macOS input shaper
 //
@@ -61,7 +61,7 @@ const COST_PAGE_HOSTS = ["www.googletagmanager.com", "www.google-analytics.com",
   "in.hotjar.com", "cdn.widgetly.test", "googleads.g.doubleclick.net", "ib.adnxs.com", "px.ads.linkedin.com"];
 
 function parseArgs(argv) {
-  const o = {configs: Object.keys(CONFIGS).filter((c) => !CONFIGS[c].before), before: null, ref: "HEAD", worktree: false, chrome: DEFAULT_CHROME, loads: 20, profiles: 3, maxRounds: 300, runs: DEFAULT_DIR, out: null, configsGiven: false, costStudy: false,
+  const o = {configs: Object.keys(CONFIGS).filter((c) => !CONFIGS[c].before), before: null, resume: null, ref: "HEAD", worktree: false, chrome: DEFAULT_CHROME, loads: 20, profiles: 3, maxRounds: 300, runs: DEFAULT_DIR, out: null, configsGiven: false, costStudy: false,
     report: path.join(CACHE, "report.html"), only: null, extension: null, rerender: false, realSites: false, sites: 0, settle: 6000, jobs: 1, shots: null, adversaries: false, adversaryNames: null, behavior: false};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], next = () => { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); return argv[++i]; };
@@ -70,6 +70,7 @@ function parseArgs(argv) {
     else if (a === "--worktree") o.worktree = true;
     else if (a === "--extension") o.extension = path.resolve(next());
     else if (a === "--before") o.before = path.resolve(next());
+    else if (a === "--resume") o.resume = path.resolve(next());
     else if (a === "--chrome") o.chrome = next();
     else if (a === "--loads") o.loads = Number(next());
     else if (a === "--profiles") o.profiles = Math.max(2, Number(next()));
@@ -224,6 +225,19 @@ async function runRealSites(options, extension, source, log) {
     sample: {date: sample.date, sites: sample.sites.length}, sites: [], stopped: null, ...(options.before ? {before: options.before} : {})};
   if (options.shots) fs.mkdirSync(options.shots, {recursive: true, mode: 0o700});
   const done = new Array(sites.length), leftovers = [];
+  // A run that stopped (disk) is finished later: sites an earlier record holds in every configuration are kept as they
+  // are, from the same build only.
+  if (options.resume) {
+    const earlier = JSON.parse(fs.readFileSync(options.resume, "utf8"));
+    if (JSON.stringify(earlier.source) !== JSON.stringify(source) || earlier.before !== record.before) throw new Error("--resume needs the same builds as the earlier run");
+    sites.forEach((site, i) => {
+      const had = earlier.sites.find((s) => s.url === site.url);
+      if (had && options.configs.every((n) => had.configs[n] && !had.configs[n].error)) done[i] = had;
+    });
+    record.chrome = earlier.chrome;
+    record.resumed = path.basename(options.resume);
+    log(`resuming: ${done.filter(Boolean).length} of ${sites.length} sites kept from ${record.resumed}`);
+  }
   let next = 0;
   const one = async (i) => {
     const site = sites[i], entry = {url: site.url, category: site.category, configs: {}};
@@ -248,6 +262,7 @@ async function runRealSites(options, extension, source, log) {
   // `jobs` sites at a time; each site's configurations run one after another, so they see the same conditions.
   await Promise.all(Array.from({length: options.jobs}, async () => {
     while (next < sites.length && !record.stopped) {
+      if (done[next]) { next++; continue; }
       const free = freeGB(CACHE);
       if (free < MIN_FREE_GB) { record.stopped = `free disk space fell to ${free} GB`; log(`stopping: ${record.stopped}`); break; }
       await one(next++);
