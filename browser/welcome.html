@@ -10,66 +10,59 @@
 <body>
 <header class="bar"><span class="mark" aria-hidden="true"></span>Egress Guard</header>
 <main class="page welcome" id="check" data-state="neutral" aria-labelledby="title">
-  <p class="kind" role="status" aria-live="polite"><span class="dot hollow" id="check-dot" aria-hidden="true"></span><span id="check-word">Checking with Chrome…</span></p>
-  <h1 id="title" class="t-display">Ads and trackers are blocked in Chrome</h1>
-  <p class="fact" id="check-fact">Asking Chrome which block lists are on.</p>
+  <div class="welcome-intro">
+    <p class="kind" role="status" aria-live="polite"><span class="dot hollow" id="check-dot" aria-hidden="true"></span><span id="check-word">Checking with Chrome…</span></p>
+    <h1 id="title" class="t-display">Checking protection</h1>
+    <p class="fact" id="check-fact">Asking Chrome which block lists are on.</p>
+  </div>
 
-  <section aria-labelledby="does-h">
-    <h2 id="does-h" class="t-title">What it does</h2>
-    <ul class="plain">
-      <li><strong>Blocks ads and trackers</strong> before they load.</li>
-      <li><strong>Says no to cookie prompts</strong>, then checks the site kept your answer.</li>
-      <li><strong>Takes tracking out of links</strong>, including links in email.</li>
-      <li><strong>Learns new trackers</strong> from what sites send, on this computer.</li>
-    </ul>
-  </section>
-
-  <section aria-labelledby="never-h">
-    <h2 id="never-h" class="t-title">What it never does</h2>
-    <ul class="plain">
-      <li><strong>Send what you browse anywhere.</strong> Everything it counts and learns stays on this computer.</li>
-      <li><strong>Ask for an account</strong>, an email address or a payment.</li>
-    </ul>
-  </section>
-
-  <section aria-labelledby="choices-h">
-    <h2 id="choices-h" class="t-title">Your choices</h2>
-    <p class="muted">Each one takes effect at once. The safe choice is already selected, and you can change any of them later in the toolbar menu.</p>
-    <div class="choice">
-      <div class="choice-head">
-        <h3 id="level-h">How strict</h3>
-        <div id="level" class="seg" role="group" aria-labelledby="level-h">
-          <button type="button" data-mode="standard" aria-pressed="true">Standard</button>
-          <button type="button" data-mode="strict" aria-pressed="false">Strict</button>
-        </div>
-      </div>
-      <p class="t-caption muted" id="level-note">Blocks ads and trackers and keeps sites working.</p>
+  <section class="next-step" aria-labelledby="pin-h" id="pin">
+    <span class="step-number" aria-hidden="true">1</span>
+    <div>
+      <div class="step-heading"><h2 id="pin-h" class="t-title">Keep the shield in reach</h2><p class="status t-caption" id="pin-status" data-state="neutral"><span class="dot hollow" aria-hidden="true"></span><span class="word">Not pinned yet</span></p></div>
+      <p id="pin-how">Click the puzzle-piece button in Chrome’s toolbar, then the pin next to Egress Guard.</p>
     </div>
-    <label class="choice">
-      <span class="choice-head"><span class="h3">Reject cookie prompts</span><input class="switch" type="checkbox" id="consent" checked aria-describedby="consent-note"></span>
-      <span class="t-caption muted" id="consent-note">Answers with Reject or “necessary only”, never Accept.</span>
-    </label>
-    <label class="choice">
-      <span class="choice-head"><span class="h3">Learn new trackers</span><input class="switch" type="checkbox" id="learning" checked aria-describedby="learning-note"></span>
-      <span class="t-caption muted" id="learning-note">A new tracker is watched for a week before anything is blocked, and undone if a site breaks.</span>
-    </label>
   </section>
 
-  <section aria-labelledby="pin-h" id="pin">
-    <h2 id="pin-h" class="t-title">Keep it in reach</h2>
-    <p class="status" id="pin-status" data-state="neutral"><span class="dot hollow" aria-hidden="true"></span><span class="word">Not pinned yet</span></p>
-    <p id="pin-how">Click the puzzle-piece button in Chrome’s toolbar, then the pin next to Egress Guard. Its menu shows what was blocked on each site.</p>
+  <section class="next-step" aria-labelledby="browse-h">
+    <span class="step-number" aria-hidden="true">2</span>
+    <div><h2 id="browse-h" class="t-title">Browse as usual</h2><p>Ads and trackers are blocked, tracking is removed from links, and cookie prompts are rejected. The toolbar menu shows what happened on each site.</p></div>
   </section>
 
-  <section aria-labelledby="broken-h">
-    <h2 id="broken-h" class="t-title">If a site stops working</h2>
-    <p>Open Egress Guard from the toolbar and choose <strong>Pause</strong>. The page reloads with lighter protection on that site for 15 minutes, and malware and phishing blocking stays on. When you reload a page just after something was blocked, the menu names what it was and offers the same fix.</p>
-  </section>
+  <div class="welcome-details">
+    <details class="settings-disclosure" id="choices">
+      <summary><span>Protection settings</span><span class="summary-value" id="choices-summary">Checking…</span></summary>
+      <div class="settings-content">
+        <p class="muted">These choices take effect at once. You can change them later in the toolbar menu.</p>
+        <div class="choice">
+          <div class="choice-head">
+            <h3 id="level-h">Protection level</h3>
+            <div id="level" class="seg" role="group" aria-labelledby="level-h">
+              <button type="button" data-mode="standard" aria-pressed="true">Standard</button>
+              <button type="button" data-mode="strict" aria-pressed="false">Strict</button>
+            </div>
+          </div>
+          <p class="t-caption muted" id="level-note">Blocks ads and trackers and keeps sites working.</p>
+        </div>
+        <label class="choice">
+          <span class="choice-head"><span class="h3">Reject cookie prompts</span><input class="switch" type="checkbox" id="consent" checked aria-describedby="consent-note"></span>
+          <span class="t-caption muted" id="consent-note">Answers with Reject or “necessary only”, never Accept.</span>
+        </label>
+        <label class="choice">
+          <span class="choice-head"><span class="h3">Learn new trackers</span><input class="switch" type="checkbox" id="learning" checked aria-describedby="learning-note"></span>
+          <span class="t-caption muted" id="learning-note">Learns on this computer. A new tracker is watched for a week before it acts, and undone if a site breaks.</span>
+        </label>
+      </div>
+    </details>
+    <details class="help-disclosure">
+      <summary>If a site stops working</summary>
+      <p>Open Egress Guard in the toolbar and choose <strong>Pause 15 min</strong>. The page reloads with lighter protection on that site. Malware and phishing blocking stays on. Choose <strong>Resume</strong> to turn full protection back on sooner.</p>
+    </details>
+  </div>
 
   <p id="error" class="inline-error" role="alert" hidden></p>
-  <div class="actions">
-    <button id="done" class="btn primary lg" type="button">Start browsing</button>
-  </div>
+  <div class="actions"><button id="done" class="btn primary lg" type="button">Start browsing</button></div>
+  <p class="privacy-note t-caption muted">No account. No subscription. Your browsing history and learned trackers stay on this computer.</p>
 </main>
 <script src="welcome.js"></script>
 </body>

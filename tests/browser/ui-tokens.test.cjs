@@ -128,8 +128,12 @@ async function popupWith(state, page = {site: "publisher.example", paused: false
   };
   if (options.chrome) browser.runtime.getManifest = () => ({manifest_version: 3});
   if (options.native) {
-    browser.permissions = {request: async value => { sent.push({type: "permission", value}); return true; }};
-    browser.runtime.sendNativeMessage = async (host, value) => { sent.push({type: "native", host, value}); return options.native; };
+    browser.permissions = {request: async value => { sent.push({type: "permission", value}); return options.permission !== false; }};
+    browser.runtime.sendNativeMessage = async (host, value) => {
+      sent.push({type: "native", host, value});
+      if (options.native instanceof Error) throw options.native;
+      return options.native;
+    };
   }
   const ctx = vm.createContext({document: doc, browser, ...(options.chrome ? {chrome: browser} : {}), console, close: () => {}});
   vm.runInContext(read("browser/popup.js"), ctx, {filename: "popup.js"});
@@ -216,6 +220,7 @@ test("runtime cosmetic failures and hard work caps reduce the page receipt, sour
 
 test("popup tabs follow the ARIA tabs pattern: one tab stop, arrows, Home and End select and focus", async () => {
   const p = await popupWith(STATE);
+  userClick(p.$("advanced-toggle"));
   const tab = (id) => p.$(`tab-${id}`);
   assert.equal(p.$("tabs").getAttribute("role"), "tablist");
   assert.equal(tab("page").getAttribute("aria-selected"), "true");
@@ -290,13 +295,39 @@ test("popup: protection levels are a segmented control; Pause and the default st
   userClick(modes[2]);
   await new Promise((r) => setImmediate(r));
   assert.ok(p.sent.some((m) => m.type === "set-mode" && m.mode === "strict"));
-  assert.equal(p.$("pause").className, "btn quiet", "Pause is quiet, not a fifth segment");
+  assert.equal(p.$("pause").parentNode.id, "site-control", "Pause is the site action, separate from advanced levels");
   assert.deepEqual(p.$("default-modes").childNodes.map((b) => b.textContent), ["Standard", "Strict"]);
   const ff = await popupWith({...STATE, mode: undefined, cleaning: undefined});
   assert.equal(ff.$("protection").hidden, true, "a build without levels (Firefox) shows none");
   assert.equal(ff.$("clean-item").hidden, true);
   assert.equal(ff.$("isolate-item").hidden, true);
   assert.equal(ff.text("status-word"), "Manual rules");
+});
+
+test("popup opens with one site action and keeps advanced choices reversible by keyboard", async () => {
+  const p = await popupWith(STATE);
+  assert.equal(p.$("tabs").hidden, true);
+  assert.equal(p.$("mode-options").hidden, true);
+  assert.equal(p.$("page-details").hidden, true);
+  assert.equal(p.$("advanced-toggle").getAttribute("aria-expanded"), "false");
+  assert.equal(p.text("mode-summary"), "Standard · Default");
+  userClick(p.$("advanced-toggle"));
+  assert.equal(p.$("tabs").hidden, false);
+  assert.equal(p.$("mode-options").hidden, false);
+  userClick(p.$("tab-settings"));
+  assert.equal(p.$("panel-settings").hidden, false);
+  const escape = event("keydown", {key: "Escape"});
+  p.doc.dispatchEvent(escape);
+  assert.ok(escape.defaultPrevented);
+  assert.equal(p.$("panel-page").hidden, false);
+  assert.equal(p.$("tabs").hidden, true);
+  assert.equal(p.$("advanced-toggle").getAttribute("aria-expanded"), "false");
+  assert.equal(p.doc.activeElement, p.$("advanced-toggle"));
+  assert.equal(p.sent.filter(message => message.type !== "popup-state").length, 0, "looking at settings changes no protection preference");
+  const broke = await popupWith({...STATE, suspect: {hosts: ["tracker-fixture.test"]}});
+  assert.equal(broke.$("broke").hidden, false);
+  assert.equal(broke.$("broke-pause").hidden, true, "the repair hint uses the one site Pause action");
+  assert.equal(broke.$("pause").hidden, false);
 });
 
 test("truncation: hostnames in the middle by whole labels; URLs keep the host and the last segment", async () => {
@@ -417,6 +448,40 @@ test("popup reports failed or pending built-in CSS instead of calling the page p
     assert.equal(p.text("status-word"), "Reduced");
     assert.match(p.text("generic-note"), /could not be applied|waiting for the browser/);
   }
+});
+
+test("local learning connects only after a gesture and accepts only the native learning capabilities", async () => {
+  const capabilities = {schema: 1, ok: true, product: "egress-guard", transport: "native", learning: true};
+  const p = await popupWith(STATE, undefined, {chrome: true, native: capabilities});
+  assert.equal(p.$("learning-native-group").hidden, false);
+  assert.equal(p.$("panel-settings").hidden, true);
+  assert.equal(p.sent.some(message => message.type === "native" || message.type === "permission"), false);
+  userClick(p.$("learning-native-connect"));
+  await new Promise(resolve => setImmediate(resolve));
+  const messages = p.sent.filter(message => ["permission", "native"].includes(message.type));
+  assert.deepEqual(messages.map(message => message.type), ["permission", "native"]);
+  assert.equal(messages[1].host, "org.egress_guard.learning");
+  assert.equal(messages[1].value.schema, 1);
+  assert.equal(messages[1].value.command, "capabilities");
+  assert.equal(p.text("learning-native-note"), "Connected. Browser learning stays on this Mac.");
+  assert.equal(p.$("learning-native-connect").disabled, false);
+  for (const native of [{...capabilities, schema: 2}, {...capabilities, product: "other"},
+    {...capabilities, transport: "http"}, {...capabilities, learning: false}, {schema: 1, ok: true, status: {}},
+    new Error("private-user-path /secret/session")]) {
+    const invalid = await popupWith(STATE, undefined, {chrome: true, native});
+    userClick(invalid.$("learning-native-connect"));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(invalid.text("learning-native-note"), "Local learning is not connected. Browser protection continues.");
+    assert.doesNotMatch(invalid.text("learning-native-note"), /private|secret|Proxy ready|receipt/);
+    assert.equal(invalid.$("learning-native-connect").disabled, false);
+  }
+  const denied = await popupWith(STATE, undefined, {chrome: true, native: capabilities, permission: false});
+  userClick(denied.$("learning-native-connect"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(denied.sent.some(message => message.type === "native"), false);
+  assert.equal(denied.text("learning-native-note"), "Local learning is not connected. Browser protection continues.");
+  const ff = await popupWith(STATE);
+  assert.equal(ff.$("learning-native-group").hidden, true);
 });
 
 test("Chrome browser alias keeps review visible and native receipts are read only after a permission gesture", async () => {

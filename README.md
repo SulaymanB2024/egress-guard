@@ -1,6 +1,6 @@
 # Egress Guard
 
-Blocks ads and trackers in Chrome. Everything happens on your computer: no account, nothing sent anywhere.
+Blocks ads and trackers in Chrome. No account. Blocking and browser learning run on your computer.
 
 - **Blocks ads and trackers** before they load, from well-known public block lists.
 - **Says no to cookie prompts** for you, then checks the site kept your answer.
@@ -11,6 +11,10 @@ Blocks ads and trackers in Chrome. Everything happens on your computer: no accou
 
 Egress Guard is free and open source (MIT). It is an early release: it works well day to day, and some advanced
 features are still being tested.
+
+![Current Chrome popup and first-run page, using a synthetic example](docs/design/review/current/product-overview.png)
+
+[See the current phone and desktop comparison](docs/design/review/current/index.html).
 
 ## Install in Chrome
 
@@ -23,8 +27,8 @@ You need Chrome 145 or newer on a Mac, Windows or Linux computer. It takes about
 3. **Turn on Developer mode** with the switch in the top-right corner.
 4. **Click Load unpacked** and choose the folder you unzipped.
 
-A welcome page opens and checks with Chrome that every block list is on. It offers three choices, each already set
-to the safe answer, and shows how to pin the shield to your toolbar.
+A welcome page checks that the block lists are on and shows how to pin the shield. Protection is ready to use;
+optional choices are under **Settings**.
 
 Egress Guard is not in the Chrome Web Store, so Chrome loads it this way. Chrome may remind you at startup that a
 developer-mode extension is installed; that is expected.
@@ -37,8 +41,7 @@ Click the shield in Chrome's toolbar on any site:
   prompts, tracking links.
 - **Pause** relaxes protection on this site for 15 minutes when something there doesn’t work. Malware and phishing
   blocking stays on.
-- **Learning** shows the trackers Egress Guard has found by itself, which ones are still on trial and which are
-  blocking, with **Allow** on each.
+- **Details & settings** opens the protection levels, activity, and learned trackers. Each learned tracker has an **Allow** action.
 
 If a site is dangerous (on a malware or phishing list), Chrome shows Egress Guard's warning page instead of loading it.
 
@@ -51,8 +54,16 @@ If a site is dangerous (on a malware or phishing list), Chrome shows Egress Guar
 ## What stays private
 
 The block lists ship inside the extension; nothing is looked up online while you browse. What Egress Guard counts and
-learns stays in your Chrome profile. If you also run the Mac proxy below, the companion shares its learning with
-that proxy on the same computer, and only after the proxy has identified itself.
+learns stays in your Chrome profile. Optional sharing with the Mac learner uses a separately registered native
+messaging host for your exact extension ID, after you connect it in Settings. Aggregates never use the system proxy.
+Common path identifiers are redacted before storage; query and cookie values are not included.
+
+Domain learning also runs locally by default. Optional external DNS enrichment requires permission for each exact
+hostname, excludes known private destinations and internal namespaces before lookup, and supports your chosen HTTPS
+resolver or `--no-enrichment`. Block-list updates download public lists. See the [data flow and setup](docs/privacy-data-flow.md).
+
+Egress Guard blocks listed fingerprinting vendors. It does not make a browser anonymous: remaining fingerprint
+surfaces can link visits, and some cache identifiers survive cookie clearing. See the [tested limits](docs/browser-companion-limits.md).
 
 ## Protect the whole Mac (optional)
 

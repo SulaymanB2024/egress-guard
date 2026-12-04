@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Egress Guard</title>
 <link rel="stylesheet" href="ui.css">
 <link rel="stylesheet" href="popup.css">
@@ -9,10 +10,9 @@
 <body>
 <header class="bar">
   <span class="mark" aria-hidden="true"></span>
-  <span id="site" class="site host">Loading…</span>
-  <p id="status" class="status" data-state="neutral"><span class="dot hollow" id="status-dot" aria-hidden="true"></span><span class="word" id="status-word">Checking…</span></p>
+  <span class="brand">Egress Guard</span>
 </header>
-<div id="tabs" class="tabs" role="tablist" aria-label="Popup sections">
+<div id="tabs" class="tabs" role="tablist" aria-label="Protection details" hidden>
   <button type="button" role="tab" id="tab-page" aria-controls="panel-page" aria-selected="true">This site</button>
   <button type="button" role="tab" id="tab-blocked" aria-controls="panel-blocked" aria-selected="false" tabindex="-1">Blocked <span class="count" id="blocked-tab-count"></span></button>
   <button type="button" role="tab" id="tab-learning" aria-controls="panel-learning" aria-selected="false" tabindex="-1">Learning</button>
@@ -23,6 +23,10 @@
 <p id="error" class="inline-error" role="alert" hidden></p>
 
 <section id="panel-page" class="panel" role="tabpanel" aria-labelledby="tab-page">
+  <div class="site-heading">
+    <p id="site" class="site host">Loading…</p>
+    <p id="status" class="status t-headline" data-state="neutral" role="status"><span class="dot hollow" id="status-dot" aria-hidden="true"></span><span class="word" id="status-word">Checking…</span></p>
+  </div>
   <p id="cause" class="cause t-caption" role="status" data-state="reduced" hidden><span id="cause-text"></span> <button type="button" class="link" id="cause-more">Details</button></p>
   <div id="strict-preparation" class="callout" data-state="reduced" role="status" hidden>
     <p id="preparation-note"></p>
@@ -37,10 +41,6 @@
       <span class="value t-display" id="blocked-count">0</span>
       <span class="label" id="blocked-unit">blocked on this page</span>
     </p>
-    <p id="who" class="who t-caption muted" hidden></p>
-    <ul id="stopped" class="list stopped" aria-label="What was stopped"></ul>
-    <p id="stopped-more" class="t-caption muted" hidden><button type="button" class="link" id="stopped-all"></button></p>
-    <p id="consent-line" class="status consent-line t-caption" role="status" data-state="neutral" hidden></p>
     <div id="rebuilt" class="callout" data-state="reduced" role="status" hidden>
       <p><strong class="state-text">Newer lists have been built.</strong> Reload Egress Guard in chrome://extensions to use them.</p>
     </div>
@@ -54,16 +54,26 @@
     </div>
     <p id="paused-note" class="paused-note t-caption muted" hidden>Malware and phishing blocking stays on.</p>
     <div class="control" id="protection">
-      <div class="head">
-        <h2 id="mode-h">Protection on this site</h2>
-        <button type="button" class="btn quiet" id="pause" aria-describedby="pause-desc" title="For 15 minutes: Relaxed level, no element hiding and no link or cookie cleaning on this site, and the page reloads. Malware and phishing blocking stays on.">Pause</button>
+      <div class="head" id="site-control">
+        <div><h2>Site protection</h2><p class="t-caption muted" id="mode-summary">Checking…</p></div>
+        <button type="button" class="btn" id="pause" aria-describedby="pause-desc" title="For 15 minutes: Relaxed level, no element hiding and no link or cookie cleaning on this site, and the page reloads. Malware and phishing blocking stays on.">Pause 15 min</button>
         <span id="pause-desc" hidden>Pauses protection on this site for 15 minutes and reloads the page. Malware and phishing blocking stays on.</span>
       </div>
-      <div id="modes" class="seg" role="group" aria-labelledby="mode-h"></div>
+      <div id="mode-options" class="mode-options" hidden>
+        <h2 id="mode-h">Protection level</h2>
+        <div id="modes" class="seg" role="group" aria-labelledby="mode-h"></div>
+      </div>
       <p id="isolation-note" class="note t-caption muted" role="status" hidden></p>
       <p id="worker-note" class="note t-caption muted" role="status" hidden></p>
     </div>
-    <p id="glance-line" class="glance t-caption muted" hidden><button type="button" class="link" id="glance"></button></p>
+    <div id="page-details" class="page-details" hidden>
+      <h2 class="detail-heading">What happened on this page</h2>
+      <p id="who" class="who t-caption muted" hidden></p>
+      <ul id="stopped" class="list stopped" aria-label="What was stopped"></ul>
+      <p id="stopped-more" class="t-caption muted" hidden><button type="button" class="link" id="stopped-all"></button></p>
+      <p id="consent-line" class="status consent-line t-caption" role="status" data-state="neutral" hidden></p>
+      <p id="glance-line" class="glance t-caption muted" hidden><button type="button" class="link" id="glance"></button></p>
+    </div>
   </div>
   <div id="unsupported" class="empty" hidden>
     <p class="t-title" id="unsupported-title">Browser pages can't be filtered</p>
@@ -158,6 +168,11 @@
     <p class="note t-caption muted">Speculative loading, WebRTC, third-party cookies and Chrome's own tracking settings for this profile.</p>
     <button type="button" class="btn" id="privacy-open">Review browser privacy</button>
   </section>
+  <section class="group" id="learning-native-group" hidden>
+    <h2>Local learning</h2>
+    <p id="learning-native-note" class="note t-caption muted" role="status">Connect learning with the local Egress Guard app.</p>
+    <button type="button" class="btn" id="learning-native-connect">Connect local learning</button>
+  </section>
   <section class="group" id="native-group" hidden>
     <h2>Local proxy</h2>
     <p id="native-note" class="note t-caption muted" role="status">Check the installed proxy’s policy, transport and logging receipts. This does not prove that this browser uses the proxy.</p>
@@ -165,6 +180,9 @@
   </section>
 </section>
 </main>
+<footer class="popup-footer">
+  <button type="button" id="advanced-toggle" class="advanced-toggle" aria-expanded="false" aria-controls="tabs mode-options page-details"><span id="advanced-label">Details &amp; settings</span><span class="disclosure-arrow" aria-hidden="true">⌄</span></button>
+</footer>
 <script src="popup.js"></script>
 </body>
 </html>

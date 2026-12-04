@@ -1,42 +1,37 @@
-/* Popup: 360 wide, one 328 column on 16 gutters; height follows content within a 520 budget.
-   Header (48) and tabs (36 + 1) stay put; the panel below scrolls only when a second-level list is long.
-   Layout follows docs/design/mockups/popup.html; every value is a token. */
-:root { --popup-w: 360px; --popup-h: 520px; --bar-h: 48px; --tabs-h: 37px; }
+/* A quiet site summary first. Advanced controls are disclosed, never removed. */
+:root { --popup-w: 360px; --popup-h: 560px; --bar-h: 48px; --tabs-h: 44px; --footer-h: 48px; }
 html { overflow-x: hidden; }
-body { width: var(--popup-w); }
+body { width: min(var(--popup-w), 100vw); background: var(--raised); }
+.bar { display: flex; align-items: center; gap: var(--s2); height: var(--bar-h); padding: 0 var(--s5); }
+.bar .mark { width: 12px; height: 14px; }
+.brand { font-size: var(--t-caption); line-height: var(--lh-caption); font-weight: var(--w-strong); color: var(--muted); }
 
-/* Header: brand mark, site host (mono, truncated by label), status dot and word. */
-.bar { display: flex; align-items: center; gap: var(--s2); height: var(--bar-h); padding: 0 var(--s4); }
-.bar .site { flex: 1; min-width: 0; font-weight: var(--w-strong); white-space: nowrap; overflow: hidden; }
-.bar .status { flex: none; font-size: var(--t-caption); line-height: var(--lh-caption); }
-
-/* Tabs: the ARIA tabs pattern on buttons, drawn exactly as .tabs a in the tokens. */
-.tabs { padding: 0 var(--s4); }
-.tabs [role="tab"] { display: inline-flex; align-items: center; gap: var(--s1); min-height: 36px; padding: 0; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px;
-  background: transparent; color: var(--muted); font: var(--w-regular) var(--t-body)/var(--lh-body) var(--font-sans); white-space: nowrap; cursor: pointer; }
+.tabs { padding: 0 var(--s5); gap: var(--s4); }
+.tabs [role="tab"] { display: inline-flex; align-items: center; gap: var(--s1); min-height: var(--tabs-h); padding: 0; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px;
+  background: transparent; color: var(--muted); font: var(--w-regular) var(--t-caption)/var(--lh-caption) var(--font-sans); white-space: nowrap; cursor: pointer; }
 .tabs [role="tab"][aria-selected="true"] { color: var(--ink); font-weight: var(--w-strong); border-bottom-color: var(--ink); }
 .tabs [role="tab"]:hover { color: var(--ink); }
 .tabs .count:empty { display: none; }
 
-main { max-height: calc(var(--popup-h) - var(--bar-h) - var(--tabs-h)); overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; }
-main > .inline-error { padding: var(--s3) var(--s4) 0; }
-.panel { display: flex; flex-direction: column; padding: var(--s4) var(--s4) var(--s4); }
-#panel-page { padding-top: var(--s4); }
-
-/* This site: the cause of a reduced status first, then the focal number, who it came from, and what was stopped
-   and why (one row per reason, count on the right), then the one control. */
+main { max-height: calc(var(--popup-h) - var(--bar-h) - var(--footer-h)); overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; }
+body[data-advanced="true"] main { max-height: calc(var(--popup-h) - var(--bar-h) - var(--tabs-h) - var(--footer-h)); }
+main > .inline-error { padding: var(--s3) var(--s5) 0; }
+.panel { display: flex; flex-direction: column; padding: var(--s4) var(--s5) var(--s5); }
+.site-heading { display: flex; flex-direction: column; gap: var(--s2); margin-bottom: var(--s5); }
+.site { color: var(--muted); overflow: hidden; white-space: nowrap; }
+.site-heading .status { gap: var(--s2); font-weight: var(--w-strong); }
+.site-heading .status[data-state="protected"] { --state: var(--ink); }
+.site-heading .dot { width: 8px; height: 8px; }
 .cause { margin-bottom: var(--s3); color: var(--state); }
-/* The unit sits on the number's baseline, not under it: one line less above the reasons. */
-.focal { flex-direction: row; flex-wrap: wrap; align-items: baseline; column-gap: var(--s2); row-gap: 0; }
-.focal .label { font-size: var(--t-body); line-height: var(--lh-body); color: var(--muted); }
-.who { margin-top: var(--s1); }
+.focal { flex-direction: row; flex-wrap: wrap; align-items: baseline; column-gap: var(--s3); row-gap: 0; }
+.focal .label { max-width: 22ch; font-size: var(--t-body); line-height: var(--lh-body); color: var(--muted); }
+.who { margin-top: var(--s1); overflow-wrap: anywhere; }
 .stopped { margin-top: var(--s3); }
-/* Two-line rows at 44: the reason list must leave the level control above the fold at 520. */
-.panel .stopped .row { min-height: 44px; padding-block: var(--s1); }
+.panel .stopped .row { min-height: var(--hit-touch); padding-block: var(--s2); }
 .stopped:empty { display: none; }
 .stopped .row .trail { color: var(--ink); }
 .stopped .row[data-state="threat"] .line1, .stopped .row[data-state="threat"] .trail { color: var(--state); font-weight: var(--w-strong); }
-#stopped-more { margin-top: var(--s1); }
+#stopped-more { margin-top: var(--s2); }
 .link { display: inline; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer;
   text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
 .link:hover { text-decoration-color: currentColor; }
@@ -44,13 +39,29 @@ main > .inline-error { padding: var(--s3) var(--s4) 0; }
 .callout p { color: var(--ink); }
 .callout .host { overflow-wrap: anywhere; }
 #broke:not([hidden]) { margin-top: 0; margin-bottom: var(--s4); flex-direction: column; align-items: flex-start; gap: var(--s2); }
-.control { margin-top: var(--s5); display: flex; flex-direction: column; gap: var(--s2); }
-.callout:not([hidden]) ~ .control { margin-top: var(--s5); }
-.paused-note { margin-top: var(--s1); }
+#strict-preparation:not([hidden]) { margin-top: 0; margin-bottom: var(--s4); flex-direction: column; align-items: flex-start; gap: var(--s2); }
+#preparation-note { font-size: var(--t-caption); line-height: var(--lh-caption); }
+.control { margin-top: var(--s5); display: flex; flex-direction: column; gap: var(--s3); }
+.control .head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: var(--hit-touch); padding: var(--s3); border-radius: var(--r-surface); background: var(--paper); }
+.control h2, .detail-heading, .group > h2 { font-size: var(--t-body); line-height: var(--lh-body); font-weight: var(--w-strong); }
+.control .head h2 { font-weight: var(--w-regular); }
+#mode-summary { margin-top: var(--s1); }
+#pause { flex: none; min-height: var(--hit-touch); }
+.mode-options { display: flex; flex-direction: column; gap: var(--s2); padding-top: var(--s3); }
+.seg button { min-height: var(--hit-touch); }
 .seg button[disabled] { cursor: default; }
-.control .head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: var(--hit); }
-.control h2, .group > h2 { font-size: var(--t-body); line-height: var(--lh-body); font-weight: var(--w-strong); }
+.paused-note { margin-top: var(--s2); }
+#paused { background: var(--paper); padding: var(--s3); border-radius: var(--r-surface); }
+#paused p { max-width: 20ch; }
+#resume { min-height: var(--hit-touch); }
 #unsupported { padding-top: 0; }
+.page-details { margin-top: var(--s5); }
+.popup-footer { border-top: 1px solid var(--line); }
+.advanced-toggle { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: var(--footer-h); padding: var(--s3) var(--s5); border: 0; background: transparent; color: var(--muted); cursor: pointer; font: var(--w-regular) var(--t-caption)/var(--lh-caption) var(--font-sans); text-align: left; }
+.advanced-toggle:hover { background: var(--paper); color: var(--ink); }
+.advanced-toggle:focus-visible { outline-offset: -4px; }
+.disclosure-arrow { font-size: var(--t-title); color: var(--ink); }
+.advanced-toggle[aria-expanded="true"] .disclosure-arrow { transform: rotate(180deg); }
 
 /* Second level: groups of one list each. */
 .group + .group, .empty + .group, .group + .empty { margin-top: var(--s5); }

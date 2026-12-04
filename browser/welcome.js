@@ -1,5 +1,5 @@
-/* First-run page: shows that Chrome has the block lists switched on (read back from Chrome, not assumed), offers the
- * three choices people make, each already set to the safe answer and applied the moment it changes, and checks
+/* First-run page: confirms the block lists read back from Chrome, then shows pinning and browsing.
+ * Three immediate settings stay available behind a disclosure. It also checks
  * whether the toolbar button is pinned. Chrome only; the worker accepts these messages only from this page. */
 (function (root) {
   "use strict";
@@ -19,15 +19,19 @@
   function showError(message) { $("error").textContent = message || ""; $("error").hidden = !message; }
 
   function renderCheck(check) {
-    const state = !check ? "neutral" : check.state === "on" ? "protected" : check.state === "checking" ? "neutral" : "reduced";
+    const waiting = !check || check.state === "checking";
+    const unavailable = check && check.state === "unavailable";
+    const state = waiting ? "neutral" : check.state === "on" ? "protected" : "reduced";
     $("check").setAttribute("data-state", state);
     $("check-dot").className = state === "neutral" ? "dot hollow" : "dot";
-    $("check-word").textContent = state === "protected" ? "Protection is on" : state === "reduced" ? "Protection is partly on" : "Checking with Chrome…";
-    $("title").textContent = state === "reduced" ? "Some block lists are not on yet" : "Ads and trackers are blocked in Chrome";
-    $("check-fact").textContent = !check || check.state === "checking"
+    $("check-word").textContent = waiting ? "Checking with Chrome…" : unavailable ? "Not confirmed" : state === "protected" ? "Confirmed by Chrome" : "Needs attention";
+    $("title").textContent = waiting ? "Checking protection" : unavailable ? "Couldn’t check protection" : state === "protected" ? "Protection is on." : "Some protection is not on yet";
+    $("check-fact").textContent = waiting
       ? "Asking Chrome which block lists are on."
+      : unavailable
+      ? "Egress Guard could not read Chrome’s current protection state. Reload this page to try again."
       : check.state === "on"
-      ? `Chrome confirms all ${fmt(check.enabled)} block lists are on${check.entries ? `, covering ${fmt(check.entries)} ad, tracker and threat addresses` : ""}.`
+      ? `Chrome confirms all ${fmt(check.enabled)} protection lists are active. Ads, trackers and known threats are blocked as you browse.`
       : `Chrome reports ${fmt(check.enabled)} of ${fmt(check.expected)} block lists on.${check.missing && check.missing.length ? ` Missing: ${check.missing.join(", ")}.` : ""} Reload Egress Guard in chrome://extensions.`;
   }
 
@@ -38,6 +42,7 @@
     $("consent").checked = state.consent === true;
     $("learning").checked = state.learning === true;
     $("learning").disabled = state.learning === null;
+    $("choices-summary").textContent = level === "strict" ? "Strict" : "Standard";
   }
 
   async function refresh() {
@@ -64,7 +69,7 @@
     $("pin-status").querySelector(".word").textContent = pinned ? "Pinned" : "Not pinned yet";
     $("pin-how").textContent = pinned
       ? "Click the shield in the toolbar to see what was blocked on each site."
-      : "Click the puzzle-piece button in Chrome’s toolbar, then the pin next to Egress Guard. Its menu shows what was blocked on each site.";
+      : "Click the puzzle-piece button in Chrome’s toolbar, then the pin next to Egress Guard.";
     // Chrome sends no event when the user pins an extension; look again while this page is in view.
     clearTimeout(pinTimer);
     if (!pinned && document.visibilityState === "visible") pinTimer = setTimeout(checkPinned, 1500);
@@ -88,6 +93,7 @@
         const state = await refresh();
         if (!state.check || state.check.state !== "checking") return;
       } catch (error) {
+        renderCheck({state: "unavailable"});
         showError(error.message);
         return;
       }
