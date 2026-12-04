@@ -249,11 +249,8 @@
     if (sanitation.bounce) out.push({id: id + 1, priority: PRIORITY.candidateHeaders,
       action: {type: "modifyHeaders", requestHeaders: [{header: "cookie", operation: "remove"}], responseHeaders: [{header: "set-cookie", operation: "remove"}]},
       condition: {...allow.condition}});
-    if (sanitation.referrer) {
-      const baseline = compilePrivacy().referrer[0];
-      out.push({id: id + 2, priority: PRIORITY.candidateHeaders, action: baseline.action,
-        condition: {...allow.condition, responseHeaders: baseline.condition.responseHeaders}});
-    }
+    if (sanitation.referrer) out.push({id: id + 2, priority: PRIORITY.candidateHeaders, action: REFERRER_BASELINE.action,
+      condition: {...allow.condition, responseHeaders: REFERRER_BASELINE.condition.responseHeaders}});
     return out;
   }
 
@@ -296,6 +293,9 @@
     "links.iterable.com", "braze.com", "e.customeriomail.com", "track.customer.io", "click.pstmrk.it", "shareasale.com",
     "anrdoezrs.net", "jdoqocy.com", "tkqlhce.com", "dpbolvw.net", "kqzyfj.com", "awin1.com", "pjtra.com", "pntrs.com", "pntra.com", "gopjn.com",
     "go.skimresources.com", "redirectingat.com", "linksynergy.com", "click.linksynergy.com", "prf.hn", "evyy.net", "sjv.io", "pxf.io", "ojrq.net"]);
+  // Bounce stripping never touches payment, sign-in and console hosts, even when an upstream list names them.
+  const BOUNCE_KEEP_OUT = Object.freeze([...new Set([...FUNCTIONAL_HOSTS, ...params.EXCLUDED_HOSTS])].sort());
+  const coveredBy = (name, list) => list.some((d) => name === d || name.endsWith(`.${d}`));
   const MODE_BASE = 500000;   // dynamic rule ids for site modes; user rules start at 1
 
   /**
@@ -466,11 +466,9 @@
   function compilePrivacy({trackerDomains = [], bounceDomains = [], chunk = DEFAULT_CHUNK} = {}) {
     const strip = {type: "modifyHeaders", requestHeaders: [{header: "cookie", operation: "remove"}], responseHeaders: [{header: "set-cookie", operation: "remove"}]};
     const functional = new Set(FUNCTIONAL_HOSTS);
-    const coveredBy = (name, list) => list.some((d) => name === d || name.endsWith(`.${d}`));
     // The click-through list comes from an unpinned upstream file: only subdomains are taken (a bare registrable
     // domain would strip the cookies of a whole site's navigations), and never a payment, sign-in or console host.
-    const keepOut = [...FUNCTIONAL_HOSTS, ...params.EXCLUDED_HOSTS];
-    const bounceNames = bounceDomains.filter((d) => hosts.normalizeHost(d) === d && hosts.siteOf(d) && hosts.siteOf(d) !== d && !coveredBy(d, keepOut));
+    const bounceNames = bounceDomains.filter((d) => hosts.normalizeHost(d) === d && hosts.siteOf(d) && hosts.siteOf(d) !== d && !coveredBy(d, BOUNCE_KEEP_OUT));
     let cid = 1, bid = 1;
     return {
       // Third-party requests to tracker hosts that are not blocked outright (social and ad hosts that embeds need,
@@ -481,15 +479,34 @@
       // Opaque redirectors (short links, email click trackers, disguised click-through subdomains): the hop still
       // happens, but the redirector can neither read nor set a cookie on the way through.
       bounce: chunks(minimize([...BOUNCE_HOSTS, ...bounceNames]), chunk).map((part) => ({id: bid++, priority: PRIORITY.clean,
-        action: strip, condition: {requestDomains: part, excludedRequestDomains: [...new Set(keepOut)].sort(), resourceTypes: ["main_frame", "sub_frame"]}})),
+        action: strip, condition: {requestDomains: part, excludedRequestDomains: [...BOUNCE_KEEP_OUT], resourceTypes: ["main_frame", "sub_frame"]}})),
       gpc: [{id: 1, priority: PRIORITY.gpc, action: {type: "modifyHeaders", requestHeaders: [{header: "sec-gpc", operation: "set", value: "1"}]},
         condition: {resourceTypes: ["main_frame", ...SUBRESOURCE_TYPES]}}],
-      referrer: [{id: 1, priority: PRIORITY.clean,
-        action: {type: "modifyHeaders", responseHeaders: [{header: "referrer-policy", operation: "set", value: "strict-origin-when-cross-origin"}]},
-        condition: {resourceTypes: ["main_frame", "sub_frame"],
-          responseHeaders: [{header: "referrer-policy", values: ["*unsafe-url", "*no-referrer-when-downgrade", "origin-when-cross-origin", "*, origin-when-cross-origin", "*,origin-when-cross-origin"]}]}}],
+      referrer: compileReferrer(),
       beacons: [{id: 1, priority: PRIORITY.hand, action: {type: "block"}, condition: {domainType: "thirdParty", resourceTypes: ["ping"]}}],
     };
+  }
+
+  /** The referrer baseline: a page or frame whose Referrer-Policy would send full addresses cross-site gets Chrome's
+   *  default (strict-origin-when-cross-origin) instead; stricter policies are left alone. */
+  function compileReferrer() {
+    return [{id: 1, priority: PRIORITY.clean,
+      action: {type: "modifyHeaders", responseHeaders: [{header: "referrer-policy", operation: "set", value: "strict-origin-when-cross-origin"}]},
+      condition: {resourceTypes: ["main_frame", "sub_frame"],
+        responseHeaders: [{header: "referrer-policy", values: ["*unsafe-url", "*no-referrer-when-downgrade", "origin-when-cross-origin", "*, origin-when-cross-origin", "*,origin-when-cross-origin"]}]}}];
+  }
+  const REFERRER_BASELINE = Object.freeze(compileReferrer()[0]);   // built once; candidate passes copy its header parts
+
+  /**
+   * Whether the packaged bounce rules strip cookies on a navigation to `host`: a built-in redirector or any name a
+   * packaged rule lists, and never a kept-out host. Only the rules' domains are read, so a change in how the rules
+   * are written cannot quietly turn the answer to no.
+   */
+  function bounceCovers(host, packaged = []) {
+    const name = hosts.normalizeHost(host);
+    if (!name || coveredBy(name, BOUNCE_KEEP_OUT)) return false;
+    return coveredBy(name, BOUNCE_HOSTS) || packaged.some((rule) => Array.isArray(rule && rule.condition && rule.condition.requestDomains) &&
+      coveredBy(name, rule.condition.requestDomains.filter((d) => typeof d === "string")));
   }
 
   const live = (item, now) => item.expiresAt === undefined || item.expiresAt > now;
@@ -675,7 +692,7 @@
 
   const api = Object.freeze({PRIORITY, FILTER_PRIORITY, SUBRESOURCE_TYPES, TYPE_MAP, CHROME_TO_CORE, EXCEPTION_TYPE_MAP, ISOLATION_REQUEST_HEADERS, TRACKING_PARAMS, SCOPED_PARAMS, KEPT_PARAMS,
     LIST_KINDS, CATEGORIES, DEFAULT_CHUNK, FUNCTIONAL_HOSTS, TRACKER_COOKIE_HOSTS, BOUNCE_HOSTS, EMBEDS, SITE_MODES, MODE_BASE, HAND_FILTERS, SURROGATES,
-    endpointRegex, minimize, compileList, compileParams, compileLinks, scannerPassRule, emailCandidatePassRule, emailCandidatePassRules, compilePrivacy, compileHand, compileSurrogates, compileModes, embedRule, compileUserState, continueRules,
+    endpointRegex, minimize, compileList, compileParams, compileLinks, scannerPassRule, emailCandidatePassRule, emailCandidatePassRules, compilePrivacy, compileReferrer, bounceCovers, compileHand, compileSurrogates, compileModes, embedRule, compileUserState, continueRules,
     parseWarning, extensionIdFromHex, categoryOf, compileLearnedUrl, LEARNED_PATH});
   if (isNode) module.exports = api;
   else root.EGDnr = api;
