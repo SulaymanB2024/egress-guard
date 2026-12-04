@@ -278,16 +278,30 @@
   root.EGWorkerBounce.create({chrome: C, hosts, exempt: (host) => dnr.bounceExempt(host),
     standsDown: (site) => savedModeFor(site) === "relaxed" || Boolean(pausedUntil(site))});
 
+  // ---- breakage as a guardrail (worker/easing.js): curated rules that keep breaking a site are eased there ----
+  const easing = root.EGWorkerEasing.create({chrome: C, hosts, isThreat: (host) => isThreat(host), siteOfTab: (tabId) => tabTop.get(tabId) || null,
+    suspectOf: (tabId, site) => suspectOf(tabId, site), sync: () => sync()});
+
   // ---- reconciled browser policy (worker/policy.js) ----
   // Created here, where its section stood: it starts the first reconciliation (`ready`) once this script has been evaluated.
   const pol = root.EGWorkerPolicy.create({chrome: C, hosts, dnr, lists: LISTS, ownUrl: OWN, hardeningApi, store, learn,
     shared: {get modes() { return modes; }, set modes(value) { modes = value; }, get pauses() { return pauses; }, set pauses(value) { pauses = value; }},
     ALARM, CONTINUE_MINUTES, CONTINUE_BASE, EMBED_BASE, PASS_BASE, PASS_MS,
     loadGenericOff, loadModes, saveModes, loadPauses, savePauses, effectiveModes, crossesIsolation, retireNoise, isThreat,
-    broadcastSite: (site) => msg.broadcastSite(site)});
+    broadcastSite: (site) => msg.broadcastSite(site), easing});
   const {RECOVERY_ALARM, EMBED_MS, policy, knownTabs, prewarmContexts, clone, noteError, serial, sync, ready, apply, schedule, readTabs,
     hardeningStatus, setHardeningNow, retryHardeningNow, preparedHostScope, preparationFor, preparationForUrl, isolationFor, prewarm,
     saveEndpointRevocations, continues, changeGrantsNow, changeGrants, dropEndpointsNow, dropEndpoints, nextGrantId, addContinue, dropContinues} = pol;
+
+  // ---- page scripts for one site (worker/scriptlets.js): YouTube's ads, wherever protection is on there -------------
+  // Read from storage, not memory, so a change seen through storage.onChanged is never judged on stale modes.
+  const scriptlets = root.EGWorkerScriptlets.create({chrome: C, keys: [MODES_KEY, PAUSE_KEY], standsDown: async (site) => {
+    const got = await C.storage.local.get([MODES_KEY, PAUSE_KEY]);
+    const mode = got[MODES_KEY] && got[MODES_KEY].sites ? got[MODES_KEY].sites[site] : null;
+    const until = got[PAUSE_KEY] && got[PAUSE_KEY].items ? got[PAUSE_KEY].items[site] : null;
+    return mode === "relaxed" || (Number.isFinite(until) && until > Date.now());
+  }});
+  ready.then(() => scriptlets.sync()).catch(() => {});
 
   // ---- is a host on the bundled malware and phishing list? ---------------------------------
   // Unpacked builds ask Chrome itself (testMatchOutcome). Packed builds lack that API, so the worker reads its own
@@ -352,6 +366,7 @@
       matchedCategory.set(request.requestId, source.list);
     }
     if (!source) return;
+    easing.observe(request, source);
     countWeek("blocked");
     if (source.list === "threats") countWeek("threats");
     await blocked.record(request, source);
@@ -447,11 +462,12 @@
 
   C.alarms.onAlarm.addListener(async (alarm) => {
     if (alarm.name === REFRESH_ALARM) { await reloadIfRebuilt(); return; }
-    if (alarm.name === LEARN_ALARM) { await ready; await learningTick().catch(() => {}); return; }
+    if (alarm.name === LEARN_ALARM) { await ready; await learningTick().catch(() => {}); await easing.tick().catch(() => {}); return; }
     if (alarm.name !== ALARM && alarm.name !== RECOVERY_ALARM) return;
     await ready;
     const before = pol.applied ? Object.keys(pol.applied.pauses) : [];
     await sync().catch(() => {});
+    if (before.length) await scriptlets.sync();
     if (policy.state === "applied") {
       for (const site of before) if (!pausedUntil(site)) await broadcastSite(site);
       await broadcast();
@@ -492,7 +508,7 @@
     preparationFor, weekTotals, rulesApi, isolationFor, savedModeFor, countsReady, counts, MAX_MODE_SITES, saveModes, copyClean, isolationSelected,
     requestedPausedUntil, endPauses, MAX_PAUSES, PAUSE_MINUTES, savePauses, clearWorkers, MAX_ALLOWED_HOSTS, tiersApi, saveLearner, decoApi, fpApi,
     MAX_GENERIC_OFF, GENERIC_KEY, EXCEPTION_MINUTES_MAX, dropEndpointsNow, serial, hardeningStatus, setHardeningNow, retryHardeningNow,
-    browserPrivacy, recentBlocks, breakageSignal, decisionState, urlIndex, suspectOf, expectReload});
+    browserPrivacy, recentBlocks, breakageSignal, decisionState, urlIndex, suspectOf, expectReload, easing});
   const {handle, broadcast, broadcastSite} = msg;
   // learning: for the real-Chrome check, which runs a tick at a chosen time (a week on) and sends telemetry at once.
   const learningHooks = Object.freeze({tick: (now) => learningTick(now), flush: () => flushTelemetry(), loaded: () => learnerLoaded.then(() => true),

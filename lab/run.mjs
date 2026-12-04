@@ -96,7 +96,7 @@ function parseArgs(argv) {
   if ((o.costStudy || o.realSites) && !o.configsGiven) o.configs = o.before && o.realSites ? ["chrome", "standard-before", "standard"] : ["chrome", "standard"];
   if (o.adversaries && !o.configsGiven) o.configs = ["chrome", "standard", "shield"];
   for (const c of o.configs) if (!CONFIGS[c]) throw new Error(`unknown configuration ${c}; choose from ${Object.keys(CONFIGS).join(", ")}`);
-  if (o.configs.some((c) => CONFIGS[c].before) && !(o.before && o.realSites)) throw new Error("standard-before needs --real-sites and --before DIR");
+  if (o.configs.some((c) => CONFIGS[c].before) && !(o.before && (o.realSites || o.costStudy))) throw new Error("standard-before needs --before DIR with --real-sites or --cost-study");
   for (const n of o.adversaryNames || []) if (!ADVERSARIES[n]) throw new Error(`unknown adversary ${n}; choose from ${Object.keys(ADVERSARIES).join(", ")}`);
   return o;
 }
@@ -180,7 +180,7 @@ async function runCostStudy(options, shared, log) {
     for (const name of options.configs) {
       const cfg = CONFIGS[name], profile = fs.mkdtempSync(path.join(CACHE, "profile-"));
       profiles.push(profile);
-      arms[name] = await openBrowser({chrome: options.chrome, profile, port: shared.server.port, spki: shared.server.spki, extension: cfg.level ? shared.extension : null,
+      arms[name] = await openBrowser({chrome: options.chrome, profile, port: shared.server.port, spki: shared.server.spki, extension: cfg.level ? (cfg.before ? options.before : shared.extension) : null,
         level: cfg.level, sites: shared.sites, blockedHosts: cfg.dns ? shared.dnsBlocked : [], blend: Boolean(cfg.blend)});
     }
     const pages = {trackers: `https://${PUBLISHERS[0]}/lab/load`, clean: `https://${PUBLISHERS[0]}/lab/load-clean`};
