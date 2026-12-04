@@ -30,6 +30,8 @@ export async function openBrowser({chrome, profile, port, spki, extension = null
     "--disable-quic", "--window-size=1440,900", "--lang=en-US", ...personLike(chrome)];
   let browser, page;
   const network = {sent: 0, blocked: 0, failed: 0}, tracing = {events: null, done: null};
+  // The page's requests still in flight: the tracker may only hear a keepalive fetch or a beacon after the page is done.
+  const inflight = new Set();
 
   async function start() {
     browser = launch({bin: chrome, profile, args, timeout: 30000});
@@ -39,9 +41,17 @@ export async function openBrowser({chrome, profile, port, spki, extension = null
     page = (await browser.cdp("Target.attachToTarget", {targetId, flatten: true})).sessionId;
     await browser.cdp("Page.enable", {}, page);
     await browser.cdp("Network.enable", {}, page);
-    browser.on("Network.requestWillBeSent", (_, session) => { if (session === page) network.sent++; });
+    browser.on("Network.requestWillBeSent", (params, session) => {
+      if (session !== page) return;
+      network.sent++;
+      if (!/^(data|blob):/.test(params.request?.url || "")) inflight.add(params.requestId);
+    });
+    // A response means the server has handled the request; a body the page never reads (a fire-and-forget fetch) may
+    // never report loadingFinished.
+    for (const event of ["Network.responseReceived", "Network.loadingFinished"]) browser.on(event, (params, session) => { if (session === page) inflight.delete(params.requestId); });
     browser.on("Network.loadingFailed", (params, session) => {
       if (session !== page) return;
+      inflight.delete(params.requestId);
       if (/BLOCKED_BY_CLIENT|NAME_NOT_RESOLVED/.test(params.errorText || "")) network.blocked++; else network.failed++;
     });
     browser.on("Tracing.dataCollected", (params) => { if (tracing.events) tracing.events.push(...params.value); });
@@ -50,12 +60,20 @@ export async function openBrowser({chrome, profile, port, spki, extension = null
   await start();
 
 
+  /** Wait until every request the page sent has finished or failed (at most `limit` ms): its tracker has heard it by then. */
+  async function settled(limit = 5000) {
+    const end = Date.now() + limit;
+    while (inflight.size && Date.now() < end) await sleep(20);
+    return inflight.size === 0;
+  }
+
   /**
-   * Navigate and wait for the lab page's `window.__labDone` promise; returns its value. Redirect chains are
-   * followed until `until(href)` accepts the address. A navigation that is blocked or stalls returns
-   * {blocked: true, href} instead of throwing.
+   * Navigate and wait for the lab page's `window.__labDone` promise, then for the page's requests to settle; returns
+   * the promise's value. Redirect chains are followed until `until(href)` accepts the address. A navigation that is
+   * blocked or stalls returns {blocked: true, href} instead of throwing.
    */
   async function visit(url, {until = () => true, timeout = 20000} = {}) {
+    inflight.clear();
     await browser.cdp("Page.navigate", {url}, page);
     const end = Date.now() + timeout;
     let lastHref = "", since = Date.now();
@@ -65,7 +83,11 @@ export async function openBrowser({chrome, profile, port, spki, extension = null
       if (state) {
         if (state.href !== lastHref) { lastHref = state.href; since = Date.now(); }
         if (state.ready && until(state.href)) {
-          try { return await browser.evaluate(page, "Promise.race([window.__labDone, new Promise((r) => setTimeout(() => r({timeout: true}), 15000))])"); } catch {}
+          try {
+            const done = await browser.evaluate(page, "Promise.race([window.__labDone, new Promise((r) => setTimeout(() => r({timeout: true}), 15000))])");
+            await settled();
+            return done;
+          } catch {}
         }
         const stuck = state.complete && Date.now() - since > 2500 && !(state.ready && until(state.href));
         if (/^chrome-error:|^chrome-extension:/.test(state.href) && Date.now() - since > 400 || stuck) return {blocked: true, href: state.href};
