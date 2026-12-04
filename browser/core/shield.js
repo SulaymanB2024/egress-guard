@@ -6,8 +6,8 @@
  * A crowd of one cannot hide by looking like everyone else: a fixed persona, however common its values, is the same
  * person on every site. So the values that identify a machine are drawn per site and per session (keyed by the
  * top-level site, as Brave does), each draw an ordinary Mac: a real screen size, a plausible storage quota, a viewport a
- * few pixels smaller than the window. Values that only add detail (minor version numbers) are rounded away; values
- * that must agree with what cannot be changed natively (cores with the GPU, the user agent string) stay true.
+ * few pixels smaller than the window, an Apple-silicon CPU count. Values that only add detail (minor version numbers)
+ * are rounded away; the user agent string stays true.
  *
  * This file only plans: it returns protocol commands. The caller sends them to the page and to each worker it starts.
  */
@@ -18,7 +18,6 @@
     hardwareConcurrency: 8,
     screen: {width: 1440, height: 900, deviceScaleFactor: 2},
     languages: ["en-US", "en"],
-    acceptLanguage: "en-US,en;q=0.9",
     platform: "MacIntel",
   };
   // Letterboxing: the page sees its viewport rounded down to these steps, as in Tor Browser.
@@ -30,6 +29,12 @@
     {width: 1728, height: 1117, weight: 9}, {width: 1710, height: 1112, weight: 8}, {width: 1920, height: 1080, weight: 12},
     {width: 2560, height: 1440, weight: 7}, {width: 1680, height: 1050, weight: 4},
   ];
+  // Logical CPU counts of Apple-silicon Macs, weighted roughly by how many are in use: 8 (M1 to M3), 10 (M4 and M5, M1
+  // Pro and M2 Pro binned), 12 (M2 Pro to M4 Pro), 14 (M4 Pro, M3 Max binned). Fingerprint.com keys its visitor ID on
+  // this count and ignores screen size, exit city and client-hint versions, so it is the native value that makes each
+  // site and session a new visitor there. Measured December 4, 2026: three counts gave three IDs, no rare-device or
+  // suspect-score change, and no drop in browserscan's authenticity score.
+  const MAC_CORES = [{value: 8, weight: 40}, {value: 10, weight: 30}, {value: 12, weight: 20}, {value: 14, weight: 10}];
   // The macOS menu bar takes this much of the screen's height from the page's available area.
   const MENU_BAR = 25;
   // The viewport is this much smaller than the window at most, drawn per site: a thin unused strip at the right and bottom.
@@ -81,18 +86,23 @@
   /**
    * Commands for one page (tab or frame target). `real`: {userAgent, uaData, viewport: {width, height}}.
    * Returns {page, worker}: arrays of [method, params]. `worker` is for each dedicated or shared worker the page starts.
+   * The CPU count is drawn per site (forSite and forFrames), so it is not here.
    */
   function plan(real) {
-    const ua = {userAgent: real.userAgent, acceptLanguage: COMMON.acceptLanguage, platform: COMMON.platform, userAgentMetadata: uaMetadata(real.uaData || {})};
-    const page = [
-      ["Emulation.setUserAgentOverride", ua],
-      ["Emulation.setHardwareConcurrencyOverride", {hardwareConcurrency: COMMON.hardwareConcurrency}],
-    ];
-    const worker = [
-      ["Network.setUserAgentOverride", ua],
-      ["Emulation.setHardwareConcurrencyOverride", {hardwareConcurrency: COMMON.hardwareConcurrency}],
-    ];
-    return {page, worker};
+    // Accept-Language stays Chrome's own: forcing it cost 10 to 15 points of browserscan's authenticity score.
+    const ua = {userAgent: real.userAgent, platform: COMMON.platform, userAgentMetadata: uaMetadata(real.uaData || {})};
+    return {page: [["Emulation.setUserAgentOverride", ua]], worker: [["Network.setUserAgentOverride", ua]]};
+  }
+
+  /** The CPU count a top-level site sees in this session: an Apple-silicon count, the same in the page and its workers. */
+  function cores(site, seed) { return pick(MAC_CORES, drawn(seed, site, "cores")).value; }
+
+  /**
+   * Commands for each frame and worker a page on `site` starts: the site's CPU count, so a worker never disagrees with
+   * its page (CreepJS compares them).
+   */
+  function forFrames(site, seed) {
+    return [["Emulation.setHardwareConcurrencyOverride", {hardwareConcurrency: cores(site, seed)}]];
   }
 
   /** One item of a weighted list, chosen by u in [0, 1). */
@@ -114,7 +124,7 @@
     const width = Math.max(STEP.width, Math.min(view.width, screen.width) - Math.floor(drawn(seed, site, "width") * MARGIN.width));
     const height = Math.max(STEP.height, Math.min(view.height, screen.height - MENU_BAR) - Math.floor(drawn(seed, site, "height") * MARGIN.height));
     return [["Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: COMMON.screen.deviceScaleFactor, mobile: false,
-      screenWidth: screen.width, screenHeight: screen.height}]];
+      screenWidth: screen.width, screenHeight: screen.height}], ...forFrames(site, seed)];
   }
 
   /** Commands for one origin about to load, drawn for this site and session: the storage quota it will see. */
@@ -124,7 +134,8 @@
     return [["Storage.overrideQuotaForOrigin", {origin, quotaSize}]];
   }
 
-  const api = {COMMON, STEP, QUOTA, MAC_SCREENS, MENU_BAR, MARGIN, hash32, drawn, pick, letterbox, uaMetadata, plan, forSite, forOrigin};
+  const api = {COMMON, STEP, QUOTA, MAC_SCREENS, MAC_CORES, MENU_BAR, MARGIN, hash32, drawn, pick, letterbox, uaMetadata, plan, cores,
+    forFrames, forSite, forOrigin};
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.EgressShield = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

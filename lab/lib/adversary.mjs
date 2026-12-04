@@ -129,7 +129,8 @@ export async function meetAdversary({chrome, cacheDir, name, extension = null, l
     return {error: String(error && error.message || error)};
   } finally {
     await browser.close().catch(() => {});
-    fs.rmSync(profile, {recursive: true, force: true});
+    // Chrome can still be writing its profile as it exits; a leftover profile in the lab cache must not end the run.
+    try { fs.rmSync(profile, {recursive: true, force: true, maxRetries: 10, retryDelay: 300}); } catch {}
   }
 }
 

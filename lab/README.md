@@ -77,7 +77,10 @@ still counts.
 **Shield.** The `shield` configurations apply `browser/core/shield.js` through the DevTools protocol, the channel the
 companion would use through `chrome.debugger`: Chrome itself then reports the values in every frame, worker and request
 header, so there is nothing patched for a page to catch. Client hints keep only major versions; the screen is a real
-Mac screen and the viewport a few pixels inside the window, both drawn per top-level site and per session. Chrome's
+Mac screen and the viewport a few pixels inside the window, both drawn per top-level site and per session. The CPU
+count is an Apple-silicon count drawn the same way and sent to the page, its frames and its workers alike: it is the
+native value Fingerprint.com's visitor ID turns on (exit city, client-hint versions, screen size and readback noise do
+not move it; see the December 4 ablation). Chrome's
 storage quota override does not change `navigator.storage.estimate()`, so quota is left to a script layer.
 
 **Blend.** `blend` is Standard plus the companion's Chrome privacy controls (`browser/core/browser-privacy.js`): WebRTC
