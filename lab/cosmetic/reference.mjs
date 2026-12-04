@@ -5,6 +5,8 @@ import {createRequire} from "node:module";
 const require = createRequire(import.meta.url);
 const C = require("../../browser/core/cosmetic.js");
 const {siteOf} = require("../../browser/core/hosts.js");
+const {compileSelector} = require("../../browser/core/cosmetic-selectors.js");
+const {canonicalSelector} = require("../../scripts/lib/cosmetic-compiler.cjs");
 
 export function reference(text) {
   const entries = [], hosts = new Set(), exempt = [];
@@ -36,6 +38,16 @@ export function reference(text) {
       if (r.kind === "all" || r.kind === "generic") policy.generic = false;
       if (r.kind === "all" || r.kind === "scoped") policy.scoped = false;
     }
-    return {host: h, party: siteOf(h), selectors: [...new Set(matched.filter(r => !r.exception && !except.has(r.selector) && policy[r.include.length ? "scoped" : "generic"]).map(r => r.selector))]};
+    const selectors = [], programs = [], seen = new Set();
+    for (const r of matched) {
+      if (r.exception || except.has(r.selector) || seen.has(r.selector) || !policy[r.include.length ? "scoped" : "generic"]) continue;
+      seen.add(r.selector);
+      // Measure admitted text/ancestor programs in both arms, including the
+      // baseline that could not execute them. Unknown syntax is still reported
+      // as unsupported by the DOM probe; it is never guessed to be absent.
+      const proc = r.include.length && /:(?:has-text|contains|upward|remove|matches-css|min-text-length|if)\(/.test(r.selector) && compileSelector(canonicalSelector(r.selector));
+      if (proc?.program) programs.push(proc.program); else selectors.push(r.selector);
+    }
+    return {host: h, party: siteOf(h), selectors, programs};
   }};
 }
