@@ -622,7 +622,10 @@
     replay: [
       // FingerprintJS Pro custom-subdomain and proxy integrations keep these query parameters; the open-source build
       {regexFilter: "[?&]apiKey=[A-Za-z0-9]{10,}&version=[0-9]+&loaderVersion=", resourceTypes: S},
-      {urlFilter: "?ci=js/", resourceTypes: X},
+      // v4 (live on fingerprint.com's own demo, December 2026): the loader is /<path>/web/v4/<public key>?ci=jsl/4.x and
+      // the identification call /<path>?region=us&ci=js/4.x&q=<public key>, both under the site's own domain.
+      {regexFilter: "/web/v[0-9]+/[A-Za-z0-9]{20}(?:[?/]|$)", resourceTypes: S},
+      {regexFilter: "[?&]ci=jsl?/[0-9]", resourceTypes: [...S, ...X]},
       {urlFilter: "/@fingerprintjs/", resourceTypes: S},
       {urlFilter: "/fingerprintjs", resourceTypes: S},
       {urlFilter: "/fingerprint2.", resourceTypes: S},
