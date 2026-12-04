@@ -267,8 +267,8 @@ async function extension() {
         if (s === "add") await ev(`document.getElementById('rule-add').click()`);
       }
       await sleep(250);
-      const main = /^(main|broke|idn|threat|packed|badge|reduced|paused|unsupported|firefox|longhost)$/.test(name);
-      if (scheme === "light") judge(`popup-${name}`, await ev(extAudit()), {budget: !extBefore && main ? 520 : 0});
+      const main = !steps.some(s => s.startsWith("tab:"));
+      judge(`popup-${name}-${scheme}`, await ev(extAudit()), {budget: !extBefore && main ? 520 : 0});
       const h = await ev(`Math.ceil(document.body.getBoundingClientRect().height)`);
       await shot(sessionId, {x: 0, y: 0, width: 360, height: h}, path.join(dir, `popup-${name}-${scheme}.png`));
       await cdp("Target.closeTarget", {targetId});
@@ -279,21 +279,23 @@ async function extension() {
   // Decision pages at 1440 and 390.
   for (const [name, file, rest, stub, setup] of fx.PAGES) {
     if (filter && !name.includes(filter)) continue;
-    if (extBefore && !["warning", "interstitial", "unread"].includes(name)) continue;
+    if (extBefore && !["warning", "interstitial", "unread", "welcome", "privacy"].includes(name)) continue;
     for (const w of [1440, 390]) for (const scheme of schemes) {
       const {sessionId, targetId, ev} = await open(page(file) + rest, w, 900, scheme, w <= 400 ? 2 : 1, stub);
       await sleep(300);
       if (setup) { await ev(setup); await sleep(200); }
-      if (scheme === "light") {
+      {
         const r = await ev(extAudit());
         r.focused = await ev(`document.activeElement && (document.activeElement.id || document.activeElement.textContent.trim())`);
         // Decision pages: the headline is the largest type and the hostname the second largest.
+        if (file !== "privacy.html") {
         r.hierarchy = await ev(`(() => { const main = [...document.querySelectorAll('main')].find((m) => !m.hidden); const size = (e) => e ? parseFloat(getComputedStyle(e).fontSize) : 0;
           const texts = [...main.querySelectorAll('*')].filter((e) => !e.closest('[hidden]') && [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()));
           const sizes = [...new Set(texts.map(size))].sort((a, b) => b - a); const host = main.querySelector('#host .lbl, #scan-host .lbl');
           return {h1: size(main.querySelector('h1')), host: host ? size(host) : null, top: sizes.slice(0, 3), top3: Math.round(main.querySelector('.kind').getBoundingClientRect().top)}; })()`);
         if (r.hierarchy.h1 !== r.hierarchy.top[0] || (r.hierarchy.host !== null && r.hierarchy.host !== r.hierarchy.top[1])) r.unnamed.push(`hierarchy: ${JSON.stringify(r.hierarchy)}`);
-        judge(`${name}-${w}`, r);
+        }
+        judge(`${name}-${w}-${scheme}`, r);
       }
       const h = await ev(`Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)`);
       await shot(sessionId, {x: 0, y: 0, width: w, height: h}, path.join(dir, `${name}-${w}-${scheme}.png`));

@@ -2,11 +2,12 @@
 :root { --popup-w: 360px; --popup-h: 560px; --bar-h: 48px; --tabs-h: 44px; --footer-h: 48px; }
 html { overflow-x: hidden; }
 body { width: min(var(--popup-w), 100vw); background: var(--raised); }
-.bar { display: flex; align-items: center; gap: var(--s2); height: var(--bar-h); padding: 0 var(--s5); }
+.bar { display: flex; align-items: center; gap: var(--s2); height: var(--bar-h); padding: 0 var(--s4); border-bottom: 1px solid var(--line); }
 .bar .mark { width: 12px; height: 14px; }
 .brand { font-size: var(--t-caption); line-height: var(--lh-caption); font-weight: var(--w-strong); color: var(--muted); }
+.bar .report-entry { margin-left: auto; font-size: var(--t-caption); min-height: var(--hit-touch); }
 
-.tabs { padding: 0 var(--s5); gap: var(--s4); }
+.tabs { padding: 0 var(--s4); gap: var(--s4); }
 .tabs [role="tab"] { display: inline-flex; align-items: center; gap: var(--s1); min-height: var(--tabs-h); padding: 0; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px;
   background: transparent; color: var(--muted); font: var(--w-regular) var(--t-caption)/var(--lh-caption) var(--font-sans); white-space: nowrap; cursor: pointer; }
 .tabs [role="tab"][aria-selected="true"] { color: var(--ink); font-weight: var(--w-strong); border-bottom-color: var(--ink); }
@@ -16,15 +17,22 @@ body { width: min(var(--popup-w), 100vw); background: var(--raised); }
 main { max-height: calc(var(--popup-h) - var(--bar-h) - var(--footer-h)); overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; }
 body[data-advanced="true"] main { max-height: calc(var(--popup-h) - var(--bar-h) - var(--tabs-h) - var(--footer-h)); }
 main > .inline-error { padding: var(--s3) var(--s5) 0; }
-.panel { display: flex; flex-direction: column; padding: var(--s4) var(--s5) var(--s5); }
-.site-heading { display: flex; flex-direction: column; gap: var(--s2); margin-bottom: var(--s5); }
-.site { color: var(--muted); overflow: hidden; white-space: nowrap; }
-.site-heading .status { gap: var(--s2); font-weight: var(--w-strong); }
-.site-heading .status[data-state="protected"] { --state: var(--ink); }
+.panel { display: flex; flex-direction: column; padding: var(--s4); }
+.site-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); margin-bottom: var(--s4); }
+.site { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; white-space: nowrap; }
+.site-heading .status { flex: none; gap: var(--s2); font-size: var(--t-body); line-height: var(--lh-body); font-weight: var(--w-strong); }
 .site-heading .dot { width: 8px; height: 8px; }
 .cause { margin-bottom: var(--s3); color: var(--state); }
 .focal { flex-direction: row; flex-wrap: wrap; align-items: baseline; column-gap: var(--s3); row-gap: 0; }
 .focal .label { max-width: 22ch; font-size: var(--t-body); line-height: var(--lh-body); color: var(--muted); }
+.site-breakdown { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s4); margin-top: var(--s2); }
+.site-breakdown > div { display: flex; flex-direction: column; gap: var(--s1); min-width: 0; }
+.site-breakdown dd, .site-breakdown dt { margin: 0; }
+.site-breakdown dd { order: -1; }
+.outcome-note { margin-top: var(--s1); }
+.exposure { margin-top: var(--s3); }
+.exposure h2 { font-size: var(--t-body); line-height: var(--lh-body); font-weight: var(--w-strong); }
+.exposure > p { margin-top: var(--s1); }
 .who { margin-top: var(--s1); overflow-wrap: anywhere; }
 .stopped { margin-top: var(--s3); }
 .panel .stopped .row { min-height: var(--hit-touch); padding-block: var(--s2); }
@@ -38,13 +46,13 @@ main > .inline-error { padding: var(--s3) var(--s5) 0; }
 .callout { margin-top: var(--s4); display: flex; align-items: center; justify-content: space-between; gap: var(--s3); }
 .callout p { color: var(--ink); }
 .callout .host { overflow-wrap: anywhere; }
-#broke:not([hidden]) { margin-top: 0; margin-bottom: var(--s4); flex-direction: column; align-items: flex-start; gap: var(--s2); }
+#broke:not([hidden]) { margin-top: var(--s3); flex-direction: column; align-items: flex-start; gap: var(--s2); font-size: var(--t-caption); line-height: var(--lh-caption); }
 #strict-preparation:not([hidden]) { margin-top: 0; margin-bottom: var(--s4); flex-direction: column; align-items: flex-start; gap: var(--s2); }
 #preparation-note { font-size: var(--t-caption); line-height: var(--lh-caption); }
-.control { margin-top: var(--s5); display: flex; flex-direction: column; gap: var(--s3); }
-.control .head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: var(--hit-touch); padding: var(--s3); border-radius: var(--r-surface); background: var(--paper); }
+.control { margin-top: var(--s3); display: flex; flex-direction: column; gap: var(--s3); }
+.control .head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: var(--hit-touch); }
 .control h2, .detail-heading, .group > h2 { font-size: var(--t-body); line-height: var(--lh-body); font-weight: var(--w-strong); }
-.control .head h2 { font-weight: var(--w-regular); }
+.control .head h2 { font-weight: var(--w-strong); }
 #mode-summary { margin-top: var(--s1); }
 #pause { flex: none; min-height: var(--hit-touch); }
 .mode-options { display: flex; flex-direction: column; gap: var(--s2); padding-top: var(--s3); }
@@ -57,7 +65,7 @@ main > .inline-error { padding: var(--s3) var(--s5) 0; }
 #unsupported { padding-top: 0; }
 .page-details { margin-top: var(--s5); }
 .popup-footer { border-top: 1px solid var(--line); }
-.advanced-toggle { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: var(--footer-h); padding: var(--s3) var(--s5); border: 0; background: transparent; color: var(--muted); cursor: pointer; font: var(--w-regular) var(--t-caption)/var(--lh-caption) var(--font-sans); text-align: left; }
+.advanced-toggle { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: var(--footer-h); padding: var(--s3) var(--s4); border: 0; background: transparent; color: var(--muted); cursor: pointer; font: var(--w-regular) var(--t-caption)/var(--lh-caption) var(--font-sans); text-align: left; }
 .advanced-toggle:hover { background: var(--paper); color: var(--ink); }
 .advanced-toggle:focus-visible { outline-offset: -4px; }
 .disclosure-arrow { font-size: var(--t-title); color: var(--ink); }

@@ -406,7 +406,7 @@ test("popup: what was stopped is grouped into plain reasons with why, who it cam
   const rows = p.$("stopped").childNodes.map((li) => [".line1", ".line2", ".trail"].map((c) => (li.querySelector(c) ? allText(li.querySelector(c)) : "")));
   assert.deepEqual(rows[0], ["Ads and trackers", "Follow you from site to site", "7"], "three lists, one reason");
   assert.equal(rows.length, 5, "four reasons and one cleaning row");
-  assert.deepEqual(rows[4], ["Cleaned up", "2 links cleaned · 3 ad spaces hidden", ""]);
+  assert.deepEqual(rows[4], ["Cleaned up", "2 links cleaned · 3 page elements hidden", ""]);
   assert.equal(p.text("stopped-all"), "1 more in Blocked");
   userClick(p.$("stopped-all"));
   assert.equal(p.$("tab-blocked").getAttribute("aria-selected"), "true");
@@ -542,4 +542,23 @@ test("Chrome browser alias keeps review visible and native receipts are read onl
     assert.doesNotMatch(invalid.text("native-note"), /Tunnel permissions are checked|^Proxy ready/);
     assert.doesNotMatch(invalid.text("native-note"), /private\.example/);
   }
+});
+
+
+test("site overview separates known ad, tracker and threat matches without guessing at mixed lists", async () => {
+  const p = await popupWith({...STATE, feedback: "counts", blocked: [],
+    counts: {easylist: 5, easyprivacy: 7, trackers: 9, replay: 2, threats: 1, strict: 3},
+    exceptions: [{id:"a", host:"t.example", path:"/p", type:"image", msLeft:60000}]}, undefined, {chrome:true});
+  assert.equal(p.text("blocked-count"), "27");
+  assert.equal(p.text("ads-count"), "5");
+  assert.equal(p.text("tracker-count"), "9");
+  assert.equal(p.text("threat-count"), "1");
+  assert.match(p.text("kind-note"), /9 more from mixed ad\/tracker lists/);
+  assert.match(p.text("kind-note"), /3 other stops/);
+  assert.match(p.text("exposure-note"), /aren’t measured/);
+  assert.match(p.text("allow-note"), /1 address temporarily allowed/);
+  assert.equal(p.$("page-details").hidden, true, "primary counts live outside advanced details");
+  const unknown = await popupWith({...STATE, feedback:"badge", blocked:[]}, undefined, {chrome:true});
+  for (const id of ["blocked-count", "ads-count", "tracker-count", "threat-count"]) assert.equal(unknown.text(id), "–");
+  assert.match(unknown.text("kind-note"), /toolbar count/);
 });

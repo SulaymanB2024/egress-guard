@@ -29,6 +29,8 @@ const BLOCKED = [
   {host: "securepubads.g.doubleclick.net", path: "/pagead/managed/js/gpt/m202611180101/pubads_impl.js", type: "script", list: "trackers", count: 1},
   {host: "tracker-fixture.test", path: "/p.gif", type: "image", list: "trackers", count: 2},
   {host: "publisher.example", path: "/hotjar-123.js", type: "script", list: "replay", count: 1},
+  {host: "ads.example.test", path: "/banner.js", type: "script", list: "easylist", count: 3},
+  {host: "metrics.example.test", path: "/collect", type: "image", list: "easyprivacy", count: 4},
 ];
 
 export const BASE = {
@@ -61,7 +63,7 @@ const LEARNING = {...BASE,
 
 /** Popup scenarios: [name, state, page status, url, setup JS run after render]. */
 export const POPUP = [
-  ["main", BASE, PAGE, "https://publisher.example/article/2026/council-plan"],
+  ["main", LEARNING, PAGE, "https://publisher.example/article/2026/council-plan"],
   ["blocked", BASE, PAGE, null, "tab:blocked"],
   ["blocked-focus", BASE, PAGE, null, "tab:blocked;focusrow:1"],
   ["rules", {...BASE, cosmeticRules: [{id: "c1", kind: "cosmetic", selector: "article.card.teaser[data-ad-slot]"}]}, PAGE, null, "tab:blocked"],
@@ -111,6 +113,41 @@ export const UNWRAP_STUB = `window.chrome={runtime:{sendMessage:async(m)=>m.type
 
 export const WELCOME_STUB = `window.chrome={runtime:{sendMessage:async(m)=>m.type==="welcome-state"?{check:{state:"on",enabled:17,expected:17,entries:2639722},requestedDefaultMode:"standard",consent:true,learning:true}:{ok:true}},action:{getUserSettings:async()=>({isOnToolbar:false})},tabs:{getCurrent:async()=>null}};`;
 
+// Synthetic local aggregates, using the worker's actual storage schemas. No browsing history from the Mac.
+export function privacyStub(empty = false) {
+  const now = Date.now(), ago = (days) => now - days * 86400000;
+  const localDay = (days) => {
+    const d = new Date(ago(days));
+    return [d.getFullYear(), String(d.getMonth()+1).padStart(2,"0"), String(d.getDate()).padStart(2,"0")].join("-");
+  };
+  const days = Object.fromEntries([80, 138, 212, 95, 320, 244, 195].map((blocked, i) => [localDay(6-i),
+    {blocked, threats: i === 2 || i === 5 ? 1 : 0, links: 26+i*3, cookies: 4+i, consent_rejected: i+1, consent_confirmed: i}]));
+  const parties = Object.fromEntries(Array.from({length: 9}, (_, i) => ["party"+i+".example", {seen: ago(i%6), total: 6,
+    sites: {"publisher.example": {at: ago(i%6), why: ["cookie"]}}, ids: {}}]));
+  const decisions = Object.fromEntries(Array.from({length: 6}, (_, i) => ["party:p"+i+".example", {kind: "party", tier: i < 4 ? "T1" : "T0",
+    max: "T2", created: ago(i < 4 ? 14 : 2), since: ago(i < 2 ? 1 : i < 4 ? 9 : 2)}]));
+  const local = empty ? {} : {egressGuardWeek: {schema: 1, days}, egressGuardLearner: {schema: 1, parties},
+    egressGuardLearning: {tiers: {schema: 1, decisions}}};
+  const session = empty ? {} : {egressGuardReportContext: {at: now, sources: [{name: "EasyList", at: ago(1)},
+    {name: "EasyPrivacy", at: ago(2)}, {name: "HaGeZi Multi PRO++", at: ago(4)}, {name: "URLhaus", at: ago(11)}]}};
+  return `(() => {
+    const local = ${JSON.stringify(local)}, session = ${JSON.stringify(session)};
+    const read = store => async keys => Object.fromEntries((Array.isArray(keys) ? keys : [keys]).filter(k=>k in store).map(k=>[k,store[k]]));
+    window.chrome = {
+      storage:{local:{get:read(local)},session:{get:read(session)},onChanged:{addListener(){}}},
+      declarativeNetRequest:{onRuleMatchedDebug:{}},
+      runtime:{sendMessage:async m=>{
+        if(m.type.startsWith("browser-privacy-hardening-")) return {schema:1,control:"high-entropy-client-hints",enabled:false,
+          state:"inactive",rulesConfirmed:true,experimental:true,behaviorVerified:false,installed:false,observedRuleCount:0};
+        if(m.type.startsWith("browser-privacy-")) return {schema:1,state:"applied",permission:true,saved:true,selected:["third-party-cookies"],
+          rows:EGBrowserPrivacy.CATALOG.map(s=>({id:s.id,supported:true,state:"confirmed",selected:s.id==="third-party-cookies",
+            effective:s.id==="third-party-cookies",owned:s.id==="third-party-cookies",value:s.value,levelOfControl:"controlled_by_this_extension"}))};
+        return {ok:true};
+      }}
+    };
+  })();`;
+}
+
 const safelinks = (dest) => "https://nam02.safelinks.protection.outlook.com/?url=" + encodeURIComponent(dest) + "&data=05%7C02%7Cj.doe%40contoso.example%7C9f2c%7C0&sdata=kQ3vZ7&reserved=0";
 /** Page scenarios: [name, file, query+hash, stub]. */
 export const PAGES = [
@@ -121,5 +158,8 @@ export const PAGES = [
   ["interstitial-idn", "unwrap.html", "#" + safelinks("https://xn--pypal-4ve.com/signin?session=expired"), UNWRAP_STUB],
   ["interstitial-server", "unwrap.html", "#https://protect-eu.mimecast.com/s/AbCdEfGhIjKlMn?domain=calendar.partner-workspace.example.com", UNWRAP_STUB],
   ["welcome", "welcome.html", "", WELCOME_STUB],
+  ["privacy", "privacy.html", "", privacyStub()],
+  ["privacy-empty", "privacy.html", "", privacyStub(true)],
+  ["privacy-settings", "privacy.html", "", privacyStub(), "document.getElementById('profile-controls').open = true"],
   ["unread", "unwrap.html", "#https://www.google.com/url?q=not-a-web-address-Zm9vYmFyLWVuY29kZWQtcGF5bG9hZC10aGF0LWNhbm5vdC1iZS1kZWNvZGVk&sa=D", UNWRAP_STUB],
 ];

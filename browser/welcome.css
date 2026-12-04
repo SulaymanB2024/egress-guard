@@ -1,22 +1,24 @@
-/* First run: one confirmation, two next steps, and settings available on demand. */
-:root { --bar-h: 48px; }
-body { background: var(--raised); }
-.bar { display: flex; align-items: center; gap: var(--s2); height: var(--bar-h); max-width: 608px; margin: var(--s5) auto 0; padding: 0 var(--s5); font-weight: var(--w-strong); color: var(--muted); }
+/* Onboarding asks one question first: whether Chrome confirmed protection. */
+body { background: var(--paper); }
+.bar { display: flex; align-items: center; gap: var(--s2); max-width: 1000px; margin: 0 auto; padding: var(--s4) var(--s5); font-weight: var(--w-strong); border-bottom: 1px solid var(--line); }
 .bar .mark { width: 14px; height: 16px; }
-.page { max-width: 608px; margin: 0 auto; padding: var(--s7) var(--s5) var(--s7); display: flex; flex-direction: column; }
+.bar .report-entry { margin-left: auto; min-height: var(--hit-touch); font-weight: var(--w-regular); text-decoration: none; }
+.page { max-width: 1000px; margin: 0 auto; padding: var(--s7) var(--s5); }
+.welcome-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s7); align-items: start; }
 .kind { display: flex; align-items: center; gap: var(--s2); font-weight: var(--w-strong); color: var(--state, var(--muted)); }
-.page[data-state="protected"] .kind { --state: var(--ink); }
 h1 { margin-top: var(--s3); text-wrap: balance; }
 .fact { margin-top: var(--s4); color: var(--muted); max-width: 52ch; }
-.welcome-intro { margin-bottom: var(--s7); }
-.next-step { display: grid; grid-template-columns: var(--s6) minmax(0, 1fr); gap: var(--s4); }
-.next-step + .next-step { margin-top: var(--s6); }
-.step-number { display: grid; place-items: center; height: var(--s6); border: 1px solid var(--line); border-radius: 50%; color: var(--muted); font-variant-numeric: tabular-nums; }
-.step-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); min-height: var(--s6); }
-.next-step p:not(.status) { margin-top: var(--s2); color: var(--muted); }
+.guide-heading { margin-bottom: var(--s5); }
+.next-step { display: grid; grid-template-columns: var(--s4) minmax(0, 1fr); gap: var(--s3); }
+.next-step + .next-step { margin-top: var(--s5); }
+.step-number { color: var(--muted); font-variant-numeric: tabular-nums; }
+.step-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s2); }
+.step-heading h3 { font-weight: var(--w-strong); margin: 0; }
+.next-step p:not(.status) { margin-top: var(--s1); color: var(--muted); }
 #pin-status { color: var(--muted); }
-#pin-status[data-state="protected"] { --state: var(--ink); }
-.welcome-details { margin-top: var(--s7); }
+.text-link { color: var(--ink); text-underline-offset: 3px; text-decoration-color: var(--edge); }
+.text-link:hover { text-decoration-color: currentColor; }
+.welcome-details { max-width: 620px; margin-top: var(--s7); }
 .welcome-details > details { border-top: 1px solid var(--line); }
 .welcome-details > details:last-child { border-bottom: 1px solid var(--line); }
 .welcome-details summary { min-height: var(--hit-touch); padding: var(--s4) 0; cursor: pointer; }
@@ -34,19 +36,19 @@ label.choice { cursor: pointer; }
 #level { width: 208px; flex: none; }
 #level button { min-height: var(--hit-touch); }
 .help-disclosure > p { padding: 0 0 var(--s4) var(--s5); color: var(--muted); }
-.actions { margin-top: var(--s6); display: flex; }
+.actions { margin-top: var(--s5); display: flex; }
 .actions .btn { min-height: var(--hit-touch); padding-inline: var(--s5); }
-.privacy-note { margin-top: var(--s5); max-width: 52ch; }
-.page > .inline-error { margin-top: var(--s5); }
-@media (max-width: 480px) {
-  .bar { margin-top: var(--s2); padding-inline: var(--s5); }
-  .page { padding-top: var(--s6); }
-  h1.t-display { font-size: var(--t-headline); line-height: var(--lh-headline); letter-spacing: -.01em; }
-  .welcome-intro { margin-bottom: var(--s6); }
-  .next-step { grid-template-columns: var(--s5) minmax(0, 1fr); gap: var(--s3); }
-  .step-number { height: var(--s5); }
-  .step-heading { min-height: var(--s5); }
+.privacy-note { margin-top: var(--s3); max-width: 52ch; }
+.inline-error { margin-top: var(--s4); }
+@media (max-width: 720px) {
+  .bar { padding: var(--s2) var(--s4); }
+  .page { padding: var(--s6) var(--s4); }
+  .welcome-body { grid-template-columns: 1fr; gap: var(--s6); }
+  .guide-heading { margin-bottom: var(--s4); }
   .welcome-details { margin-top: var(--s6); }
+}
+@media (max-width: 480px) {
+  h1.t-display { font-size: var(--t-headline); line-height: var(--lh-headline); letter-spacing: -.01em; }
   .summary-value { margin-left: var(--s5); width: 100%; }
   .choice-head { flex-wrap: wrap; }
   #level { width: 100%; }

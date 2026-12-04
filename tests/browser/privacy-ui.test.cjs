@@ -14,7 +14,7 @@ function hardeningReceipt(enabled = false, extra = {}) {
     experimental: true, behaviorVerified: false, rulesConfirmed: true, installed: enabled,
     state: enabled ? "installed" : "inactive", observedRuleCount: enabled ? 2 : 0, error: "", ...extra};
 }
-async function ui({granted = true, initial = receipt(), hardeningInitial = hardeningReceipt()} = {}) {
+async function ui({granted = true, initial = receipt(), hardeningInitial = hardeningReceipt(), localReport, reportContext, matches = false} = {}) {
   const doc = parseHTML(read("privacy.html")), messages = [], requests = [];
   let current = initial, hardeningCurrent = hardeningInitial;
   const chrome = {runtime: {sendMessage: async message => {
@@ -29,7 +29,13 @@ async function ui({granted = true, initial = receipt(), hardeningInitial = harde
     } else if (message.type === "browser-privacy-release") current = receipt([], {permission: true, saved: true, revision: 2, state: "inactive", complete: true});
     return JSON.parse(JSON.stringify(current));
   }}, permissions: {request: async request => { requests.push(request); return granted; }}};
+  if (localReport) chrome.storage = {
+    local: {get: async keys => Object.fromEntries(keys.filter(k => k in localReport).map(k => [k, localReport[k]]))},
+    session: {get: async key => ({[key]: reportContext})}
+  };
+  if (matches) chrome.declarativeNetRequest = {onRuleMatchedDebug: {}};
   const ctx = vm.createContext({document: doc, chrome, EGBrowserPrivacy: privacy, addEventListener() {}});
+  vm.runInContext(read("core/weekly.js"), ctx);
   vm.runInContext(read("privacy.js"), ctx); await ctx.__EGPrivacyUI.ready;
   return {doc, api: ctx.__EGPrivacyUI, messages, requests, $: id => doc.getElementById(id), setReceipt: value => { current = value; },
     setHardeningReceipt: value => { hardeningCurrent = value; }};
@@ -116,4 +122,49 @@ test("Client Hints UI refuses to turn a malformed or behavior-qualified receipt 
   await view.api.hardeningRefresh();
   assert.equal(view.api.hardeningState.enabled, false);
   assert.match(allText(view.$("hardening-error")), /receipt is invalid/);
+});
+
+
+test("the report uses the actual seven-day store and retained evidence, not a fabricated ad/tracker split", async () => {
+  const now = Date.now(), d = new Date(now);
+  const day = offset => {
+    const date = new Date(d.getFullYear(), d.getMonth(), d.getDate() + offset);
+    return [date.getFullYear(), String(date.getMonth()+1).padStart(2,"0"), String(date.getDate()).padStart(2,"0")].join("-");
+  };
+  const localReport = {
+    egressGuardWeek: {schema:1, days:{[day(0)]:{blocked:50,threats:2,links:4},[day(-6)]:{blocked:20},
+      [day(-7)]:{blocked:1000,threats:10}}},
+    egressGuardLearner: {schema:1, parties:{
+      a:{sites:{one:{at:now-1000,why:["cookie"]},two:{at:now-1000,why:["shared-id"]}}},
+      b:{sites:{one:{at:now-86400000*10,why:["cookie"]}}},
+      c:{sites:{one:{at:now-1000,why:["unknown"]}}}
+    }},
+    egressGuardLearning:{tiers:{schema:1,decisions:{
+      a:{tier:"T1",since:now-1000,created:now-86400000*10},
+      b:{tier:"T0",since:now-1000,created:now-1000},
+      c:{tier:"T2",since:now-1000,demoted:true},
+      d:{tier:"T1",since:now-1000,undone:true}
+    }}}
+  };
+  const reportContext = {at:now-1000,sources:[{name:"Current source",at:now-1000},{name:"Older source",at:now-86400000*10},
+    {name:"Undated source",at:null}]};
+  const view = await ui({localReport,reportContext,matches:true});
+  assert.equal(allText(view.$("week-blocked")), "70");
+  assert.equal(allText(view.$("week-threats")), "2");
+  assert.match(allText(view.$("week-ad-trackers")), /Not counted separately/);
+  assert.equal(view.$("week-days").children.length, 7);
+  assert.equal(allText(view.$("local-receivers")), "1 third party");
+  assert.equal(allText(view.$("learned-active")), "1 learned protection acting");
+  assert.match(allText(view.$("learned-change")), /1 acting decision entered its current level; 1 new candidate/);
+  assert.equal(allText(view.$("lists-fresh")), "1 list source dated this week");
+  assert.match(allText(view.$("lists-note")), /2 of 3/);
+  assert.equal(view.messages.length, 2, "report reads existing storage without extra worker calls");
+  assert.equal(view.requests.length, 0);
+  const packed = await ui({localReport,reportContext,matches:false});
+  assert.equal(allText(packed.$("week-blocked")), "–");
+  assert.equal(packed.$("week-chart").hidden, true);
+  assert.match(allText(packed.$("week-note")), /does not report all matches/);
+  const empty = await ui({localReport:{},matches:true});
+  assert.equal(allText(empty.$("week-blocked")), "–");
+  assert.equal(allText(empty.$("local-receivers")), "Not recorded yet");
 });

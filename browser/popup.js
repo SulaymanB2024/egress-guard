@@ -1,4 +1,4 @@
-/* Popup: the everyday view is this site's state, its blocked count and one pause/resume action.
+/* Popup: the everyday view is this site's state, recorded stops by kind, known gaps and one pause/resume action.
  * Details & settings reveals the protection levels, reasons, address list, local learning and defaults.
  * Tabs follow the ARIA tabs pattern. Layout and wording follow docs/design/DESIGN.md section 12 and
  * docs/design/principles.md.
@@ -30,6 +30,10 @@
     ["user", ["user"], "Your rules", "Blocked because you asked"],
   ];
   const GROUP_OF = new Map(GROUPS.flatMap(([key, ids]) => ids.map((id) => [id, key])));
+  // Match counts are not the number of distinct ads, companies or visible ad units. The mixed host list has
+  // no ad/tracker attribution; do not guess which kind a match on it was or count it in both columns.
+  const TRACKER_LISTS = new Set(["cname", "fp-trackers", "easyprivacy", "replay", "ad-recovery", "beacons",
+    "surrogates", "learned", "learned-browser-T2"]);
   const STOPPED_REASONS = 4;
   const LIST_ORDER = ["threats", "trackers", "cname", "fp-trackers", "easyprivacy", "replay", "ad-recovery", "beacons", "easylist", "links", "surrogates", "preparation", "isolated", "strict", "noscript", "embeds", "user"];
   // Categories whose entries are a request you could let through for a while. Unwrapped links are navigations.
@@ -384,9 +388,51 @@
 
   function renderFocal(sum, feedback) {
     $("blocked-count").textContent = feedback === "badge" ? "–" : fmt(sum);
-    $("blocked-unit").textContent = feedback === "badge" ? "Count not reported here" : "blocked on this page";
-    $("focal").setAttribute("title", feedback === "badge" ? "See the blocked count on the extension’s toolbar badge." : "Requests blocked during this page load.");
+    $("blocked-unit").textContent = feedback === "badge" ? "Count not reported here" : "stops on this page";
+    $("focal").setAttribute("title", feedback === "badge" ? "See the blocked count on the extension’s toolbar badge." : `${sum.toLocaleString("en-US")} recorded blocks or interceptions during this page load.`);
     $("blocked-tab-count").textContent = feedback === "badge" ? "" : fmt(sum);
+  }
+
+  function renderSiteOutcome(state, sums, page) {
+    const reported = state.feedback !== "badge";
+    const counts = {ads: 0, tracker: 0, threat: 0, mixed: 0, other: 0};
+    for (const [id, n] of Object.entries(sums)) {
+      const kind = id === "threats" ? "threat" : id === "easylist" ? "ads" :
+        id === "trackers" ? "mixed" : TRACKER_LISTS.has(id) ? "tracker" : "other";
+      counts[kind] += n;
+    }
+    for (const kind of ["ads", "tracker", "threat"]) {
+      const node = $(`${kind}-count`);
+      node.textContent = reported ? fmt(counts[kind]) : "–";
+      node.setAttribute("title", reported ? `${counts[kind].toLocaleString("en-US")} recorded stops` : "Not reported");
+    }
+    const notes = [];
+    if (!reported) notes.push("Chrome only reports a toolbar count in this copy.");
+    else {
+      if (counts.mixed) notes.push(`${fmt(counts.mixed)} more from mixed ad/tracker lists`);
+      if (counts.other) notes.push(`${fmt(counts.other)} other stops`);
+      // The debug log is bounded in the worker; a full log cannot attest to a complete page total.
+      if (state.feedback === "debug" && (state.blocked || []).length >= 100) notes.push("Address log full; counts may be lower than actual");
+    }
+    $("kind-note").textContent = notes.join(" · ");
+    $("kind-note").hidden = !notes.length;
+    const hidden = page && !page.paused && page.generic && page.generic.on ? page.generic.slots : 0;
+    $("hiding-note").hidden = !(hidden > 0);
+    $("hiding-note").textContent = hidden > 0 ? `${fmt(hidden)} ad ${plural(hidden, "slot", "slots")} hidden separately` : "";
+
+    // A stopped-match log cannot attest to the allowed traffic. Explain known allowances without saying a
+    // request actually arrived, or turning missing data into zero leaks.
+    $("exposure-note").textContent = "Identifier leaks aren’t measured per page yet.";
+    const allowances = [];
+    if (typeof state.paused === "number") allowances.push("Paused: lighter filtering on this site");
+    else if (state.mode === "relaxed") allowances.push("Relaxed: some tracking filters are off");
+    const exceptions = (state.exceptions || []).filter(e => e.msLeft > 0).length;
+    if (exceptions) allowances.push(`${fmt(exceptions)} ${plural(exceptions, "address", "addresses")} temporarily allowed`);
+    if (["strict", "noscript"].includes(state.mode) && Array.isArray(state.strictAllowed) && state.strictAllowed.length)
+      allowances.push(`${fmt(state.strictAllowed.length)} ${plural(state.strictAllowed.length, "host allowed", "hosts allowed")} in Strict`);
+    if (!allowances.length && state.mode === "standard") allowances.push("Unlisted or excepted services can still load.");
+    $("allow-note").hidden = !allowances.length;
+    $("allow-note").textContent = allowances.join(" · ");
   }
 
   /** Who it came from: the registrable domains that were blocked most, as people recognise companies by them. */
@@ -427,7 +473,7 @@
     const cleaned = [
       c && c.links > 0 ? `${fmt(c.links)} ${plural(c.links, "link", "links")} cleaned` : null,
       c && c.cookies > 0 ? `${fmt(c.cookies)} tracking ${plural(c.cookies, "cookie", "cookies")} removed` : null,
-      hidden > 0 ? `${fmt(hidden)} ad ${plural(hidden, "space", "spaces")} hidden` : null,
+      hidden > 0 ? `${fmt(hidden)} page ${plural(hidden, "element", "elements")} hidden` : null,
     ].filter(Boolean);
     if (cleaned.length) items.push(row({text: "Cleaned up", line2: cleaned.join(" · ")}));
     $("stopped").replaceChildren(...items);
@@ -547,6 +593,26 @@
       li.append(el("span", `${s.name} · ${s.last_modified || s.version || "date unknown"}`, "name"), el("code", s.sha256, "host"));
       return li;
     }));
+  }
+
+  // The report is a separate, privileged extension page. Pass only list-source dates (no site or request data).
+  // This receipt lives for the browser session and is produced only when the user opens the report.
+  async function openReport() {
+    const lists = lastState && lastState.lists;
+    if (Array.isArray(lists) && B.storage && B.storage.session && typeof B.storage.session.set === "function") {
+      const sources = new Map();
+      for (const list of lists) for (const source of list.sources || []) {
+        if (typeof source.name !== "string" || !source.name) continue;
+        const parsed = Date.parse(source.last_modified || "");
+        const published = (list.sources || []).length === 1 && Number.isFinite(list.published_at) ? list.published_at * 1000 : null;
+        const at = Number.isFinite(parsed) ? parsed : published;
+        sources.set(source.name, {name: source.name, at: at > 0 ? at : null});
+      }
+      // Losing this optional receipt must not prevent the report from opening.
+      await B.storage.session.set({egressGuardReportContext: {at: Date.now(), sources: [...sources.values()]}}).catch(() => {});
+    }
+    try { await B.tabs.create({url: B.runtime.getURL("privacy.html")}); root.close(); }
+    catch (e) { showError(String(e && e.message || e)); }
   }
 
   // ---- render ------------------------------------------------------------------------------------------------------
@@ -730,10 +796,11 @@
       $("hidden").textContent = `${page.hidden} element${page.hidden === 1 ? "" : "s"} hidden, ${page.shown} shown by you.${notes.length ? ` ${notes.join("; ")}.` : ""}`;
     }
     renderStopped(state, sums, page);
+    renderSiteOutcome(state, sums, page);
     const paused = Boolean(page && page.paused);   // element hiding restored on this page (Blocked › Restore)
     // Timed pause of the whole site: one callout with the filled Resume; the stale-lists callout waits.
     const sitePaused = typeof state.paused === "number";
-    if (sitePaused && state.feedback !== "badge") $("blocked-unit").textContent = "blocked before pausing";
+    if (sitePaused && state.feedback !== "badge") $("blocked-unit").textContent = "stops on this page";
     renderBroke(state, sitePaused);
     $("paused").hidden = !sitePaused;
     $("paused-note").hidden = !sitePaused;
@@ -1003,10 +1070,9 @@
     $("learning-native-group").hidden = IS_FIREFOX || typeof B.runtime.sendNativeMessage !== "function";
     $("learning-native-connect").addEventListener("click", connectLocalLearning);
     $("privacy-group").hidden = IS_FIREFOX;
-    $("privacy-open").addEventListener("click", async () => {
-      try { await B.tabs.create({url: B.runtime.getURL("privacy.html")}); root.close(); }
-      catch (e) { showError(String(e && e.message || e)); }
-    });
+    $("report-open").hidden = IS_FIREFOX;
+    $("report-open").addEventListener("click", openReport);
+    $("privacy-open").addEventListener("click", openReport);
     $("restore").addEventListener("click", restoreOrResume);
     // Pause reloads the page, so one click both lifts the blocking and shows whether that was the cause.
     const pauseAndReload = async () => { const r = await act({type: "pause-site", reload: true}); if (r && !r.error) $("resume").focus(); };

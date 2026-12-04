@@ -31,7 +31,7 @@
       : unavailable
       ? "Egress Guard could not read Chrome’s current protection state. Reload this page to try again."
       : check.state === "on"
-      ? `Chrome confirms all ${fmt(check.enabled)} protection lists are active. Ads, trackers and known threats are blocked as you browse.`
+      ? `Chrome confirms all ${fmt(check.enabled)} protection lists are active. The shield shows what Egress Guard stops as you browse.`
       : `Chrome reports ${fmt(check.enabled)} of ${fmt(check.expected)} block lists on.${check.missing && check.missing.length ? ` Missing: ${check.missing.join(", ")}.` : ""} Reload Egress Guard in chrome://extensions.`;
   }
 
@@ -68,7 +68,7 @@
     $("pin-status").querySelector(".dot").className = pinned ? "dot" : "dot hollow";
     $("pin-status").querySelector(".word").textContent = pinned ? "Pinned" : "Not pinned yet";
     $("pin-how").textContent = pinned
-      ? "Click the shield in the toolbar to see what was blocked on each site."
+      ? "Click the shield in the toolbar to see this page’s protection."
       : "Click the puzzle-piece button in Chrome’s toolbar, then the pin next to Egress Guard.";
     // Chrome sends no event when the user pins an extension; look again while this page is in view.
     clearTimeout(pinTimer);
