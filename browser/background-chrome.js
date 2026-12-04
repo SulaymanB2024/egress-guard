@@ -628,36 +628,8 @@
   }
   if (C.cookies && C.cookies.onChanged) C.cookies.onChanged.addListener((change) => { onCookie(change).catch(() => {}); });
 
-  // ---- "Copy clean link" (context menu) through an offscreen document, so the page never sees the copy ----------
-  const MENU = "eg-copy-clean";
-  /** The clean form of a link on a page at `fromHost`: a tracker is unwrapped only where the page is that tracker's own
-   * site (core/links.js allowedFrom); a mail scanner's link is never changed, not even its parameters. */
-  function cleanLink(href, fromHost = null) {
-    const L = root.EGLinks;
-    if (L && L.scannerOf(href)) return href;
-    let out = href;
-    if (L && L.wrapperOf(out)) { const r = L.unwrap(out, {from: fromHost}); if (r.url) out = r.url; }
-    if (L && L.scannerOf(out)) return out;
-    return root.EGParams ? root.EGParams.clean(out).url : out;
-  }
-  async function copyText(text) {
-    if (!C.offscreen) return {ok: false};
-    const has = C.runtime.getContexts ? (await C.runtime.getContexts({contextTypes: ["OFFSCREEN_DOCUMENT"]})).length > 0 : false;
-    if (!has) await C.offscreen.createDocument({url: "offscreen.html", reasons: ["CLIPBOARD"], justification: "Copy a cleaned link to the clipboard."});
-    try { return await C.runtime.sendMessage({type: "offscreen-copy", text}); } finally { C.offscreen.closeDocument().catch(() => {}); }
-  }
-  async function copyClean(linkUrl, pageUrl = null) {
-    if (typeof linkUrl !== "string" || !/^https?:/i.test(linkUrl)) return {ok: false};
-    const text = cleanLink(linkUrl, hosts.hostOfUrl(pageUrl || ""));
-    const result = await copyText(text);
-    return {ok: Boolean(result && result.ok), text};
-  }
-  if (C.contextMenus) {
-    C.runtime.onInstalled.addListener(() => {
-      C.contextMenus.removeAll(() => C.contextMenus.create({id: MENU, title: "Copy clean link", contexts: ["link"]}));
-    });
-    C.contextMenus.onClicked.addListener((info) => { if (info.menuItemId === MENU) copyClean(info.linkUrl, info.frameUrl || info.pageUrl).catch(() => {}); });
-  }
+  // ---- "Copy clean link" (worker/copy-link.js) ----
+  const {cleanLink, copyClean} = root.EGWorkerCopyLink.create({chrome: C, hosts, links: root.EGLinks || null, params: root.EGParams || null});
 
   // ---- reconciled browser policy -----------------------------------------------------------
   // A saved preference is intent. Only read-back from DNR makes it an applied receipt.
