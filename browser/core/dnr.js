@@ -406,8 +406,10 @@
         // cookies unless the user chose "with cookies".
         add(null, PRIORITY.clean, {type: "modifyHeaders", requestHeaders: [{header: "cookie", operation: "remove"}], responseHeaders: [{header: "set-cookie", operation: "remove"}]},
           {...scopeWho, excludedRequestDomains: [...new Set([...sameSite, ...FUNCTIONAL_HOSTS])].sort(), resourceTypes: [...SUBRESOURCE_TYPES]});
+        // Third-party frames and images get no Referer: the page's address (a page may ask for unsafe-url, and Chrome
+        // preloads its images before any script can rewrite that) never reaches a pixel or an embed.
         add(null, PRIORITY.clean, {type: "modifyHeaders", requestHeaders: [{header: "referer", operation: "remove"}]},
-          {...scopeWho, excludedRequestDomains: [...sameSite, ...FUNCTIONAL_HOSTS, "youtube.com", "youtube-nocookie.com"].sort(), resourceTypes: ["sub_frame"]});
+          {...scopeWho, excludedRequestDomains: [...sameSite, ...FUNCTIONAL_HOSTS, "youtube.com", "youtube-nocookie.com"].sort(), resourceTypes: ["sub_frame", "image"]});
         // A same-site request-domain exclusion otherwise also exempts independently
         // hosted tenants below a private PSL suffix (amazonaws.com -> s3.amazonaws.com).
         const nested = sameSite.flatMap((site) => hosts.scopeExclusions(site));
@@ -417,7 +419,7 @@
           add(null, PRIORITY.clean, {type: "modifyHeaders", requestHeaders: [{header: "cookie", operation: "remove"}], responseHeaders: [{header: "set-cookie", operation: "remove"}]},
             {...scopeWho, requestDomains: nested, excludedRequestDomains: [...FUNCTIONAL_HOSTS], resourceTypes: [...SUBRESOURCE_TYPES]});
           add(null, PRIORITY.clean, {type: "modifyHeaders", requestHeaders: [{header: "referer", operation: "remove"}]},
-            {...scopeWho, requestDomains: nested, excludedRequestDomains: [...FUNCTIONAL_HOSTS, "youtube.com", "youtube-nocookie.com"], resourceTypes: ["sub_frame"]});
+            {...scopeWho, requestDomains: nested, excludedRequestDomains: [...FUNCTIONAL_HOSTS, "youtube.com", "youtube-nocookie.com"], resourceTypes: ["sub_frame", "image"]});
         }
       }
     }

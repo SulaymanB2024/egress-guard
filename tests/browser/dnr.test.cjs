@@ -538,3 +538,15 @@ test("third-party responses lose Strict-Transport-Security; a site's own HSTS st
   assert.ok(hsts[0].condition.resourceTypes.includes("image") && hsts[0].condition.resourceTypes.includes("sub_frame"));
   assert.ok(dnr.FUNCTIONAL_HOSTS.every((h) => hsts[0].condition.excludedRequestDomains.includes(h)));
 });
+
+test("Strict: third-party images and frames carry no Referer; the site's own, payment hosts and XHR keep theirs", () => {
+  const strict = dnr.compileModes({sites: {"publisher.example": "strict"}}).rules;
+  const dropsReferer = (req) => strict.some((r) => r.action.type === "modifyHeaders" && matches(r, req) && (r.action.requestHeaders || []).some((h) => h.header === "referer" && h.operation === "remove"));
+  const req = {url: "https://pixel.unlisted.example/p.gif", type: "image", top: "publisher.example", initiator: "publisher.example"};
+  assert.ok(dropsReferer(req));
+  assert.ok(dropsReferer({...req, type: "sub_frame"}));
+  assert.ok(!dropsReferer({...req, type: "xmlhttprequest"}), "APIs with referrer-restricted keys keep working");
+  assert.ok(!dropsReferer({...req, url: "https://img.publisher.example/a.png"}), "the site's own images keep their Referer");
+  assert.ok(!dropsReferer({...req, url: `https://${dnr.FUNCTIONAL_HOSTS[0]}/a.png`}));
+  assert.ok(!dropsReferer({...req, top: "other.example", initiator: "other.example"}), "Standard sites are untouched");
+});

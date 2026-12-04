@@ -1,4 +1,4 @@
-// page-hygiene.js: window.name does not cross sites.
+// page-hygiene.js: window.name does not cross sites, and a page's own leaky meta referrer is rewritten.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 require("../../browser/core/psl-data.js");
@@ -26,3 +26,16 @@ test("window.name is kept within a site, on a tab's first page, and in frames", 
   for (const w of cases) { const before = w.name; assert.equal(H.clearName(w, siteOf), false); assert.equal(w.name, before); }
 });
 
+test("a leaky meta referrer becomes strict-origin-when-cross-origin; others are left alone", () => {
+  const meta = (name, content) => { const a = {name, content}; return {nodeName: "META", getAttribute: (k) => a[k], setAttribute: (k, v) => { a[k] = v; }, a}; };
+  for (const v of ["unsafe-url", "UNSAFE-URL", " always ", "no-referrer-when-downgrade", "origin-when-cross-origin"]) {
+    const m = meta("referrer", v);
+    assert.equal(H.fixMeta(m), true, v);
+    assert.equal(m.a.content, H.SAFE);
+  }
+  for (const [n, v] of [["referrer", "no-referrer"], ["referrer", "same-origin"], ["referrer", "strict-origin"], ["description", "unsafe-url"]]) {
+    const m = meta(n, v);
+    assert.equal(H.fixMeta(m), false);
+    assert.equal(m.a.content, v);
+  }
+});
