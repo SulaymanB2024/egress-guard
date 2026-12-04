@@ -964,19 +964,15 @@
     const box = $("eased");
     box.hidden = sitePaused || !eased.length;
     if (box.hidden) return;
-    $("eased-text").textContent = eased.length === 1
-      ? "Allowed here, without cookies, because blocking it broke this page:"
-      : `${fmt(eased.length)} blocks are lifted here, without cookies, because they broke this page:`;
-    $("eased-list").replaceChildren(...eased.map((e) => {
-      const button = el("button", "Block again", "btn");
-      button.type = "button";
-      button.title = `Block ${e.host} on this site again and stop easing it`;
-      button.addEventListener("click", () => act({type: "ease-block-again", host: e.host}));
-      const row = el("li");
-      row.append(el("span", e.host, "host"), button);
-      return row;
-    }));
+    const first = eased[0], rest = eased.length - 1;
+    const again = el("button", "Block again", "link");
+    again.type = "button";
+    again.title = `Block ${rest ? "them" : first.host} on this site again, and never ease ${rest ? "them" : "it"} here`;
+    again.addEventListener("click", () => act({type: "ease-block-again", hosts: eased.map((e) => e.host)}));
+    $("eased-text").replaceChildren(el("span", first.host, "host"), rest ? ` and ${fmt(rest)} more` : "",
+      ` ${rest ? "are" : "is"} let through here without cookies, because blocking broke this page. `, again);
   }
+
 
   /**
    * This site's last line: the week at a glance, opening the Learning tab. What was blocked on every site (only where
