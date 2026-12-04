@@ -56,3 +56,11 @@ test("imported selectors cannot hide links in navigation/header or named account
   for (const id of ["header-links", "nav-links", "login", "cart", "search"]) assert.equal(p.hidden(id), false, id);
   assert.equal(p.hidden("ad"), true);
 });
+
+test("a built-in CSS slot never gets a second imported-rule replacement row", async () => {
+  const data = compileCosmetics(["##.ad-slot", "publisher.example##.ad-slot"]);
+  const p = await page({data, markup: '<div class="ad-slot" id="slot">An advertisement creative</div>'});
+  p.t.flush();
+  assert.equal(H.walk(p.doc, n => n.localName === "egress-guard-hidden").length, 0);
+  assert.ok(p.api.status().generic.on, "native CSS remains the owner of hiding this slot");
+});
