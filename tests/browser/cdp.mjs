@@ -24,6 +24,15 @@ export function stockProfile(profile) {
   fs.writeFileSync(file, JSON.stringify({profile: {cookie_controls_mode: 2}}));
 }
 
+/** Delete a throwaway profile, retrying while Chrome's last processes still write to it. Returns false, and leaves the
+ *  folder, rather than throwing: one slow exit must not end a long run. */
+export async function removeProfile(profile, {tries = 40, wait = 500} = {}) {
+  for (let i = 0; i < tries; i++) {
+    try { fs.rmSync(profile, {recursive: true, force: true}); return true; } catch { await sleep(wait); }
+  }
+  return false;
+}
+
 /** Launch Chrome with a throwaway profile. Headed mode is opt-in for native permission prompts. */
 export function launch({bin = DEFAULT_CHROME, profile, args = [], timeout = 90000, headless = true, detached = true}) {
   if (!profile || !fs.existsSync(profile)) throw new Error("launch needs an existing throwaway profile directory");
@@ -66,9 +75,12 @@ export function launch({bin = DEFAULT_CHROME, profile, args = [], timeout = 9000
     return r.result.value;
   }
   async function close() {
+    const exited = child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : new Promise((resolve) => child.once("exit", resolve));
     try { await Promise.race([cdp("Browser.close"), sleep(5000)]); } catch {}
     await sleep(500);
     try { if (detached) process.kill(-child.pid, "SIGKILL"); else child.kill("SIGKILL"); } catch {}
+    // On a loaded machine a killed browser can take seconds to go; its profile cannot be deleted before then.
+    await Promise.race([exited, sleep(15000)]);
   }
   return {cdp, on, evaluate, close, child, stderr: () => stderr};
 }
