@@ -50,6 +50,8 @@ export const CONFIGS = {
   "isolated": {label: "Egress Guard · Isolated", level: "isolated"},
   "shield": {label: "Shield · native persona", level: null, shield: true},
   "standard+shield": {label: "Egress Guard · Standard + shield", level: "standard", shield: true},
+  "blend": {label: "Egress Guard · Standard + blend", level: "standard", blend: true},
+  "blend+shield": {label: "Egress Guard · Standard + blend + shield", level: "standard", blend: true, shield: true},
 };
 // Third parties on the page-load cost page (lib/site.mjs), for the DNS simulation.
 const COST_PAGE_HOSTS = ["www.googletagmanager.com", "www.google-analytics.com", "connect.facebook.net", "www.facebook.com", "static.hotjar.com",
@@ -101,7 +103,7 @@ async function fingerprintAt(browser, host) {
 async function runConfig(name, options, shared) {
   const cfg = CONFIGS[name];
   const base = {chrome: options.chrome, port: shared.server.port, spki: shared.server.spki, extension: cfg.level ? shared.extension : null,
-    level: cfg.level, sites: shared.sites, blockedHosts: cfg.dns ? shared.dnsBlocked : [], shield: Boolean(cfg.shield)};
+    level: cfg.level, sites: shared.sites, blockedHosts: cfg.dns ? shared.dnsBlocked : [], shield: Boolean(cfg.shield), blend: Boolean(cfg.blend)};
   // Profile 0 carries the suite and the restart; every profile visits every publisher, for the linkability grid.
   const profiles = Array.from({length: options.profiles}, () => fs.mkdtempSync(path.join(CACHE, "profile-")));
   const obs = {}, suite = [], grid = [];
@@ -169,7 +171,7 @@ async function runCostStudy(options, shared, log) {
       const cfg = CONFIGS[name], profile = fs.mkdtempSync(path.join(CACHE, "profile-"));
       profiles.push(profile);
       arms[name] = await openBrowser({chrome: options.chrome, profile, port: shared.server.port, spki: shared.server.spki, extension: cfg.level ? shared.extension : null,
-        level: cfg.level, sites: shared.sites, blockedHosts: cfg.dns ? shared.dnsBlocked : []});
+        level: cfg.level, sites: shared.sites, blockedHosts: cfg.dns ? shared.dnsBlocked : [], blend: Boolean(cfg.blend)});
     }
     const pages = {trackers: `https://${PUBLISHERS[0]}/lab/load`, clean: `https://${PUBLISHERS[0]}/lab/load-clean`};
     const study = await costStudy(arms, pages, {base: options.configs[0], max: options.maxRounds,
@@ -251,7 +253,7 @@ async function runAdversaries(options, extension, log) {
     for (const config of options.configs) {
       const cfg = CONFIGS[config], loads = [];
       for (let i = 0; i < options.profiles; i++) {
-        loads.push(await meetAdversary({chrome: options.chrome, cacheDir: CACHE, name, extension: cfg.level ? extension : null, level: cfg.level, shield: Boolean(cfg.shield)}));
+        loads.push(await meetAdversary({chrome: options.chrome, cacheDir: CACHE, name, extension: cfg.level ? extension : null, level: cfg.level, shield: Boolean(cfg.shield), blend: Boolean(cfg.blend)}));
       }
       const verdict = reidentified(loads);
       record.results[name][config] = {...verdict, each: loads};
