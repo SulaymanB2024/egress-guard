@@ -45,7 +45,6 @@ from pathlib import Path
 
 from learn import labels as labels_mod
 from learn import names, store
-from learn.browser_classifier import COMPANION_HOST, TRACKER_LISTS, entities, entity_of
 
 ROOT = Path(__file__).resolve().parent.parent
 SCHEMA = 1
@@ -70,6 +69,14 @@ APP_OWNERS = {
 }
 # A day's Chrome data is called partial when the companion started or stopped this long before or after the proxy did.
 PARTIAL_GAP = 3 * 3600
+
+
+def classifier():
+    """The companion's classifier, loaded when first used: learn.metrics imports this module to render the weekly
+    report, and loading the report must not depend on the classifier loading."""
+    from learn import browser_classifier
+
+    return browser_classifier
 
 
 @dataclass
@@ -226,6 +233,7 @@ class Judge:
     def same_company(self, site: str, party: str) -> bool:
         if site == party:
             return True
+        entity_of = classifier().entity_of
         group = entity_of(site, self.groups)
         if group is not None and group == entity_of(party, self.groups):
             return True
@@ -306,12 +314,13 @@ def start_of(day: str) -> float:
 
 def read_observations(db: sqlite3.Connection, since: str, until: str) -> tuple[dict, dict]:
     browser, proxy = defaultdict(list), defaultdict(list)
+    companion = classifier().COMPANION_HOST
     for day, layer, actor, host, count, blocked, features in db.execute(
             "SELECT day, layer, actor, host, count, blocked, features FROM observations "
             "WHERE layer IN ('browser', 'proxy') AND day>=? AND day<=?", (since, until)):
         if layer == "proxy":
             proxy[day].append((actor, names.normalize(host), count, blocked))
-        elif host != COMPANION_HOST:
+        elif host != companion:
             browser[day].append((actor, host, count, blocked, json.loads(features or "{}")))
     return browser, proxy
 
@@ -406,8 +415,9 @@ def chrome_day(rows: list, judge: Judge, refused: dict = {}) -> dict:
     trackers: dict[str, dict] = {}
     apart: dict[str, set] = defaultdict(set)
     stopped = 0
+    tracker_lists = classifier().TRACKER_LISTS
     for site, party, count, blocked, features in rows:
-        stopped += sum(n for name, n in (features.get("blocked_by") or {}).items() if name in TRACKER_LISTS)
+        stopped += sum(n for name, n in (features.get("blocked_by") or {}).items() if name in tracker_lists)
         passed = count - blocked
         in_address, by_cookie = features.get("id_query", 0), features.get("id_cookie", 0)
         ids = min(passed, in_address + by_cookie)
@@ -511,7 +521,7 @@ def compute(paths: Paths, last_day: str, days: int = WINDOW, *, today: str | Non
     catalog = Catalog(paths.guard_state / "tracker-attribution.json")
     judge = Judge(listed=listed, catalog=catalog,
                   functions=functional_parties(paths.learner_js.read_text(encoding="utf-8")),
-                  verdicts=lab_verdicts(paths.verdicts), allowed=Allowed.read(paths), groups=entities(),
+                  verdicts=lab_verdicts(paths.verdicts), allowed=Allowed.read(paths), groups=classifier().entities(),
                   own_sites={site for site, seen in seen_days.items() if len(seen) >= 2})
 
     pause = tracker_pause(paths.guard_state)
