@@ -32,3 +32,15 @@ test("unknown names, bad amounts and malformed stored state are refused or read 
   const kept = EGWeekly.clean({schema: 1, days: {[EGWeekly.dayOf(NOW)]: {consent_rejected: 3, site: "a.example"}, "1999-01-01": {consent_rejected: 9}}}, NOW);
   assert.deepEqual(kept.days, {[EGWeekly.dayOf(NOW)]: {consent_rejected: 3}}, "only known names, only days in the window");
 });
+
+test("blocks, threats, cleaned links and removed cookies are counted like the rest, in amounts", () => {
+  const w = EGWeekly.create();
+  EGWeekly.add(w, "blocked", NOW - DAY);
+  EGWeekly.add(w, "blocked", NOW, 40);
+  EGWeekly.add(w, "threats", NOW);
+  EGWeekly.add(w, "links", NOW, 3);
+  EGWeekly.add(w, "cookies", NOW, 2);
+  assert.deepEqual(EGWeekly.totals(w, NOW), {blocked: 41, threats: 1, links: 3, cookies: 2, consent_rejected: 0, consent_confirmed: 0,
+    consent_corrected: 0, email_direct: 0, email_stopped: 0});
+  assert.deepEqual(EGWeekly.clean(JSON.parse(JSON.stringify(w)), NOW), w, "a stored week reads back unchanged");
+});

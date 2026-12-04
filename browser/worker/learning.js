@@ -98,13 +98,20 @@
     }
     const learningOn = () => Boolean(learnerState && !learnerState.off);
     // This week's results for the popup (core/weekly.js): counts per local day, no sites, kept in this profile only.
-    // Written on each count: these are rare (a cookie prompt, an email link) and must survive a stopped worker.
-    const weeklyApi = root.EGWeekly || null, WEEK_KEY = "egressGuardWeek";
-    let week = weeklyApi ? weeklyApi.create() : null;
+    // A cookie prompt or an email link is rare and written at once. Blocks, cleaned links and removed cookies arrive
+    // dozens per page, so they are written together 300 ms after the first, well inside the 30 s Chrome keeps a worker
+    // alive after the event that caused it.
+    const weeklyApi = root.EGWeekly || null, WEEK_KEY = "egressGuardWeek", BATCHED = new Set(["blocked", "threats", "links", "cookies"]);
+    let week = weeklyApi ? weeklyApi.create() : null, weekTimer = null;
     const weekLoaded = !weeklyApi ? Promise.resolve() : C.storage.local.get(WEEK_KEY).then((stored) => { week = weeklyApi.clean(stored[WEEK_KEY]); }, () => {});
-    function countWeek(name) {
+    const saveWeek = () => { clearTimeout(weekTimer); weekTimer = null; C.storage.local.set({[WEEK_KEY]: week}).catch(() => {}); };
+    function countWeek(name, n = 1) {
       if (!weeklyApi) return;
-      weekLoaded.then(() => { if (weeklyApi.add(week, name)) C.storage.local.set({[WEEK_KEY]: week}).catch(() => {}); });
+      weekLoaded.then(() => {
+        if (!weeklyApi.add(week, name, Date.now(), n)) return;
+        if (!BATCHED.has(name)) saveWeek();
+        else if (!weekTimer) weekTimer = setTimeout(saveWeek, 300);
+      });
     }
     const weekTotals = async () => (weeklyApi ? (await weekLoaded, weeklyApi.totals(week)) : null);
     function siteOfHost(name) {
