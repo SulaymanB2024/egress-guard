@@ -25,6 +25,7 @@ import update_blocklists
 from scanner_service import ScannerController
 from dashboard_insights import HealthCache, Insights
 from dashboard_overview import Overview
+from connection_observations import ConnectionObservations
 
 HERE = Path(__file__).resolve().parent
 CANARY_STATE = Path.home() / "Library/Application Support/mac-canary-guard"
@@ -193,6 +194,7 @@ class Application:
         self.health_cache = HealthCache(lambda port: health(port, include_unready=True))
         self.insights = Insights(self.state, activity_host, self.health_cache.read)
         self.board = Overview(self.state, self._classifier)
+        self.connection_observations = ConnectionObservations(self.state)
 
     def _policy(self):
         # Only list/policy edits trigger a full parse. TTL controls are small.
@@ -238,6 +240,7 @@ class Application:
                          source not in {"local-allow", "analytics-exception", "process-exception"})
         return {
             "host": host, "decision": verdict["decision"],
+            "source": source or "unknown",
             "reason": FILTER_REASONS.get(source, "No reason was reported."),
             "can_allow": verdict.get("can_allow") is True,
             "can_block": safe_to_block and verdict["decision"] == "allowed" and not manually_configured,
@@ -249,6 +252,22 @@ class Application:
     def domain(self, hostname):
         with self.lock:
             return self._domain(dns_host(hostname))
+
+    def connection(self, hostname):
+        host = dns_host(hostname)
+        if activity_host(host) is None:
+            raise ValueError("This destination cannot be displayed safely.")
+        current = self.domain(host)
+        return {"host": host,
+                "policy": {key: current[key] for key in
+                           ("decision", "source", "reason", "can_block", "can_unblock", "can_allow")}
+                          | {"checked_at": time.time(), "scope": "Current system-proxy policy",
+                             "can_remove_allow": current.get("expires_at") is not None,
+                             "expires_at": current.get("expires_at")},
+                "observation": self.connection_observations.read(host),
+                "attribution": current.get("attribution", {}),
+                "scope": {"content_inspected": False, "counts_unit": "system-proxy hostname decisions",
+                          "source": "local ledger", "policy_is_saved_state": True}}
 
     def _proxy_checks(self):
         system = self.health_cache.read(17982)

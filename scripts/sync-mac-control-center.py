@@ -29,6 +29,7 @@ def main():
     mapping += [(adapter / "dashboard" / name, runtime / "dashboard" / name) for name in
                 ("index.html", "app.js", "app.css", "PRODUCT.md", "DESIGN_REFERENCES.md")]
     mapping += [(ROOT / "src/egress_guard/evaluation_status.py", runtime / "evaluation_status.py"),
+                (ROOT / "src/egress_guard/connection_observations.py", runtime / "connection_observations.py"),
                 (ROOT / "learn/store.py", runtime / "learn_store.py")]
     # Preflight every source before any write. Secrets and installation state have no mapping.
     for source, target in mapping:

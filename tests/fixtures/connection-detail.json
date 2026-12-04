@@ -1,0 +1,50 @@
+{
+  "host": "metrics.example",
+  "policy": {
+    "decision": "allowed",
+    "source": "no-match",
+    "reason": "No hostname blocking rule matched.",
+    "scope": "Current system-proxy policy",
+    "checked_at": 1800000000,
+    "can_block": true,
+    "can_unblock": false,
+    "can_allow": false,
+    "can_remove_allow": false,
+    "expires_at": null
+  },
+  "observation": {
+    "available": true,
+    "window_hours": 24,
+    "from": 1799913600,
+    "to": 1800000000,
+    "first_seen": 1799990000,
+    "last_seen": 1799999000,
+    "passed": 7,
+    "blocked": 2,
+    "observed": null,
+    "processes": [
+      {
+        "name": "System proxy \u00b7 app unknown",
+        "passed": 7,
+        "blocked": 2
+      }
+    ],
+    "partial": true,
+    "timestamp_precision": "recorded window",
+    "state": "available",
+    "detail": "Completed system-proxy windows; gaps and overflow remain visible."
+  },
+  "attribution": {
+    "owner": null,
+    "classification": "unknown",
+    "matched_domain": null,
+    "categories": [],
+    "reason": "unmatched"
+  },
+  "scope": {
+    "content_inspected": false,
+    "counts_unit": "system-proxy hostname decisions",
+    "source": "local ledger",
+    "policy_is_saved_state": true
+  }
+}
