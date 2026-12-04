@@ -1,4 +1,6 @@
 """The daily exposure number: what counts, what stays apart, and a missing source is never a zero."""
+import contextlib
+import io
 import json
 import os
 import sqlite3
@@ -6,6 +8,7 @@ import stat
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 from learn_support import LearnCase
 from learn import exposure, store
@@ -173,13 +176,37 @@ class ExposureTest(LearnCase):
         self.assertEqual(stat.S_IMODE(os.stat(self.paths.out).st_mode), 0o600)
         exposure.write(self.paths, data)  # a re-run replaces, never doubles
         self.assertEqual(len(self.db.execute("SELECT * FROM metrics WHERE name LIKE '%exposure%'").fetchall()), len(rows))
-        page = exposure.report_section(self.paths.out)
+        with mock.patch.object(store, "today", return_value=TODAY):
+            page = exposure.report_section(self.paths)
         self.assertIn("What trackers got from this Mac", page)
         self.assertNotIn("<script>", page)
         self.assertTrue(exposure.summary(data)[0].startswith(f"exposure {DAY}: 2 tracking companies"))
 
+    def test_report_section_works_out_a_newer_day_without_writing(self):
+        # The nightly renders the report before the exposure step, so the saved run is a day behind.
+        self.observe(browser("news.example", "pixel.example"))
+        exposure.write(self.paths, exposure.compute(self.paths, "2026-12-02", today=DAY))
+        saved = self.paths.out.read_text()
+        with mock.patch.object(store, "today", return_value=TODAY):
+            page = exposure.report_section(self.paths)
+        self.assertIn(f"Tracking companies, {DAY}", page)
+        self.assertEqual(self.paths.out.read_text(), saved)
+        self.assertFalse(self.db.execute("SELECT 1 FROM metrics WHERE day=? AND name LIKE 'exposure.%'", (DAY,)).fetchone())
+
     def test_report_section_is_empty_before_the_first_run(self):
-        self.assertEqual(exposure.report_section(self.paths.out), "")
+        self.assertEqual(exposure.report_section(self.paths), "")
+
+    def test_report_section_never_breaks_the_report(self):
+        self.paths.out.write_text(json.dumps({"schema": exposure.SCHEMA, "day": TODAY}))  # fields missing
+        said = io.StringIO()
+        with mock.patch.object(store, "today", return_value=TODAY), contextlib.redirect_stderr(said):
+            self.assertEqual(exposure.report_section(self.paths), "")
+        self.assertIn("KeyError", said.getvalue())
+        self.paths.out.write_text(json.dumps({"schema": exposure.SCHEMA, "day": "2026-01-01"}))
+        with mock.patch.object(exposure, "compute", side_effect=sqlite3.OperationalError("a/private/path")), \
+                contextlib.redirect_stderr(said):
+            self.assertEqual(exposure.report_section(self.paths), "")
+        self.assertNotIn("private", said.getvalue())
 
 
 if __name__ == "__main__":
