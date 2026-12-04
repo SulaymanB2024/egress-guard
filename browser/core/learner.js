@@ -24,10 +24,12 @@
  * hashes of identifier values (never the values). Parties that never reach the threshold expire after STALE_DAYS. */
 (function (root) {
   "use strict";
+  const idModel = typeof module !== "undefined" && module.exports ? require("./id-model.js") : root.EGIdModel;
 
   const THRESHOLD = 3;
   const MAX_PARTIES = 1500, MAX_SITES = 12, MAX_IDS = 48, MAX_ID_SITES = 4, MAX_VALUES = 8;
   const STALE_DAYS = 30;
+  const ID_FLOOR = 10;   // shortest value that can count as an identifier
   const OWN_DAYS = 2, VISIT_DAYS = 30, MAX_VISITS = 400;   // the user's own sites (visit, ownSite)
   const DAY = 86400000;
   const CONTENT_TYPES = new Set(["script", "stylesheet", "font", "media", "sub_frame", "object", "webbundle"]);
@@ -134,6 +136,23 @@
     return entropy(v) >= 3.2;
   }
 
+  /**
+   * Whether one value, sent under the key `name` on `surface` ("query", "cookie" or "body"), follows this browser. When the
+   * learned detector (core/id-model.js, trained on behaviour in learn/id_model.py) has a model, it decides; without one the
+   * hand rules do (identifierLike and, for query and body keys, the NOT_IDS name list); `model` null forces the rules
+   * (learn/idcrawl/crawl.mjs scores them as the baseline). Either way a browser constant, a cookie that records a choice
+   * and a value under ID_FLOOR characters never count.
+   */
+  function identifies(value, name = "", surface = "query", model = idModel ? idModel.MODEL : null) {
+    if (typeof value !== "string") return false;
+    const v = value.trim();
+    if (v.length < ID_FLOOR || v.length > 400 || BROWSER_CONSTANT.some((re) => re.test(v))) return false;
+    if (surface === "cookie" && CHOICE_COOKIE.test(name)) return false;
+    const verdict = model ? idModel.isIdentifier(v, name, surface, model) : null;
+    if (verdict !== null) return verdict;
+    return (surface === "cookie" || !NOT_IDS.test(name)) && identifierLike(v);
+  }
+
   /** Identifier-like values from a query string (names that carry versions, sizes or page state are skipped).
    * Takes a URL string or an already parsed URL. */
   function queryIdentifiers(url) {
@@ -143,7 +162,7 @@
     const out = [];
     for (const [name, value] of parsed.searchParams) {
       if (out.length >= MAX_VALUES) break;
-      if (!NOT_IDS.test(name) && identifierLike(value)) out.push(value);
+      if (identifies(value, name, "query")) out.push(value);
     }
     return out;
   }
@@ -155,7 +174,7 @@
       const eq = pair.indexOf("=");
       if (eq < 1) continue;
       const name = pair.slice(0, eq).trim(), value = pair.slice(eq + 1).trim();
-      if (!CHOICE_COOKIE.test(name) && identifierLike(decodeURIComponentSafe(value))) return true;
+      if (identifies(decodeURIComponentSafe(value), name, "cookie")) return true;
     }
     return false;
   }
@@ -172,7 +191,7 @@
     for (const c of cookies.slice(0, 200)) {
       if (!c || typeof c.name !== "string" || typeof c.value !== "string" || c.partitionKey) continue;
       if (c.sameSite !== "no_restriction" || !c.secure) continue;
-      if (!CHOICE_COOKIE.test(c.name) && identifierLike(decodeURIComponentSafe(c.value))) return true;
+      if (identifies(decodeURIComponentSafe(c.value), c.name, "cookie")) return true;
     }
     return false;
   }
@@ -356,7 +375,7 @@
     return rules;
   }
 
-  const api = {THRESHOLD, OWN_DAYS, VISIT_DAYS, NEVER_LEARN, ENTITIES, SUBRESOURCE_TYPES, createState, validState, identifierLike, queryIdentifiers, cookieIdentifies,
+  const api = {THRESHOLD, OWN_DAYS, VISIT_DAYS, NEVER_LEARN, ENTITIES, SUBRESOURCE_TYPES, createState, validState, identifierLike, identifies, queryIdentifiers, cookieIdentifies,
     cookiesIdentify, hash, related, learnable, ownSite, visit, observe, prune, undo, learned, compile};
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.EGLearner = api;
