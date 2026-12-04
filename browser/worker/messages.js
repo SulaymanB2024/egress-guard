@@ -17,7 +17,7 @@
     preparationFor, weekTotals, rulesApi, isolationFor, savedModeFor, countsReady, counts, MAX_MODE_SITES, saveModes, copyClean, isolationSelected,
     requestedPausedUntil, endPauses, MAX_PAUSES, PAUSE_MINUTES, savePauses, clearWorkers, MAX_ALLOWED_HOSTS, tiersApi, saveLearner, decoApi, fpApi,
     MAX_GENERIC_OFF, GENERIC_KEY, EXCEPTION_MINUTES_MAX, dropEndpointsNow, serial, hardeningStatus, setHardeningNow, retryHardeningNow,
-    browserPrivacy, recentBlocks, breakageSignal, decisionState, urlIndex}) {
+    browserPrivacy, recentBlocks, breakageSignal, decisionState, urlIndex, suspectOf, expectReload}) {
     // ---- messaging -------------------------------------------------------------------
     const extensionUrl = (sender, page) => typeof sender.url === "string" && sender.url.startsWith(OWN + page);
     // The popup normally has no tab; opened as popup.html?tab=<id> (development captures) it does.
@@ -271,6 +271,7 @@
             mode: modeFor(hosts.siteOf(host), host), siteMode: pol.applied ? pol.applied.modes.sites[hosts.siteOf(host)] || null : null, defaultMode: pol.applied ? pol.applied.modes.defaultMode : "unknown",
             requestedMode: savedModeFor(hosts.siteOf(host)), requestedDefaultMode: shared.modes.defaultMode,
             paused: pausedUntil(hosts.siteOf(host)), resumeMode: savedModeFor(hosts.siteOf(host)),
+            suspect: pausedUntil(hosts.siteOf(host)) || !suspectOf ? null : suspectOf(message.tabId, hosts.siteOf(host)),
             strictAllowed: [...(pol.applied && pol.applied.modes.allowHosts[hosts.siteOf(host)] || [])],
             scannedDirect: shared.modes.scannedDirect,
             cleaning: {on: cleaningOn(hosts.siteOf(host)), links: await countsReady.then(() => counts.links.get(message.tabId) || 0),
@@ -307,6 +308,11 @@
           }
           await savePauses(); await apply(); await broadcastSite(site);
           if (message.type === "pause-site") noteBreakage(site, "pause");
+          // Pause and reload: the page loads again without the blocking that may have broken it.
+          if (message.type === "pause-site" && message.reload === true && Number.isInteger(message.tabId) && message.tabId >= 0 && C.tabs && C.tabs.reload) {
+            if (expectReload) expectReload(message.tabId);
+            await C.tabs.reload(message.tabId).catch(() => {});
+          }
           return {ok: true, site, until: pausedUntil(site)};
         }
         case "set-scanned-direct": {
