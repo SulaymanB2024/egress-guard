@@ -64,6 +64,23 @@ test("bulk typed host folding is a narrowed image predicate, not a hostname-wide
   assert.equal(c.stats.coverage.partialRows, 2);
 });
 
+test("stronger host and exact-predicate subsumption removes redundant static work, not prefix siblings", () => {
+  const ctx = abp.newContext();
+  const stronger = abp.compileFilters("||ads.example^\n/PIXEL.GIF\n", {context: ctx, priorityFor: () => 3});
+  assert.equal(stronger.block.length, 2);
+  const lower = abp.compileFilters([
+    "||sub.ads.example/collect$script", "||ads.example^$image", "/pixel.gif",
+    "||ads.example", "||ads.example-other.test/collect", "/pixel.gif$match-case",
+    "||sub.dns.example/a.js$script",
+  ].join("\n"), {context: ctx, priorityFor: () => 1, coveredHosts: new Set(["dns.example"])});
+  assert.equal(lower.stats.coverage.duplicateRows, 4);
+  assert.equal(lower.block.length, 3);
+  assert.deepEqual(lower.block.map(r => r.condition.urlFilter), ["||ads.example", "||ads.example-other.test/collect", "/pixel.gif"]);
+  coverage.validateRow({...lower.stats.coverage, id: "lower"});
+  const redirect = abp.compileFilters("||a.example^\n||a.example/script.js$script\n||a.example/script.js$script,redirect-rule=noopjs\n");
+  assert.ok(redirect.block.some(r => r.action.type === "redirect"), "a redundant path block can still witness its local standalone replacement");
+});
+
 test("shared pool contains only later positive nonregex rows; unbreak stays in guaranteed bank", async () => {
   const {compileFilterRulesets} = await import("../../scripts/build-browser.mjs");
   const initial = Object.values(compileFilterRulesets({}).rulesets).flat().length;
