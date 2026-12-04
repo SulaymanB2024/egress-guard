@@ -18,7 +18,7 @@ import {startServer} from "./lib/server.mjs";
 import {handleSite, handleFallback, lastHeaders, PUBLISHERS} from "./lib/site.mjs";
 import {openBrowser} from "./lib/browser.mjs";
 import {buildCompanion} from "./lib/companion.mjs";
-import {ADVERSARIES, meetAdversary, reidentified} from "./lib/adversary.mjs";
+import {ADVERSARIES, meetAdversary, reidentified, sectionShifts} from "./lib/adversary.mjs";
 import {dnsBlocked} from "./lib/dns.mjs";
 import {fingerprintScore, scorecard} from "./lib/score.mjs";
 import {saveRun, previousSummary, diff, saveStudy, latestStudy, saveReal, latestReal, DEFAULT_DIR} from "./lib/results.mjs";
@@ -254,6 +254,15 @@ async function runAdversaries(options, extension, log) {
       const verdict = reidentified(loads);
       record.results[name][config] = {loads, ...verdict};
       log(`${name} ${config}: ${verdict.same ? "same ID in every fresh profile" : `${verdict.ids} IDs in ${verdict.loads} fresh profiles`}; lies ${loads.map((l) => l.lies ?? "?").join("/")}; headless ${loads.map((l) => l.headless ?? "?").join("/")}`);
+    }
+    const byConfig = Object.fromEntries(Object.entries(record.results[name]).map(([config, r]) => [config, r.loads]));
+    const shifts = sectionShifts(byConfig);
+    if (Object.values(shifts).some((r) => r.varies.length + r.changed.length + r.same.length)) {
+      record.sections = {...record.sections, [name]: shifts};
+      for (const [config, r] of Object.entries(shifts)) {
+        log(`${name} ${config} sections: ${r.same.length + r.changed.length} stable in every fresh profile` +
+            `${r.changed.length ? ` (${r.changed.length} not Chrome's: ${r.changed.join(", ")})` : ""}; ${r.varies.length} vary${r.varies.length ? `: ${r.varies.join(", ")}` : ""}`);
+      }
     }
   }
   const file = path.join(options.runs, "runs", `${record.started.replace(/[:.]/g, "-")}.adversary.json`);
