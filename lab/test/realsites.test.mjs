@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {outcome, byHost, realSummary, referenceLists, SAMPLE} from "../lib/realsites.mjs";
+import {outcome, byHost, realSummary, referenceLists, queryNames, cookieNames, SAMPLE} from "../lib/realsites.mjs";
 import {realSection} from "../lib/report.mjs";
 
 test("the sample is dated, about sixty sites, each a home page with a category", () => {
@@ -35,7 +35,16 @@ test("requests group by host, with third parties by registrable domain and ident
   assert.deepEqual(Object.keys(hosts).sort(), ["px.tracker.example", "static.news.example", "www.news.example"]);
   assert.equal(hosts["static.news.example"].third, false);
   assert.deepEqual(hosts["px.tracker.example"], {party: "tracker.example", third: true, attempted: 3, reached: 1, extension: 1, network: 1, cancelled: 0, failed: 0, pending: 0,
-    id: 2, idReached: 1, idExtension: 1, types: {Image: 2, Ping: 1}});
+    id: 2, idReached: 1, idExtension: 1, idNames: {"query uid": 1}, types: {Image: 2, Ping: 1}});
+});
+
+test("what made a request identifying is kept by name, never by value", () => {
+  assert.deepEqual(queryNames("https://px.tracker.example/p?uid=a8Fj29dkLq0Zx&v=3&page=home"), ["uid"]);
+  assert.deepEqual(cookieNames("sid=a8Fj29dkLq0Zx9; theme=dark"), ["sid"]);
+  const hosts = byHost([{url: "https://sync.other.example/s", type: "XHR", cookie: ["sid"], responded: true},
+    {url: "https://sync.other.example/s?uid=a8Fj29dkLq0Zx", type: "XHR", cookie: ["sid"], responded: true}], "news.example");
+  assert.deepEqual(hosts["sync.other.example"].idNames, {"cookie sid": 2, "query uid": 1});
+  assert.doesNotMatch(JSON.stringify(hosts), /a8Fj29dkLq0Zx/);
 });
 
 const host = (party, over = {}) => ({party, third: true, attempted: 1, reached: 1, extension: 0, network: 0, cancelled: 0, failed: 0, pending: 0, id: 0, idReached: 0, idExtension: 0, types: {}, ...over});
@@ -61,10 +70,18 @@ test("the summary counts hosts, leaves out refused sites, and ranks unlisted par
   assert.equal(r.totals.standard.idHosts, 2);
   assert.equal(r.totals.standard.listedReached, 1, "ads.listed.example got through on b.example");
   assert.equal(r.totals.standard.listedExt, 1, "and was blocked by the extension on a.example");
-  assert.deepEqual(r.unlisted, [{party: "new.example", sites: 2, idReached: 3, reference: false}]);
+  assert.deepEqual(r.unlisted, [{party: "new.example", sites: 2, idReached: 3, reference: false, names: []}]);
   assert.deepEqual(r.listedReached, [{host: "ads.listed.example", sites: 1}]);
   assert.deepEqual(r.loops, [{url: "https://a.example/", config: "standard", host: "loop.listed.example", attempts: 900, blockedBy: "companion"}]);
   assert.deepEqual(r.rows.map((x) => x.url), ["https://b.example/", "https://a.example/"], "most identifier hosts first, then most hosts reached");
+});
+
+test("parties the learner never learns are not offered as candidates, and candidates name their identifiers", () => {
+  const site = (url, hosts) => ({url, category: "news", configs: {chrome: {hosts: {}}, standard: {hosts}}});
+  const r = realSummary({started: "2026-12-04T10:00:00.000Z", sample: {date: "2026-12-04"}, sites: [
+    site("https://a.example/", {"www.recaptcha.net": host("recaptcha.net", {id: 1, idReached: 1}), "c.paywall.example": host("paywall.example", {id: 2, idReached: 2, idNames: {"cookie pid": 2}})}),
+    site("https://b.example/", {"www.recaptcha.net": host("recaptcha.net", {id: 1, idReached: 1}), "c.paywall.example": host("paywall.example", {id: 1, idReached: 1, idNames: {"query aid": 1}})})]});
+  assert.deepEqual(r.unlisted, [{party: "paywall.example", sites: 2, idReached: 3, reference: false, names: ["cookie pid", "query aid"]}]);
 });
 
 test("the reference lists cover a listed domain's subdomains, and record each list's date", () => {

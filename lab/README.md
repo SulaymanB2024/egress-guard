@@ -78,8 +78,10 @@ this Mac's DNS filter or proxy stopped it (counted apart, never as the extension
 identifier (the extension's own tests). Chrome runs as itself; sites that refuse headless browsers are listed, not
 worked around. The report counts third-party hosts reached and those receiving identifiers, hosts on an independent
 reference list (HaGeZi Pro++ and Threat Intelligence Feeds as cached by this Mac), unlisted parties still receiving
-identifiers in Standard (learner candidates) and retry loops. The run stops if free disk falls under 3 GB. Records
-keep host names and counts only, in the private runs folder.
+identifiers in Standard (learner candidates, leaving out parties the learner never learns) and retry loops. The run
+stops if free disk falls under 3 GB. Records keep host names, counts and the names of the query parameters and cookies
+that carried an identifier, never their values, in the private runs folder. `data/real-sites-id-hosts.json` reviews
+each host that still received an identifier in the first run.
 
 **Cost.** Median load time, requests sent and requests blocked on a page with ten common trackers. `--cost-study`
 measures it properly: Chrome and Standard open side by side, loads alternate order every round, and sampling stops
