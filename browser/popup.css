@@ -26,7 +26,9 @@ main > .inline-error { padding: var(--s3) var(--s4) 0; }
 /* This site: the cause of a reduced status first, then the focal number, who it came from, and what was stopped
    and why (one row per reason, count on the right), then the one control. */
 .cause { margin-bottom: var(--s3); color: var(--state); }
-.focal .label { margin-top: var(--s1); font-size: var(--t-body); line-height: var(--lh-body); color: var(--muted); }
+/* The unit sits on the number's baseline, not under it: one line less above the reasons. */
+.focal { flex-direction: row; flex-wrap: wrap; align-items: baseline; column-gap: var(--s2); row-gap: 0; }
+.focal .label { font-size: var(--t-body); line-height: var(--lh-body); color: var(--muted); }
 .who { margin-top: var(--s1); }
 .stopped { margin-top: var(--s3); }
 /* Two-line rows at 44: the reason list must leave the level control above the fold at 520. */
