@@ -2,13 +2,13 @@
 // Run separately from the real-sites lane, using its unchanged loader and Chrome setup.
 //   node lab/cosmetic-audit.mjs --out DIR --extension DIR/chrome --phase before
 //   node lab/cosmetic-audit.mjs --out DIR --extension DIR/chrome --phase after
+//   node lab/cosmetic-audit.mjs --out DIR --extension BEFORE/chrome --candidate AFTER/chrome
 // The before phase fixes the EasyList snapshot and exact detail URL; both phases are resumable.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
 import {registerHooks, createRequire} from "node:module";
-import {execFileSync} from "node:child_process";
 import {DEFAULT_CHROME, sleep, removeProfile, withInspection} from "./cosmetic/cdp.mjs";
 import {reference} from "./cosmetic/reference.mjs";
 import {detailLinks, installProbe} from "./cosmetic/dom.mjs";
@@ -70,26 +70,44 @@ export function pickDetail(links, home, category) {
 }
 
 function args(argv) {
-  const opt = {phase: "before", chrome: DEFAULT_CHROME, out: null, extension: null, first: 1, last: sample.sites.length, settle: 4500, retry: false};
+  const opt = {phase: "before", chrome: DEFAULT_CHROME, out: null, extension: null, candidate: null, first: 1, last: sample.sites.length, settle: 4500, retry: false};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--retry") { opt.retry = true; continue; }
     const v = argv[++i]; if (v == null) throw new Error(`${a} needs a value`);
-    if (["--out", "--extension", "--chrome", "--phase"].includes(a)) opt[a.slice(2)] = v;
+    if (["--out", "--extension", "--candidate", "--chrome", "--phase"].includes(a)) opt[a.slice(2)] = v;
     else if (["--first", "--last", "--settle"].includes(a)) opt[a.slice(2)] = Number(v);
     else throw new Error(`unknown option ${a}`);
   }
   if (!opt.out || !opt.extension || !["before", "after"].includes(opt.phase) || !Number.isInteger(opt.first) || !Number.isInteger(opt.last) || opt.first < 1 || opt.last > sample.sites.length || opt.first > opt.last || !(opt.settle >= 1000 && opt.settle <= 15000)) throw new Error("need --out DIR --extension DIR/chrome [--phase before|after] [--first N --last N] [--retry]");
   opt.out = path.resolve(opt.out); opt.extension = path.resolve(opt.extension);
   if (!fs.existsSync(path.join(opt.extension, "manifest.json"))) throw new Error("extension needs an unpacked Chrome build");
+  if (opt.candidate) {
+    opt.candidate = path.resolve(opt.candidate);
+    if (opt.phase !== "before" || !fs.existsSync(path.join(opt.candidate, "manifest.json"))) throw new Error("--candidate must name an unpacked after build beside the before phase");
+  }
   return opt;
 }
 
+function contentCheck(configs) {
+  const usable = c => c && !c.error && !c.refused && !c.auditError && c.audit;
+  const a = configs.chrome, b = configs["standard-before"], c = configs["standard-after"];
+  if (![a, b, c].every(usable)) return "not comparable";
+  const view = x => x.audit.settledTop || x.audit.bottom || x.audit.top;
+  const [plain, before, after] = [a, b, c].map(view), flags = [];
+  // News feeds and lazy-loaded cards change between visits. These are manual
+  // review triggers, not assertions that cosmetics caused any difference.
+  if (after.text < .8 * Math.min(plain.text, before.text)) flags.push("text loss");
+  if (Math.min(plain.mainText, before.mainText) > 500 && after.mainText < .7 * Math.min(plain.mainText, before.mainText)) flags.push("main text loss");
+  for (const key of ["nav", "search", "signIn", "cart"]) if (plain[key] > 0 && before[key] > 0 && after[key] === 0) flags.push(`${key} absent`);
+  if (![a, b, c].every(x => x.audit.bottomReached)) flags.push("scroll incomplete");
+  return flags.join(", ") || "no automatic loss flag";
+}
 function writeTable(out, record) {
   const rows = [], arms = ["chrome", "standard-before", "standard-after"];
   const fields = ["status", "ads", "placeholders", "overlays", "text", "main_text", "nav", "search", "sign_in", "cart", "bottom"];
   const safe = v => String(v ?? "").replace(/[\t\r\n]/g, " ");
-  rows.push(["site", "page", "url", ...arms.flatMap(a => fields.map(f => `${a}_${f}`))].join("\t"));
+  rows.push(["site", "page", "url", ...arms.flatMap(a => fields.map(f => `${a}_${f}`)), "content_check"].join("\t"));
   for (const s of record.sites) for (const type of ["home", "detail"]) {
     const p = s[type];
     const data = arms.flatMap(a => {
@@ -100,7 +118,7 @@ function writeTable(out, record) {
       const d = c.audit, t = d.settledTop || d.bottom || d.top;
       return [d.bottomReached ? "ok" : "scroll incomplete", d.ad, d.placeholder, d.overlay, t.text, t.mainText, t.nav, t.search, t.signIn, t.cart, d.bottomReached ? "yes" : "no"];
     });
-    rows.push([new URL(s.home.url).hostname, type, p.url || "", ...data].map(safe).join("\t"));
+    rows.push([new URL(s.home.url).hostname, type, p.url || "", ...data, contentCheck(p.configs)].map(safe).join("\t"));
   }
   fs.writeFileSync(path.join(out, "per-page.tsv"), rows.join("\n") + "\n", {mode: 0o600});
   const report = path.join(out, "audit.json"), tmp = `${report}.tmp`;
@@ -166,12 +184,20 @@ async function run() {
     fs.writeFileSync(frozen, entry.body, {mode: 0o600});
   }
   const ref = reference(fs.readFileSync(frozen, "utf8"));
-  const build = path.resolve(opt.extension);
+  const build = path.resolve(opt.extension), afterBuild = opt.candidate || (opt.phase === "after" ? build : null);
   const record = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {
     schema: 1, sampleDate: sample.date, started: new Date().toISOString(), builds: {}, sites: sample.sites.map(s => ({category: s.category, home: {url: s.url, configs: {}}, detail: {url: null, configs: {}}}))};
   if (record.sampleDate !== sample.date || JSON.stringify(record.sites.map(s => s.home.url)) !== JSON.stringify(sample.sites.map(s => s.url))) throw new Error("baseline used another real-sites sample");
-  if (record.builds[opt.phase] && record.builds[opt.phase].path !== build) throw new Error(`resume ${opt.phase} with its original companion path`);
-  record.builds[opt.phase] ||= {path: build, head: execFileSync("git", ["rev-parse", "HEAD"], {encoding: "utf8"}).trim()};
+  const registerBuild = (arm, dir) => {
+    const buildId = JSON.parse(fs.readFileSync(path.join(dir, "rules", "build.json"), "utf8")).build;
+    const old = record.builds[arm];
+    if (!buildId || old && (old.path !== dir || old.buildId && old.buildId !== buildId)) throw new Error(`resume ${arm} with its original packed build`);
+    // The repository head executing this audit need not be the source of the
+    // supplied frozen extension. Identify the actual packed artifact instead.
+    record.builds[arm] = {path: dir, buildId};
+  };
+  registerBuild(opt.phase, build);
+  if (afterBuild) registerBuild("after", afterBuild);
   const failed = c => !c || c.error || c.auditError || c.refused || !c.audit?.bottomReached;
   let failures = 0, stopping = false;
   for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => { stopping = true; });
@@ -184,7 +210,7 @@ async function run() {
     const shot = path.join(shots, `${String(i + 1).padStart(2, "0")}-${new URL(s.home.url).hostname.replace(/^www\./, "")}-${type}-${arm}`);
     let c;
     try {
-      const {result, audit, auditError} = await withInspection(loadRealSite, {chrome: opt.chrome, profile, url: p.url, extension: arm === "chrome" ? null : build, level: arm === "chrome" ? null : "standard", settleMs: opt.settle},
+      const {result, audit, auditError} = await withInspection(loadRealSite, {chrome: opt.chrome, profile, url: p.url, extension: arm === "chrome" ? null : arm === "standard-after" ? afterBuild : build, level: arm === "chrome" ? null : "standard", settleMs: opt.settle},
         (browser, page, failedRequests) => inspectPage(browser, page, failedRequests, ref, shot, type === "home" ? s.category : null));
       c = {status: result.status, finalHost: result.finalHost, refused: result.refused, loadMs: result.loadMs, view: result.view, audit, auditError};
     } catch (error) { c = {error: String(error.message || error).slice(0, 200)}; }
@@ -204,7 +230,9 @@ async function run() {
       s.detail.url = candidates.find(c => c && !c.refused && !c.error && !c.auditError && c.audit?.detail)?.audit.detail || null;
       writeTable(opt.out, record);
     }
+    if (opt.candidate && !await visit(i, s, "home", "standard-after")) break outer;
     for (const arm of arms) if (!await visit(i, s, "detail", arm)) break outer;
+    if (opt.candidate && !await visit(i, s, "detail", "standard-after")) break outer;
   }
   writeTable(opt.out, record);
 }
