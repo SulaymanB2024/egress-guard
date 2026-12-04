@@ -49,7 +49,7 @@ test("values that change on reload are noise, not identity", () => {
 
 test("suite and cost summaries count what they claim", () => {
   const s = suiteScore([{tracked: true, journey: "cross-site", test: "a"}, {tracked: false, journey: "single", test: "b"},
-    {tracked: null, journey: "single", test: "c"}, {tracked: true, journey: "respawn", test: "d"}, {tracked: true, journey: "single", test: "cookie-sync"}]);
+    {tracked: null, journey: "single", test: "c"}, {tracked: true, journey: "respawn", test: "d"}, {tracked: true, journey: "cross-site", test: "cookie-sync"}]);
   assert.deepEqual(s, {cases: 5, testable: 4, tracked: 3, protected: 1, crossSite: 2, respawn: 1, inconclusive: 1});
   assert.deepEqual(costScore([{ms: 30, sent: 10, blocked: 1}, {ms: 10, sent: 12, blocked: 1}, {ms: 20, sent: 11, blocked: 3}]), {loadMs: 20, requests: 11, blocked: 1, loads: 3});
 });

@@ -107,7 +107,7 @@ export function fingerprintScore(obs) {
 export function suiteScore(results) {
   const testable = results.filter((r) => r.tracked !== null);
   const tracked = testable.filter((r) => r.tracked);
-  const crossSite = tracked.filter((r) => ["cross-site", "bounce", "navigate"].includes(r.journey) || r.test === "cookie-sync");
+  const crossSite = tracked.filter((r) => ["cross-site", "bounce", "navigate"].includes(r.journey));
   const respawn = tracked.filter((r) => r.journey.startsWith("respawn"));
   return {cases: results.length, testable: testable.length, tracked: tracked.length, protected: testable.length - tracked.length,
     crossSite: crossSite.length, respawn: respawn.length, inconclusive: results.length - testable.length};
