@@ -3,7 +3,7 @@
 // pages also report what they caught: patched APIs ("lies") and how much the browser looks headless or tampered.
 import fs from "node:fs";
 import path from "node:path";
-import {launch, sleep, stockProfile} from "../../tests/browser/cdp.mjs";
+import {launch, sleep, stockProfile, removeProfile} from "../../tests/browser/cdp.mjs";
 import {setUpCompanion, shieldSession} from "./browser.mjs";
 
 const grab = (text, re) => (text.match(re) || [])[1] ?? null;
@@ -130,8 +130,7 @@ export async function meetAdversary({chrome, cacheDir, name, extension = null, l
     return {error: String(error && error.message || error)};
   } finally {
     await browser.close().catch(() => {});
-    // Chrome can still be writing its profile as it exits; a leftover profile in the lab cache must not end the run.
-    try { fs.rmSync(profile, {recursive: true, force: true, maxRetries: 10, retryDelay: 300}); } catch {}
+    await removeProfile(profile);
   }
 }
 

@@ -19,7 +19,7 @@ configuration in disposable headless Chrome profiles, saves the run, compares it
 | `--extension DIR` | Use an unpacked build you already have |
 | `--only hsts` | Run only the tracking cases whose id starts with this |
 | `--loads 20` | Page loads for the score card's cost column (default 20) |
-| `--real-sites` | The real-site sample in Chrome and Standard; `--sites N` takes the first N, `--settle MS` the wait after load (6000), `--jobs 2` sites at a time, `--shots DIR` a screenshot of each load |
+| `--real-sites` | The real-site sample in Chrome and Standard; `--sites N` takes the first N, `--settle MS` the wait after load (6000), `--jobs 2` sites at a time, `--shots DIR` a screenshot of each load, `--before DIR` a second companion build loaded beside this one so a change is compared site by site |
 | `--adversaries` | Public tracker pages (CreepJS, FingerprintJS, Fingerprint.com, ThumbmarkJS, BrowserScan, Pixelscan, incolumitas) in fresh profiles of Chrome, Standard and the shield: same ID every time, and the bot gate |
 | `--adversary fppro,browserscan` | Only these pages (implies `--adversaries`) |
 | `--profiles 3` | Fresh profiles per configuration for the linkability grid (default 3, at least 2) |
