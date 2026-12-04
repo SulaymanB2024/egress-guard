@@ -37,11 +37,14 @@ export async function shieldSession(browser, page) {
       brands: navigator.userAgentData.brands, platform: navigator.userAgentData.platform} : {}}))()`);
   const plan = Shield.plan(real);
   for (const [method, params] of plan.page) await browser.cdp(method, params, page);
+  // The top-level site now loading: its frames and workers get the values drawn for it, so none disagrees with its page.
+  let site = null;
   browser.on("Target.attachedToTarget", async (p, parent) => {
     if (!shielded.has(parent)) return;
     shielded.add(p.sessionId);
     const frame = p.targetInfo.type === "iframe";
-    for (const [method, params] of frame ? plan.page : plan.worker) await browser.cdp(method, params, p.sessionId).catch(() => {});
+    const perSite = site ? Shield.forFrames(site, seed) : [];
+    for (const [method, params] of [...(frame ? plan.page : plan.worker), ...perSite]) await browser.cdp(method, params, p.sessionId).catch(() => {});
     if (frame) await browser.cdp("Target.setAutoAttach", {autoAttach: true, waitForDebuggerOnStart: true, flatten: true}, p.sessionId).catch(() => {});
     await browser.cdp("Runtime.runIfWaitingForDebugger", {}, p.sessionId).catch(() => {});
   });
@@ -50,7 +53,7 @@ export async function shieldSession(browser, page) {
     let origin, host;
     try { ({origin, hostname: host} = new URL(url)); } catch { return; }
     if (!/^https?:/.test(origin)) return;
-    const site = siteOf(host) || host;
+    site = siteOf(host) || host;
     for (const [method, params] of Shield.forOrigin(origin, site, seed)) await browser.cdp(method, params).catch(() => {});
     for (const [method, params] of Shield.forSite(site, seed, real)) await browser.cdp(method, params, page).catch(() => {});
   }
