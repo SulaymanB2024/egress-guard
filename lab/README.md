@@ -57,14 +57,18 @@ pixels and written audio samples read back unchanged, layout boxes agree across 
 
 **Linkability.** Every pair of visits in the profiles-by-sites grid goes to the linker: site pairs (one profile, two
 sites) and profile pairs (two fresh profiles). The share that link, and the median matching bits, are the measure for
-anti-fingerprinting work: both should reach zero with no new lies.
+anti-fingerprinting work: both should reach zero with no new lies. `surfaces` ranks what the links rest on: each
+correlation group's median bits, its share, the bits left once it and every group above it stop matching, and how
+many groups must stop matching before a pair falls under the line. The report shows it for Standard.
 
 **Tracking.** `suite/tests.mjs` holds 17 techniques in 35 cases: third-party and partitioned cookies, third-party
 storage, ETag, cache, HSTS and favicon supercookies, bounce tracking, link decoration, window.name, cookie syncing,
 pixels and beacons, first-party analytics proxies, CNAME cloaking, referrer leaks, fingerprinting vendors and the
 browser's advertising APIs. Each case has a listed variant (a real tracker hostname on the block lists) or an
 unlisted one, or both. The tracker itself is the judge: a case is tracked when the identifier it handed out on the
-first visit comes back on a later one, or when the data it wanted arrives.
+first visit comes back on a later one, or when the data it wanted arrives. A visit ends only once every request the
+page sent has had its response (at most 5 s), so a beacon or keepalive fetch the tracker hears after the page is done
+still counts.
 
 **Cost.** Median load time, requests sent and requests blocked on a page with ten common trackers. `--cost-study`
 measures it properly: Chrome and Standard open side by side, loads alternate order every round, and sampling stops
