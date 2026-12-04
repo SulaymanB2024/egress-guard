@@ -31,7 +31,7 @@ const sectionRoutes = {
   domain: 'rules', exceptions: 'rules', 'manual-rules': 'rules',
   'insight-trackers': 'activity', 'proxy-performance': 'checks',
   'proxy-check': 'checks', 'feed-check': 'checks', 'canary-check': 'checks',
-  'maintenance-check': 'checks', 'security-section': 'checks', 'scanner-section': 'checks', evaluations: 'learning', 'fingerprint-lab': 'learning', exposure: 'overview',
+  'maintenance-check': 'checks', 'security-section': 'checks', 'scanner-section': 'checks', evaluations: 'learning', 'fingerprint-lab': 'learning', 'input-shaper': 'learning', exposure: 'overview',
 };
 const scanResults = {
   clean: 'No known threats found in this scan',
@@ -393,6 +393,7 @@ function renderStatus() {
   renderOverall();
   renderLookupActions();
   renderAttention();
+  renderShaper();
   for (const id of ['proxies', 'canaries', 'filters', 'maintenance', 'security']) {
     renderChecks(id, status?.[id]);
   }
@@ -1487,6 +1488,23 @@ async function refresh(manual = false) {
   }
 }
 
+// ---------- Input shaping ----------
+
+const shaperStates = {
+  shaping: 'On', starting: 'Starting', needs_permission: 'Waiting for Accessibility permission',
+  pass_through: 'On, passing input through unchanged', off: 'Off', not_installed: 'Not installed',
+};
+
+function renderShaper() {
+  const shaper = status?.input_shaper;
+  $('shaper-state').textContent = shaper ? shaperStates[shaper.state] || 'Unknown' : 'Unavailable';
+  $('shaper-detail').textContent = shaper?.detail || '';
+  const action = writable() && shaper ? (shaper.can_disable ? 'input_shaper_off' : shaper.can_enable ? 'input_shaper_on' : null) : null;
+  $('shaper-toggle').hidden = !action;
+  $('shaper-toggle').textContent = action === 'input_shaper_off' ? 'Turn off' : 'Turn on…';
+  $('shaper-toggle').dataset.action = action || '';
+}
+
 // ---------- Actions ----------
 
 function actionDetails(action, host) {
@@ -1506,6 +1524,10 @@ function actionDetails(action, host) {
       return ['Remove your block?', 'The proxy checks ' + host + ' against the remaining rules.', 'Remove block'];
     case 'refresh_filters':
       return ['Update block lists now?', 'Checks each list\'s source for a newer version. Lists also update on their own.', 'Update lists'];
+    case 'input_shaper_on':
+      return ['Turn on input shaping?', 'While Chrome is in use, it gets your pointer at an even 60 times a second, scrolling as plain wheel steps without the glide, and each key up to 60 ms later. macOS asks once for Accessibility permission. ' + (status.input_shaper?.hotkey || 'Control-Option-Command-Period') + ' turns it off at any time.', 'Turn on'];
+    case 'input_shaper_off':
+      return ['Turn off input shaping?', 'Chrome gets your input exactly as your mouse, trackpad and keyboard send it.', 'Turn off'];
     default:
       return null;
   }
@@ -1530,7 +1552,7 @@ function openAction(action, host) {
   $('confirm-detail').textContent = detail;
   $('confirm-action').textContent = label;
   // Resuming protection is the safe choice, so it takes the filled button; everything else keeps Cancel filled.
-  const safe = action === 'resume';
+  const safe = action === 'resume' || action === 'input_shaper_off';
   $('confirm-action').classList.toggle('primary', safe);
   $('cancel').classList.toggle('primary', !safe);
   $('duration-control').hidden = !options;
@@ -1566,6 +1588,7 @@ async function submitAction(event) {
     if (payload.action === 'resume' || payload.action === 'pause') $('page-title').focus({preventScroll: true});
     if (payload.action === 'allow' || payload.action === 'block') $('hostname').focus({preventScroll: true});
     if (payload.action === 'refresh_filters') $('feed-title').focus({preventScroll: true});
+    if (payload.action.startsWith('input_shaper')) $('shaper-title').focus({preventScroll: true});
     notice('notification', result.message || 'Done.');
     if (lookupResult) void lookup();
   } catch (error) {
@@ -1661,6 +1684,7 @@ $('activity-seg').addEventListener('click', (event) => {
 $('activity-prev').addEventListener('click', () => { eventPage -= 1; renderActivity(); });
 $('activity-next').addEventListener('click', () => { eventPage += 1; renderActivity(); });
 $('cancel').addEventListener('click', () => $('confirm').close());
+$('shaper-toggle').addEventListener('click', () => { if ($('shaper-toggle').dataset.action) openAction($('shaper-toggle').dataset.action); });
 $('confirm').addEventListener('cancel', (event) => {
   if (submitting) event.preventDefault();
 });
