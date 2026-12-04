@@ -1,4 +1,6 @@
 """Path-only telemetry normalization. Keep endpoint structure, redact common identifier patterns."""
+from __future__ import annotations  # the scheduled run uses /usr/bin/python3 (3.9)
+
 import re
 from urllib.parse import unquote
 
