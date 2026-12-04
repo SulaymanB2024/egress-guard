@@ -19,7 +19,7 @@ configuration in disposable headless Chrome profiles, saves the run, compares it
 | `--extension DIR` | Use an unpacked build you already have |
 | `--only hsts` | Run only the tracking cases whose id starts with this |
 | `--loads 20` | Page loads for the score card's cost column (default 20) |
-| `--real-sites` | The real-site sample in Chrome and Standard; `--sites N` takes the first N, `--settle MS` the wait after load (6000) |
+| `--real-sites` | The real-site sample in Chrome and Standard; `--sites N` takes the first N, `--settle MS` the wait after load (6000), `--jobs 2` sites at a time, `--shots DIR` a screenshot of each load, `--before DIR` a second companion build loaded beside this one so a change is compared site by site, `--resume FILE` finishes a run that stopped |
 | `--adversaries` | Public tracker pages (CreepJS, FingerprintJS, Fingerprint.com, ThumbmarkJS, BrowserScan, Pixelscan, incolumitas) in fresh profiles of Chrome, Standard and the shield: same ID every time, and the bot gate |
 | `--adversary fppro,browserscan` | Only these pages (implies `--adversaries`) |
 | `--profiles 3` | Fresh profiles per configuration for the linkability grid (default 3, at least 2) |
@@ -119,13 +119,18 @@ in the lab; the manual check confirms them in the owner's own Chrome.
 Chrome and once in Standard, each in a fresh headless profile deleted as soon as the site is done, and records every
 request the page, its frames and its workers attempt over CDP: host, type, whether the extension blocked it, whether
 this Mac's DNS filter or proxy stopped it (counted apart, never as the extension's work) and whether it carried an
-identifier (the extension's own tests). Chrome runs as itself; sites that refuse headless browsers are listed, not
-worked around. The report counts third-party hosts reached and those receiving identifiers, hosts on an independent
-reference list (HaGeZi Pro++ and Threat Intelligence Feeds as cached by this Mac), unlisted parties still receiving
-identifiers in Standard (learner candidates, leaving out parties the learner never learns) and retry loops. The run
-stops if free disk falls under 3 GB. Records keep host names, counts and the names of the query parameters and cookies
-that carried an identifier, never their values, in the private runs folder. `data/real-sites-id-hosts.json` reviews
-each host that still received an identifier in the first run.
+identifier in its address, cookies or JSON or form body (the extension's own tests). It is the report's lead tracker measure: third-party requests, requests
+carrying an identifier, third parties and hosts receiving one, and hosts on an independent reference list (HaGeZi
+Pro++ and Threat Intelligence Feeds as cached by this Mac), in total and per site, Chrome against Standard. Every
+party that still receives an identifier in Standard is listed with its sites, the request type, a path with the
+variable parts starred and the names of the parameters, cookies and body keys that carried it, beside the review in
+`data/real-sites-id-hosts.json` (block, strip or leave, and why). Learner candidates (unlisted parties on two or more
+sites, leaving out parties the learner never learns) and retry loops are listed too. Each load also keeps page health
+as counts (visible text, headings, links, images, sign-in, cart and subscribe controls, covered or scroll-locked
+windows, script errors), to compare for breakage; `--shots DIR` saves a screenshot of each. Chrome runs as itself;
+sites that refuse headless browsers are listed, not worked around. The run stops if free disk falls under 5 GB.
+Records keep host names, counts, request types, starred paths and parameter, cookie and body key names, never values,
+in the private runs folder.
 
 **Cost.** Median load time, requests sent and requests blocked on a page with ten common trackers. `--cost-study`
 measures it properly: Chrome and Standard open side by side, loads alternate order every round, and sampling stops

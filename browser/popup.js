@@ -18,7 +18,7 @@
   // was stopped. Order is severity, then the lists; anything unknown keeps its own label.
   const GROUPS = [
     ["threat", ["threats"], "Malware and phishing", "Known to attack visitors"],
-    ["ads", ["trackers", "easyprivacy", "fp-trackers", "beacons", "surrogates", "easylist"], "Ads and trackers", "Follow you from site to site"],
+    ["ads", ["trackers", "easyprivacy", "fp-trackers", "ad-recovery", "beacons", "surrogates", "easylist"], "Ads and trackers", "Follow you from site to site"],
     ["disguised", ["cname"], "Disguised trackers", "Trackers using this site’s own name"],
     ["recording", ["replay"], "Recording and fingerprinting", "Record what you do, or identify your device"],
     ["learned", ["learned", "learned-browser-T2"], "Learned by Egress Guard", "Found on this computer, not from a list"],
@@ -31,7 +31,7 @@
   ];
   const GROUP_OF = new Map(GROUPS.flatMap(([key, ids]) => ids.map((id) => [id, key])));
   const STOPPED_REASONS = 4;
-  const LIST_ORDER = ["threats", "trackers", "cname", "fp-trackers", "easyprivacy", "replay", "beacons", "easylist", "links", "surrogates", "preparation", "isolated", "strict", "noscript", "embeds", "user"];
+  const LIST_ORDER = ["threats", "trackers", "cname", "fp-trackers", "easyprivacy", "replay", "ad-recovery", "beacons", "easylist", "links", "surrogates", "preparation", "isolated", "strict", "noscript", "embeds", "user"];
   // Categories whose entries are a request you could let through for a while. Unwrapped links are navigations.
   const NO_EXCEPTION = new Set(["threats", "links", "preparation", "isolated"]);
   const MODES = [

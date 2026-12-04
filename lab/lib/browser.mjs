@@ -5,7 +5,7 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import {execFileSync} from "node:child_process";
 import {createRequire} from "node:module";
-import {launch, attachWorker, waitFor, sleep} from "../../tests/browser/cdp.mjs";
+import {launch, attachWorker, waitFor, sleep, stockProfile} from "../../tests/browser/cdp.mjs";
 import {privacyBuild} from "./companion.mjs";
 
 const require = createRequire(import.meta.url);
@@ -68,6 +68,7 @@ export async function openBrowser({chrome, profile, port, spki, extension = null
   if (level && !PROTECTION.has(level)) throw new Error(`unknown protection level ${level}`);
   if (level && !extension) throw new Error("a protection level needs the companion build");
   fs.mkdirSync(profile, {recursive: true});
+  stockProfile(profile);
   const rules = [...blockedHosts.map((host) => `MAP ${host} ~NOTFOUND`), `MAP * 127.0.0.1:${port}`].join(", ");
   const args = [`--host-resolver-rules=${rules}`, `--ignore-certificate-errors-spki-list=${spki}`, "--no-proxy-server",
     "--disable-quic", "--window-size=1440,900", "--lang=en-US", ...personLike(chrome)];
