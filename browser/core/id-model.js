@@ -45,6 +45,19 @@
     return String(name || "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
   }
 
+  // A key name's words as the model's vocabulary sees them: no pure numbers, each word once. Cached like nameFeatures.
+  const wordCache = new Map();
+  function nameTokens(name) {
+    const key = String(name || "");
+    let out = wordCache.get(key);
+    if (out) return out;
+    out = [];
+    for (const w of tokens(key)) if (!/^[0-9]+$/.test(w) && !out.includes(w)) out.push(w);
+    if (wordCache.size >= 2000) wordCache.clear();
+    wordCache.set(key, out);
+    return out;
+  }
+
   // Key name -> [name_empty, name_len, ...group flags], cached: pages send the same few hundred names over and over.
   const nameCache = new Map();
   function nameFeatures(name) {
@@ -130,22 +143,33 @@
   const MODEL = null;
   // </model>
 
-  /** Probability that `value` under `name` follows this browser, or null with no model. */
+  /** Probability that `value` under `name` follows this browser, or null with no model. A model is a standardised
+   *  logistic regression over features() plus one weight per key-name word in `vocab` (already divided by its scale,
+   *  with the words' absent terms folded into `bias`). */
   function score(value, name = "", surface = "query", model = MODEL) {
     if (!model) return null;
     const x = features(value, name, surface);
     let z = model.bias;
     for (let i = 0; i < x.length; i++) z += model.weights[i] * ((x[i] - model.mean[i]) / model.scale[i]);
+    if (model.vocab) for (const t of nameTokens(name)) if (Object.prototype.hasOwnProperty.call(model.vocab, t)) z += model.vocab[t];
     return 1 / (1 + Math.exp(-z));
   }
 
-  /** True when the model says identifier; null with no model. */
-  function isIdentifier(value, name = "", surface = "query", model = MODEL) {
-    const p = score(value, name, surface, model);
-    return p === null ? null : p >= model.threshold;
+  /** The model's threshold for one surface: one number for every surface, or one per surface. null means the model
+   *  is not used on that surface (it did not beat the hand rules there) and callers keep their rules. */
+  function thresholdFor(model, surface) {
+    if (typeof model.threshold === "number") return model.threshold;
+    return Object.prototype.hasOwnProperty.call(model.threshold, surface) ? model.threshold[surface] : model.threshold.query;
   }
 
-  const api = {FEATURES, NAME_GROUPS, features, score, isIdentifier, tokens, MODEL};
+  /** True when the model says identifier; null with no model, or on a surface the model is not used for. */
+  function isIdentifier(value, name = "", surface = "query", model = MODEL) {
+    if (!model) return null;
+    const t = thresholdFor(model, surface);
+    return typeof t === "number" ? score(value, name, surface, model) >= t : null;
+  }
+
+  const api = {FEATURES, NAME_GROUPS, features, score, isIdentifier, thresholdFor, tokens, nameTokens, MODEL};
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.EGIdModel = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

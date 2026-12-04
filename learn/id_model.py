@@ -58,7 +58,9 @@ def read_runs(runs_dir: Path, names: list[str]) -> tuple[list[dict], dict]:
             continue
         seen = set()
         n = 0
-        for line in (run / "tokens.jsonl").read_text().splitlines():
+        for line in (run / "tokens.jsonl").read_text().split("\n"):
+            if not line:
+                continue
             r = json.loads(line)
             if r["kind"] not in POSITIVE | NEGATIVE or r.get("len", MIN_LEN) < MIN_LEN:
                 continue
@@ -92,22 +94,74 @@ def prf(pred, y) -> dict:
             "precision_lower95": round(wilson_lower(tp, tp + fp), 4) if tp + fp else None}
 
 
+SURFACES = ("query", "cookie", "body")
+# Surfaces where the model is not used and the companion keeps its hand rules. Cookies: on the held-out wide crawl
+# (Dec 4, 116 sites) the rules scored F1 0.70 against the model's 0.64 there, and using the model on cookies lost a
+# party that really receives an identifier. Re-check with the nightly idmodel.* trend before changing this.
+RULE_SURFACES = ("cookie",)
+MIN_PARTIES = 3   # a key-name word gets its own weight once it is seen with this many receiving parties
+
+
+def key_name(row: dict) -> str:
+    """The key name the companion and the model see: a body key path's last name (crawl.mjs keyName)."""
+    if row["surface"] != "body":
+        return row["key"]
+    parts = [p for p in re.split(r"[.\[\]]+", row["key"]) if p]
+    return parts[-1] if parts else ""
+
+
+def name_tokens(name: str) -> list[str]:
+    """id-model.js nameTokens: camelCase split, lower case, ASCII words and digits, no pure numbers, each once."""
+    words = re.split(r"[^a-z0-9]+", re.sub(r"([a-z])([A-Z])", r"\1 \2", name or "").lower())
+    out = []
+    for w in words:
+        if w and not w.isdigit() and w not in out:
+            out.append(w)
+    return out
+
+
+def build_vocab(rows: list[dict], min_parties: int = MIN_PARTIES) -> list[str]:
+    parties: dict[str, set] = defaultdict(set)
+    for r in rows:
+        for t in name_tokens(key_name(r)):
+            parties[t].add(r["party"])
+    return sorted(t for t, p in parties.items() if len(p) >= min_parties)
+
+
+def matrix(rows: list[dict], vocab: list[str]):
+    import numpy as np
+    index = {t: i for i, t in enumerate(vocab)}
+    X = np.zeros((len(rows), len(rows[0]["f"]) + len(vocab)))
+    for i, r in enumerate(rows):
+        X[i, :len(r["f"])] = r["f"]
+        for t in name_tokens(key_name(r)):
+            if t in index:
+                X[i, len(r["f"]) + index[t]] = 1.0
+    return X
+
+
 def make_lr(C: float):
     from sklearn.linear_model import LogisticRegression
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import StandardScaler
-    return make_pipeline(StandardScaler(), LogisticRegression(C=C, class_weight="balanced", max_iter=2000))
+    return make_pipeline(StandardScaler(), LogisticRegression(C=C, class_weight="balanced", max_iter=3000))
 
 
-def out_of_fold(make, X, y, groups, folds=5):
+def out_of_fold(rows: list[dict], C: float, folds: int = 5):
+    """Scores for every row from a model (and a key-name vocabulary) that never saw the row's receiving party."""
     import numpy as np
     from sklearn.model_selection import GroupKFold
-    oof = np.zeros(len(y))
-    for tr, te in GroupKFold(n_splits=min(folds, len(set(groups)))).split(X, y, groups):
+    y = np.array([r["y"] for r in rows])
+    groups = np.array([r["party"] for r in rows])
+    oof = np.zeros(len(rows))
+    for tr, te in GroupKFold(n_splits=min(folds, len(set(groups)))).split(y, y, groups):
         if len(set(y[tr])) < 2:
             oof[te] = 0.5
             continue
-        oof[te] = make().fit(X[tr], y[tr]).predict_proba(X[te])[:, 1]
+        train = [rows[i] for i in tr]
+        vocab = build_vocab(train)
+        model = make_lr(C).fit(matrix(train, vocab), y[tr])
+        oof[te] = model.predict_proba(matrix([rows[i] for i in te], vocab))[:, 1]
     return oof
 
 
@@ -126,76 +180,130 @@ def best_f1_threshold(scores, y) -> float:
     return float(best_t)
 
 
-def evaluate(rows: list[dict]) -> dict:
-    import numpy as np
-    from sklearn.ensemble import HistGradientBoostingClassifier
-    from sklearn.metrics import average_precision_score, roc_auc_score
-
-    X = np.array([r["f"] for r in rows], dtype=float)
-    y = np.array([r["y"] for r in rows], dtype=int)
-    groups = np.array([r["party"] for r in rows])
-    heur = [bool(r["heur"]) for r in rows]
-    result = {"rows": len(rows), "positives": int(y.sum()), "parties": len(set(groups)),
-              "kinds": dict(Counter(r["kind"] for r in rows)), "baseline_heuristic": prf(heur, y.tolist())}
-    best = None
-    for C in (0.03, 0.1, 0.3, 1.0, 3.0):
-        oof = out_of_fold(lambda: make_lr(C), X, y, groups)
-        ap = average_precision_score(y, oof)
-        if best is None or ap > best["pr_auc"]:
-            best = {"C": C, "pr_auc": ap, "oof": oof}
-    oof = best["oof"]
-    t = best_f1_threshold(oof.tolist(), y.tolist())
-    result["model"] = {"kind": "logistic-regression", "C": best["C"], "roc_auc": round(float(roc_auc_score(y, oof)), 4),
-                       "pr_auc": round(float(best["pr_auc"]), 4), "threshold": round(t, 4), "at_threshold": prf((oof >= t).tolist(), y.tolist())}
-    # Same precision as the rule: how much recall does the model keep there?
-    hp = result["baseline_heuristic"]["precision"] or 0
-    order = sorted(zip(oof.tolist(), y.tolist()), key=lambda s: -s[0])
+def recall_matched_threshold(scores, y, target: float) -> float:
+    """The highest threshold whose recall is at least `target`: as many identifiers as the rules find, fewer false ones."""
+    order = sorted(zip(scores, y), key=lambda t: -t[0])
+    pos = sum(y)
+    if not pos:
+        return 1.01
     tp = 0
-    at_rule = None
-    for i, (s, label) in enumerate(order, 1):
+    for i, (s, label) in enumerate(order):
         tp += label
-        if tp / i >= hp:
-            at_rule = {"threshold": round(s, 4), "recall": round(tp / max(1, y.sum()), 4), "precision": round(tp / i, 4)}
-    result["model"]["at_rule_precision"] = at_rule
-    # The model as a veto only: the rule must say identifier and the model must agree.
-    result["rule_and_model"] = prf([h and o >= t for h, o in zip(heur, oof.tolist())], y.tolist())
-    trees = out_of_fold(lambda: HistGradientBoostingClassifier(max_iter=200, max_leaf_nodes=15, class_weight="balanced", random_state=7), X, y, groups)
-    result["trees_ceiling"] = {"roc_auc": round(float(roc_auc_score(y, trees)), 4), "pr_auc": round(float(average_precision_score(y, trees)), 4)}
-    # Slices: surface, third party, and the rule's own errors.
+        if i + 1 < len(order) and order[i + 1][0] == s:
+            continue
+        if tp / pos >= target:
+            return float(s)
+    return float(order[-1][0])
+
+
+def surface_thresholds(rows: list[dict], scores) -> dict:
+    """One threshold per surface, set so the model finds at least as many identifiers as the hand rules do there (on
+    out-of-fold scores); the gain is precision. Best-F1 thresholds were too strict for the companion: on query values
+    they kept 26% of identifiers and, per party, stopped query evidence from ever marking a tracker."""
+    out = {}
+    for s in SURFACES:
+        idx = [i for i, r in enumerate(rows) if r["surface"] == s]
+        y = [rows[i]["y"] for i in idx]
+        if idx and any(y):
+            rule_recall = sum(1 for i in idx if rows[i]["y"] and rows[i]["heur"]) / sum(y)
+            out[s] = round(recall_matched_threshold([float(scores[i]) for i in idx], y, rule_recall), 4)
+    return out
+
+
+def threshold_for(thresholds, surface: str):
+    """id-model.js thresholdFor: one number, or one per surface; None means the hand rules decide on that surface."""
+    if isinstance(thresholds, (int, float)):
+        return thresholds
+    return thresholds[surface] if surface in thresholds else thresholds.get("query")
+
+
+def predicted(rows: list[dict], scores, thresholds) -> list[bool]:
+    out = []
+    for r, sc in zip(rows, scores):
+        t = threshold_for(thresholds, r["surface"])
+        out.append(bool(r["heur"]) if t is None else bool(sc >= t))
+    return out
+
+
+def shipped_thresholds(thresholds: dict) -> dict:
+    return {**thresholds, **{s: None for s in RULE_SURFACES}}
+
+
+def report(rows: list[dict], scores, thresholds: dict) -> dict:
+    """The model at its per-surface thresholds against the hand rules, overall and per slice, with examples."""
+    y = [r["y"] for r in rows]
+    heur = [bool(r["heur"]) for r in rows]
+    pred = predicted(rows, scores, thresholds)
+    out = {"rows": len(rows), "positives": sum(y), "parties": len({r["party"] for r in rows}),
+           "kinds": dict(Counter(r["kind"] for r in rows)), "rule": prf(heur, y), "model": prf(pred, y), "thresholds": thresholds}
+    shipped = shipped_thresholds(thresholds)
+    if shipped != thresholds:   # what the companion runs: the model where it is used, the rules elsewhere
+        out["shipped"] = prf(predicted(rows, scores, shipped), y)
+    if rows and all(r.get("heurLab") is not None for r in rows):   # the lab's constant-value filter on top of the rules
+        out["rule_less_lab_constants"] = prf([bool(r["heurLab"]) for r in rows], y)
     slices = {}
     for name, keep in [("query", lambda r: r["surface"] == "query"), ("cookie", lambda r: r["surface"] == "cookie"),
                        ("body", lambda r: r["surface"] == "body"), ("third_party", lambda r: r["third"])]:
         idx = [i for i, r in enumerate(rows) if keep(r)]
-        if not idx:
-            continue
-        yy = [int(y[i]) for i in idx]
-        slices[name] = {"rows": len(idx), "positives": sum(yy), "heuristic": prf([heur[i] for i in idx], yy),
-                        "model": prf([bool(oof[i] >= t) for i in idx], yy), "rule_and_model": prf([heur[i] and bool(oof[i] >= t) for i in idx], yy)}
-    result["slices"] = slices
-    fixed = [r["key"] for i, r in enumerate(rows) if heur[i] and not r["y"] and oof[i] < t]
-    missed = [r["key"] for i, r in enumerate(rows) if not heur[i] and r["y"] and oof[i] >= t]
-    broke = [r["key"] for i, r in enumerate(rows) if not heur[i] and not r["y"] and oof[i] >= t]
-    result["examples"] = {"rule_false_positives_the_model_drops": Counter(fixed).most_common(25),
-                          "identifiers_the_rule_missed_and_the_model_finds": Counter(missed).most_common(25),
-                          "new_false_positives_from_the_model": Counter(broke).most_common(25)}
-    result["_oof"] = oof
+        if idx:
+            yy = [y[i] for i in idx]
+            slices[name] = {"rows": len(idx), "positives": sum(yy), "rule": prf([heur[i] for i in idx], yy), "model": prf([pred[i] for i in idx], yy)}
+    out["slices"] = slices
+    out["examples"] = {
+        "rule_false_positives_the_model_drops": Counter(key_name(r) for r, h, p in zip(rows, heur, pred) if h and not r["y"] and not p).most_common(20),
+        "identifiers_the_rule_missed_and_the_model_finds": Counter(key_name(r) for r, h, p in zip(rows, heur, pred) if not h and r["y"] and p).most_common(20),
+        "identifiers_the_model_misses": Counter(key_name(r) for r, p in zip(rows, pred) if r["y"] and not p).most_common(20),
+        "new_false_positives_from_the_model": Counter(key_name(r) for r, h, p in zip(rows, heur, pred) if not h and not r["y"] and p).most_common(20)}
+    return out
+
+
+def evaluate(rows: list[dict]) -> dict:
+    from sklearn.metrics import average_precision_score, roc_auc_score
+    y = [r["y"] for r in rows]
+    best = None
+    for C in (0.03, 0.1, 0.3, 1.0):
+        oof = out_of_fold(rows, C)
+        ap = average_precision_score(y, oof)
+        if best is None or ap > best[1]:
+            best = (C, ap, oof)
+    C, ap, oof = best
+    thresholds = surface_thresholds(rows, oof)
+    result = report(rows, oof, thresholds)
+    result["model"].update({"kind": "logistic-regression+name-words", "C": C, "roc_auc": round(float(roc_auc_score(y, oof)), 4),
+                            "pr_auc": round(float(ap), 4)})
     return result
 
 
-def fit(rows: list[dict], C: float, threshold: float, names: list[str], info: dict, metrics: dict) -> dict:
+def fit(rows: list[dict], C: float, thresholds: dict, names: list[str], info: dict, metrics: dict) -> dict:
+    """Fit on every row and export: dense weights standardised as in score(); each vocabulary word's weight divided by
+    its scale, its absent term folded into the bias."""
     import numpy as np
-    X = np.array([r["f"] for r in rows], dtype=float)
+    vocab = build_vocab(rows)
+    X = matrix(rows, vocab)
     y = np.array([r["y"] for r in rows], dtype=int)
     pipe = make_lr(C).fit(X, y)
     scaler, lr = pipe.steps[0][1], pipe.steps[1][1]
+    n = len(names)
     scale = [float(s) if s > 0 else 1.0 for s in scaler.scale_]
+    w = lr.coef_[0]
+    bias = float(lr.intercept_[0]) - sum(float(w[n + j]) * float(scaler.mean_[n + j]) / scale[n + j] for j in range(len(vocab)))
+    words = {t: round(float(w[n + j]) / scale[n + j], 5) for j, t in enumerate(vocab) if abs(w[n + j]) >= 1e-4}
     return {"version": datetime.date.today().strftime("%Y%m%d"), "features": names,
-            "mean": [round(float(m), 6) for m in scaler.mean_], "scale": [round(s, 6) for s in scale],
-            "weights": [round(float(w), 6) for w in lr.coef_[0]], "bias": round(float(lr.intercept_[0]), 6),
-            "threshold": round(threshold, 4),
+            "mean": [round(float(m), 6) for m in scaler.mean_[:n]], "scale": [round(s, 6) for s in scale[:n]],
+            "weights": [round(float(x), 6) for x in w[:n]], "bias": round(bias, 6), "vocab": words,
+            "threshold": shipped_thresholds(thresholds),
             "trained_on": {"runs": [r["run"] for r in info["runs"]], "rows": len(rows), "positives": int(y.sum())},
-            "oof": {k: metrics["model"][k] for k in ("roc_auc", "pr_auc")} | {"f1": metrics["model"]["at_threshold"]["f1"],
-                    "precision": metrics["model"]["at_threshold"]["precision"], "recall": metrics["model"]["at_threshold"]["recall"]}}
+            "oof": {k: metrics["model"][k] for k in ("roc_auc", "pr_auc", "f1", "precision", "recall")}}
+
+
+def fitted_scores(model: dict, rows: list[dict]) -> list[float]:
+    """score() of id-model.js in Python, for held-out runs."""
+    out = []
+    for r in rows:
+        z = model["bias"] + sum(wt * ((x - mu) / sc) for wt, x, mu, sc in zip(model["weights"], r["f"], model["mean"], model["scale"]))
+        z += sum(model["vocab"].get(t, 0.0) for t in name_tokens(key_name(r)))
+        out.append(1 / (1 + math.exp(-z)))
+    return out
 
 
 def write_model(model: dict, path: Path = MODEL_JS) -> None:
@@ -210,24 +318,29 @@ def write_model(model: dict, path: Path = MODEL_JS) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--runs", type=Path, default=None, help="directory of crawl runs (default <learn dir>/idcrawl)")
+    ap.add_argument("--test", default=None, help="hold out these runs (comma-separated names): train on the rest, report on them")
     ap.add_argument("--write", action="store_true", help="write the fitted model into browser/core/id-model.js")
     ap.add_argument("--report", type=Path, default=None, help="also save the evaluation as JSON here")
     a = ap.parse_args(argv)
     names = feature_names()
     rows, info = read_runs(a.runs or learn_dir() / "idcrawl", names)
-    if not rows or sum(r["y"] for r in rows) < 20:
-        print(f"not enough labelled rows: {len(rows)} rows, {sum(r['y'] for r in rows)} identifiers; runs {info}")
+    held = set(a.test.split(",")) if a.test else set()
+    train = [r for r in rows if r["run"] not in held]
+    test = [r for r in rows if r["run"] in held]
+    if not train or sum(r["y"] for r in train) < 20:
+        print(f"not enough labelled rows: {len(train)} rows, {sum(r['y'] for r in train)} identifiers; runs {info}")
         return 1
-    metrics = evaluate(rows)
-    oof = metrics.pop("_oof")
-    report = {"date": datetime.date.today().isoformat(), "data": info, **metrics}
-    print(json.dumps(report, indent=1))
+    metrics = evaluate(train)
+    out = {"date": datetime.date.today().isoformat(), "data": info, "cross_validated": metrics}
+    model = fit(train, metrics["model"]["C"], metrics["thresholds"], names, info, metrics)
+    if test:
+        out["held_out"] = {"runs": sorted(held), **report(test, fitted_scores(model, test), metrics["thresholds"])}
+    print(json.dumps(out, indent=1))
     if a.report:
-        a.report.write_text(json.dumps(report, indent=1))
+        a.report.write_text(json.dumps(out, indent=1))
     if a.write:
-        model = fit(rows, metrics["model"]["C"], metrics["model"]["threshold"], names, info, metrics)
         write_model(model)
-        print(f"wrote {MODEL_JS} (threshold {model['threshold']}, {model['trained_on']['rows']} rows)")
+        print(f"wrote {MODEL_JS} (thresholds {model['threshold']}, {model['trained_on']['rows']} rows, {len(model['vocab'])} words)")
     return 0
 
 

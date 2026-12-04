@@ -1,5 +1,6 @@
 // Differential crawl: labelled training data for the learned identifier detector (browser/core/id-model.js).
 //   node learn/idcrawl/crawl.mjs [--sites FILE[,FILE]] [--limit N] [--shards 2] [--inner 1] [--settle MS] [--out DIR]
+//                                [--minutes M]   stop starting new sites after M minutes (the nightly gives 45)
 //
 // Every site is loaded in profile A, loaded again in A later (a revisit, a new Chrome on the same profile), and loaded
 // in profile B at the same time as the revisit. Each value a request carries (query parameter, cookie, body field) is
@@ -26,6 +27,10 @@ import {createRequire} from "node:module";
 import {fileURLToPath} from "node:url";
 import {launch, sleep, stockProfile, removeProfile, DEFAULT_CHROME} from "../../tests/browser/cdp.mjs";
 import {refusal, redactPath, outcome} from "../../lab/lib/realsites.mjs";
+
+// The real-sites lab's own filter of constant values (name and shape), a second baseline once it is on this branch.
+let constantValue = null;
+try { ({constantValue} = await import("../../lab/lib/identify.mjs")); } catch {}
 
 const require = createRequire(import.meta.url);
 const {siteOf} = require("../../browser/core/hosts.js");
@@ -101,6 +106,11 @@ export const keyName = (t) => t.surface === "body" ? t.key.split(/[.[\]]+/).filt
 /** The runtime's hand rules on one value (browser/core/learner.js, with the model switched off): the baseline. */
 export function heuristic(t) {
   return learner.identifies(t.value, keyName(t), t.surface, null);
+}
+/** The hand rules less the lab's constant-value filter (lab/lib/identify.mjs), or null when that filter is absent. */
+export function heuristicLab(t, path = "") {
+  if (!constantValue) return null;
+  return heuristic(t) && !(t.surface !== "cookie" && constantValue(t.key, t.value, {path}));
 }
 
 /** Same-site links on the loaded page that look like content (an article or a product), in page order. */
@@ -218,7 +228,7 @@ function record(store, site, pageIndex, pageUrl, requests) {
     for (const t of tokensOf(r)) {
       const k = [site, pageIndex, host, t.surface, t.key].join("\u0001");
       let o = store.obs.get(k);
-      if (!o) store.obs.set(k, o = {site, page: pageIndex, host, party, third, type: r.type, surface: t.surface, key: t.key, values: new Set()});
+      if (!o) store.obs.set(k, o = {site, page: pageIndex, host, party, third, type: r.type, surface: t.surface, key: t.key, path: shape.path, values: new Set()});
       o.values.add(t.value);
       if (third) {
         const w = `${party}\u0001${t.value}`;
@@ -229,18 +239,35 @@ function record(store, site, pageIndex, pageUrl, requests) {
   }
 }
 
-/** Label every value of A's first load against A's revisit and B's load. */
+// Parts of a compound value ("MCMID|<id>|MCAID|NONE|<time>", "fb.1.<time>.<random>"): a stable id can sit next to a
+// timestamp that changes on every visit.
+const TOKEN_SPLIT = /[.|:,;&=\s/%]+/;
+export const longTokens = (value) => value.split(TOKEN_SPLIT).filter((t) => t.length >= MIN_LEN);
+const tokenSet = (values) => new Set([...values].flatMap(longTokens));
+
+/** Label every value of A's first load against A's revisit and B's load. A value that changed between A's loads, or
+ *  that B's value resembles, still counts as persistent when one of its parts of MIN_LEN or more characters came back in
+ *  A's revisit and appears nowhere in B under the same key (`compound`). */
 export function label(a1, a2, b1) {
   const rows = [];
   for (const [k, o] of a1.obs) {
     const again = a2.obs.get(k), other = b1.obs.get(k);
+    const againTokens = again ? tokenSet(again.values) : null, otherTokens = other ? tokenSet(other.values) : null;
+    const stablePart = (value) => Boolean(againTokens && otherTokens) && longTokens(value).some((t) => againTokens.has(t) && !otherTokens.has(t));
     for (const value of o.values) {
-      let kind = "unlabelled";
+      let kind = "unlabelled", compound = false;
       if (again && again.values.has(value)) {
-        if (other) kind = other.values.has(value) ? "constant" : [...other.values].some((v) => similarity(v, value) > SIMILAR) ? "near" : "persistent";
-      } else if (again) kind = "ephemeral";
+        if (other) {
+          if (other.values.has(value)) kind = "constant";
+          else if ([...other.values].some((v) => similarity(v, value) > SIMILAR)) { compound = stablePart(value); kind = compound ? "persistent" : "near"; }
+          else kind = "persistent";
+        }
+      } else if (again) {
+        compound = stablePart(value);
+        kind = compound ? "persistent" : "ephemeral";
+      }
       const reach = o.third ? (a1.reach.get(`${o.party}\u0001${value}`)?.size || 0) : 0;
-      rows.push({o, value, kind, shared: kind === "persistent" && reach >= 2});
+      rows.push({o, value, kind, compound, shared: kind === "persistent" && reach >= 2});
     }
   }
   return rows;
@@ -248,7 +275,7 @@ export function label(a1, a2, b1) {
 
 function options(argv) {
   const o = {sites: [path.join(root, "lab/data/real-sites.json"), path.join(here, "sites.txt")], limit: 0, shards: 2, inner: 1,
-    settle: 6000, timeout: 30000, chrome: DEFAULT_CHROME, out: null};
+    settle: 6000, timeout: 30000, chrome: DEFAULT_CHROME, out: null, minutes: 0};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], next = () => argv[++i];
     if (a === "--sites") o.sites = next().split(",");
@@ -258,6 +285,7 @@ function options(argv) {
     else if (a === "--settle") o.settle = Number(next());
     else if (a === "--chrome") o.chrome = next();
     else if (a === "--out") o.out = next();
+    else if (a === "--minutes") o.minutes = Number(next());
     else throw new Error(`unknown option ${a}`);
   }
   return o;
@@ -290,13 +318,19 @@ async function main() {
   const shards = Array.from({length: o.shards}, (_, i) => sites.filter((_, j) => j % o.shards === i));
   const newStore = () => ({obs: new Map(), reach: new Map(), requests: new Map()});
   const runs = {A1: newStore(), A2: newStore(), B1: newStore()};
-  const inner = new Map(), refused = {}, timing = {};
+  const inner = new Map(), refused = {}, timing = {}, skipped = {}, firstPass = new Set();
+  // With --minutes, the first pass gets half the time and the revisit the rest; a site not reached is skipped, never cut
+  // off half way, so every Chrome closes cleanly.
+  const begun = Date.now(), budget = o.minutes * 60000;
+  const late = (name) => budget > 0 && Date.now() - begun > (name === "A1" ? budget / 2 : budget);
   const pass = async (name, profileOf, wantLinks) => {
     const started = Date.now();
     await Promise.all(shards.map(async (list, s) => {
       const profile = path.join(profiles, profileOf(s));
       fs.mkdirSync(profile, {recursive: true});
       for (const site of list) {
+        if (late(name) || (name !== "A1" && !firstPass.has(site))) { skipped[name] = (skipped[name] || 0) + 1; continue; }
+        if (name === "A1") firstPass.add(site);
         const urls = [site, ...(inner.get(site) ? [inner.get(site)] : [])];
         let pages = [];
         try { pages = await loadPages({chrome: o.chrome, profile, urls, settleMs: o.settle, timeout: o.timeout, wantLinks}); }
@@ -326,10 +360,11 @@ async function main() {
   const secret = crypto.randomBytes(32);
   const rows = label(runs.A1, runs.A2, runs.B1);
   const kinds = {};
-  const lines = rows.map(({o: ob, value, kind, shared}) => {
+  const lines = rows.map(({o: ob, value, kind, compound, shared}) => {
     kinds[kind] = (kinds[kind] || 0) + 1;
     return JSON.stringify({site: ob.site, page: ob.page, host: ob.host, party: ob.party, third: ob.third, type: ob.type, surface: ob.surface,
-      key: ob.key, kind, shared, heur: heuristic({surface: ob.surface, key: ob.key, value}),
+      key: ob.key, kind, compound, shared, heur: heuristic({surface: ob.surface, key: ob.key, value}),
+      heurLab: heuristicLab({surface: ob.surface, key: ob.key, value}, ob.path),
       h: crypto.createHmac("sha256", secret).update(value).digest("hex").slice(0, 16), len: value.length,
       f: idm.features(value, keyName(ob), ob.surface)});
   });
@@ -344,7 +379,7 @@ async function main() {
     }
   }
   fs.writeFileSync(path.join(out, "requests.jsonl"), shapes.join("\n") + "\n", {mode: 0o600});
-  const meta = {date: stamp, sites: sites.length, shards: o.shards, inner: Object.fromEntries(inner), refused, timing, kinds,
+  const meta = {date: stamp, sites: sites.length, shards: o.shards, inner: Object.fromEntries(inner), refused, skipped, timing, kinds,
     features: idm.FEATURES, rule: {minLen: MIN_LEN, similar: SIMILAR}};
   fs.writeFileSync(path.join(out, "run.json"), JSON.stringify(meta, null, 1), {mode: 0o600});
   log(`labels: ${JSON.stringify(kinds)}; refused ${Object.keys(refused).length}; wrote ${out}`);

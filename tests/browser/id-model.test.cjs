@@ -39,6 +39,26 @@ test("score: null without a model; a model's dot product and threshold otherwise
   assert.equal(M.isIdentifier("abcdefgh12", "width", "query", model), false);
 });
 
+test("score: key-name words add their weight; thresholds can differ by surface", () => {
+  const n = M.FEATURES.length;
+  const model = {bias: -1, mean: new Array(n).fill(0), scale: new Array(n).fill(1), weights: new Array(n).fill(0),
+    vocab: {visitor: 3, width: -2}, threshold: {query: 0.5, cookie: 0.95}};
+  assert.deepEqual(M.nameTokens("visitorId_visitor2_42"), ["visitor", "id", "visitor2"]);
+  assert.ok(M.score("abcdefgh12", "visitorId", "query", model) > 0.8);
+  assert.ok(M.score("abcdefgh12", "imageWidth", "query", model) < 0.1);
+  assert.equal(M.isIdentifier("abcdefgh12", "visitorId", "query", model), true);
+  assert.equal(M.isIdentifier("abcdefgh12", "visitorId", "cookie", model), false);
+  assert.equal(M.thresholdFor(model, "body"), 0.5);
+  assert.equal(M.thresholdFor({threshold: 0.7}, "cookie"), 0.7);
+  // A surface whose threshold is null keeps the hand rules: the model gives no verdict there.
+  const ruled = {...model, threshold: {query: 0.5, cookie: null}};
+  assert.equal(M.isIdentifier("abcdefgh12", "visitorId", "cookie", ruled), null);
+  assert.equal(M.isIdentifier("abcdefgh12", "visitorId", "body", ruled), true);
+  const L = require("../../browser/core/learner.js");
+  assert.equal(L.identifies("Roboto:wght@400;700", "family", "cookie", ruled), L.identifies("Roboto:wght@400;700", "family", "cookie", null));
+  assert.equal(L.identifies("a3f9c1e04b7d9e2f", "imageWidth", "query", ruled), false);
+});
+
 test("crawl: tokens from query, cookie and body; short values skipped; never more than the cap", async () => {
   const C = await import("../../learn/idcrawl/crawl.mjs");
   const t = C.tokensOf({url: "https://t.example/c?uid=a3f9c1e04b7d&w=300&cb=1", cookie: "sid=Zx81kP0qL2mN7rT4; a=b",
@@ -92,4 +112,21 @@ test("crawl: request shapes keep the starred path and key names, never values", 
   assert.deepEqual(s, {path: "/g/collect/*", keys: ["cid", "tid", "v"], bodyKeys: ["a", "b"]});
   assert.ok(!JSON.stringify(s).includes("secret"));
   assert.deepEqual(C.shapeOf({url: "https://x.example/p", body: "z=1&y=2"}).bodyKeys, ["y", "z"]);
+});
+
+test("crawl: a stable id inside a value that changes (a timestamp beside it) is persistent, a changing one is not", async () => {
+  const C = await import("../../learn/idcrawl/crawl.mjs");
+  const store = (entries) => {
+    const obs = new Map();
+    for (const [k, values] of entries) obs.set(k, {site: "s", page: 0, host: "t.example", party: "t.example", third: true, type: "Other", surface: "cookie", key: k, values: new Set(values)});
+    return {obs, reach: new Map()};
+  };
+  const a1 = store([["AMCV", ["MCMID|80243671548839072153419083641562839012|MCAAMB-1733340000|NONE"]],
+    ["_fbp", ["fb.1.1733340000123.1234567890"]], ["_ga_X", ["GS1.1.1733340000.1.1.1733340100.0"]]]);
+  const a2 = store([["AMCV", ["MCMID|80243671548839072153419083641562839012|MCAAMB-1733343600|NONE"]],
+    ["_fbp", ["fb.1.1733340000123.1234567890"]], ["_ga_X", ["GS1.1.1733343600.2.1.1733343700.0"]]]);
+  const b1 = store([["AMCV", ["MCMID|11987305566482910367745219038861029455|MCAAMB-1733343610|NONE"]],
+    ["_fbp", ["fb.1.1733343610456.9876543210"]], ["_ga_X", ["GS1.1.1733343610.1.1.1733343710.0"]]]);
+  const kinds = Object.fromEntries(C.label(a1, a2, b1).map((r) => [r.o.key, `${r.kind}${r.compound ? "+compound" : ""}`]));
+  assert.deepEqual(kinds, {AMCV: "persistent+compound", _fbp: "persistent+compound", _ga_X: "ephemeral"});
 });
