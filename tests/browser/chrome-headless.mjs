@@ -85,9 +85,10 @@ const server = http.createServer((req, res) => {
   if (url.pathname === "/static/app.js") return send(200, "text/javascript", fs.readFileSync(path.join(fixtureDir, "static/app.js")));
   if (url.pathname === "/static/site.css") return send(200, "text/css", fs.readFileSync(path.join(fixtureDir, "static/site.css")));
   if (url.pathname === "/api/session") return send(200, "text/plain", "ok");
-  // window.name (page-hygiene.js).
+  // window.name and a page's own meta referrer (page-hygiene.js).
   if (url.pathname === "/name-set") return send(200, "text/html; charset=utf-8", `<!doctype html><title>Name</title><script>window.name = "eg-id-42"; addEventListener("load", () => setTimeout(() => location.href = new URL(location.href).searchParams.get("to"), 50));</script>`);
   if (url.pathname === "/name-read") return send(200, "text/html; charset=utf-8", `<!doctype html><title>Read</title><script>document.title = "name:" + window.name;</script>`);
+  if (url.pathname === "/meta-referrer") return send(200, "text/html; charset=utf-8", `<!doctype html><head><meta name="referrer" content="unsafe-url"><title>Meta</title></head><img src="http://functional.mail.test/referrer-check?meta=1"><script>addEventListener("load", () => { new Image().src = "http://functional.mail.test/referrer-check?meta=2"; });</script>`);
   if (url.pathname === "/collect") return send(204, "text/plain", "");
   if (url.pathname === "/learn-page") {
     return send(200, "text/html; charset=utf-8", `<!doctype html><title>Learn</title><p>${host}</p><img id="lp" src="http://learnme-tracker.test:${port}/p.gif?uid=a8F3kQ29xZ7mP4wL1vR6&v=1">`);
@@ -673,6 +674,16 @@ try {
   const crossName = await nameAfter(`http://site-b.test:${port}/name-read`), sameName = await nameAfter(`http://site-a.test:${port}/name-read`);
   check("window.name: an id set on one site is gone on the next site, and kept within a site", crossName === "name:" && sameName === "name:eg-id-42",
     JSON.stringify({crossName, sameName}));
+  // A page's own unsafe-url meta referrer is rewritten to Chrome's default.
+  hits.length = 0;
+  await cdp("Page.navigate", {url: `http://site-a.test:${port}/meta-referrer?topic=private-health-42`}, page);
+  await waitFor(async () => hits.some((h) => h.host === "functional.mail.test" && h.query === "?meta=2"), 10000);
+  const metaHit = (n) => hits.find((h) => h.host === "functional.mail.test" && h.query === `?meta=${n}`) || null;
+  const metaContent = await evaluate(page, `document.querySelector('meta[name="referrer"]').content`).catch(() => "");
+  // The first image is preloaded by Chrome's parser with the page's own policy before any extension code runs, so only
+  // what the page fetches after its head was parsed is covered in Standard (Strict drops third-party image Referers).
+  check("meta referrer: a page asking for unsafe-url is rewritten, so what it fetches next sends third parties only its origin",
+    metaContent === "strict-origin-when-cross-origin" && metaHit(2)?.referer === `http://site-a.test:${port}/`, JSON.stringify({later: metaHit(2), metaContent}));
   hits.length = 0;
   await cdp("Page.navigate", {url: "http://click.mail.test/?qs=" + "a".repeat(80)}, page);
   check("email: the next real SFMC tracker on the same host is stopped before the request",
