@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {outcome, byHost, realSummary, referenceLists, queryNames, cookieNames, redactPath, refusal, SAMPLE} from "../lib/realsites.mjs";
+import {outcome, byHost, realSummary, referenceLists, queryNames, cookieNames, bodyNames, redactPath, refusal, SAMPLE} from "../lib/realsites.mjs";
 import {realSection, realLead} from "../lib/report.mjs";
 
 test("the sample is dated, about sixty sites, each a home page with a category", () => {
@@ -137,4 +137,19 @@ test("a page that never arrived is refused, not counted as a page with no third 
   assert.equal(refusal({status: 200, responded: true, error: null}, "Just a moment..."), "a bot challenge");
   // A page that answered and later lost a connection still loaded.
   assert.equal(refusal({status: 200, responded: true, error: "net::ERR_ABORTED"}, "Shop"), null);
+});
+
+test("identifiers in request bodies are found by key path, never kept by value", () => {
+  const id = "a8Fj29dkLq0ZxQ7mT4vB";
+  assert.deepEqual(bodyNames(JSON.stringify({c: {sid: id, sgs: [{id}]}, tp: {url: "https://shop.example/", ok: "true"}})), ["c.sid", "c.sgs[].id"]);
+  assert.deepEqual(bodyNames(`payload=${encodeURIComponent(JSON.stringify({visitor: id}))}&lang=en-US`), ["payload.visitor"]);
+  assert.deepEqual(bodyNames(`{"type":"session"}\n{"did":"${id}"}`), ["did"]);
+  assert.deepEqual(bodyNames(JSON.stringify({[id]: id})), ["*"], "a key that is itself an identifier is starred");
+  assert.deepEqual(bodyNames(JSON.stringify({version: id, width: 1440})), [], "names that carry versions are skipped, as in a query");
+  assert.deepEqual(bodyNames("\u001f\u008b binary"), []);
+  assert.deepEqual(bodyNames(null), []);
+  const hosts = byHost([{url: "https://px.tracker.example/c", type: "Fetch", body: JSON.stringify({sid: id}), responded: true}], "shop.example");
+  assert.equal(hosts["px.tracker.example"].idReached, 1);
+  assert.deepEqual(Object.keys(hosts["px.tracker.example"].idNames), ["body sid"]);
+  assert.ok(!JSON.stringify(hosts).includes(id));
 });

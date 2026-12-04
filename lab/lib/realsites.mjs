@@ -4,8 +4,8 @@
 // proxy stay in front of Chrome; what they stop is counted apart from what the companion blocks.
 //
 // collect: loadRealSite (Chrome over CDP). score: realSummary (pure). Records keep host names, counts, the names of
-// the parameters and cookies that carried an identifier, the request's type and its path with the variable segments
-// starred out; never query values or cookie values.
+// the parameters, cookies and body keys that carried an identifier, the request's type and its path with the variable
+// segments starred out; never query, cookie or body values.
 import fs from "node:fs";
 import path from "node:path";
 import {createRequire} from "node:module";
@@ -14,7 +14,7 @@ import {setUpCompanion} from "./browser.mjs";
 
 const require = createRequire(import.meta.url);
 const {siteOf} = require("../../browser/core/hosts.js");
-const {queryIdentifiers, cookieIdentifies, NEVER_LEARN} = require("../../browser/core/learner.js");
+const {queryIdentifiers, cookieIdentifies, identifierLike, NEVER_LEARN} = require("../../browser/core/learner.js");
 
 /** Names, never values, of the query parameters whose value the companion judges an identifier. */
 export function queryNames(url) {
@@ -26,6 +26,30 @@ export function queryNames(url) {
 export function cookieNames(header) {
   return [...new Set(String(header || "").split(";").slice(0, 64).map((pair) => pair.trim())
     .filter((pair) => pair.indexOf("=") > 0 && cookieIdentifies(pair)).map((pair) => pair.slice(0, pair.indexOf("="))))];
+}
+// Bodies up to this size are read, and at most this many identifier keys kept per body.
+const BODY_LIMIT = 65536, BODY_NAMES = 12;
+/** Key paths, never values, of the identifier-like values in a request body (JSON, one JSON value per line, nested JSON
+ *  strings, or form fields), judged like query values. A key that is itself identifier-like is starred. Compressed,
+ *  encoded and multipart bodies are not read. */
+export function bodyNames(body) {
+  if (typeof body !== "string" || !body || body.length > BODY_LIMIT) return [];
+  const out = new Set();
+  const label = (key) => key.length > 40 || identifierLike(key) ? "*" : key;
+  const walk = (value, path, key, depth) => {
+    if (depth > 6 || out.size >= BODY_NAMES) return;
+    if (typeof value === "string") {
+      if (/^\s*[[{]/.test(value)) { try { walk(JSON.parse(value), path, key, depth + 1); return; } catch {} }
+      if (queryIdentifiers(`https://body.invalid/?${encodeURIComponent(key || "text")}=${encodeURIComponent(value.slice(0, 401))}`).length) out.add(path || "(whole)");
+    } else if (Array.isArray(value)) value.slice(0, 50).forEach((v) => walk(v, `${path}[]`, key, depth + 1));
+    else if (value && typeof value === "object") for (const [k, v] of Object.entries(value).slice(0, 100)) walk(v, path ? `${path}.${label(k)}` : label(k), k, depth + 1);
+  };
+  const json = (text) => { try { return {value: JSON.parse(text)}; } catch { return null; } };
+  const whole = json(body);
+  if (whole) walk(whole.value, "", "", 0);
+  else if (json(body.split("\n", 1)[0])) for (const line of body.split("\n").slice(0, 100)) { const l = json(line); if (l) walk(l.value, "", "", 0); }
+  else if (/^[^=&{}<>\s]{1,100}=/.test(body)) { try { for (const [k, v] of [...new URLSearchParams(body)].slice(0, 100)) walk(v, label(k), k, 1); } catch {} }
+  return [...out];
 }
 // At most this many distinct identifier names, and distinct identifier-carrying requests, are kept per host.
 const MAX_NAMES = 8, MAX_SAMPLES = 24;
@@ -56,7 +80,8 @@ export function outcome(r) {
 /**
  * Requests grouped by host: {host: {party, third, attempted, reached, extension, network, cancelled, failed, pending,
  * id, idReached, idExtension, types}}. A request carries an identifier when its address holds an identifier-like
- * query value or it sent an identifying cookie (the companion's own tests, browser/core/learner.js).
+ * query value, its body holds one (bodyNames) or it sent an identifying cookie (the companion's own tests,
+ * browser/core/learner.js).
  */
 export function byHost(requests, pageParty) {
   const out = {};
@@ -69,7 +94,7 @@ export function byHost(requests, pageParty) {
       id: 0, idReached: 0, idExtension: 0, idNetwork: 0, idNames: {}, idRequests: {}, types: {}});
     // r.cookie is the identifying cookies' names (older records and tests may give true).
     const cookies = Array.isArray(r.cookie) ? r.cookie.map((n) => `cookie ${n}`) : r.cookie ? ["cookie"] : [];
-    const names = [...queryNames(r.url).map((n) => `query ${n}`), ...cookies];
+    const names = [...queryNames(r.url).map((n) => `query ${n}`), ...cookies, ...bodyNames(r.body).map((n) => `body ${n}`)];
     const end = outcome(r), id = names.length > 0;
     h.attempted++;
     h[end]++;
@@ -119,8 +144,8 @@ export function refusal(main, title) {
 
 /**
  * Load `url` once in a fresh profile and record every request the page and its frames and workers attempt.
- * Returns {chrome, status, finalHost, refused, loadMs, view, hosts, errors}, and with `raw` the requests themselves, for
- * looking into one party by hand (full addresses: never saved in a record).
+ * Returns {chrome, status, finalHost, refused, loadMs, view, hosts, errors}, and with `raw` the requests themselves
+ * (with methods and bodies), for looking into one party by hand (full addresses: never saved in a record).
  */
 export async function loadRealSite({chrome, profile, url, extension = null, level = null, settleMs = 6000, timeout = 30000, shot = null, raw = false}) {
   stockProfile(profile);
@@ -139,7 +164,7 @@ export async function loadRealSite({chrome, profile, url, extension = null, leve
       if (!sessions.has(parent)) return;
       sessions.add(p.sessionId);
       try {
-        if (/^(iframe|worker|shared_worker)$/.test(p.targetInfo.type)) await cdp("Network.enable", {}, p.sessionId);
+        if (/^(iframe|worker|shared_worker)$/.test(p.targetInfo.type)) await cdp("Network.enable", {maxPostDataSize: BODY_LIMIT}, p.sessionId);
         if (p.targetInfo.type === "iframe") await cdp("Target.setAutoAttach", {autoAttach: true, waitForDebuggerOnStart: true, flatten: true}, p.sessionId);
       } catch {}
       try { await cdp("Runtime.runIfWaitingForDebugger", {}, p.sessionId); } catch {}
@@ -154,7 +179,8 @@ export async function loadRealSite({chrome, profile, url, extension = null, leve
         if (!internal) hops.push({...prior, responded: true, status: p.redirectResponse.status});
       }
       requests.set(k, {url: p.request.url, type: p.type || "Other", main: session === page && p.type === "Document" && p.frameId === targetId,
-        cookie: prior?.pendingCookie ? prior.cookie : null, responded: false, error: null, status: null});
+        cookie: prior?.pendingCookie ? prior.cookie : null, responded: false, error: null, status: null,
+        method: p.request.method, body: p.request.postData ?? null});
     });
     on("Network.requestWillBeSentExtraInfo", (p, session) => {
       const r = requests.get(key(session, p.requestId));
@@ -175,7 +201,7 @@ export async function loadRealSite({chrome, profile, url, extension = null, leve
     on("Page.loadEventFired", (_, session) => { if (session === page) loaded = true; });
     let exceptions = 0;
     on("Runtime.exceptionThrown", (_, session) => { if (session === page) exceptions++; });
-    await cdp("Network.enable", {}, page);
+    await cdp("Network.enable", {maxPostDataSize: BODY_LIMIT}, page);
     await cdp("Page.enable", {}, page);
     await cdp("Runtime.enable", {}, page);
     await cdp("Target.setAutoAttach", {autoAttach: true, waitForDebuggerOnStart: true, flatten: true}, page);

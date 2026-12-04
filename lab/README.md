@@ -119,18 +119,18 @@ in the lab; the manual check confirms them in the owner's own Chrome.
 Chrome and once in Standard, each in a fresh headless profile deleted as soon as the site is done, and records every
 request the page, its frames and its workers attempt over CDP: host, type, whether the extension blocked it, whether
 this Mac's DNS filter or proxy stopped it (counted apart, never as the extension's work) and whether it carried an
-identifier (the extension's own tests). It is the report's lead tracker measure: third-party requests, requests
+identifier in its address, cookies or JSON or form body (the extension's own tests). It is the report's lead tracker measure: third-party requests, requests
 carrying an identifier, third parties and hosts receiving one, and hosts on an independent reference list (HaGeZi
 Pro++ and Threat Intelligence Feeds as cached by this Mac), in total and per site, Chrome against Standard. Every
 party that still receives an identifier in Standard is listed with its sites, the request type, a path with the
-variable parts starred and the names of the parameters and cookies that carried it, beside the review in
+variable parts starred and the names of the parameters, cookies and body keys that carried it, beside the review in
 `data/real-sites-id-hosts.json` (block, strip or leave, and why). Learner candidates (unlisted parties on two or more
 sites, leaving out parties the learner never learns) and retry loops are listed too. Each load also keeps page health
 as counts (visible text, headings, links, images, sign-in, cart and subscribe controls, covered or scroll-locked
 windows, script errors), to compare for breakage; `--shots DIR` saves a screenshot of each. Chrome runs as itself;
 sites that refuse headless browsers are listed, not worked around. The run stops if free disk falls under 5 GB.
-Records keep host names, counts, request types, starred paths and parameter and cookie names, never values, in the
-private runs folder.
+Records keep host names, counts, request types, starred paths and parameter, cookie and body key names, never values,
+in the private runs folder.
 
 **Cost.** Median load time, requests sent and requests blocked on a page with ten common trackers. `--cost-study`
 measures it properly: Chrome and Standard open side by side, loads alternate order every round, and sampling stops

@@ -166,7 +166,7 @@ export function realSection(record, reviews = {}) {
     + row("Stopped by this Mac's DNS or proxy filter", "network", "not the extension")
     + row("Reached a server", "reached", "", true)
     + group("Requests carrying an identifier")
-    + row("Attempted by the browser", "id", "an ID-like query value or an identifying cookie")
+    + row("Attempted by the browser", "id", "an ID-like value in the address or body, or an identifying cookie")
     + row("Blocked by the extension", "idExtension")
     + row("Stopped by this Mac's DNS or proxy filter", "idNetwork", "not the extension")
     + row("Reached a server", "idReached", "", true)
@@ -203,10 +203,10 @@ export function realSection(record, reviews = {}) {
 <p>${r.of < r.sample ? `The first ${r.of} of ${r.sample} home pages` : `Each of ${r.of} home pages`} from a fixed sample dated ${esc(r.date)} ${r.of < r.sample ? "were" : "was"} loaded on ${esc(r.started.slice(0, 10))} once in plain Chrome and once in Standard, each in a fresh headless profile${r.stopped ? ` (the run stopped there: ${esc(r.stopped)})` : ""}; ${r.sites} loaded in both. This Mac's own DNS filter and proxy stay in front of Chrome in both, so what they stop is counted on its own lines, never as the extension's work.</p>${summary}
 <h3>Per site, most identifier requests first</h3><p class="quiet">Chrome → Standard. Third-party requests that reached a server, those carrying an identifier, third parties that received one, and reference ad and tracker hosts reached.</p>
 <div class="scroll"><table class="real sites"><thead><tr><th>Site</th><th class="n">Requests</th><th class="n">With an ID</th><th class="n">ID parties</th><th class="n">Ad hosts</th></tr></thead><tbody>${sites}</tbody></table></div>
-<h3>Every third party that still receives an identifier with Standard on</h3><p class="quiet">The request type, its path (variable parts starred) and the names of the query parameters and cookies that carried the identifier; never their values. Review: <code>lab/data/real-sites-id-hosts.json</code>.</p>${receivers}
+<h3>Every third party that still receives an identifier with Standard on</h3><p class="quiet">The request type, its path (variable parts starred) and the names of the query parameters, cookies and body keys that carried the identifier; never their values. Review: <code>lab/data/real-sites-id-hosts.json</code>.</p>${receivers}
 <h3>Learner candidates</h3><p class="quiet">Parties the extension blocked nothing from on any site that received identifiers on two or more. Bot checks, payments, sign-in and consent services, which the learner never learns, are left out.</p>${unlisted}
 <h3>Reference ad and tracker hosts Standard still let through</h3>${listed}${loops}${refused}
-<p class="quiet">Recorded: every request the page, its frames and its workers attempted, from navigation until ${Math.round(r.settleMs / 1000)} s after the load event, with no clicks, scrolls or consent choices (Standard answers consent banners by itself; Chrome does not). Chrome ran headless as itself, so a site that refuses headless browsers is left out rather than worked around. Identifiers are judged by the extension's own tests on the address and the Cookie header; request bodies are not read. Reference lists: ${esc(lists || "not found on this machine")}, independent of the extension's own lists.</p>`;
+<p class="quiet">Recorded: every request the page, its frames and its workers attempted, from navigation until ${Math.round(r.settleMs / 1000)} s after the load event, with no clicks, scrolls or consent choices (Standard answers consent banners by itself; Chrome does not). Chrome ran headless as itself, so a site that refuses headless browsers is left out rather than worked around. Identifiers are judged by the extension's own tests on the address, the Cookie header and JSON or form request bodies up to 64 KB; compressed or encoded bodies are not read. Reference lists: ${esc(lists || "not found on this machine")}, independent of the extension's own lists.</p>`;
 }
 
 /** The report's lead when there is a real-site run: its totals, Chrome against Standard. */
