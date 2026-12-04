@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Filled in and copied to ~/Library/LaunchAgents by install.sh. Loaded only after the Accessibility grant. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.egressguard.shaper</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>@APP@/Contents/MacOS/egress-shaper</string>
+		<string>run</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<!-- Restart after a crash or a missing grant; a clean stop (SIGTERM, bootout) stays stopped. -->
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>30</integer>
+	<!-- Interactive: no timer coalescing or throttling, so the grids stay exact. -->
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>StandardOutPath</key>
+	<string>@LOG@</string>
+	<key>StandardErrorPath</key>
+	<string>@LOG@</string>
+</dict>
+</plist>
