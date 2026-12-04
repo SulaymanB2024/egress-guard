@@ -12,6 +12,8 @@ import {redact} from "./redaction.mjs";
 import {assessRegistry} from "./assessment.mjs";
 import {sourcePin, runCreep, compareCreep} from "./creepjs.mjs";
 import {artifactIdentity} from "./artifact.mjs";
+import {fixtureTargets} from "./targets.mjs";
+import {RENDER_FLAGS, RENDER_POLICY} from "./render-policy.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 export function parseOptions(args) {
@@ -38,7 +40,7 @@ export async function run(options) {
   const report = {schema: 1, engine: "egress-fingerprint-lab/2", generated_at: new Date().toISOString(), nativeExecuted: false, qualification: "FAIL",
     scope: "One-machine permissionless headless Chrome repeatability, fresh-profile linkability and explicit API invariants; no population entropy or anonymity estimate.",
     configuration: {profiles_per_arm: options.profiles, sites: 2, rounds: options.rounds, contexts: CONTEXTS, viewport: [1440, 900],
-      fixture_secure_context_override: true, nonproxied_webrtc_udp: false, public_uploads: false},
+      fixture_secure_context_override: true, nonproxied_webrtc_udp: false, public_uploads: false, render_scheduler: RENDER_POLICY},
     catalog: [...catalog(), NETWORK_PROBE], observations: [], contextRuns: [], arms: {}, checks: [], exposures: [],
     coverage_gaps: ["Population distributions and entropy", "IP/DNS/TLS routing and WebRTC egress", "Permission-prompted device access", "The owner's normal browser profile", "Cross-run linkage (the HMAC key is discarded)"]};
   const fd = fs.openSync(options.out, "wx", 0o600);
@@ -55,29 +57,33 @@ export async function run(options) {
       for (let profile = 0; profile < options.profiles; profile++) {
         const directory = path.join(work, `${arm}-${profile}`); fs.mkdirSync(directory);
         browser = launch({bin: options.chrome, profile: directory, timeout: 90000, detached: false,
-          args: ["--proxy-server=http=127.0.0.1:1;https=127.0.0.1:1", `--proxy-bypass-list=${HOSTS.join(";")};<-loopback>`,
+          args: [...RENDER_FLAGS, "--proxy-server=http=127.0.0.1:1;https=127.0.0.1:1", `--proxy-bypass-list=${HOSTS.join(";")};<-loopback>`,
             "--disable-quic", "--window-size=1440,900", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
             `--unsafely-treat-insecure-origin-as-secure=${HOSTS.map(name => `http://${name}:${host.port}`).join(",")}`,
             `--host-resolver-rules=${HOSTS.map(name => `MAP ${name} 127.0.0.1`).join(", ")}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`]});
         const {cdp, evaluate} = browser;
         const version = await cdp("Browser.getVersion"); report.nativeExecuted = true;
+        let extensionId;
         if (arm === "protected") {
           const loaded = await cdp("Extensions.loadUnpacked", {path: options.extension});
+          extensionId = loaded.id;
           const worker = await attachWorker(cdp, loaded.id, {tries: 50}); assert(worker, "Companion service worker did not start");
           await waitForBackground(browser, worker.sessionId);
         }
         report.arms[arm].profiles.push({profile, browser: version.product});
+        const targets = await fixtureTargets(browser, extensionId);
         const {targetId} = await cdp("Target.createTarget", {url: "about:blank", background: true});
         const {sessionId} = await cdp("Target.attachToTarget", {targetId, flatten: true});
         await cdp("Emulation.setDeviceMetricsOverride", {width: 1440, height: 900, deviceScaleFactor: 1, mobile: false}, sessionId);
         // Headless activation renders out-of-process frames. There is no window
         // or connection to the owner's Chrome, and launch is always headless.
-        await cdp("Page.bringToFront", {}, sessionId);
+        await targets.activate(sessionId);
         await restrictRequests(browser, sessionId, host.port);
         for (let round = 0; round < options.rounds; round++) for (let siteIndex = 0; siteIndex < HOSTS.length; siteIndex++) {
           const identity = {arm, profile, site: siteIndex === 0 ? "a" : "b", round};
           const hitStart = host.hits.length;
           await cdp("Page.navigate", {url: host.origin(siteIndex) + `/page?round=${round}`}, sessionId);
+          await targets.activate(sessionId);
           assert(await waitFor(() => evaluate(sessionId, "typeof __egFingerprintRun==='function' && document.getElementById('control')?.textContent==='owned fixture ready'"), 10000), "Controlled document did not load");
           const rawContexts = await evaluate(sessionId, `(${collectContexts.toString()})(${JSON.stringify(host.origin(1 - siteIndex))},${JSON.stringify(crypto.randomUUID())})`);
           const hit = host.hits.slice(hitStart).findLast(row => row.host === HOSTS[siteIndex] && row.route === "/page");
@@ -108,6 +114,7 @@ export async function run(options) {
           creep[arm] = await runCreep(browser, sessionId, host.origin(0), key);
           report.arms[arm].creepjs = creep[arm];
         }
+        report.arms[arm].profiles.at(-1).fixture_lifecycle = targets.state;
         await browser.close(); browser = null;
       }
     }

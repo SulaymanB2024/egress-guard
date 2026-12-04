@@ -28,8 +28,8 @@ export function nativeReport(run, {primary = "standard"} = {}) {
     if (level === "chrome") continue;
     if (c.error) { checks.push({id: `tracking:${level}:run`, name: `${c.label}: run`, status: "ERROR", detail: clip(c.error)}); continue; }
     const fp = c.card.fingerprint;
-    checks.push({id: `tracking:${level}:fingerprint`, name: `${c.label}: fingerprint links sites`, status: fp.linksSites ? "LEAK" : "PASS",
-      detail: `${fp.bits} bits of published entropy stay the same across sites and fresh profiles; the threshold to single out one browser is 21.98.`});
+    checks.push({id: `tracking:${level}:fingerprint`, name: `${c.label}: fingerprint-link model`, status: fp.linksSites ? "LEAK" : "PASS",
+      detail: `${fp.bits} bits in the published-entropy model remain stable. The model threshold is 21.98 bits; this is an estimate using independence assumptions, not a measured uniqueness rate for this Mac.`});
     checks.push({id: `tracking:${level}:lies`, name: `${c.label}: detectable lies`, status: fp.lies ? "LEAK" : "PASS",
       detail: clip(c.detail?.lies?.map((l) => `${l.api}: ${l.checks.join(", ")}`).join("; ") || "No API failed the lie checks.")});
     const rows = c.suite.map((t) => caseRow(level, t, control.get(t.id)));
@@ -41,7 +41,7 @@ export function nativeReport(run, {primary = "standard"} = {}) {
     }
     if (level === primary) {
       for (const r of rows.filter((x) => x.status === "LEAK")) exposures.push({id: r.id, surface: r.name, status: "EXPOSED", detail: r.detail});
-      if (fp.linksSites) exposures.push({id: `tracking:${level}:fingerprint`, surface: "Browser fingerprint", status: "EXPOSED", detail: `${fp.bits} bits link visits across sites.`});
+      if (fp.linksSites) exposures.push({id: `tracking:${level}:fingerprint`, surface: "Browser fingerprint", status: "EXPOSED", detail: `The published-entropy model flags possible linking (${fp.bits} estimated bits). Population uniqueness was not measured.`});
     }
   }
   const failed = Object.values(run.configs).some((c) => c.error);

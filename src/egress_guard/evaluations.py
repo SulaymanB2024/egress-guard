@@ -155,7 +155,7 @@ def evaluate(root, profiles, *, python=sys.executable, chrome=None, extension=No
                 command("browser-contracts", "quick", "Browser protocol and fingerprint measurement controls",
                         [node, "--test", "tests/browser/protocol-benchmark.test.cjs", "tests/browser/gpc.test.cjs",
                          "tests/browser/privacy-hardening.test.cjs", "tests/browser/fingerprint-lab.test.mjs",
-                         "tests/browser/fingerprint-registry.test.mjs"])
+                         "tests/browser/fingerprint-registry.test.mjs", "tests/browser/fingerprint-render-control.test.mjs"])
             else:
                 rows.append(check("browser-contracts", "quick", "Browser contracts", "NOT_TESTED", "Node is unavailable."))
         if "core" in profiles:

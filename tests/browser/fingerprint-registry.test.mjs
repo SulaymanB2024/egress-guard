@@ -23,7 +23,7 @@ test("probe catalog has distinct versioned permissionless contracts and serializ
   assert.equal(REGISTRY.length, 20);
   assert.equal(new Set(REGISTRY.map(row => row.id)).size, REGISTRY.length);
   for (const row of catalog()) {
-    assert.equal(row.permission, "none"); assert.equal(row.version, 1);
+    assert.equal(row.permission, "none"); assert.ok(Number.isInteger(row.version) && row.version >= 1);
     assert.ok(row.timeout_ms > 0 && row.timeout_ms <= 1500);
     assert.ok(row.contexts.every(context => CONTEXTS.includes(context)));
     assert.match(row.source, /^https:\/\//); assert.equal("run" in row, false);
@@ -76,11 +76,30 @@ test("missing cells, a missing fresh profile, duplicate cells and failed control
     value => value.observations = value.observations.filter(row => row.profile !== 1),
     value => value.observations.push({...value.observations[0]}),
     value => value.observations.find(row => row.arm === "protected").control = "FAIL",
+    value => { const row = value.observations.find(row => row.arm === "baseline"); row.status = "CONTROL_FAILED"; row.control = "FAIL"; delete row.digest; },
     value => value.options.contextRuns.pop()]) {
     const value = lattice(); mutate(value); const result = assess(value);
     assert.equal(result.checks[0].status, "ERROR");
     if (value.options.contextRuns.length === 32) assert.equal(result.lab.probes[0].persistence, "INCOMPLETE");
   }
+});
+
+test("a single failed baseline control invalidates the affected context and whole comparison", () => {
+  const value = lattice(), failed = value.observations.find(row => row.arm === "baseline" && row.context === "dedicated-worker");
+  failed.status = "CONTROL_FAILED"; failed.control = "FAIL"; delete failed.digest;
+  const result = assess(value), probe = result.lab.probes[0];
+  assert.equal(probe.lattice_complete, true);
+  assert.equal(probe.samples, 31);
+  assert.equal(probe.status, "PARTIAL");
+  assert.equal(probe.persistence, "INCOMPLETE");
+  assert.equal(probe.cross_profile, "INCOMPLETE");
+  assert.equal(probe.contexts.find(row => row.context === "top").persistence, "STABLE");
+  assert.equal(probe.contexts.find(row => row.context === "dedicated-worker").status, "INCOMPLETE");
+  assert.equal(result.lab.summary.stable_cross_site, 0);
+  assert.equal(result.lab.summary.stable_across_profiles, 0);
+  assert.equal(result.lab.summary.incomplete, 1);
+  assert.match(probe.detail, /baseline\/profile0\/a\/round0\/dedicated-worker CONTROL_FAILED/);
+  assert.equal(result.checks[0].status, "ERROR");
 });
 
 test("uniformly unavailable contexts remain explicit without hiding complete measured contexts", () => {
