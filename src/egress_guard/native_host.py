@@ -44,7 +44,7 @@ def extension_origin(extension_id: str) -> str:
     return f"chrome-extension://{extension_id}/"
 
 
-def manifest_path(browser: str) -> Path:
+def manifest_path(browser: str, name: str = HOST_NAME) -> Path:
     if browser not in {"chrome", "chromium"}:
         raise ValueError("Supported browsers are chrome and chromium")
     if sys.platform == "darwin":
@@ -54,7 +54,7 @@ def manifest_path(browser: str) -> Path:
         root = Path.home() / ".config" / ("google-chrome" if browser == "chrome" else "chromium")
     else:
         raise ValueError("Native receipt registration supports macOS and Linux only")
-    return root / "NativeMessagingHosts" / f"{HOST_NAME}.json"
+    return root / "NativeMessagingHosts" / f"{name}.json"
 
 
 def _owned_bytes(path: Path) -> bytes:
@@ -74,36 +74,42 @@ def _encoded(value: dict) -> bytes:
     return (json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode()
 
 
-def _artifacts(extension_id: str, browser: str, state: Path) -> dict[Path, bytes]:
+def _artifacts(extension_id: str, browser: str, state: Path, *, learning: bool = False) -> dict[Path, bytes]:
     origin = extension_origin(extension_id)
-    launcher = state / "native-host" / "host"
+    name = "org.egress_guard.learning" if learning else HOST_NAME
+    command = "learning-host" if learning else "native-host"
+    launcher = state / ("native-learning-host" if learning else "native-host") / "host"
     # Chrome does not support arguments in manifest.path. The fixed launcher uses
     # shell quoting only for trusted installation paths, never message contents.
     script = ("#!/bin/sh\n"
               f"export EGRESS_GUARD_DATA={shlex.quote(str(state))}\n"
               f"export EGRESS_GUARD_CONFIG={shlex.quote(str(config_path()))}\n"
-              f"exec {shlex.quote(sys.executable)} -I -B -m egress_guard native-host serve \"$@\"\n").encode()
-    manifest = _encoded({"name": HOST_NAME, "description": "Egress Guard read-only protection receipts",
+              f"exec {shlex.quote(sys.executable)} -I -B -m egress_guard {command} serve \"$@\"\n").encode()
+    if learning:
+        from learn.store import db_path
+        binding = f"export EGRESS_LEARN_DB={shlex.quote(str(db_path().absolute()))}\n"
+        script = script.replace(b"exec ", binding.encode() + b"exec ", 1)
+    manifest = _encoded({"name": name, "description": "Egress Guard local learning receiver" if learning else "Egress Guard read-only protection receipts",
                          "path": str(launcher), "type": "stdio", "allowed_origins": [origin]})
     receipt = _encoded({"schema": 1, "origin": origin, "browser": browser,
                         "launcher_sha256": hashlib.sha256(script).hexdigest(),
                         "manifest_sha256": hashlib.sha256(manifest).hexdigest()})
-    return {launcher: script, manifest_path(browser): manifest, launcher.with_name("registration.json"): receipt}
+    return {launcher: script, manifest_path(browser, name): manifest, launcher.with_name("registration.json"): receipt}
 
 
-def register(extension_id: str, browser: str = "chrome") -> dict:
+def register(extension_id: str, browser: str = "chrome", *, learning: bool = False) -> dict:
     """Create only this user's fixed launcher and exact-origin browser manifest."""
     if not supports_private_identity():
         raise ValueError("Native receipts require a supported private identity backend")
     state = data_dir()
-    artifacts = _artifacts(extension_id, browser, state)
+    artifacts = _artifacts(extension_id, browser, state, learning=learning)
     # Validate the entire existing registration before writing any of its files.
     for path, body in artifacts.items():
         if os.path.lexists(path) and _owned_bytes(path) != body:
             raise ValueError("Native registration differs; unregister the old registration before replacing it")
     private_dir(state)
-    private_dir(state / "native-host")
-    manifest = manifest_path(browser)
+    private_dir(state / ("native-learning-host" if learning else "native-host"))
+    manifest = manifest_path(browser, "org.egress_guard.learning" if learning else HOST_NAME)
     manifest.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
     info = manifest.parent.lstat()
     if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022):
@@ -130,13 +136,13 @@ def register(extension_id: str, browser: str = "chrome") -> dict:
             except FileNotFoundError:
                 pass
         raise
-    return {"registered": True, "host": HOST_NAME, "origin": extension_origin(extension_id),
-            "browser": browser, "manifest": str(manifest), "read_only": True}
+    return {"registered": True, "host": "org.egress_guard.learning" if learning else HOST_NAME, "origin": extension_origin(extension_id),
+            "browser": browser, "manifest": str(manifest), "read_only": not learning}
 
 
-def unregister(extension_id: str, browser: str = "chrome") -> dict:
+def unregister(extension_id: str, browser: str = "chrome", *, learning: bool = False) -> dict:
     """Remove only byte-identical files for the explicitly named registration."""
-    artifacts = _artifacts(extension_id, browser, data_dir())
+    artifacts = _artifacts(extension_id, browser, data_dir(), learning=learning)
     snapshots = []
     for path, body in artifacts.items():
         if not os.path.lexists(path):
@@ -150,17 +156,18 @@ def unregister(extension_id: str, browser: str = "chrome") -> dict:
         if (info.st_dev, info.st_ino) != (device, inode) or _owned_bytes(path) != body:
             raise ValueError("Native registration changed during removal; remaining files were preserved")
         path.unlink()
-    return {"registered": False, "host": HOST_NAME, "browser": browser}
+    return {"registered": False, "host": "org.egress_guard.learning" if learning else HOST_NAME, "browser": browser}
 
 
-def _registered_origin(state: Path) -> str:
+def _registered_origin(state: Path, *, learning: bool = False) -> str:
     if not supports_private_identity():
         raise ValueError("Native receipts are unavailable on this platform")
-    for directory in (state, state / "native-host"):
-        info = directory.lstat()
+    directory = state / ("native-learning-host" if learning else "native-host")
+    for parent in (state, directory):
+        info = parent.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise ValueError("Native registration requires private state")
-    value = loads(_owned_bytes(state / "native-host/registration.json"), limit=MAX_RESPONSE_BYTES)
+    value = loads(_owned_bytes(directory / "registration.json"), limit=MAX_RESPONSE_BYTES)
     if (not isinstance(value, dict) or type(value.get("schema")) is not int or value["schema"] != 1
             or not isinstance(value.get("origin"), str) or ORIGIN.fullmatch(value["origin"]) is None):
         raise ValueError("Native registration is invalid")

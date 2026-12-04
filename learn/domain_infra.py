@@ -1,9 +1,9 @@
 """Infrastructure features for the domain learner: resolved addresses, CNAME chain and ASN of each host, and how
 many of a host's infrastructure neighbours the lists already name (Blocklist-Forecast, reduced to one Mac's view).
 
-Lookups run in one cached, rate-limited batch at night, never per request. Names are resolved over DNS-over-HTTPS
-with Cloudflare (already one of the DNS filter's upstreams), so listed names, which the local filter sinkholes, get
-real answers and every host's features come from the same resolver. Standard library only.
+Optional lookups run in one cached, rate-limited batch at night, never per request. External resolution is off by
+default: each disclosed name needs explicit exact-host consent, and local/private evidence always takes priority.
+The resolver is configurable; public suffix membership is never permission to disclose a name. Standard library only.
 """
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import http.client
 import ipaddress
 import json
 import random
+import re
 import socket
 import ssl
 import struct
@@ -21,12 +22,104 @@ import time
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable
 
 DOH_URL = "https://cloudflare-dns.com/dns-query"
 QTYPE_A, QTYPE_CNAME, QTYPE_AAAA = 1, 5, 28
 MAX_AGE = 7 * 86400.0
+MAX_POLICY_BYTES = 1_048_576
+DNS_NAME = re.compile(r"(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\Z")
+PRIVATE_LABELS = frozenset({"local", "localhost", "localdomain", "internal", "intranet", "corp", "lan", "home", "private"})
+SPECIAL_SUFFIXES = frozenset({"arpa", "onion", "invalid", "test", "example"})
+
+
+def _dns_name(value: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError("DNS name must be text")
+    name = value.lower().rstrip(".")
+    if not DNS_NAME.fullmatch(name) or re.fullmatch(r"[0-9.]+", name):
+        raise ValueError("Expected an exact DNS hostname without ports or wildcards")
+    try:
+        ipaddress.ip_address(name)
+    except ValueError:
+        return name
+    raise ValueError("IP literals cannot be enriched")
+
+
+def non_public_ip(value: str) -> bool:
+    """Only numeric evidence: never perform a DNS lookup to decide whether a lookup is safe."""
+    try:
+        address = ipaddress.ip_address(value)
+    except (ValueError, TypeError):
+        return False
+    return not address.is_global or address.is_multicast
+
+
+def _resolver_parts(url: str):
+    if not isinstance(url, str) or len(url) > 2048:
+        raise ValueError("Invalid enrichment resolver URL")
+    parsed = urllib.parse.urlsplit(url)
+    try:
+        port = parsed.port
+    except ValueError:
+        raise ValueError("Invalid enrichment resolver port") from None
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+            or parsed.password is not None or parsed.fragment or (port is not None and not 1 <= port <= 65535)
+            or any(ord(c) <= 32 or ord(c) == 127 for c in url)):
+        raise ValueError("Enrichment resolver requires HTTPS without credentials or a fragment")
+    return parsed
+
+
+@dataclass(frozen=True)
+class EnrichmentPolicy:
+    enabled: bool = False
+    resolver_url: str = DOH_URL
+    allow_hosts: frozenset[str] = field(default_factory=frozenset)
+    exclude_suffixes: frozenset[str] = field(default_factory=frozenset)
+
+    def __post_init__(self):
+        if type(self.enabled) is not bool:
+            raise ValueError("Enrichment enabled must be a boolean")
+        _resolver_parts(self.resolver_url)
+        for name in ("allow_hosts", "exclude_suffixes"):
+            values = getattr(self, name)
+            if not isinstance(values, (list, tuple, set, frozenset)):
+                raise ValueError("Enrichment host policies must be lists")
+            normalized = set()
+            for value in values:
+                # Single-label corporate suffixes are useful; allowed hosts must be fully qualified.
+                if name == "exclude_suffixes" and isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9-]+", value):
+                    normalized.add(value.lower())
+                else:
+                    normalized.add(_dns_name(value))
+            object.__setattr__(self, name, frozenset(normalized))
+
+    def private_namespace(self, host: str) -> bool:
+        host = host.lower().rstrip(".")
+        labels = host.split(".")
+        return (bool(set(labels) & PRIVATE_LABELS) or labels[-1] in SPECIAL_SUFFIXES
+                or any(host == suffix or host.endswith("." + suffix) for suffix in self.exclude_suffixes))
+
+
+def load_enrichment_policy(path: Path) -> EnrichmentPolicy:
+    """An absent policy means no external resolution; malformed policy never enables it."""
+    try:
+        with Path(path).open("rb") as source:
+            data = source.read(MAX_POLICY_BYTES + 1)
+    except FileNotFoundError:
+        return EnrichmentPolicy()
+    if len(data) > MAX_POLICY_BYTES:
+        raise ValueError("Enrichment policy is too large")
+    try:
+        value = json.loads(data)
+    except (ValueError, UnicodeError, RecursionError):
+        raise ValueError("Invalid enrichment policy JSON") from None
+    keys = {"enabled", "resolver_url", "allow_hosts", "exclude_suffixes"}
+    if not isinstance(value, dict) or set(value) - keys:
+        raise ValueError("Invalid enrichment policy fields")
+    return EnrichmentPolicy(**value)
 
 
 # ---------------------------------------------------------------- DNS wire format (RFC 1035) for DoH (RFC 8484)
@@ -93,24 +186,31 @@ _local = threading.local()
 def _connection(url: str, timeout: float) -> http.client.HTTPSConnection:
     """One kept-alive HTTPS connection per thread (through the system or environment proxy when one is set): a new
     TLS session per lookup would cost far more than the lookup."""
+    parsed = _resolver_parts(url)
+    host, port = parsed.hostname, parsed.port or 443
+    proxy = urllib.request.getproxies().get("https")
+    key = (url, timeout, proxy)
     conn = getattr(_local, "conn", None)
+    if conn is not None and getattr(_local, "conn_key", None) != key:
+        conn.close()
+        conn = None
     if conn is None:
-        host = urllib.parse.urlsplit(url).hostname
-        proxy = urllib.request.getproxies().get("https")
         ctx = ssl.create_default_context()
         if proxy:
             p = urllib.parse.urlsplit(proxy if "://" in proxy else "http://" + proxy)
             conn = http.client.HTTPSConnection(p.hostname, p.port or 8080, timeout=timeout, context=ctx)
-            conn.set_tunnel(host, 443)
+            conn.set_tunnel(host, port)
         else:
-            conn = http.client.HTTPSConnection(host, 443, timeout=timeout, context=ctx)
+            conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=ctx)
         _local.conn = conn
+        _local.conn_key = key
     return conn
 
 
 def doh_lookup(name: str, qtype: int = QTYPE_A, url: str = DOH_URL, timeout: float = 8.0) -> dict:
     body = build_query(name, qtype, 0)
-    path = urllib.parse.urlsplit(url).path or "/dns-query"
+    parsed = _resolver_parts(url)
+    path = urllib.parse.urlunsplit(("", "", parsed.path or "/dns-query", parsed.query, ""))
     for attempt in (0, 1):
         conn = _connection(url, timeout)
         try:
@@ -144,15 +244,49 @@ class RateLimiter:
             time.sleep(delay)
 
 
-def resolve_batch(side, hosts: Iterable[str], *, per_second: float = 15.0, workers: int = 6, max_age: float = MAX_AGE,
-                  lookup: Callable[[str], dict] = doh_lookup, now: float | None = None, limit: int | None = None,
+def resolve_batch(side, hosts: Iterable[str], *, policy: EnrichmentPolicy | None = None,
+                  local_hosts: dict | None = None, per_second: float = 15.0, workers: int = 6, max_age: float = MAX_AGE,
+                  lookup: Callable[[str], dict] | None = None, now: float | None = None, limit: int | None = None,
                   log=print) -> dict:
-    """Resolve every host whose cached answer is missing or older than max_age, at most per_second lookups."""
-    now = now or time.time()
-    fresh = {h for h, ts in side.execute("SELECT host, resolved FROM infra") if now - ts < max_age}
-    todo = [h for h in dict.fromkeys(hosts) if h not in fresh]
+    """Resolve only explicitly permitted hosts, excluding private evidence before any network operation.
+
+    A cached public answer cannot establish that a name is safe to disclose: split DNS can return different answers.
+    The operator must name every eligible host, and exclusions win over that consent. Local resolution is never used
+    as a preflight because the system resolver may itself forward a private name to an external service.
+    """
+    policy = policy or EnrichmentPolicy()
+    requested = list(dict.fromkeys(hosts))
+    if not policy.enabled:
+        return {"asked": 0, "errors": 0, "cached": 0, "excluded": len(requested), "disabled": True, "seconds": 0.0}
+    now = time.time() if now is None else now
+    fresh, private = set(), set()
+    for host, ts, cnames, ips in side.execute("SELECT host, resolved, cnames, ips FROM infra"):
+        try:
+            addresses, aliases = json.loads(ips or "[]"), json.loads(cnames or "[]")
+            unsafe = (not isinstance(addresses, list) or not isinstance(aliases, list)
+                      or any(non_public_ip(ip) for ip in addresses)
+                      or any(not isinstance(c, str) or policy.private_namespace(c) for c in aliases))
+        except (ValueError, TypeError):
+            unsafe = True
+        if unsafe:
+            private.add(host)
+        if now - ts < max_age:
+            fresh.add(host)
+    private.update(h for h, rec in (local_hosts or {}).items() if rec.get("private_destination"))
+    # Persisted local evidence survives ledger/observation retention and a subsequent public DNS answer.
+    private.update(h for (h,) in side.execute("SELECT host FROM private_destinations"))
+    eligible = []
+    for raw in requested:
+        try:
+            host = _dns_name(raw)
+        except ValueError:
+            continue
+        if host in policy.allow_hosts and not policy.private_namespace(host) and host not in private:
+            eligible.append(host)
+    eligible = list(dict.fromkeys(eligible))
+    todo = [h for h in eligible if h not in fresh]
     if limit is not None:
-        todo = todo[:limit]
+        todo = todo[:max(0, limit)]
     limiter = RateLimiter(per_second)
     batch: list[tuple] = []
     errors = 0
@@ -160,10 +294,10 @@ def resolve_batch(side, hosts: Iterable[str], *, per_second: float = 15.0, worke
     def one(host: str):
         limiter.wait()
         try:
-            r = lookup(host)
+            r = lookup(host) if lookup is not None else doh_lookup(host, url=policy.resolver_url)
         except Exception:  # noqa: BLE001 - one failed name must not stop the batch; it is retried next night
             return None
-        return (host, time.time(), r["rcode"], json.dumps(r["cnames"]), json.dumps(r["ips"]), "doh")
+        return (host, time.time(), r["rcode"], json.dumps(r["cnames"]), json.dumps(r["ips"]), policy.resolver_url)
 
     def flush():  # SQLite writes stay on the calling thread
         with side:
@@ -183,7 +317,9 @@ def resolve_batch(side, hosts: Iterable[str], *, per_second: float = 15.0, worke
             if log and i % 5000 == 0:
                 log(f"resolved {i}/{len(todo)} in {time.monotonic() - started:.0f}s")
     flush()
-    return {"asked": len(todo), "errors": errors, "cached": len(fresh), "seconds": round(time.monotonic() - started, 1)}
+    return {"asked": len(todo), "errors": errors, "cached": len(set(eligible) & fresh),
+            "excluded": len(requested) - len(eligible), "disabled": False,
+            "seconds": round(time.monotonic() - started, 1)}
 
 
 def load_infra(side) -> dict[str, dict]:

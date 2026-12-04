@@ -8,6 +8,22 @@ const T = require("../../browser/core/telemetry.js");
 
 const NOW = Date.UTC(2026, 11, 1, 12, 0, 0);
 
+test("path privacy corpus removes identifiers before reversible encoding and truncation", () => {
+  const cases = require("../fixtures/telemetry-paths.json");
+  for (const [input, expected] of cases) {
+    assert.equal(T.normalizePath(input), expected, input);
+    const agg = T.create(NOW);
+    const d = {site: "a.example", party: "t.example", type: "image", path: input, now: NOW};
+    T.request(agg, d); T.blocked(agg, d);
+    const row = JSON.parse(T.drain(agg)).observations[0];
+    for (const group of ["paths", "blocked_paths"]) {
+      const actual = Object.keys(row.features[group] || {}).map(k => T.decodeKey(k).text);
+      assert.deepEqual(actual, expected ? [expected] : [], `${group}: ${input}`);
+    }
+  }
+  assert.equal(T.normalizePath("/reset/" + "secret".repeat(100)), "/reset/_id");
+});
+
 test("feedback signals are exactly learn/store.py SIGNALS", () => {
   const store = fs.readFileSync(path.join(__dirname, "../../learn/store.py"), "utf8");
   const match = store.match(/^SIGNALS = \(([^)]*)\)/m);

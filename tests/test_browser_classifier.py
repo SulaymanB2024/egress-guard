@@ -72,6 +72,14 @@ def obs(site, party, paths=None, blocked=None, blocked_by=None, types=None, host
 
 
 class DatasetTest(unittest.TestCase):
+    def test_redacted_path_placeholders_never_authorize_endpoint_rules(self):
+        rows = [{"site": "a.example", "party": "t.example", "count": 2, "blocked": 1,
+                 "features": {"paths": {":reset:__id": 1, ":collect": 1}, "types": {"image": 2}, "id_query": 2,
+                              "blocked_paths": {":reset:__id": 1}, "blocked_by": {"trackers": 1}}}]
+        samples = {s["path"] for s in bc.build_dataset(rows)}
+        self.assertIn("/collect", samples)
+        self.assertNotIn("/reset/_id", samples)
+
     def test_labels_from_browser_blocks_and_easyprivacy(self):
         rows = []
         with tempfile.TemporaryDirectory() as d:

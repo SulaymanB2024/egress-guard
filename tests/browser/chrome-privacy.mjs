@@ -225,7 +225,7 @@ try {
   await navigate(page, P("/refpage?secret=1"));
   await waitFor(() => hits.some((h) => h.path === "/ref.gif"), 5000);
   const ref = hits.find((h) => h.path === "/ref.gif");
-  check("referrer: a page asking for unsafe-url sends only its origin cross-site", ref && ref.referer === `http://publisher.example:${port}/`, ref && ref.referer);
+  check("referrer: a page asking for unsafe-url sends no Referer cross-site", ref && ref.referer === null, ref && ref.referer);
 
   // 2. Link unwrapping: from the redirector's own site the redirector is never contacted; hostile destinations are
   // refused; a threat-listed destination lands on the warning page; from anywhere else the redirector keeps its check.

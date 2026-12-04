@@ -467,7 +467,8 @@
    * Static privacy rules that block nothing on their own page:
    *   gpc       Sec-GPC: 1 on every request.
    *   referrer  a page or frame whose Referrer-Policy would send full addresses cross-site gets Chrome's default
-   *             (strict-origin-when-cross-origin) instead; stricter policies are left alone.
+   *             (strict-origin-when-cross-origin) instead. A request-side ceiling also prevents a meta tag or a
+   *             preload from disclosing a full address cross-site; functional hosts and explicit repairs keep theirs.
    *   beacons   third-party `ping` requests (the Beacon API and <a ping>) are blocked.
    */
   function compilePrivacy({trackerDomains = [], bounceDomains = [], chunk = DEFAULT_CHUNK} = {}) {
@@ -504,13 +505,17 @@
     };
   }
 
-  /** The referrer baseline: a page or frame whose Referrer-Policy would send full addresses cross-site gets Chrome's
-   *  default (strict-origin-when-cross-origin) instead; stricter policies are left alone. */
+  /** A response policy alone is insufficient: parser-time and dynamic meta tags can override it before an observer
+   *  runs. DNR cannot compute an origin-only replacement, so the network ceiling removes cross-site Referer instead.
+   *  Same-site requests, functional hosts and higher-priority explicit repair scopes retain their existing behavior. */
   function compileReferrer() {
     return [{id: 1, priority: PRIORITY.clean,
       action: {type: "modifyHeaders", responseHeaders: [{header: "referrer-policy", operation: "set", value: "strict-origin-when-cross-origin"}]},
       condition: {resourceTypes: ["main_frame", "sub_frame"],
-        responseHeaders: [{header: "referrer-policy", values: ["*unsafe-url", "*no-referrer-when-downgrade", "origin-when-cross-origin", "*, origin-when-cross-origin", "*,origin-when-cross-origin"]}]}}];
+        responseHeaders: [{header: "referrer-policy", values: ["*unsafe-url", "*no-referrer-when-downgrade", "origin-when-cross-origin", "*, origin-when-cross-origin", "*,origin-when-cross-origin"]}]}},
+      {id: 2, priority: PRIORITY.clean,
+        action: {type: "modifyHeaders", requestHeaders: [{header: "referer", operation: "remove"}]},
+        condition: {domainType: "thirdParty", excludedRequestDomains: [...FUNCTIONAL_HOSTS], resourceTypes: ["main_frame", ...SUBRESOURCE_TYPES]}}];
   }
   const REFERRER_BASELINE = Object.freeze(compileReferrer()[0]);
 

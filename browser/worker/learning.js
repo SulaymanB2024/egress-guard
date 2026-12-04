@@ -32,11 +32,9 @@
     const COOKIE_TTL = 5 * 60000, JAR_TTL = 10 * 60000, MAX_MEMO = 4000;
     const LEARN_ALARM = "eg-learn", LEARN_MINUTES = 5;
     const EMAIL_DIRECT = new Set(["ses", "substack", "mandrill"]);   // email click trackers that carry the destination
-    // The local guard's learning endpoint: the reserved name only the system proxy answers (CSP connect-src names it).
-    const LEARN_URL = "http://egress-guard.invalid/learn";
-    // The name resolves nowhere, so whatever proxy Chrome uses answers it. Batches go out only when that proxy says it is
-    // the local guard: a different system proxy (a company's, say) never receives what this browser learned.
-    const HEALTH_URL = "http://egress-guard.invalid/health";
+    // Optional local pipe, registered for this extension ID. Never use HTTP as a fallback: any system proxy can claim
+    // to be Egress Guard. Without this integration, learning remains inside the browser.
+    const LEARNING_HOST = "org.egress_guard.learning";
     const BLOCK_WINDOW = 10 * 60000, RELOAD_WINDOW = 5000, MAX_SITE_BLOCKS = 32, MAX_BLOCK_SITES = 300;
     const tabTop = new Map();         // tabId -> registrable domain of the top-level page
     const siteMemo = new Map();       // host -> registrable domain (PSL lookups are the hot path's main cost)
@@ -83,7 +81,7 @@
     });
     const aggLoaded = !telemetryApi ? Promise.resolve() : C.storage.session.get(AGG_KEY).then((stored) => {
       const saved = stored[AGG_KEY];
-      if (!saved || saved.schema !== 1) return;
+      if (!saved || saved.schema !== 2) return; // Older temporary aggregates may contain unredacted path segments.
       if (saved.agg && saved.agg.day === agg.day) {
         for (const r of (saved.agg.rows || []).slice(0, 6000)) if (r && r.site && r.party && !agg.rows.has(`${r.site}\u0000${r.party}`)) agg.rows.set(`${r.site}\u0000${r.party}`, r);
         agg.feedback.push(...(saved.agg.feedback || []).slice(0, 500));
@@ -100,7 +98,7 @@
       if (aggTimer) return;
       aggTimer = setTimeout(() => {
         aggTimer = null;
-        C.storage.session.set({[AGG_KEY]: {schema: 1, agg: {day: agg.day, rows: [...agg.rows.values()], feedback: agg.feedback}, siteBlocks}}).catch(() => {});
+        C.storage.session.set({[AGG_KEY]: {schema: 2, agg: {day: agg.day, rows: [...agg.rows.values()], feedback: agg.feedback}, siteBlocks}}).catch(() => {});
       }, 10000);
     }
     const learningOn = () => Boolean(learnerState && !learnerState.off);
@@ -295,35 +293,48 @@
       const acting = changes.some((c) => c.action === "demote" ? c.from !== "T0" : c.tier !== "T0");
       if (acting) sync().catch(() => {});
     }
-    async function localGuardAnswers() {
+    async function nativeMessage(message) {
+      let timer;
       try {
-        const reply = await fetch(HEALTH_URL, {credentials: "omit", cache: "no-store", redirect: "error"});
-        const body = await reply.json();
-        return Boolean(body && body.guard === "egress-guard");
+        return await Promise.race([C.runtime.sendNativeMessage(LEARNING_HOST, message),
+          new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("local-learning-timeout")), 5000); })]);
+      } finally { clearTimeout(timer); }
+    }
+    async function localLearningAvailable() {
+      try {
+        if (!C.runtime || typeof C.runtime.sendNativeMessage !== "function" || !C.permissions ||
+            !await C.permissions.contains({permissions: ["nativeMessaging"]})) return false;
+        const reply = await nativeMessage({schema: 1, command: "capabilities"});
+        return Boolean(reply && reply.schema === 1 && reply.ok === true && reply.product === "egress-guard" &&
+          reply.transport === "native" && reply.learning === true);
       } catch { return false; }
     }
-    /** Send what has been collected to the local guard. Nobody answering (no proxy, an older guard) drops the batch. */
-    async function flushTelemetry(now = Date.now()) {
+    let flushing = null;
+    function flushTelemetry(now = Date.now()) {
+      if (!flushing) flushing = performFlush(now).finally(() => { flushing = null; });
+      return flushing;
+    }
+    /** Optional native receiver only. Unavailable or failed receivers drop a bounded batch; no network fallback. */
+    async function performFlush(now) {
       if (!agg) return {sent: 0};
       await aggLoaded;
       if (tiersApi && learning && learningOn()) telemetryApi.snapshot(agg, tiersApi.counts(learning.tiers), now);
       const old = agg;
       if (telemetryApi.stale(agg, now)) agg = telemetryApi.create(now);
       let sent = 0;
-      const local = await localGuardAnswers();
+      const local = await localLearningAvailable();
       for (let i = 0; local && i < 8; i++) {
         const body = telemetryApi.drain(old);
         if (!body) break;
         try {
-          const reply = await fetch(LEARN_URL, {method: "POST", body, credentials: "omit", cache: "no-store", redirect: "error",
-            headers: {"content-type": "application/json"}});
-          if (!reply.ok) break;
+          const reply = await nativeMessage({schema: 1, command: "ingest", batch: JSON.parse(body)});
+          if (!reply || reply.schema !== 1 || reply.ok !== true) break;
           sent++;
         } catch { break; }
       }
       // Whatever did not go out is dropped: the store is a convenience, never a queue that grows while the guard is away.
       if (old === agg) { agg.rows.clear(); agg.feedback.length = 0; }
-      await C.storage.session.set({[AGG_KEY]: {schema: 1, agg: {day: agg.day, rows: [...agg.rows.values()], feedback: agg.feedback}, siteBlocks}}).catch(() => {});
+      await C.storage.session.set({[AGG_KEY]: {schema: 2, agg: {day: agg.day, rows: [...agg.rows.values()], feedback: agg.feedback}, siteBlocks}}).catch(() => {});
       return {sent};
     }
     /** The periodic pass: promote decisions that earned it, send telemetry, keep state small. */

@@ -4,15 +4,15 @@
  * current day, how many requests of each type it saw (and to which of its host names and paths), how many carried identifier evidence, how many were beacons or
  * pixels, how many were blocked and by which list, which learned decisions fired at which tier, and consent outcomes.
  * Plus feedback events: the user's allows, undos, pauses, Relaxed switches and timed exceptions shortly after a block,
- * and reloads right after one. The worker posts a batch every few minutes to the local guard
- * (http://egress-guard.invalid/learn, answered only by the system proxy on this Mac) and drops it if nobody answers.
+ * and reloads right after one. The worker sends a bounded batch through the registered native learning host
+ * and drops it when that optional local integration is unavailable. Browsing aggregates never use a network proxy.
  *
  * Batch contract (the proxy's /learn endpoint stores it with learn/store.py):
  *   {"schema": 1,
  *    "observations": [{"layer": "browser", "actor": <top site>, "host": <third party>, "count", "blocked", "features": {...}}],
  *    "feedback": [{"host", "signal", "site", "detail"}]}
  * Feature numbers add up in the store (keys ending _min / _max keep extremes), nested objects merge. Kept: request types,
- * paths (up to MAX_PATHS per row, never query values), query parameter names, counts. Never values, never full URLs. */
+ * normalized paths (up to MAX_PATHS per row, identifier segments removed), parameter names and counts. No full URLs. */
 (function (root) {
   "use strict";
 
@@ -90,7 +90,33 @@
     obj[key] = (obj[key] || 0) + n;
   }
   const sub = (r, name) => r.features[name] || (r.features[name] = {});
-  const cleanPath = (path) => (typeof path === "string" && path.startsWith("/") ? encodeKey(path.slice(0, 200)) : null);
+  const PRIVATE_PARENT = /^(?:users?|accounts?|members?|customers?|patients?|profiles?|u|auth|oauth2?|sso|login|access|codes?|keys?|apikey|credentials?|reset|password-reset|reset-password|recover|recovery|tokens?|sessions?|invite|invites|invitations|activate|activation|verify|verification)$/i;
+  const PUBLIC_ACCOUNT = /^(?:me|self|current)$/i;
+  /** Retain endpoint structure while redacting common identifier patterns. Decode before classifying, before truncation. */
+  function normalizePath(path) {
+    if (typeof path !== "string" || !path.startsWith("/") || path.length > 4096) return null;
+    const segments = path.split(/[?#]/, 1)[0].split("/");
+    let previous = "";
+    return segments.map((raw) => {
+      let part = raw;
+      try {
+        for (let n = 0; n < 3 && /%[0-9a-f]{2}/i.test(part); n++) {
+          const next = decodeURIComponent(part);
+          if (next === part) break;
+          part = next;
+        }
+      } catch { part = "_id"; }
+      const privateValue = (PRIVATE_PARENT.test(previous) && part && !PUBLIC_ACCOUNT.test(part)) ||
+        /[@\\/;%?#=\u0000-\u0020\u007f]/.test(part) || part.length > 64 ||
+        /\d{4,}/.test(part) || /[a-f0-9]{12,}/i.test(part) ||
+        /^[a-z0-9_-]{20,}(?:\.[a-z0-9_-]+)*$/i.test(part) ||
+        (/^[a-z0-9_-]{12,}(?:\.[a-z0-9_-]+)*$/i.test(part) && /[A-Z]/.test(part) && /[a-z0-9]/.test(part)) ||
+        /^[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+$/i.test(part);
+      previous = part;
+      return privateValue ? "_id" : part;
+    }).join("/");
+  }
+  const cleanPath = (path) => { const normalized = normalizePath(path); return normalized ? encodeKey(normalized.slice(0, 200)) : null; };
 
   /**
    * A request that left the browser. {site, party, type, path, qnames (parameter names), ids (identifier-like values
@@ -204,7 +230,7 @@
   /** A new day starts a new aggregate; the caller sends what the old one holds first. */
   const stale = (agg, now = Date.now()) => agg.day !== day(now);
 
-  const api = Object.freeze({SCHEMA, MAX_BYTES, BATCH_ROWS, BATCH_FEEDBACK, HOST, KEY, SIGNALS, COMPANION, encodeKey, decodeKey, email, snapshot, create, request, blocked, decision, consent, feedback, drain, empty, stale, day});
+  const api = Object.freeze({SCHEMA, MAX_BYTES, BATCH_ROWS, BATCH_FEEDBACK, HOST, KEY, SIGNALS, COMPANION, encodeKey, decodeKey, normalizePath, email, snapshot, create, request, blocked, decision, consent, feedback, drain, empty, stale, day});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.EGTelemetry = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "egress-guard"
-version = "0.12.0"
+version = "0.12.1"
 description = "Local ad, tracker and threat filtering with encrypted HTTPS passthrough"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -29,7 +29,7 @@ Issues = "https://github.com/SulaymanB2024/egress-guard/issues"
 Source = "https://github.com/SulaymanB2024/egress-guard"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/egress_guard"]
+packages = ["src/egress_guard", "learn"]
 
 [tool.hatch.build.targets.sdist]
 include = ["/src", "/browser", "/tests", "/scripts", "/docs", "/macos", "/learn/*.py", "/README.md", "/LICENSE", "/SECURITY.md", "/CONTRIBUTING.md", "/THIRD_PARTY_NOTICES.md", "/DESIGN_REFERENCES.md", "/pyproject.toml", "/requirements"]

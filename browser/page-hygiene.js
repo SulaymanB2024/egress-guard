@@ -1,16 +1,16 @@
-/* Two identifiers a page can hand to the next site, closed at document_start in the top frame.
+/* Two identifiers a page can hand to the next site, handled at document_start.
  *   window.name  survives a script navigation from one site to another in Chrome (it is cleared only when the browsing
  *                context group changes). Firefox and Safari clear it on every cross-site navigation; so does this,
- *                when the page arrived from another site or from nowhere. A tab's first page keeps the name its
- *                opener gave it (window.open(url, name) must still find its popup).
+ *                when the page arrived from another site or from nowhere, including the first history entry.
+ *                A same-site opener keeps its named popup; a cross-site opener cannot use the name as an ID.
  *   meta referrer  a page's own <meta name="referrer" content="unsafe-url"> sends its full address, path and query,
  *                to every third party. The Referrer-Policy header is already fixed by a DNR rule; the meta tag is
  *                rewritten here to Chrome's default, strict-origin-when-cross-origin, as the parser inserts it.
  *                Chrome's preload scanner reads the tag from the network bytes and fetches the images and scripts
- *                in the HTML with the page's policy before any extension code runs, so this covers what the page
- *                fetches afterwards (script-made requests, frames, lazy images); Strict drops third-party image
- *                and frame Referers outright.
- * Runs before any page script; no network, no storage, and the observer stops at DOMContentLoaded. */
+ *                in the HTML before an observer can act. The referrer DNR ruleset therefore also removes cross-site
+ *                Referer headers at the network boundary. This observer runs in frames too and keeps the document's
+ *                declared policy safe for later loads. It remains active for dynamic tags after DOMContentLoaded.
+ * No network or storage. Frame names are left alone so named form targets continue to work. */
 (function (root) {
   "use strict";
   const LEAKY = new Set(["unsafe-url", "always", "no-referrer-when-downgrade", "default", "origin-when-cross-origin", "origin-when-crossorigin"]);
@@ -23,7 +23,7 @@
   }
 
   function clearName(win, siteOf) {
-    if (win.top !== win || !win.name || win.history.length <= 1) return false;
+    if (win.top !== win || !win.name) return false;
     if (!arrivedCrossSite(win.document.referrer, win.location.href, siteOf)) return false;
     win.name = "";
     return true;
@@ -49,14 +49,14 @@
       }
     });
     observer.observe(doc, {childList: true, subtree: true, attributes: true, attributeFilter: ["content", "name"]});
-    doc.addEventListener("DOMContentLoaded", () => observer.disconnect(), {once: true});
+    // A page can install or mutate its policy long after DOMContentLoaded.
     return observer;
   }
 
   root.EGPageHygiene = Object.freeze({LEAKY, SAFE, arrivedCrossSite, clearName, fixMeta, watchMeta});
-  if (root.document && root.EGHosts && root.top === root) {
-    const siteOf = (host) => root.EGHosts.siteOf(host);
-    clearName(root, siteOf);
+  if (root.document) {
+    // The earlier top-frame content entry already loaded EGHosts. Frames need only the lightweight meta observer.
+    if (root.top === root && root.EGHosts) clearName(root, (host) => root.EGHosts.siteOf(host));
     watchMeta(root.document);
   }
 })(globalThis);

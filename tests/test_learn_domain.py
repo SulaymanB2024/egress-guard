@@ -265,17 +265,17 @@ class InfraTests(TempStore):
 
     def test_resolve_batch_caches_and_survives_errors(self):
         def lookup(h):
-            if h == "bad.example":
+            if h == "bad.example.com":
                 raise OSError("timeout")
-            return {"rcode": 0, "cnames": [], "ips": ["192.0.2.1"]}
+            return {"rcode": 0, "cnames": [], "ips": ["1.1.1.1"]}
 
-        r = domain_infra.resolve_batch(self.side, ["a.example", "bad.example", "b.example"], per_second=1000,
-                                       lookup=lookup, log=None)
+        hosts = ["a.example.com", "bad.example.com", "b.example.com"]
+        policy = domain_infra.EnrichmentPolicy(enabled=True, allow_hosts=hosts)
+        r = domain_infra.resolve_batch(self.side, hosts, policy=policy, per_second=1000, lookup=lookup, log=None)
         self.assertEqual((r["asked"], r["errors"]), (3, 1))
-        r = domain_infra.resolve_batch(self.side, ["a.example", "bad.example", "b.example"], per_second=1000,
-                                       lookup=lookup, log=None)
+        r = domain_infra.resolve_batch(self.side, hosts, policy=policy, per_second=1000, lookup=lookup, log=None)
         self.assertEqual((r["asked"], r["cached"]), (1, 2))  # only the failed name is asked again
-        self.assertEqual(domain_infra.load_infra(self.side)["a.example"]["ips"], ["192.0.2.1"])
+        self.assertEqual(domain_infra.load_infra(self.side)["a.example.com"]["ips"], ["1.1.1.1"])
 
     def test_asn_lookup(self):
         path = self.tmp / "ip2asn.tsv.gz"

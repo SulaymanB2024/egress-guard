@@ -23,7 +23,7 @@ import zipfile
 from pathlib import Path
 from typing import Iterable
 
-from learn import store
+from learn import domain_infra, store
 from learn.domain_names import ancestors, norm_host
 
 STATE = Path("~/Library/Application Support/egress-guard").expanduser()
@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS reg_estimate(
   registrable TEXT PRIMARY KEY, reg_lo TEXT, reg_hi TEXT, dga INTEGER NOT NULL DEFAULT 0, matched TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS infra(
   host TEXT PRIMARY KEY, resolved REAL NOT NULL, rcode INTEGER NOT NULL, cnames TEXT, ips TEXT, via TEXT);
+CREATE TABLE IF NOT EXISTS private_destinations(host TEXT PRIMARY KEY);
 """
 
 
@@ -112,7 +113,26 @@ def backup_sqlite(src: Path, dst: Path) -> Path:
 def new_record(host: str) -> dict:
     return {"host": host, "first_seen": None, "last_seen": None, "days": set(), "count": 0, "processes": set(),
             "sources": set(), "sites": set(), "http": {"n": 0, "post": 0, "beacon_path": 0, "tiny": 0, "s204": 0},
-            "obs": {"beacon": 0.0, "requests": 0.0, "third_party": 0.0}}
+            "obs": {"beacon": 0.0, "requests": 0.0, "third_party": 0.0}, "private_destination": False}
+
+
+# These fields describe the destination, never the DNS client's or browser actor's address.
+DESTINATION_IP_FIELDS = ("resolved_ip", "resolved_ips", "destination_ip", "destination_ips", "server_ip")
+
+
+def _address_evidence(record: dict, value) -> None:
+    """Keep a local exclusion flag, not another copy of destination addresses. Never resolves a hostname."""
+    if isinstance(value, str):
+        if domain_infra.non_public_ip(value):
+            record["private_destination"] = True
+            return
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return
+    if isinstance(value, (list, tuple)):
+        if any(domain_infra.non_public_ip(ip) for ip in value if isinstance(ip, str)):
+            record["private_destination"] = True
 
 
 def _seen(rec: dict, ts: float | None, n: int = 0, process: str | None = None, source: str | None = None) -> None:
@@ -188,6 +208,17 @@ def _read_ledger(db: sqlite3.Connection, hosts: dict) -> int:
             http["tiny"] += resp_bytes is not None and 0 <= resp_bytes < 100
             http["s204"] += status == 204
             n += 1
+    # Legacy ledgers have no address columns. When a local collector records them, consume only numeric destination
+    # evidence; never infer that a hostname is public from its suffix or from a new system/external DNS query.
+    for table in ("destinations", "requests"):
+        if table not in tables:
+            continue
+        columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+        for column in set(DESTINATION_IP_FIELDS) & columns:
+            for host, value in db.execute(f"SELECT host, {column} FROM {table} WHERE {column} IS NOT NULL"):
+                r = rec(host)
+                if r is not None:
+                    _address_evidence(r, value)
     return n
 
 
@@ -246,6 +277,9 @@ def read_observations(db: sqlite3.Connection, hosts: dict) -> int:
             feats = json.loads(features) if features else {}
         except ValueError:
             feats = {}
+        if isinstance(feats, dict):
+            for key in DESTINATION_IP_FIELDS:
+                _address_evidence(r, feats.get(key))
         r["obs"]["requests"] += count or 0
         r["obs"]["beacon"] += _beaconish(feats)
         r["obs"]["third_party"] += float(feats.get("third_party", 0) or 0) if isinstance(feats, dict) else 0
@@ -271,6 +305,8 @@ def persist_first_seen(side: sqlite3.Connection, hosts: dict) -> None:
     """Remember the earliest sighting of every host, so first-seen stays point-in-time after the ledger prunes."""
     with side:
         for h, r in hosts.items():
+            if r.get("private_destination"):
+                side.execute("INSERT OR IGNORE INTO private_destinations(host) VALUES(?)", (h,))
             if r["first_seen"] is None:
                 continue
             side.execute("INSERT INTO hosts(host, first_seen, last_seen) VALUES(?,?,?) ON CONFLICT(host) DO UPDATE SET "
@@ -280,6 +316,9 @@ def persist_first_seen(side: sqlite3.Connection, hosts: dict) -> None:
         r = hosts.setdefault(h, new_record(h))
         r["first_seen"] = first if r["first_seen"] is None else min(first, r["first_seen"])
         r["last_seen"] = last if r["last_seen"] is None else max(last, r["last_seen"])
+    for (h,) in side.execute("SELECT host FROM private_destinations"):
+        if h in hosts:
+            hosts[h]["private_destination"] = True
 
 
 def collect_hosts(ledger_copy: Path | None, dns_logs: Iterable[Path], db: sqlite3.Connection | None,

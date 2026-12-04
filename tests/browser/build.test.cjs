@@ -155,10 +155,10 @@ test("build emits Chrome and Firefox from shared sources; Chrome gets rulesets, 
     const worker = fs.readFileSync(path.join(chrome, "background.js"), "utf8");
     assert.doesNotMatch(worker, /importScripts/);
     assert.deepEqual(worker.match(/\bfetch\s*\([^)]*\)/g).map((call) => call.replace(/\s+/g, " ")), ["fetch(C.runtime.getURL(FILE)", 'fetch(ownUrl + "vendor/autoconsent/compact-rules.json")',
-      'fetch(HEALTH_URL, {credentials: "omit", cache: "no-store", redirect: "error"})', 'fetch(LEARN_URL, {method: "POST", body, credentials: "omit", cache: "no-store", redirect: "error", headers: {"content-type": "application/json"}})',
       "fetch(OWN + file)", "fetch(OWN + file)", 'fetch(OWN + "rules/build.json", {cache: "no-store"})', "fetch(WHY + encodeURIComponent(host)"],
-      "the worker reads only its own packaged cosmetic, consent, threat, build and bounce rules, asks the local guard why it refused a page, and posts learning aggregates to the local guard");
-    assert.match(worker, /const LEARN_URL = "http:\/\/egress-guard\.invalid\/learn";/, "the learning batch goes only to the local guard's reserved name");
+      "the worker reads only its own packaged cosmetic, consent, threat, build and bounce rules, asks the local guard why it refused a page, and never sends learning aggregates over HTTP");
+    assert.doesNotMatch(worker, /fetch\s*\(\s*(?:LEARN_URL|HEALTH_URL)/, "aggregates never use a proxy-mediated HTTP identity check");
+    assert.match(worker, /org\.egress_guard\.learning/, "learning uses the separate optional native receiver");
     const stamp = JSON.parse(fs.readFileSync(path.join(chrome, "rules/build.json"), "utf8"));
     assert.match(stamp.build, /^[0-9a-f]{32}$/);
     const protocolBody = fs.readFileSync(path.join(chrome, "tracking-protocols.json"));
