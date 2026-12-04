@@ -120,7 +120,7 @@ function writeTable(out, record) {
       if (bad) return [bad, ...Array(fields.length - 1).fill("")];
       const d = c.audit, t = d.settledTop || d.bottom || d.top;
       const policyPending = d.settledPolicy?.observed && (!d.settledPolicy.ready || d.settledPolicy.pending);
-      return [policyPending ? "cosmetic policy pending" : d.bottomReached ? "ok" : "scroll incomplete", d.ad, d.placeholder, d.overlay, t.composedText ?? t.text, t.mainText, t.nav, t.search, t.signIn, t.cart, d.bottomReached ? "yes" : "no"];
+      return [c.visualIssue || (policyPending ? "cosmetic policy pending" : d.bottomReached ? "ok" : "scroll incomplete"), d.ad, d.placeholder, d.overlay, t.composedText ?? t.text, t.mainText, t.nav, t.search, t.signIn, t.cart, d.bottomReached ? "yes" : "no"];
     });
     rows.push([new URL(s.home.url).hostname, type, p.url || "", ...data, contentCheck(p.configs)].map(safe).join("\t"));
   }
@@ -233,6 +233,8 @@ async function run() {
       const {result, audit, auditError} = await withInspection(loadRealSite, {chrome: opt.chrome, profile, url: p.url, extension: arm === "chrome" ? null : arm === "standard-after" ? afterBuild : build, level: arm === "chrome" ? null : "standard", settleMs: opt.settle},
         (browser, page, failedRequests, contentContext) => inspectPage(browser, page, failedRequests, ref, shot, type === "home" ? s.category : null, contentContext, arm !== "chrome"));
       c = {status: result.status, finalHost: result.finalHost, refused: result.refused, loadMs: result.loadMs, view: result.view, audit, auditError};
+      if (!c.refused && audit?.settledTop?.challenge) c.refused = "Visible bot-verification prompt";
+      if (audit?.settledTop?.centerFrame?.covers && audit.settledTop.centerFrame.failed) c.visualIssue = "Failed frame covers the viewport";
     } catch (error) { c = {error: String(error.message || error).slice(0, 200)}; }
     finally { if (!await removeProfile(profile)) console.log("A closed audit profile could not yet be removed"); }
     p.configs[arm] = c;

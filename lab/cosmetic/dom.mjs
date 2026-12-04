@@ -209,7 +209,12 @@ export function installProbe({selectors, programs = [], hosts, party, failures})
       selector: signature(mid), host: resource(mid).host || null, adHost: adHost(mid), failed: failed.has(resource(mid).key),
       width: Math.round(rect(mid).width), height: Math.round(rect(mid).height), covers: rect(mid).width >= .8*innerWidth && rect(mid).height >= .8*innerHeight
     } : null;
-    return {text, composedText: text + shadowText, shadowText, mainText: main?.innerText.length || 0, ...controls, centerFrame, y: Math.round(scrollY), height: document.scrollingElement?.scrollHeight || 0, viewport: innerHeight, scrollLocked: [body, document.documentElement].some(e => e && /^(hidden|clip)$/.test(getComputedStyle(e).overflowY))};
+    const botPrompt = /quick verification|press\s*&\s*hold to confirm|verify (?:that )?you(?:'re| are) (?:a )?human|confirm you(?:'re| are) (?:a )?human|checking your browser/i;
+    let challenge = text < 1500 && botPrompt.test(body?.innerText || "");
+    for(let p=mid,i=0;!challenge&&p&&i<7&&p!==body;p=p.parentElement||p.getRootNode()?.host,i++) {
+      const r=rect(p); if(r.width*r.height>=.12*innerWidth*innerHeight && botPrompt.test((p.innerText||"").slice(0,1200))) challenge=true;
+    }
+    return {text, composedText: text + shadowText, shadowText, mainText: main?.innerText.length || 0, ...controls, centerFrame, challenge, y: Math.round(scrollY), height: document.scrollingElement?.scrollHeight || 0, viewport: innerHeight, scrollLocked: [body, document.documentElement].some(e => e && /^(hidden|clip)$/.test(getComputedStyle(e).overflowY))};
   }
   function summary() {
     const buckets = {ad: 0, placeholder: 0, overlay: 0};
