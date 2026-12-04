@@ -1,0 +1,466 @@
+# Filter-list coverage: December 4, 2026
+
+Scope: Chrome MV3 companion only. The pre-expansion build was commit `92002aa` with the four original browser-filter snapshots and the verified proxy feed cache. Both builds used the same original snapshots; the additional lists use the publisher bundles checked that day. The build writes current source-attributed counts to `chrome/rules/list-coverage.md` and `chrome/rules/list-coverage.json`; exact source URLs, snapshot hashes, licenses and fetch dates remain in `chrome/NOTICE.txt`. These are compilation counts, not counts of advertisements shown or identifiers received in browsing. A source rule can fold into a shared slot, split into multiple slots, or intentionally preserve functionality.
+
+## Before and after
+
+**14,238 → 36,333 packaged static rules**: 30,000 in the guaranteed bank and 6,333 later positive non-regex rules requesting space from Chrome’s shared pool. **938 → 938 regex rules**; the maintained parameter bank uses 800 rather than 801, with 26 additional distinct literal removal predicates.
+
+| Source | Before source rows | Before represented + covered duplicates | Before DNR slots | After source rows | After guaranteed represented + covered duplicates | Shared-pool rows | After guaranteed DNR slots | Shared-pool DNR slots |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| urlhaus-filter | 19,472 | 2,320 | 88 | 19,472 | 2,320 | 0 | 88 | 0 |
+| phishing-army | 145,951 | 145,951 | 88 | 145,951 | 145,951 | 0 | 88 | 0 |
+| hagezi-threat-intel-full | 1,035,079 | 1,035,079 | 88 | 1,035,079 | 1,035,079 | 0 | 88 | 0 |
+| hagezi-pro.plus | 239,838 | 239,838 | 10 | 239,838 | 239,838 | 0 | 10 | 0 |
+| adguard-cname-ads | 15,043 | 15,043 | 6 | 15,043 | 15,043 | 0 | 6 | 0 |
+| adguard-cname-trackers | 293,911 | 293,911 | 6 | 293,911 | 293,911 | 0 | 6 | 0 |
+| adguard-clickthroughs | 39,995 | 39,974 | 2 | 39,995 | 39,974 | 0 | 2 | 0 |
+| easyprivacy | 56,938 | 56,878 | 9,333 | 56,938 | 56,857 | 0 | 9,321 | 0 |
+| easylist | 80,290 | 51,881 | 3,874 | 80,290 | 51,869 | 0 | 3,874 | 0 |
+| url-tracking | 2,749 | 1,977 | 730 | 2,749 | 1,977 | 0 | 746 | 0 |
+| ublock-unbreak | — | — | — | 2,573 | 1,409 | 0 | 1,329 | 0 |
+| ublock-privacy | — | — | — | 1,882 | 1,089 | 0 | 938 | 0 |
+| ublock-filters | — | — | — | 24,014 | 4,307 | 0 | 3,516 | 0 |
+| adguard-tracking | — | — | — | 503,444 | 500,153 | 1,201 | 6,957 | 1,200 |
+| adguard-base | — | — | — | 140,249 | 70,437 | 5,131 | 3,133 | 5,133 |
+| adguard-url | — | — | — | 2,791 | 1,885 | 0 | 735 | 0 |
+| peter-lowe | — | — | — | 3,574 | 3,494 | 0 | 1 | 0 |
+| hagezi-pro | — | — | — | 229,568 | 229,522 | 0 | 1 | 0 |
+
+Before dashes mean the source was not compiled, not that it contained zero rules. Source-row counts are non-additive for overlapping lists. Native slots for host feeds and parameter policies can be shared. Lower counts for existing lists may reflect a cross-list `$badfilter`, duplicate disqualification, or a compatibility-preserving projection rather than a new tracker allowed through. The tables below distinguish those cases from unsupported syntax.
+
+## Conversion rules and boundaries
+
+Reference semantics: [uBlock Origin static filter syntax](https://github.com/gorhill/uBlock/wiki/Static-filter-syntax), [AdGuard filter syntax](https://adguard.com/kb/general/ad-filtering/create-own-filters/), and [Chrome DNR API](https://developer.chrome.com/docs/extensions/reference/api/declarativeNetRequest). Tests use synthetic inputs and the native Chrome request path, not network simulations alone. The sources are data, never executed code.
+
+- **Query removal:** literal names become `queryTransform.removeParams`, for the documented main-frame GET policy only. Shared old and new name predicates are deduplicated. Old fixed/auth/checkout brakes, the reviewed `analytics_trace_id` quarantine, and primary-source exceptions remain authoritative. New names with ambiguous exceptions are omitted or conservatively narrowed; no exception creates a general network allow. Fixed case-sensitive regex disjunctions are packed exactly so the parameter bank stays under its previous slot count.
+- **Redirects:** recognized resource tokens map to locally authored inert JS/text/JSON/CSS/pixels or the existing tracker stubs in `surrogates/`. Unknown tokens are not fetched or executed. Legacy implicit blocks are retained where an unknown legacy resource previously meant a block. Imports never navigate to local resources at top level. A standalone `$redirect-rule` is admitted only with a surviving lower-priority exact blocking predicate: a directive alone must not block an otherwise allowed request. Different local resources at an identical DNR priority cannot be silently chosen by Chrome. Imported redirects are below curated and DNS-derived blocking and subject to ordinary allows; their surrogate behavior is therefore partial when another rule wins.
+- **Header conditions:** presence and literal-value matching use DNR responseHeaders (literal metacharacters escaped). Chrome value matching is case-insensitive; arbitrary header-value regexes are not rewritten as globs. A response-header block acts after the request has reached its server, not before it left.
+- **Methods/domains:** positive method sets minus negatives become one `requestMethods` list; negative-only methods use `excludedRequestMethods`. `$to` maps to request domains and exclusions; `$denyallow` adds excluded destination domains. Exclusions are never discarded to widen a rule. Entity/regex domain arms that cannot be expressed are rejected or the block is narrowed.
+- **CSP:** append an additional restrictive Content-Security-Policy, preserving the origin policy. Reject report endpoints and invalid header values, and limit initiator/party-scoped injections to subframes rather than apply them on an unrelated navigation. Modifier exceptions subtract scope or omit the positive modifier; they never grant ordinary network access.
+- **Compatibility:** all active `$badfilter` directives apply before conversion across the selected lists. uAssets conditional branches are evaluated for desktop Chromium MV3, with includes resolved by the publisher CDN. Ordinary list allows keep their existing ad/privacy tiers; Unbreak allows can lift both imported URL-filter families, but not important, hand, user-deny, DNS-derived or malware protection. Whole-site page exceptions remain bounded and are not emitted as `allowAllRequests`. Block rules explicitly exclude top-level navigation.
+- **Coverage packing:** compact host conditions are grouped before spending individual path slots; AdGuard’s bulk bare-host image filters are narrowed to destination host+image, avoiding false matches in another URL’s path while representing the intended mail-pixel host. Exact duplicate conditions at the same priority and whole host blocks already covered by the stronger DNS-derived layer are counted as covered; they are not charged again. Scriptlets, cosmetic filters, arbitrary body replacements, exact-host party distinctions, popup context, unsupported permissions modifiers and unsupported regex syntax remain outside the network subset. Cosmetic compilation is a separate lane.
+- **Limits:** all compatibility and safety rules are in the first manifest bank. The shared-pool sets are strictly later, positive and non-regex, bounded at 30,000 extra slots. Chromium [loads sets in manifest order and prefers earlier sets when the global capacity is exhausted](https://chromium.googlesource.com/chromium/src/+/41c1974ee45429b56c6d0872d8ef010b1c7640a3/extensions/browser/api/declarative_net_request/rules_monitor_service.cc); it may omit these later sets in a crowded profile. The owner’s actual profile capacity is unknown until reload. No extra regex capacity is assumed.
+
+All new GPL sources and publisher identities are in [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES.md). Peter Lowe’s feed is for this local noncommercial deployment only; the package tool rejects it and `--redistributable` omits it explicitly.
+
+## Loss measurement — previous build
+
+The following is the actual pre-expansion source accounting; rows disabled by badfilter, duplicates and cosmetic rows are not interchangeable with network misses.
+
+Source rows exclude comments, headers and blank lines. Each is counted once: represented (new), duplicate/already covered, control/exception, or dropped. Partial rows are a subset of represented/duplicate rows, not additional rows.
+Native slots are DNR rules touched or attributed to a source. A folded host group can represent thousands of rows; one source regex can use several slots. Shared slots may be counted for more than one source. The manifest's enabled static-rule count is authoritative, not the sum of this column.
+Tracker and CNAME domain feeds are partial relative to DNS: Chrome blocks subresources only, not whole-site navigations. Threats block subresources and redirect dangerous navigations. Click-through rows represent cookie stripping on the hop rather than blocking it.
+Duplicates are covered, not losses. Cosmetic rows are not DNR network rules; their separate compiler determines cosmetic coverage. Unsupported and budget-dropped rows are not represented in DNR. Response-header blocks occur after the request has left.
+
+| Source | Source rows | Represented | Duplicate / covered | Controls | Partial | Dropped | DNR slots |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| urlhaus-filter | 19472 | 2158 | 162 | 0 | 0 | 17152 | 88 |
+| phishing-army | 145951 | 120748 | 25203 | 0 | 0 | 0 | 88 |
+| hagezi-threat-intel-full | 1035079 | 976586 | 58493 | 0 | 0 | 0 | 88 |
+| hagezi-pro.plus | 239838 | 239838 | 0 | 0 | 239838 | 0 | 10 |
+| adguard-cname-ads | 15043 | 14822 | 221 | 0 | 15043 | 0 | 6 |
+| adguard-cname-trackers | 293911 | 130773 | 163138 | 0 | 293911 | 0 | 6 |
+| adguard-clickthroughs | 39995 | 39768 | 206 | 0 | 0 | 21 | 2 |
+| easyprivacy | 56938 | 56872 | 6 | 1 | 30 | 59 | 9333 |
+| easylist | 80290 | 51873 | 8 | 0 | 2 | 28409 | 3874 |
+| url-tracking | 2749 | 1851 | 126 | 74 | 1977 | 698 | 730 |
+
+## Unsupported options (source rows)
+
+Each dropped row goes in one bin; exact compiler reasons follow. A zero means no row was counted in that bin, not that the syntax is universally supported.
+
+| Source | $removeparam | $redirect | $redirect-rule | $csp | $header | $permissions | $replace | $denyallow | $to | $method | $strict1p / $strict3p | $popup |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| urlhaus-filter | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| phishing-army | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| hagezi-threat-intel-full | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| hagezi-pro.plus | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| adguard-cname-ads | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| adguard-cname-trackers | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| adguard-clickthroughs | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| easyprivacy | 0 | 0 | 1 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| easylist | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2759 |
+| url-tracking | 693 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+## Other losses (source rows)
+
+| Source | scriptlets | cosmetics | regex too complex | budget | other |
+|---|---:|---:|---:|---:|---:|
+| urlhaus-filter | 0 | 0 | 0 | 0 | 17152 |
+| phishing-army | 0 | 0 | 0 | 0 | 0 |
+| hagezi-threat-intel-full | 0 | 0 | 0 | 0 | 0 |
+| hagezi-pro.plus | 0 | 0 | 0 | 0 | 0 |
+| adguard-cname-ads | 0 | 0 | 0 | 0 | 0 |
+| adguard-cname-trackers | 0 | 0 | 0 | 0 | 0 |
+| adguard-clickthroughs | 0 | 0 | 0 | 0 | 21 |
+| easyprivacy | 39 | 7 | 1 | 0 | 9 |
+| easylist | 0 | 25058 | 11 | 0 | 577 |
+| url-tracking | 0 | 1 | 0 | 0 | 4 |
+
+## Exact dropped reasons
+
+| Source | Compiler reason | Rows |
+|---|---|---:|
+| urlhaus-filter | IP literal omitted (host-only source layer) | 17152 |
+| adguard-clickthroughs | click-through source is not a registrable subdomain | 3 |
+| adguard-clickthroughs | invalid hostname | 1 |
+| adguard-clickthroughs | protected payment/sign-in/console/candidate host | 17 |
+| easyprivacy | $csp | 2 |
+| easyprivacy | $redirect-rule | 1 |
+| easyprivacy | $rewrite | 1 |
+| easyprivacy | cosmetic filtering (separate compiler) | 7 |
+| easyprivacy | disabled by $badfilter | 1 |
+| easyprivacy | domain= entries DNR cannot express (entity or regex) | 2 |
+| easyprivacy | exception not anchored to a host | 3 |
+| easyprivacy | matches every request (no pattern and no domain) | 1 |
+| easyprivacy | negated $document | 1 |
+| easyprivacy | regular expression exceeds supported counted-repetition expansion budget | 1 |
+| easyprivacy | scriptlet injections (not a network rule) | 39 |
+| easylist | $csp | 4 |
+| easylist | $document block (top-level navigations are never blocked) | 563 |
+| easylist | $document exception that is not a whole host | 3 |
+| easylist | $popup only | 2759 |
+| easylist | $rewrite | 7 |
+| easylist | cosmetic filtering (separate compiler) | 24892 |
+| easylist | cosmetic-only exception ($elemhide, $generichide…) | 166 |
+| easylist | exception not anchored to a host | 3 |
+| easylist | exception scoped only to public suffixes | 1 |
+| easylist | regular expression exceeds supported counted-repetition expansion budget | 11 |
+| url-tracking | $removeparam exception outside main frame | 6 |
+| url-tracking | $removeparam initiator-scope-unsupported | 39 |
+| url-tracking | $removeparam no destination survives exceptions | 10 |
+| url-tracking | $removeparam nonliteral name | 64 |
+| url-tracking | $removeparam preserved by source protection/quarantine | 1 |
+| url-tracking | $removeparam protected key | 25 |
+| url-tracking | $removeparam remove-all unsupported | 26 |
+| url-tracking | $removeparam remover outside main frame | 40 |
+| url-tracking | $removeparam source incidental non-removal | 1 |
+| url-tracking | $removeparam url-pattern-unsupported | 481 |
+| url-tracking | cosmetic filtering (separate compiler) | 1 |
+| url-tracking | inactive source branch (MV3) | 4 |
+
+## Partial representation details
+
+One row may have more than one partial reason; these counts are not additional drops.
+
+| Source | Limitation | Rows |
+|---|---|---:|
+| hagezi-pro.plus | host feed subresources only (navigation policy) | 239838 |
+| adguard-cname-ads | host feed subresources only (navigation policy) | 15043 |
+| adguard-cname-trackers | host feed subresources only (navigation policy) | 293911 |
+| easyprivacy | $redirect retained as a block (no surrogate) | 29 |
+| easyprivacy | domain included scope partially unrepresentable | 1 |
+| easylist | $document navigation semantics narrowed | 1 |
+| easylist | $popup condition omitted alongside supported types | 1 |
+| url-tracking | $removeparam main-frame GET only | 1977 |
+
+## Loss measurement — expanded build
+
+Source rows exclude comments, headers and blank lines. Each is counted once: represented in the guaranteed bank, duplicate/already covered, control/exception, optional shared-pool row, or dropped. Partial rows are a subset of represented/duplicate rows, not additional rows.
+Native slots are DNR rules touched or attributed to a source. A folded host group can represent thousands of rows; one source regex can use several slots. Shared slots may be counted for more than one source. The manifest's enabled static-rule count is authoritative, not the sum of this column.
+Tracker and CNAME domain feeds are partial relative to DNS: Chrome blocks subresources only, not whole-site navigations. Threats block subresources and redirect dangerous navigations. Click-through rows represent cookie stripping on the hop rather than blocking it.
+Duplicates are covered, not losses. Cosmetic rows are not DNR network rules; their separate compiler determines cosmetic coverage. Unsupported and budget-dropped rows are not represented in DNR. Response-header blocks occur after the request has left.
+Optional shared-pool rows require their later manifest ruleset to be enabled by Chrome; they are not part of the guaranteed bank.
+
+| Source | Source rows | Represented | Duplicate / covered | Controls | Partial | Dropped | DNR slots | Optional rows | Optional DNR slots |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| urlhaus-filter | 19472 | 2158 | 162 | 0 | 0 | 17152 | 88 | 0 | 0 |
+| phishing-army | 145951 | 120748 | 25203 | 0 | 0 | 0 | 88 | 0 | 0 |
+| hagezi-threat-intel-full | 1035079 | 976586 | 58493 | 0 | 0 | 0 | 88 | 0 | 0 |
+| hagezi-pro.plus | 239838 | 239838 | 0 | 0 | 239838 | 0 | 10 | 0 | 0 |
+| adguard-cname-ads | 15043 | 14822 | 221 | 0 | 15043 | 0 | 6 | 0 | 0 |
+| adguard-cname-trackers | 293911 | 130773 | 163138 | 0 | 293911 | 0 | 6 | 0 | 0 |
+| adguard-clickthroughs | 39995 | 39768 | 206 | 0 | 0 | 21 | 2 | 0 | 0 |
+| easyprivacy | 56938 | 56853 | 4 | 2 | 31 | 79 | 9321 | 0 | 0 |
+| easylist | 80290 | 51869 | 0 | 1 | 3 | 28420 | 3874 | 0 | 0 |
+| url-tracking | 2749 | 1851 | 126 | 74 | 1977 | 698 | 746 | 0 | 0 |
+| ublock-unbreak | 2573 | 1360 | 49 | 269 | 142 | 895 | 1329 | 0 | 0 |
+| ublock-privacy | 1882 | 877 | 212 | 13 | 162 | 780 | 938 | 0 | 0 |
+| ublock-filters | 24014 | 3830 | 477 | 46 | 506 | 19661 | 3516 | 0 | 0 |
+| adguard-tracking | 503444 | 373708 | 126445 | 21 | 365604 | 2069 | 6957 | 1201 | 1200 |
+| adguard-base | 140249 | 3549 | 66888 | 135 | 305 | 64546 | 3133 | 5131 | 5133 |
+| adguard-url | 2791 | 1 | 1884 | 29 | 1883 | 877 | 735 | 0 | 0 |
+| peter-lowe | 3574 | 193 | 3301 | 0 | 0 | 80 | 1 | 0 | 0 |
+| hagezi-pro | 229568 | 6772 | 222750 | 0 | 0 | 46 | 1 | 0 | 0 |
+
+## Unsupported options (source rows)
+
+Each dropped row goes in one bin; exact compiler reasons follow. A zero means no row was counted in that bin, not that the syntax is universally supported.
+
+| Source | $removeparam | $redirect | $redirect-rule | $csp | $header | $permissions | $replace | $denyallow | $to | $method | $strict1p / $strict3p | $popup |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| urlhaus-filter | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| phishing-army | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| hagezi-threat-intel-full | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| hagezi-pro.plus | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| adguard-cname-ads | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| adguard-cname-trackers | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| adguard-clickthroughs | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| easyprivacy | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| easylist | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2755 |
+| url-tracking | 682 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| ublock-unbreak | 8 | 105 | 47 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 3 | 17 |
+| ublock-privacy | 85 | 19 | 0 | 0 | 4 | 10 | 1 | 0 | 0 | 0 | 7 | 2 |
+| ublock-filters | 40 | 317 | 329 | 0 | 11 | 0 | 14 | 0 | 0 | 0 | 16 | 85 |
+| adguard-tracking | 0 | 25 | 5 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 |
+| adguard-base | 20 | 405 | 38 | 0 | 9 | 0 | 0 | 0 | 0 | 0 | 0 | 2821 |
+| adguard-url | 874 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| peter-lowe | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| hagezi-pro | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+## Other losses (source rows)
+
+| Source | scriptlets | cosmetics | regex too complex | budget | other |
+|---|---:|---:|---:|---:|---:|
+| urlhaus-filter | 0 | 0 | 0 | 0 | 17152 |
+| phishing-army | 0 | 0 | 0 | 0 | 0 |
+| hagezi-threat-intel-full | 0 | 0 | 0 | 0 | 0 |
+| hagezi-pro.plus | 0 | 0 | 0 | 0 | 0 |
+| adguard-cname-ads | 0 | 0 | 0 | 0 | 0 |
+| adguard-cname-trackers | 0 | 0 | 0 | 0 | 0 |
+| adguard-clickthroughs | 0 | 0 | 0 | 0 | 21 |
+| easyprivacy | 39 | 7 | 1 | 0 | 31 |
+| easylist | 0 | 25049 | 11 | 0 | 605 |
+| url-tracking | 0 | 1 | 0 | 0 | 15 |
+| ublock-unbreak | 309 | 316 | 0 | 0 | 88 |
+| ublock-privacy | 338 | 22 | 3 | 10 | 279 |
+| ublock-filters | 9500 | 8201 | 99 | 120 | 929 |
+| adguard-tracking | 516 | 331 | 6 | 17 | 1162 |
+| adguard-base | 5301 | 53024 | 49 | 128 | 2751 |
+| adguard-url | 0 | 2 | 0 | 0 | 1 |
+| peter-lowe | 0 | 0 | 0 | 0 | 80 |
+| hagezi-pro | 0 | 0 | 0 | 0 | 46 |
+
+## Exact dropped reasons
+
+| Source | Compiler reason | Rows |
+|---|---|---:|
+| urlhaus-filter | IP literal omitted (host-only source layer) | 17152 |
+| adguard-clickthroughs | click-through source is not a registrable subdomain | 3 |
+| adguard-clickthroughs | invalid hostname | 1 |
+| adguard-clickthroughs | protected payment/sign-in/console/candidate host | 17 |
+| easyprivacy | $redirect incompatible resource type | 1 |
+| easyprivacy | $rewrite | 1 |
+| easyprivacy | cosmetic / HTML filter (not DNR) | 7 |
+| easyprivacy | disabled by $badfilter | 23 |
+| easyprivacy | domain= entries DNR cannot express (entity or regex) | 2 |
+| easyprivacy | exception not anchored to a host | 3 |
+| easyprivacy | matches every request (no pattern and no domain) | 1 |
+| easyprivacy | negated $document | 1 |
+| easyprivacy | regular expression exceeds supported counted-repetition expansion budget | 1 |
+| easyprivacy | scriptlet injection | 39 |
+| easylist | $document block (top-level navigations are never blocked) | 561 |
+| easylist | $document exception that is not a whole host | 2 |
+| easylist | $popup only | 2755 |
+| easylist | $rewrite | 7 |
+| easylist | cosmetic / HTML filter (not DNR) | 24892 |
+| easylist | cosmetic-only exception ($elemhide, $generichide…) | 157 |
+| easylist | disabled by $badfilter | 31 |
+| easylist | exception not anchored to a host | 3 |
+| easylist | exception scoped only to public suffixes | 1 |
+| easylist | regular expression exceeds supported counted-repetition expansion budget | 11 |
+| url-tracking | $removeheader outside parameter compiler | 1 |
+| url-tracking | cosmetic rule (not DNR) | 1 |
+| url-tracking | destination-fully-exempted | 10 |
+| url-tracking | exception-outside-main-frame | 6 |
+| url-tracking | functional-parameter-kept | 25 |
+| url-tracking | inactive-compatibility-branch | 4 |
+| url-tracking | initiator-scope-unsupported | 39 |
+| url-tracking | nonliteral-name | 64 |
+| url-tracking | quarantined-parameter | 1 |
+| url-tracking | remove-all-unsupported | 26 |
+| url-tracking | remover-outside-main-frame | 40 |
+| url-tracking | url-pattern-unsupported | 481 |
+| ublock-unbreak | $cname | 27 |
+| ublock-unbreak | $document exception that is not a whole host | 7 |
+| ublock-unbreak | $important filter not anchored to a host | 2 |
+| ublock-unbreak | $inline-script | 1 |
+| ublock-unbreak | $permissions | 1 |
+| ublock-unbreak | $popunder | 1 |
+| ublock-unbreak | $popup only | 16 |
+| ublock-unbreak | $redirect incompatible resource type | 4 |
+| ublock-unbreak | $redirect protected by modifier exception | 1 |
+| ublock-unbreak | $redirect unknown local resource | 100 |
+| ublock-unbreak | $redirect-rule unknown local resource | 2 |
+| ublock-unbreak | $redirect-rule without an admitted lower-priority matching block | 45 |
+| ublock-unbreak | $replace | 1 |
+| ublock-unbreak | $strict1p | 2 |
+| ublock-unbreak | $strict3p | 1 |
+| ublock-unbreak | cosmetic / HTML filter (not DNR) | 305 |
+| ublock-unbreak | cosmetic-only exception ($elemhide, $generichide…) | 11 |
+| ublock-unbreak | domain= entries DNR cannot express (entity or regex) | 15 |
+| ublock-unbreak | exception not anchored to a host | 16 |
+| ublock-unbreak | inactive platform branch | 20 |
+| ublock-unbreak | malformed-removeparam | 2 |
+| ublock-unbreak | primary-parameter-policy-retained | 3 |
+| ublock-unbreak | remover-outside-main-frame | 3 |
+| ublock-unbreak | scriptlet injection | 309 |
+| ublock-privacy | $document block (top-level navigations are never blocked) | 5 |
+| ublock-privacy | $header value DNR cannot express | 4 |
+| ublock-privacy | $important filter not anchored to a host | 2 |
+| ublock-privacy | $permissions | 10 |
+| ublock-privacy | $popup only | 2 |
+| ublock-privacy | $reason | 5 |
+| ublock-privacy | $redirect protected by modifier exception | 7 |
+| ublock-privacy | $redirect unknown local resource | 12 |
+| ublock-privacy | $replace | 1 |
+| ublock-privacy | $strict1p | 2 |
+| ublock-privacy | $strict3p | 5 |
+| ublock-privacy | $uritransform | 9 |
+| ublock-privacy | $urlskip | 217 |
+| ublock-privacy | cosmetic / HTML filter (not DNR) | 22 |
+| ublock-privacy | domain= entries DNR cannot express (entity or regex) | 1 |
+| ublock-privacy | functional-parameter-kept | 3 |
+| ublock-privacy | inactive platform branch | 37 |
+| ublock-privacy | nonliteral-name | 3 |
+| ublock-privacy | over the regular-expression rule budget | 10 |
+| ublock-privacy | primary-parameter-policy-retained | 68 |
+| ublock-privacy | regular expression exceeds supported counted-repetition expansion budget | 2 |
+| ublock-privacy | regular expression RE2 cannot run (or longer than 300 characters) | 1 |
+| ublock-privacy | remove-all-unsupported | 1 |
+| ublock-privacy | remover-outside-main-frame | 1 |
+| ublock-privacy | scriptlet injection | 338 |
+| ublock-privacy | unknown option $_____ | 3 |
+| ublock-privacy | url-pattern-unsupported | 9 |
+| ublock-filters | $cname | 2 |
+| ublock-filters | $document block (top-level navigations are never blocked) | 55 |
+| ublock-filters | $header value DNR cannot express | 11 |
+| ublock-filters | $important filter not anchored to a host | 5 |
+| ublock-filters | $inline-script | 1 |
+| ublock-filters | $ipaddress | 2 |
+| ublock-filters | $popunder | 22 |
+| ublock-filters | $popup only | 63 |
+| ublock-filters | $redirect incompatible resource type | 36 |
+| ublock-filters | $redirect protected by modifier exception | 12 |
+| ublock-filters | $redirect unknown local resource | 269 |
+| ublock-filters | $redirect-rule unknown local resource | 8 |
+| ublock-filters | $redirect-rule without an admitted lower-priority matching block | 321 |
+| ublock-filters | $replace | 14 |
+| ublock-filters | $requestheader | 1 |
+| ublock-filters | $strict1p | 12 |
+| ublock-filters | $strict3p | 4 |
+| ublock-filters | $uritransform | 8 |
+| ublock-filters | $urlskip | 26 |
+| ublock-filters | cosmetic / HTML filter (not DNR) | 7410 |
+| ublock-filters | cosmetic-only exception ($elemhide, $generichide…) | 791 |
+| ublock-filters | disabled by $badfilter | 1 |
+| ublock-filters | domain= entries DNR cannot express (entity or regex) | 196 |
+| ublock-filters | exception not anchored to a host | 25 |
+| ublock-filters | exception scoped only to public suffixes | 1 |
+| ublock-filters | functional-parameter-kept | 1 |
+| ublock-filters | inactive platform branch | 602 |
+| ublock-filters | initiator-scope-unsupported | 2 |
+| ublock-filters | matches every request (no pattern and no domain) | 1 |
+| ublock-filters | over the regular-expression rule budget | 120 |
+| ublock-filters | primary-parameter-policy-retained | 10 |
+| ublock-filters | regular expression exceeds supported counted-repetition expansion budget | 67 |
+| ublock-filters | regular expression RE2 cannot run (or longer than 300 characters) | 32 |
+| ublock-filters | remove-all-unsupported | 2 |
+| ublock-filters | remover-outside-main-frame | 25 |
+| ublock-filters | scriptlet injection | 9500 |
+| ublock-filters | unknown option $top | 3 |
+| adguard-tracking | $document exception that is not a whole host | 4 |
+| adguard-tracking | $important filter not anchored to a host | 1 |
+| adguard-tracking | $permissions | 7 |
+| adguard-tracking | $redirect conflicting local resources at the same DNR priority | 2 |
+| adguard-tracking | $redirect incompatible resource type | 5 |
+| adguard-tracking | $redirect protected by modifier exception | 4 |
+| adguard-tracking | $redirect unknown local resource | 14 |
+| adguard-tracking | $redirect-rule without an admitted lower-priority matching block | 5 |
+| adguard-tracking | cosmetic / HTML filter (not DNR) | 331 |
+| adguard-tracking | disabled by $badfilter | 11 |
+| adguard-tracking | domain= entries DNR cannot express (entity or regex) | 16 |
+| adguard-tracking | exception not anchored to a host | 8 |
+| adguard-tracking | exception scoped only to public suffixes | 7 |
+| adguard-tracking | over the regular-expression rule budget | 17 |
+| adguard-tracking | regular expression exceeds supported counted-repetition expansion budget | 5 |
+| adguard-tracking | regular expression RE2 cannot run (or longer than 300 characters) | 1 |
+| adguard-tracking | scriptlet injection | 516 |
+| adguard-tracking | unknown option $cookie | 1115 |
+| adguard-base | $document block (top-level navigations are never blocked) | 603 |
+| adguard-base | $document exception that is not a whole host | 56 |
+| adguard-base | $header value DNR cannot express | 9 |
+| adguard-base | $important filter not anchored to a host | 9 |
+| adguard-base | $popup only | 2821 |
+| adguard-base | $redirect incompatible resource type | 35 |
+| adguard-base | $redirect protected by modifier exception | 148 |
+| adguard-base | $redirect unknown local resource | 222 |
+| adguard-base | $redirect-rule unknown local resource | 2 |
+| adguard-base | $redirect-rule without an admitted lower-priority matching block | 36 |
+| adguard-base | cosmetic / HTML filter (not DNR) | 52647 |
+| adguard-base | cosmetic-only exception ($elemhide, $generichide…) | 377 |
+| adguard-base | disabled by $badfilter | 34 |
+| adguard-base | domain= entries DNR cannot express (entity or regex) | 57 |
+| adguard-base | exception not anchored to a host | 66 |
+| adguard-base | exception scoped only to public suffixes | 3 |
+| adguard-base | initiator-scope-unsupported | 1 |
+| adguard-base | non-ASCII pattern | 2 |
+| adguard-base | nonliteral-name | 1 |
+| adguard-base | over the regular-expression rule budget | 128 |
+| adguard-base | primary-parameter-policy-retained | 4 |
+| adguard-base | regular expression exceeds supported counted-repetition expansion budget | 36 |
+| adguard-base | regular expression RE2 cannot run (or longer than 300 characters) | 13 |
+| adguard-base | remove-all-unsupported | 6 |
+| adguard-base | remover-outside-main-frame | 8 |
+| adguard-base | scriptlet injection | 5301 |
+| adguard-base | unknown option $_____ | 9 |
+| adguard-base | unknown option $cookie | 20 |
+| adguard-base | unknown option $jsinject | 1 |
+| adguard-base | unknown option $removeheader | 2 |
+| adguard-base | unknown option $stealth | 1885 |
+| adguard-base | unknown option $urlblock | 4 |
+| adguard-url | cosmetic / HTML filter (not DNR) | 2 |
+| adguard-url | functional-parameter-kept | 27 |
+| adguard-url | nonliteral-name | 67 |
+| adguard-url | primary-parameter-policy-retained | 744 |
+| adguard-url | remove-all-unsupported | 26 |
+| adguard-url | remover-outside-main-frame | 6 |
+| adguard-url | unknown option $removeheader | 1 |
+| adguard-url | url-pattern-unsupported | 4 |
+| peter-lowe | disabled by $badfilter | 80 |
+| hagezi-pro | disabled by $badfilter | 46 |
+
+## Partial representation details
+
+One row may have more than one partial reason; these counts are not additional drops.
+
+| Source | Limitation | Rows |
+|---|---|---:|
+| hagezi-pro.plus | host feed subresources only (navigation policy) | 239838 |
+| adguard-cname-ads | host feed subresources only (navigation policy) | 15043 |
+| adguard-cname-trackers | host feed subresources only (navigation policy) | 293911 |
+| easyprivacy | $redirect implicit block only | 3 |
+| easyprivacy | conservative modifier exception scope | 25 |
+| easyprivacy | local surrogate subject to ordinary allows and higher-priority safety/host blocks | 2 |
+| easyprivacy | narrowed option or resource scope | 1 |
+| easylist | conservative modifier exception scope | 2 |
+| easylist | narrowed option or resource scope | 1 |
+| url-tracking | main-frame GET literal query removal with compatibility brakes | 1977 |
+| ublock-unbreak | conservative modifier exception scope | 63 |
+| ublock-unbreak | local surrogate subject to ordinary allows and higher-priority safety/host blocks | 76 |
+| ublock-unbreak | main-frame GET literal query removal with compatibility brakes | 1 |
+| ublock-unbreak | narrowed option or resource scope | 2 |
+| ublock-privacy | conservative modifier exception scope | 26 |
+| ublock-privacy | local surrogate subject to ordinary allows and higher-priority safety/host blocks | 9 |
+| ublock-privacy | main-frame GET literal query removal with compatibility brakes | 127 |
+| ublock-filters | Chrome case-insensitive response-header value matching | 3 |
+| ublock-filters | conservative modifier exception scope | 219 |
+| ublock-filters | local surrogate subject to ordinary allows and higher-priority safety/host blocks | 177 |
+| ublock-filters | main-frame GET literal query removal with compatibility brakes | 4 |
+| ublock-filters | narrowed option or resource scope | 103 |
+| adguard-tracking | bare mail-pixel substring narrowed to destination hostname | 365420 |
+| adguard-tracking | conservative modifier exception scope | 53 |
+| adguard-tracking | local surrogate subject to ordinary allows and higher-priority safety/host blocks | 118 |
+| adguard-tracking | narrowed option or resource scope | 13 |
+| adguard-base | Chrome case-insensitive response-header value matching | 1 |
+| adguard-base | conservative modifier exception scope | 88 |
+| adguard-base | local surrogate subject to ordinary allows and higher-priority safety/host blocks | 197 |
+| adguard-base | narrowed option or resource scope | 19 |
+| adguard-url | main-frame GET literal query removal with compatibility brakes | 1883 |
+
+Build total: 36333 static slots = 30000 / 30000 guaranteed + 6333 conditional on the shared pool; 938 regex slots / 1000 (reviewed ceiling 938).
+
+## Qualification
+
+Qualification results are recorded here after completing the paired lab, full Chrome fixture suite, cost study, and 60-site sample.

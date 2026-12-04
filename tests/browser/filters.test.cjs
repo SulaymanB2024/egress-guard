@@ -94,7 +94,7 @@ test("filter conversion: patterns, options, types and party map onto DNR conditi
   assert.deepEqual(p("/stats.js$~third-party,script").condition.domainType, "firstParty");
   assert.deepEqual(p("/ads/$domain=a.example|~b.a.example").condition.initiatorDomains, ["a.example"]);
   assert.deepEqual(p("/ads/$domain=a.example|~b.a.example").condition.excludedInitiatorDomains, ["b.a.example"]);
-  assert.deepEqual(p("/x.js$~script").condition.excludedResourceTypes, ["script"]);
+  assert.deepEqual(p("/x.js$~script").condition.excludedResourceTypes, ["main_frame", "script"]);
   assert.deepEqual(p("/x$xhr,subdocument,beacon").condition.resourceTypes, ["ping", "sub_frame", "xmlhttprequest"]);
   assert.deepEqual(p("/x$method=post|~get").condition.requestMethods, ["post"]);
   assert.equal(p("/Track$match-case").condition.isUrlFilterCaseSensitive, true);
@@ -113,7 +113,9 @@ test("filter conversion: what DNR cannot express is dropped with a reason, never
   const p = (line) => abp.parseLine(line);
   assert.match(p("||site.example^$document").drop, /navigations are never blocked/);
   assert.match(p("/ad.js$popup").drop, /popup/);
-  assert.match(p("||x.example^$csp=script-src 'none'").drop, /csp/);
+  assert.deepEqual(p("||x.example^$csp=script-src 'none'").action,
+    {type: "modifyHeaders", responseHeaders: [{header: "content-security-policy", operation: "append", value: "script-src 'none'"}]});
+  assert.match(p("||x.example^$csp=report-uri https://third.example/report").drop, /csp/);
   assert.match(p("||x.example^$removeparam=utm").drop, /removeparam/);
   assert.match(p("/ads$domain=example.*").drop, /entity/);
   assert.match(p("/ads$frobnicate").drop, /unknown option/);
