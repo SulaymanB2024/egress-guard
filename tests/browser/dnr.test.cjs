@@ -489,3 +489,26 @@ test("an embed permission cannot follow its tab into an independent private tena
   }
   assert.throws(() => dnr.embedRule(300000, "youtube", 1, {topSite: "kawasaki.jp"}), /safely scoped/);
 });
+
+test("bounce coverage reads only the packaged rules' domains, and never covers a kept-out host", () => {
+  const packaged = dnr.compilePrivacy({bounceDomains: ["click.mail.example"]}).bounce;
+  assert.equal(dnr.bounceCovers("click.mail.example", packaged), true);
+  assert.equal(dnr.bounceCovers("a.click.mail.example", packaged), true);
+  assert.equal(dnr.bounceCovers("ct.sendgrid.net"), true, "built-in redirectors need no packaged file");
+  assert.equal(dnr.bounceCovers("mail.example", packaged), false);
+  assert.equal(dnr.bounceCovers("click.other.example", packaged), false);
+  const reshaped = packaged.map((rule) => ({condition: {requestDomains: rule.condition.requestDomains}, action: {type: "block"}}));
+  assert.equal(dnr.bounceCovers("click.mail.example", reshaped), true, "another rule form still counts");
+  assert.equal(dnr.bounceCovers("click.mail.example", [null, {}, {condition: {requestDomains: [7, "mail"]}}]), false);
+  const kept = dnr.FUNCTIONAL_HOSTS[0];
+  assert.equal(dnr.bounceCovers(`click.${kept}`, [{condition: {requestDomains: [kept]}}]), false);
+  for (const rule of packaged) assert.ok(dnr.FUNCTIONAL_HOSTS.every((h) => rule.condition.excludedRequestDomains.includes(h)));
+});
+
+test("the referrer baseline is built once and shared by the privacy rules and candidate passes", () => {
+  assert.deepEqual(dnr.compilePrivacy().referrer, dnr.compileReferrer());
+  const rules = dnr.emailCandidatePassRules(2, "click.mail.example", 1, "https://click.mail.example/?qs=ab12", {bounce: false, referrer: true});
+  const referrer = rules.find((rule) => rule.action.responseHeaders?.some((h) => h.header === "referrer-policy"));
+  assert.deepEqual(referrer.action, dnr.compileReferrer()[0].action);
+  assert.deepEqual(referrer.condition.responseHeaders, dnr.compileReferrer()[0].condition.responseHeaders);
+});

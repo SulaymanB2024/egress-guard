@@ -58,7 +58,7 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://fixture");
   const host = (req.headers.host || "").replace(/:\d+$/, "");
   hits.push({host, path: url.pathname, query: url.search, gpc: req.headers["sec-gpc"] || null, cookie: req.headers.cookie || null, referer: req.headers.referer || null});
-  if (host === "click.mail.test" && url.pathname === "/" || host === "functional.mail.test" && url.pathname === "/cookie-control") {
+  if ((host === "click.mail.test" || host === "click.sendgrid.net") && url.pathname === "/" || host === "functional.mail.test" && url.pathname === "/cookie-control") {
     res.writeHead(200, {"content-type": "text/html", "cache-control": "no-store", "set-cookie": "eg_eval_set=synthetic; Path=/; SameSite=Lax", "referrer-policy": "unsafe-url"});
     res.end("<!doctype html><title>Functional cookie control</title><p>original request completed</p>"); return;
   }
@@ -129,7 +129,7 @@ const FIXTURE_HOSTS = ["publisher.example", "metrics.publisher.example", "tracke
 // endpoint, and a host whose learned address rules (exact host and path) are tested.
 const PORT_FIXTURES = ["egress-guard.invalid", "learned-url.test"];
 // Email click-tracker hosts are served on the fixture port under their real (portless) addresses. None may be reached.
-const PORT_MAPPED = ["r1.us-east-2.awstrack.me", "links.mail.test", "news.substack.com", "click.mail.test", "spark.mail.test", "functional.mail.test"];
+const PORT_MAPPED = ["r1.us-east-2.awstrack.me", "links.mail.test", "news.substack.com", "click.mail.test", "spark.mail.test", "functional.mail.test", "click.sendgrid.net"];
 
 // ---- headless Chrome over the DevTools pipe --------------------------------------------
 const profile = path.join(work, "profile");
@@ -633,6 +633,18 @@ try {
     hits.some(hit => hit.host === "click.mail.test" && hit.query === "?qs=ab12&signature=keep%2Bdata" && hit.cookie === null) &&
     bounceCookies.cookies.some(cookie => cookie.name === "eg_eval_seed") && !bounceCookies.cookies.some(cookie => cookie.name === "eg_eval_set"),
     JSON.stringify({seeded: bounceSeed.success, received: hits.filter(hit => hit.host === "click.mail.test"), stored: bounceCookies.cookies.map(cookie => cookie.name)}));
+  // A built-in redirector (no packaged name) keeps the same stripping.
+  const builtInCandidate = "http://click.sendgrid.net/?qs=ab12";
+  const builtInSeed = await cdp("Network.setCookie", {name: "eg_eval_seed", value: "synthetic", url: builtInCandidate}, page);
+  await cdp("Page.navigate", {url: builtInCandidate}, page);
+  const navigated = () => hits.filter(h => h.host === "click.sendgrid.net" && h.query === "?qs=ab12");   // the navigation, not the favicon
+  const builtInOpened = await waitFor(async () => (await here()) === builtInCandidate && navigated().length > 0, 15000);
+  const builtInCookies = await cdp("Network.getCookies", {urls: [builtInCandidate]}, page);
+  check("email: a false candidate on a built-in redirector opens without Cookie or Set-Cookie", builtInSeed.success && builtInOpened &&
+    navigated().every(hit => hit.cookie === null) && !builtInCookies.cookies.some(cookie => cookie.name === "eg_eval_set"),
+    JSON.stringify({opened: builtInOpened, received: navigated(), stored: builtInCookies.cookies.map(cookie => cookie.name)}));
+  await cdp("Page.navigate", {url: shortCandidate}, page);
+  await waitFor(async () => (await here()) === shortCandidate, 15000);
   const referrerProbe = await evaluate(page, "new Promise(resolve=>{const image=new Image();image.onload=image.onerror=()=>resolve(true);image.src='http://functional.mail.test/referrer-check';setTimeout(()=>resolve(false),5000)})");
   const referrerHit = hits.find(hit => hit.host === "functional.mail.test" && hit.path === "/referrer-check");
   check("email: false-candidate continuation rewrites unsafe Referrer-Policy", referrerProbe && referrerHit?.referer === "http://click.mail.test/", JSON.stringify(referrerHit || null));
