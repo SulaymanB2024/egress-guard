@@ -551,12 +551,16 @@ test("Strict: third-party images and frames carry no Referer; the site's own, pa
   assert.ok(!dropsReferer({...req, top: "other.example", initiator: "other.example"}), "Standard sites are untouched");
 });
 
-test("the network referrer ceiling covers parser and nested-frame loads while preserving same-site and functional scope", () => {
+test("the network referrer ceiling covers pixels, pings and navigations while preserving embeds, same-site and functional scope", () => {
   const all = dnr.compileReferrer();
   const drop = all.find(r => r.action.requestHeaders?.some(h => h.header === "referer" && h.operation === "remove"));
   assert.ok(drop);
-  for (const type of ["image", "script", "sub_frame", "stylesheet", "xmlhttprequest", "main_frame"]) {
+  for (const type of ["image", "ping", "csp_report", "main_frame"]) {
     assert.ok(matches(drop, {url: "https://receiver.example/pixel", type, initiator: "nested.source.example", top: "outer.example"}), type);
+  }
+  // YouTube refuses an embed without a Referer (Error 153); referrer-restricted keys check scripts, styles and fonts.
+  for (const type of ["sub_frame", "script", "stylesheet", "font", "xmlhttprequest", "media"]) {
+    assert.ok(!matches(drop, {url: "https://www.youtube.com/embed/x", type, initiator: "nested.source.example", top: "outer.example"}), type);
   }
   assert.ok(!matches(drop, {url: "https://cdn.source.example/photo", type: "image", initiator: "nested.source.example"}));
   assert.ok(!matches(drop, {url: `https://${dnr.FUNCTIONAL_HOSTS[0]}/flow`, type: "sub_frame", initiator: "source.example"}));
