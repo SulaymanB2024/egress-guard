@@ -95,10 +95,11 @@ def prf(pred, y) -> dict:
 
 
 SURFACES = ("query", "cookie", "body")
-# Surfaces where the model is not used and the companion keeps its hand rules. Cookies: on the held-out wide crawl
-# (Dec 4, 116 sites) the rules scored F1 0.70 against the model's 0.64 there, and using the model on cookies lost a
-# party that really receives an identifier. Re-check with the nightly idmodel.* trend before changing this.
-RULE_SURFACES = ("cookie",)
+# Surfaces where the model is not used and the companion keeps its hand rules (Dec 4 evaluation, research log).
+# Cookies: on the held-out wide crawl (116 sites) the rules scored F1 0.70 against the model's 0.63, and the model lost
+# a party that really receives an identifier. Body values: at the rules' recall the model was ahead in one evaluation
+# and behind in two. Query values beat the rules in all four. Re-check with the nightly idmodel.* trend.
+RULE_SURFACES = ("cookie", "body")
 MIN_PARTIES = 3   # a key-name word gets its own weight once it is seen with this many receiving parties
 
 
