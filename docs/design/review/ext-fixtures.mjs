@@ -56,6 +56,7 @@ const LEARNING = {...BASE,
       {party: "cdn.widget-fixture.test", tier: "T1", state: "stopped", why: ["cookie"], sites: 4}],
     decorations: [{name: "mc_eid", state: "watching", sites: 4}, {name: "_hsenc", state: "acting", sites: 6}],
     cookies: [{name: "_uetvid", party: "bat.bing.com", state: "watching", sites: 3}], urls: []},
+  week: {consent_rejected: 18, consent_confirmed: 16, consent_corrected: 1, email_direct: 9, email_stopped: 2},
 };
 
 /** Popup scenarios: [name, state, page status, url, setup JS run after render]. */
@@ -63,12 +64,11 @@ export const POPUP = [
   ["main", BASE, PAGE, "https://publisher.example/article/2026/council-plan"],
   ["blocked", BASE, PAGE, null, "tab:blocked"],
   ["blocked-focus", BASE, PAGE, null, "tab:blocked;focusrow:1"],
-  ["rules", {...BASE, cosmeticRules: [{id: "c1", kind: "cosmetic", selector: "article.card.teaser[data-ad-slot]"}]}, PAGE, null, "tab:rules"],
-  ["rules-add", BASE, PAGE, null, "tab:rules;add"],
+  ["rules", {...BASE, cosmeticRules: [{id: "c1", kind: "cosmetic", selector: "article.card.teaser[data-ad-slot]"}]}, PAGE, null, "tab:blocked"],
+  ["rules-add", BASE, PAGE, null, "tab:blocked;add"],
   ["settings", BASE, PAGE, null, "tab:settings"],
   ["blocked-empty", {...BASE, host: "docs.python.org", site: "python.org", blocked: [], requestRules: [], exceptions: [], cleaning: {on: true, links: 0, cookies: 0}},
     {...PAGE, hidden: 0, generic: {available: true, on: true, wanted: true, slots: 0}}, null, "tab:blocked"],
-  ["rules-empty", {...BASE, host: "docs.python.org", site: "python.org", blocked: [], requestRules: [], exceptions: []}, {...PAGE, hidden: 0}, null, "tab:rules"],
   ["longhost", {...BASE, host: LONG_HOST, site: "example-enterprise.co.uk", mode: "strict",
     blocked: [...many(40), {host: LONG_HOST, path: "/static/js/vendor/analytics/2026-11-20/session-recorder.bundle.min.js", type: "script", list: "replay", count: 9999},
       {host: IDN_HOST, path: "/signin/session/expired/redirect/continue", type: "image", list: "trackers", count: 12}],
@@ -82,10 +82,15 @@ export const POPUP = [
   ["badge", {...BASE, feedback: "badge", blocked: []}, PAGE, null],
   ["badge-blocked", null, null, null, "same:badge;tab:blocked"],
   ["reduced", {...BASE, rebuilt: true}, PAGE, null],
+  // Six reasons with a rebuilt callout: the least-blocked reasons must move behind "more in Blocked" so the level
+  // control stays above the fold.
+  ["crowded", {...BASE, rebuilt: true, feedback: "counts", blocked: [],
+    counts: {threats: 1, trackers: 24, cname: 3, replay: 6, links: 2, user: 1, noscript: 4}}, PAGE, null],
   ["paused", {...BASE, mode: "relaxed", resumeMode: "standard", paused: Date.UTC(2026, 10, 20, 21, 42)}, {...PAGE, hidden: 0, generic: {available: true, on: false, wanted: false, slots: 0}}, null],
-  ["hiding-restored", BASE, {...PAGE, paused: true, reason: "Restored for this page load."}, null, "tab:rules"],
+  ["hiding-restored", BASE, {...PAGE, paused: true, reason: "Restored for this page load."}, null, "tab:blocked"],
   ["learning", LEARNING, PAGE, "https://publisher.example/article/2026/council-plan"],
-  ["learning-settings", null, null, null, "same:learning;tab:settings"],
+  ["learning-tab", null, null, null, "same:learning;tab:learning"],
+  ["stale", {...BASE, coverage: {complete: true, missing: [], stale: ["easyprivacy", "easylist"]}}, PAGE, null],
   ["unsupported", {site: null, lists: LISTS}, null, "chrome://newtab/"],
   ["firefox", {host: "publisher.example", site: "publisher.example", requestRules: [], cosmeticRules: [], exceptions: [], blocked: BLOCKED.slice(0, 3), types: TYPES}, PAGE, null],
 ];

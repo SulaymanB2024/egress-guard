@@ -21,7 +21,7 @@
     ["threat", ["threats"], "Malware and phishing", "Known to attack visitors"],
     ["ads", ["trackers", "easyprivacy", "fp-trackers", "beacons", "surrogates", "easylist"], "Ads and trackers", "Follow you from site to site"],
     ["disguised", ["cname"], "Disguised trackers", "Trackers using this site’s own name"],
-    ["recording", ["replay"], "Recording and fingerprinting", "Watch what you click and type, or identify your device"],
+    ["recording", ["replay"], "Recording and fingerprinting", "Record what you do, or identify your device"],
     ["learned", ["learned", "learned-browser-T2"], "Learned by Egress Guard", "Found on this computer, not from a list"],
     ["links", ["links"], "Link trackers skipped", "Went straight to the real address"],
     ["strict", ["strict", "preparation"], "Held by Strict", "Other companies’ scripts, frames and fonts"],
@@ -147,6 +147,20 @@
     const panel = $(`panel-${currentTab}`);
     if (!panel || panel.hidden) return;
     for (const row of panel.querySelectorAll(".row")) fitRow(row);
+    if (currentTab === "page") fitStopped();
+  }
+  /**
+   * The level control stays above the fold: when a callout, a cause or long names make this view taller than the
+   * popup, the least-blocked reasons move behind "N more in Blocked", one at a time, keeping at least one.
+   */
+  function fitStopped() {
+    const main = document.querySelector("main"), list = $("stopped");
+    let reasons = list.querySelectorAll("[data-reason]");
+    while (reasons.length > 1 && main.scrollHeight > main.clientHeight + 1) {
+      reasons[reasons.length - 1].remove();
+      setMore(++list.__rest);
+      reasons = list.querySelectorAll("[data-reason]");
+    }
   }
   function fitHeader() {
     const site = $("site");
@@ -404,6 +418,7 @@
     }).sort((a, b) => Number(Boolean(b.state)) - Number(Boolean(a.state)) || b.n - a.n || a.rank - b.rank);
     const shown = reasons.slice(0, STOPPED_REASONS);
     const items = shown.map((r) => row({text: r.name, line2: r.why, trail: fmt(r.n), state: r.state}));
+    for (const item of items) item.setAttribute("data-reason", "");
     const c = state.cleaning, hidden = page && !page.paused ? page.hidden : 0;
     const cleaned = [
       c && c.links > 0 ? `${fmt(c.links)} ${plural(c.links, "link", "links")} cleaned` : null,
@@ -412,7 +427,9 @@
     ].filter(Boolean);
     if (cleaned.length) items.push(row({text: "Cleaned up", line2: cleaned.join(" · ")}));
     $("stopped").replaceChildren(...items);
-    const rest = reasons.length - shown.length;
+    setMore(($("stopped").__rest = reasons.length - shown.length));
+  }
+  function setMore(rest) {
     $("stopped-more").hidden = !rest;
     $("stopped-all").textContent = rest ? `${fmt(rest)} more in Blocked` : "";
   }
