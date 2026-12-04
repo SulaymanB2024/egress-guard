@@ -240,6 +240,8 @@ function parseLine(raw, {narrowMailHosts = false} = {}) {
       const neg = name.startsWith("~");
       if (neg) name = name.slice(1);
       if (name === "_" || name === "") continue;
+      if (neg && !TYPES[name] && !["third-party", "3p", "first-party", "1p", "match-case", "document", "doc", "popup"].includes(name))
+        return {drop: "unsupported negated $" + name};
       if (COSMETIC_EXCEPTIONS.has(name)) { cosmeticFlags++; continue; }
       if (TYPES[name]) { explicitTypes = true; for (const t of TYPES[name]) (neg ? exclude : include).add(t); continue; }
       switch (name) {
@@ -467,7 +469,7 @@ function collectPolicy(text, context = newContext(), {parameters = false} = {}) 
     if (!line.includes("$")) continue;
     const {pattern, items} = lineOptions(line);
     if (parameters && items.some(o => /^removeparam(?:=|$)/.test(o))) parameterRows.push(line);
-    if (items.includes("badfilter")) { context.badKeys.add(badKey(line)); continue; }
+    if (items.some(o => o.trim().toLowerCase() === "badfilter")) { context.badKeys.add(badKey(line)); continue; }
     if (!line.startsWith("@@")) continue;
     const item = items.find(o => /^(?:redirect(?:-rule)?|header|csp)(?:=|$)/.test(o));
     if (!item) continue;
@@ -625,7 +627,7 @@ function compileFilters(text, {maxRegex = Infinity, maxRules = Infinity, context
       if (p && !p.drop) { p.partial = true; p.partialReason = "$redirect implicit block only"; }
     }
     const options = line.includes("$") ? lineOptions(line).items : [];
-    if (options.includes("badfilter")) { coverage.controlRows++; stats.converted++; continue; }
+    if (p?.badfilter || options.some(o => o.trim().toLowerCase() === "badfilter")) { coverage.controlRows++; stats.converted++; continue; }
     if (context.badKeys.size && context.badKeys.has(badKey(line))) { drop("disabled by $badfilter"); continue; }
     if (exception && options.some(o => /^(?:redirect(?:-rule)?|csp|header)(?:=|$)/.test(o))) {
       coverage.controlRows++; continue; // already used as a conservative exemption
