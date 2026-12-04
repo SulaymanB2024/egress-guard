@@ -605,6 +605,17 @@ try {
   check("consent: the user's own Accept click still goes through", (await evaluate(page, "window.__accepted || 0")) === 1);
   const consentState = await swEval(`chrome.storage.session.get(null).then((all) => Object.entries(all).filter(([k]) => k.startsWith("consent:")).map(([, v]) => v))`);
   check("consent: the popup's per-tab record names what happened", Array.isArray(consentState) && consentState.some((s) => s.vetoes >= 1), JSON.stringify(consentState).slice(0, 300));
+  // The automation (~15 ms of script per frame) runs only where a prompt is likely: here, yes; on a plain page, never.
+  const hasAutomation = () => swEval(`chrome.tabs.query({}).then((tabs) => Promise.all(tabs.filter((t) => /^https?:/.test(t.url || "")).map((t) =>
+    chrome.scripting.executeScript({target: {tabId: t.id}, func: () => [location.pathname, Boolean(globalThis.__egConsentRun)]}).then((r) => r[0].result, () => null))))`);
+  await navigate(page, `http://consent.test:${port}/consent-banner`);
+  await waitFor(async () => (await hasAutomation()).some((r) => r && r[0] === "/consent-banner" && r[1]), 8000);
+  const onBanner = await hasAutomation();
+  await navigate(page, `http://site-a.test:${port}/name-read`);
+  await sleep(1500);
+  const onPlain = await hasAutomation();
+  check("consent: the automation runs on a page with a cookie banner and not on a plain page",
+    onBanner.some((r) => r && r[0] === "/consent-banner" && r[1]) && onPlain.some((r) => r && r[0] === "/name-read" && !r[1]), JSON.stringify({onBanner, onPlain}));
 
   }
   // ---- email click trackers: decodable ones skip the tracker, opaque ones stop -------------------------------------
