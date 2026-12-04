@@ -1,0 +1,86 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {outcome, byHost, realSummary, referenceLists, SAMPLE} from "../lib/realsites.mjs";
+import {realSection} from "../lib/report.mjs";
+
+test("the sample is dated, about sixty sites, each a home page with a category", () => {
+  const sample = JSON.parse(fs.readFileSync(SAMPLE, "utf8"));
+  assert.match(sample.date, /^\d{4}-\d{2}-\d{2}$/);
+  assert.ok(sample.sites.length >= 55 && sample.sites.length <= 65);
+  assert.equal(new Set(sample.sites.map((s) => s.url)).size, sample.sites.length);
+  for (const s of sample.sites) { assert.match(s.url, /^https:\/\/[^/]+\/$/); assert.ok(s.category); }
+});
+
+test("a DNS or proxy refusal is the network filter's, never the extension's", () => {
+  assert.equal(outcome({responded: true, error: "net::ERR_ABORTED"}), "reached", "a response came back first");
+  assert.equal(outcome({error: "net::ERR_BLOCKED_BY_CLIENT"}), "extension");
+  for (const e of ["net::ERR_NAME_NOT_RESOLVED", "net::ERR_TUNNEL_CONNECTION_FAILED", "net::ERR_PROXY_CONNECTION_FAILED", "net::ERR_CONNECTION_REFUSED"]) assert.equal(outcome({error: e}), "network", e);
+  assert.equal(outcome({error: "net::ERR_ABORTED"}), "cancelled");
+  assert.equal(outcome({error: "net::ERR_HTTP2_PROTOCOL_ERROR"}), "failed");
+  assert.equal(outcome({}), "pending");
+});
+
+test("requests group by host, with third parties by registrable domain and identifiers from the address or a cookie", () => {
+  const hosts = byHost([
+    {url: "https://www.news.example/", type: "Document", responded: true},
+    {url: "https://static.news.example/app.js", type: "Script", responded: true},
+    {url: "https://px.tracker.example/p?uid=a8Fj29dkLq0Zx", type: "Image", responded: true},
+    {url: "https://px.tracker.example/p?v=3", type: "Image", cookie: true, error: "net::ERR_BLOCKED_BY_CLIENT"},
+    {url: "https://px.tracker.example/p?v=4", type: "Ping", error: "net::ERR_NAME_NOT_RESOLVED"},
+    {url: "data:image/gif;base64,R0lGOD", type: "Image", responded: true},
+  ], "news.example");
+  assert.deepEqual(Object.keys(hosts).sort(), ["px.tracker.example", "static.news.example", "www.news.example"]);
+  assert.equal(hosts["static.news.example"].third, false);
+  assert.deepEqual(hosts["px.tracker.example"], {party: "tracker.example", third: true, attempted: 3, reached: 1, extension: 1, network: 1, cancelled: 0, failed: 0, pending: 0,
+    id: 2, idReached: 1, idExtension: 1, types: {Image: 2, Ping: 1}});
+});
+
+const host = (party, over = {}) => ({party, third: true, attempted: 1, reached: 1, extension: 0, network: 0, cancelled: 0, failed: 0, pending: 0, id: 0, idReached: 0, idExtension: 0, types: {}, ...over});
+const record = {started: "2026-12-04T10:00:00.000Z", settleMs: 6000, sample: {date: "2026-12-04"}, reference: {ads: ["ads.listed.example"], malware: [], lists: {ads: {file: "a.txt", date: "2026-12-03"}}},
+  sites: [
+    {url: "https://a.example/", category: "news", configs: {
+      chrome: {hosts: {"ads.listed.example": host("listed.example", {idReached: 1, id: 1}), "sync.new.example": host("new.example", {id: 1, idReached: 1}), "cdn.a.example": host("a.example", {third: false})}},
+      standard: {hosts: {"ads.listed.example": host("listed.example", {reached: 0, extension: 1}), "sync.new.example": host("new.example", {id: 1, idReached: 1}),
+        "loop.listed.example": host("listed.example", {attempted: 900, reached: 0, extension: 900})}}}},
+    {url: "https://b.example/", category: "shopping", configs: {
+      chrome: {hosts: {"sync.new.example": host("new.example", {id: 2, idReached: 2})}},
+      standard: {hosts: {"sync.new.example": host("new.example", {id: 2, idReached: 2}), "ads.listed.example": host("listed.example")}}}},
+    {url: "https://c.example/", category: "news", configs: {chrome: {refused: "HTTP 403", hosts: {}}, standard: {refused: "HTTP 403", hosts: {}}}},
+  ]};
+
+test("the summary counts hosts, leaves out refused sites, and ranks unlisted parties that still receive identifiers", () => {
+  const r = realSummary(record);
+  assert.equal(r.sites, 2);
+  assert.deepEqual(r.refused, [{url: "https://c.example/", category: "news", why: "chrome: HTTP 403; standard: HTTP 403"}]);
+  assert.deepEqual(r.totals.chrome, {hosts: 3, hostsReached: 3, reached: 3, extHosts: 0, netHosts: 0, idHosts: 3, idReached: 4, listedHosts: 1, listedReached: 1, malwareHosts: 0, malwareReached: 0});
+  assert.equal(r.totals.standard.hosts, 5);
+  assert.equal(r.totals.standard.extHosts, 2);
+  assert.equal(r.totals.standard.idHosts, 2);
+  assert.equal(r.totals.standard.listedReached, 1, "ads.listed.example got through on b.example");
+  assert.deepEqual(r.unlisted, [{party: "new.example", sites: 2, idReached: 3, reference: false}]);
+  assert.deepEqual(r.listedReached, [{host: "ads.listed.example", sites: 1}]);
+  assert.deepEqual(r.loops, [{url: "https://a.example/", config: "standard", host: "loop.listed.example", attempts: 900, blockedBy: "companion"}]);
+  assert.deepEqual(r.rows.map((x) => x.url), ["https://b.example/", "https://a.example/"], "most identifier hosts first, then most hosts reached");
+});
+
+test("the reference lists cover a listed domain's subdomains, and record each list's date", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lab-ref-"));
+  fs.mkdirSync(path.join(dir, "blocklists"));
+  fs.writeFileSync(path.join(dir, "blocklists", "hagezi-pro.plus.txt"), "doubleclick.net\nexample-ads.com\n");
+  const ref = referenceLists(["ad.doubleclick.net", "doubleclick.net.evil.example", "cdn.site.example"], dir);
+  assert.deepEqual(ref.ads, ["ad.doubleclick.net"]);
+  assert.equal(ref.malware, null, "a missing list is reported missing, not empty");
+  assert.match(ref.lists.ads.date, /^\d{4}-\d{2}-\d{2}$/);
+  fs.rmSync(dir, {recursive: true, force: true});
+});
+
+test("the report's real-sites section shows the record, and says how to make one when there is none", () => {
+  const html = realSection(record);
+  assert.match(html, /new\.example/);
+  assert.match(html, /c\.example \(chrome: HTTP 403; standard: HTTP 403\)/);
+  assert.match(html, /loop\.listed\.example 900 times in Standard, each stopped by the extension/);
+  assert.match(realSection(null), /node lab\/run\.mjs --real-sites/);
+});

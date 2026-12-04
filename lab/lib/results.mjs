@@ -49,6 +49,21 @@ export function saveStudy(record, dir = DEFAULT_DIR) {
   return file;
 }
 
+/** Save a real-sites record (lab/lib/realsites.mjs) next to the runs; returns its path. */
+export function saveReal(record, dir = DEFAULT_DIR) {
+  privateDir(dir);
+  const file = path.join(dir, "runs", `${record.started.replace(/[:.]/g, "-")}-${record.source.commit.slice(0, 7)}${record.source.dirty ? "-dirty" : ""}.real.json`);
+  fs.writeFileSync(file, JSON.stringify(record), {mode: 0o600});
+  return file;
+}
+
+/** The most recent real-sites record, or null. */
+export function latestReal(dir = DEFAULT_DIR) {
+  const runs = path.join(dir, "runs");
+  const names = fs.existsSync(runs) ? fs.readdirSync(runs).filter((n) => n.endsWith(".real.json")).sort() : [];
+  return names.length ? JSON.parse(fs.readFileSync(path.join(runs, names.at(-1)), "utf8")) : null;
+}
+
 /** The most recent cost study, or null. */
 export function latestStudy(dir = DEFAULT_DIR) {
   const runs = path.join(dir, "runs");

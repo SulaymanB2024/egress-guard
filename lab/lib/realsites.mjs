@@ -1,0 +1,215 @@
+// Real sites: what a page attempts, what the companion blocks and what reaches the network, in plain Chrome and with
+// the companion, on the sample in lab/data/real-sites.json. Chrome runs headless as itself (its own user agent, no
+// automation hiding): a site that refuses it is recorded as refused, never worked around. This Mac's DNS filter and
+// proxy stay in front of Chrome; what they stop is counted apart from what the companion blocks.
+//
+// collect: loadRealSite (Chrome over CDP). score: realSummary (pure). Records keep host names and counts, never
+// paths, query values or cookies.
+import fs from "node:fs";
+import path from "node:path";
+import {createRequire} from "node:module";
+import {launch, sleep} from "../../tests/browser/cdp.mjs";
+import {setUpCompanion} from "./browser.mjs";
+
+const require = createRequire(import.meta.url);
+const {siteOf} = require("../../browser/core/hosts.js");
+const {queryIdentifiers, cookieIdentifies} = require("../../browser/core/learner.js");
+
+export const SAMPLE = new URL("../data/real-sites.json", import.meta.url);
+// Failures that mean this Mac's DNS filter or proxy refused the request, not the site or the companion.
+const NETWORK_FILTER = /NAME_NOT_RESOLVED|TUNNEL_CONNECTION_FAILED|PROXY|ADDRESS_INVALID|ADDRESS_UNREACHABLE|CONNECTION_REFUSED/;
+const REFUSAL = /just a moment|access denied|attention required|are you a robot|captcha|verify you are (a )?human|request blocked|pardon our interruption|unusual traffic/i;
+
+/** How a request ended: reached (a response came back), extension, network (DNS or proxy filter), cancelled, failed, pending. */
+export function outcome(r) {
+  if (r.responded) return "reached";
+  if (!r.error) return "pending";
+  if (/BLOCKED_BY_CLIENT/.test(r.error)) return "extension";
+  if (NETWORK_FILTER.test(r.error)) return "network";
+  if (/ABORTED/.test(r.error)) return "cancelled";
+  return "failed";
+}
+
+/**
+ * Requests grouped by host: {host: {party, third, attempted, reached, extension, network, cancelled, failed, pending,
+ * id, idReached, idExtension, types}}. A request carries an identifier when its address holds an identifier-like
+ * query value or it sent an identifying cookie (the companion's own tests, browser/core/learner.js).
+ */
+export function byHost(requests, pageParty) {
+  const out = {};
+  for (const r of requests) {
+    let host;
+    try { host = new URL(r.url).hostname.toLowerCase(); } catch { continue; }
+    if (!/^https?:/.test(r.url)) continue;
+    const party = siteOf(host) || host;
+    const h = out[host] || (out[host] = {party, third: party !== pageParty, attempted: 0, reached: 0, extension: 0, network: 0, cancelled: 0, failed: 0, pending: 0,
+      id: 0, idReached: 0, idExtension: 0, types: {}});
+    const end = outcome(r), id = queryIdentifiers(r.url).length > 0 || r.cookie;
+    h.attempted++;
+    h[end]++;
+    h.types[r.type] = (h.types[r.type] || 0) + 1;
+    if (id) { h.id++; if (end === "reached") h.idReached++; if (end === "extension") h.idExtension++; }
+  }
+  return out;
+}
+
+/**
+ * Load `url` once in a fresh profile and record every request the page and its frames and workers attempt.
+ * Returns {chrome, status, finalHost, refused, loadMs, hosts, errors}.
+ */
+export async function loadRealSite({chrome, profile, url, extension = null, level = null, settleMs = 6000, timeout = 30000}) {
+  const browser = launch({bin: chrome, profile, args: ["--window-size=1440,900", "--lang=en-US"], timeout: 30000});
+  try {
+    const {cdp, on, evaluate} = browser;
+    const version = (await cdp("Browser.getVersion")).product;
+    if (extension) await setUpCompanion(browser, extension, level, []);
+    const {targetId} = await cdp("Target.createTarget", {url: "about:blank"});
+    const page = (await cdp("Target.attachToTarget", {targetId, flatten: true})).sessionId;
+    // requests: the latest hop of each request by session and id; hops: earlier hops of redirect chains.
+    const sessions = new Set([page]), requests = new Map(), hops = [];
+    const key = (session, id) => `${session}:${id}`;
+    let loaded = false;
+    on("Target.attachedToTarget", async (p, parent) => {
+      if (!sessions.has(parent)) return;
+      sessions.add(p.sessionId);
+      try {
+        if (/^(iframe|worker|shared_worker)$/.test(p.targetInfo.type)) await cdp("Network.enable", {}, p.sessionId);
+        if (p.targetInfo.type === "iframe") await cdp("Target.setAutoAttach", {autoAttach: true, waitForDebuggerOnStart: true, flatten: true}, p.sessionId);
+      } catch {}
+      try { await cdp("Runtime.runIfWaitingForDebugger", {}, p.sessionId); } catch {}
+    });
+    on("Network.requestWillBeSent", (p, session) => {
+      if (!sessions.has(session) || p.type === "Preflight") return;
+      const k = key(session, p.requestId), prior = requests.get(k);
+      if (prior && !prior.pendingCookie && p.redirectResponse) {
+        // A redirect: the hop before it reached a server, unless Chrome or an extension redirected internally (HSTS, a rule).
+        const headers = p.redirectResponse.headers || {};
+        const internal = p.redirectResponse.statusText === "Internal Redirect" || Object.keys(headers).some((h) => h.toLowerCase() === "non-authoritative-reason");
+        if (!internal) hops.push({...prior, responded: true, status: p.redirectResponse.status});
+      }
+      requests.set(k, {url: p.request.url, type: p.type || "Other", main: session === page && p.type === "Document" && p.frameId === targetId,
+        cookie: prior?.pendingCookie === true, responded: false, error: null, status: null});
+    });
+    on("Network.requestWillBeSentExtraInfo", (p, session) => {
+      const r = requests.get(key(session, p.requestId));
+      const header = Object.entries(p.headers || {}).find(([name]) => name.toLowerCase() === "cookie")?.[1];
+      if (r && cookieIdentifies(header)) r.cookie = true;
+      else if (!r && cookieIdentifies(header)) requests.set(key(session, p.requestId), {pendingCookie: true});
+    });
+    on("Network.responseReceived", (p, session) => {
+      const r = requests.get(key(session, p.requestId));
+      if (r && !r.pendingCookie) { r.responded = true; r.status = p.response.status; }
+    });
+    on("Network.loadingFailed", (p, session) => {
+      const r = requests.get(key(session, p.requestId));
+      if (r && !r.pendingCookie && !r.responded) r.error = p.errorText || "failed";
+    });
+    on("Page.loadEventFired", (_, session) => { if (session === page) loaded = true; });
+    await cdp("Network.enable", {}, page);
+    await cdp("Page.enable", {}, page);
+    await cdp("Target.setAutoAttach", {autoAttach: true, waitForDebuggerOnStart: true, flatten: true}, page);
+    const started = Date.now();
+    await cdp("Page.navigate", {url}, page).catch(() => {});
+    while (!loaded && Date.now() - started < timeout) await sleep(100);
+    const loadMs = loaded ? Date.now() - started : null;
+    await sleep(settleMs);
+    let title = "", href = "";
+    try { ({title, href} = await Promise.race([evaluate(page, "({title: document.title, href: location.href})"), sleep(3000).then(() => ({}))])); } catch {}
+    // A request whose ExtraInfo came first and whose request never followed carries nothing to count.
+    const latest = [...requests.values()].filter((r) => !r.pendingCookie), list = [...latest, ...hops];
+    const main = latest.filter((r) => r.main).at(-1);
+    const finalHost = (() => { try { return new URL(href || main?.url || url).hostname; } catch { return null; } })();
+    const refused = !main ? "the page did not load" : main.status >= 400 ? `HTTP ${main.status}` : REFUSAL.test(title || "") ? "a bot challenge" : null;
+    const errors = {};
+    for (const r of list) if (r.error) errors[r.error] = (errors[r.error] || 0) + 1;
+    return {chrome: version, status: main?.status ?? null, finalHost, refused, loadMs, hosts: byHost(list, siteOf(new URL(url).hostname)), errors};
+  } finally {
+    await browser.close();
+  }
+}
+
+/** Free space on the volume holding `dir`, in GB. */
+export function freeGB(dir) {
+  const s = fs.statfsSync(dir);
+  return Math.round(s.bavail * s.bsize / 1e8) / 10;
+}
+
+const parents = (host) => host.split(".").map((_, i, parts) => parts.slice(i).join(".")).filter((name) => name.includes("."));
+// The reference: this Mac's own cached lists, independent of the companion's. Pro++ covers ads and trackers; the
+// threat-intelligence feed covers malware, phishing and scams.
+const REFERENCE = {ads: "hagezi-pro.plus.txt", malware: "hagezi-threat-intel-full.txt"};
+
+/** Which of `hosts` the reference lists name (a listed domain covers its subdomains), with each list's date. */
+export function referenceLists(hosts, feedsDir) {
+  const dir = path.join(feedsDir, "blocklists"), wanted = new Set(hosts.flatMap(parents)), out = {lists: {}};
+  for (const [kind, file] of Object.entries(REFERENCE)) {
+    const full = path.join(dir, file);
+    if (!fs.existsSync(full)) { out[kind] = null; continue; }
+    const listed = new Set();
+    for (const line of fs.readFileSync(full, "utf8").split("\n")) { const name = line.trim(); if (wanted.has(name)) listed.add(name); }
+    out[kind] = hosts.filter((h) => parents(h).some((name) => listed.has(name))).sort();
+    out.lists[kind] = {file, date: fs.statSync(full).mtime.toISOString().slice(0, 10)};
+  }
+  return out;
+}
+
+// Per configuration, over third parties: distinct hosts (a page that re-requests a blocked address thousands of times
+// would swamp request counts) and requests that reached the network.
+const ZERO = () => ({hosts: 0, hostsReached: 0, reached: 0, extHosts: 0, netHosts: 0, idHosts: 0, idReached: 0,
+  listedHosts: 0, listedReached: 0, malwareHosts: 0, malwareReached: 0});
+// A host attempted this many times in one load is a retry loop, reported on its own.
+const LOOP = 500;
+
+/**
+ * The score: sites that loaded in both configurations (refusals are listed, not counted); per configuration, third-party
+ * hosts the page contacted, those any request reached, those the companion blocked and those this Mac's DNS or proxy
+ * filter stopped, requests that reached the network, hosts and requests that received an identifier, and hosts on the
+ * reference ad/tracker and malware lists; per-site rows; reference-listed hosts still reached with the companion on;
+ * the unlisted parties that still received identifiers with it on (candidates for its learner); and retry loops.
+ */
+export function realSummary(record, {base = "chrome", product = "standard", top = 15} = {}) {
+  const names = [base, product];
+  const ads = new Set(record.reference?.ads || []), malware = new Set(record.reference?.malware || []);
+  const refused = [], rows = [], loops = [], totals = Object.fromEntries(names.map((n) => [n, ZERO()]));
+  const parties = new Map(), listedReached = new Map(), malwareReached = new Map();
+  for (const site of record.sites) {
+    const configs = names.map((n) => site.configs[n]);
+    const why = configs.map((c, i) => !c ? `${names[i]}: not run` : c.error ? `${names[i]}: ${c.error}` : c.refused ? `${names[i]}: ${c.refused}` : null).filter(Boolean);
+    if (why.length) { refused.push({url: site.url, category: site.category, why: why.join("; ")}); continue; }
+    const row = {url: site.url, category: site.category};
+    for (const n of names) {
+      const t = ZERO();
+      for (const [host, h] of Object.entries(site.configs[n].hosts)) {
+        if (!h.third) continue;
+        t.hosts++; t.reached += h.reached; t.idReached += h.idReached;
+        if (h.reached) t.hostsReached++;
+        if (h.extension) t.extHosts++;
+        if (h.network) t.netHosts++;
+        if (h.idReached) t.idHosts++;
+        if (ads.has(host)) { t.listedHosts++; if (h.reached) t.listedReached++; }
+        if (malware.has(host)) { t.malwareHosts++; if (h.reached) t.malwareReached++; }
+        if (h.attempted >= LOOP) loops.push({url: site.url, config: n, host, attempts: h.attempted, blockedBy: h.extension ? "companion" : h.network ? "network filter" : null});
+        if (n !== product) continue;
+        const p = parties.get(h.party) || {party: h.party, sites: new Set(), idReached: 0, extension: 0, listed: false};
+        p.idReached += h.idReached; p.extension += h.extension; p.listed ||= ads.has(host);
+        if (h.idReached) p.sites.add(site.url);
+        parties.set(h.party, p);
+        if (h.reached && ads.has(host)) listedReached.set(host, (listedReached.get(host) || 0) + 1);
+        if (h.reached && malware.has(host)) malwareReached.set(host, (malwareReached.get(host) || 0) + 1);
+      }
+      row[n] = t;
+      for (const k of Object.keys(t)) totals[n][k] += t[k];
+    }
+    rows.push(row);
+  }
+  rows.sort((a, b) => b[product].idHosts - a[product].idHosts || b[product].hostsReached - a[product].hostsReached || a.url.localeCompare(b.url));
+  // Unlisted: the companion blocked nothing from the party on any site, and it still received identifiers on two or more.
+  const unlisted = [...parties.values()].filter((p) => p.extension === 0 && p.sites.size >= 2)
+    .map((p) => ({party: p.party, sites: p.sites.size, idReached: p.idReached, reference: p.listed}))
+    .sort((a, b) => b.sites - a.sites || b.idReached - a.idReached || a.party.localeCompare(b.party)).slice(0, top);
+  const ranked = (map) => [...map].map(([host, sites]) => ({host, sites})).sort((a, b) => b.sites - a.sites || a.host.localeCompare(b.host));
+  return {date: record.sample?.date, started: record.started, chrome: record.chrome, settleMs: record.settleMs, lists: record.reference?.lists || {},
+    sites: rows.length, of: record.sites.length, stopped: record.stopped || null, totals, rows, refused, unlisted,
+    listedReached: ranked(listedReached).slice(0, top), listedReachedHosts: listedReached.size, malwareReached: ranked(malwareReached),
+    loops: loops.sort((a, b) => b.attempts - a.attempts)};
+}
