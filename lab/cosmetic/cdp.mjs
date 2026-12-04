@@ -2,20 +2,20 @@
 // observation and refusal logic; the extra read-only inspection runs just before close.
 // Nothing in the normal lab or extension imports this module.
 import {launch as stockLaunch} from "../../tests/browser/cdp.mjs";
+import {AsyncLocalStorage} from "node:async_hooks";
 export * from "../../tests/browser/cdp.mjs";
-let inspection = null;
+const inspection = new AsyncLocalStorage();
 
 export async function withInspection(loader, options, inspect) {
-  if (inspection) throw new Error("Cosmetic visits must be serial");
   let audit = null, auditError = null;
-  inspection = async (session, browser, failures, contentContext) => {
+  const inspectPage = async (session, browser, failures, contentContext) => {
     try { audit = await inspect(browser, session, failures, contentContext); }
     catch (error) { auditError = String(error.message || error).slice(0, 200); }
   };
-  try {
+  return inspection.run(inspectPage, async () => {
     const result = await loader(options);
     return {result, audit, auditError: auditError || (!audit ? "No live page to inspect" : null)};
-  } finally { inspection = null; }
+  });
 }
 
 // Request URLs are only used in memory: match failed frame/image requests to DOM boxes.
@@ -23,7 +23,7 @@ function resourceKey(url) {
   try { const u = new URL(url); return `${u.origin}${u.pathname}`; } catch { return ""; }
 }
 export function launch(options) {
-  const browser = stockLaunch(options), inspect = inspection;
+  const browser = stockLaunch(options), inspect = inspection.getStore();
   if (!inspect) return browser;
   let page = null, contentContext = null;
   const pending = new Map(), failures = new Set();
