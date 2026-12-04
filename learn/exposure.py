@@ -2,7 +2,8 @@
 
     python3 -B -m learn.exposure [--day YYYY-MM-DD] [--days 14] [--no-write]
 
-Offline, from data already on this Mac; nothing runs per request and nothing leaves it.
+Offline, from data already on this Mac; nothing runs per request and nothing leaves it. The last step of
+learn.nightly.
 
   Chrome   the companion's rows in the learning store (per top site and third party): a party counts on a day when
            requests that were not blocked carried an identifier (in the address, or an identifying cookie Chrome
@@ -641,15 +642,28 @@ def summary(data: dict) -> list[str]:
     return lines
 
 
-def report_section(path: Path | None = None) -> str:
-    """The exposure part of report.html: the number, its trend, the top ten, and what is shown beside it. Empty when
-    no run has written it yet."""
+def report_section(paths: Paths | None = None) -> str:
+    """The exposure part of report.html, which learn.metrics renders. The nightly runs this module's own step after
+    that, so a saved run that stops short of yesterday is worked out again here without writing anything. Empty before
+    the first run, and on any error: the weekly report has to render without it."""
     try:
-        data = json.loads((path or Paths().out).read_text(encoding="utf-8"))
+        paths = paths or Paths()
+        if not paths.out.exists():
+            return ""
+        data = json.loads(paths.out.read_text(encoding="utf-8"))
         if data["schema"] != SCHEMA:
             return ""
-    except (OSError, ValueError, KeyError):
+        yesterday = (date.fromisoformat(store.today()) - timedelta(days=1)).isoformat()
+        if data["day"] < yesterday:
+            data = compute(paths, yesterday)
+        return _section(data)
+    except Exception as exc:  # the class name only: a message may name sites or paths
+        print(f"exposure section left out of the report: {type(exc).__name__}", file=sys.stderr)
         return ""
+
+
+def _section(data: dict) -> str:
+    """The number, its trend, the top ten, and what is shown beside it."""
     e = html.escape
     n = lambda v: "—" if v is None else f"{v:,}"  # noqa: E731
     d, week, today = data["latest"], data["week"], data["today"]

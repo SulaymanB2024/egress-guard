@@ -33,7 +33,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from learn import labels as labels_mod
-from learn import names, store
+from learn import exposure, names, store
 from learn.backtest import percentile
 
 IDENTIFIER_KEYS = {"cookie_id", "cookie_ids", "id_cookie", "ids", "id_params", "identifiers", "identifier_count", "shared_id", "uid"}
@@ -247,6 +247,7 @@ def render(db: sqlite3.Connection, data: dict, backtests: list[dict] | None) -> 
            f"<p class=eyebrow>Egress Guard · learning · local only</p><h1>Learning report</h1><p class=muted>Week ending {e(day)}. "
            f"Generated {e(datetime.now().strftime('%Y-%m-%d %H:%M'))} from the store on this Mac; nothing here leaves it.</p>",
            "<div class=cards>" + "".join(f"<div class=card><span>{e(t)}</span><b>{e(v)}</b><span>{e(s)}</span></div>" for t, v, s in cards) + "</div>"]
+    out.append(exposure.report_section())
 
     out.append("<h2>Still getting through</h2><p class=muted>Hosts no current list covers that received requests carrying an identifier.</p>")
     if through["top"]:
