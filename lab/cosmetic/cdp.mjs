@@ -39,13 +39,13 @@ export function launch(options) {
   });
   browser.on("Network.loadingFinished", (p, s) => pending.delete(`${s}:${p.requestId}`));
   browser.on("Runtime.executionContextCreated", (p, s) => {
-    if (s === page && p.context.name.includes("Egress Guard")) contentContext = p.context.id;
+    if (s === page && (p.context.name.includes("Egress Guard") || p.context.origin.startsWith("chrome-extension://"))) contentContext = p.context.id;
   });
   browser.on("Runtime.executionContextDestroyed", (p, s) => {
     if (s === page && p.executionContextId === contentContext) contentContext = null;
   });
   const cdp = (method, params, session) => {
-    if (method === "Page.navigate") page = session;
+    if (method === "Page.enable" || method === "Page.navigate") page = session;
     return browser.cdp(method, params, session);
   };
   return {...browser, cdp, async close() {
