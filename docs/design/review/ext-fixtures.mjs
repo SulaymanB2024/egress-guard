@@ -91,6 +91,9 @@ export const POPUP = [
   ["paused", {...BASE, mode: "relaxed", resumeMode: "standard", paused: Date.UTC(2026, 10, 20, 21, 42)}, {...PAGE, hidden: 0, generic: {available: true, on: false, wanted: false, slots: 0}}, null],
   ["hiding-restored", BASE, {...PAGE, paused: true, reason: "Restored for this page load."}, null, "tab:blocked"],
   ["broke", {...BASE, suspect: {hosts: ["cdn.widget-fixture.test", "api.checkout-fixture.test", "pixel.tracker-fixture.test"], at: day(0)}}, PAGE, "https://publisher.example/article/2026/council-plan"],
+  // Blocks eased on this site after they kept breaking it (worker/easing.js), each with Block again.
+  ["eased", {...BASE, eased: [{host: "cdn.widget-fixture.test", list: "trackers", why: "paused, 2 times"},
+    {host: "api.checkout-fixture.test", list: "easyprivacy", why: "reloaded just after a block, 2 times"}]}, PAGE, "https://publisher.example/article/2026/council-plan"],
   ["learning", LEARNING, PAGE, "https://publisher.example/article/2026/council-plan"],
   ["learning-tab", null, null, null, "same:learning;tab:learning"],
   ["stale", {...BASE, coverage: {complete: true, missing: [], stale: ["easyprivacy", "easylist"]}}, PAGE, null],

@@ -16,7 +16,7 @@ const fixture = JSON.parse(read("tests/browser/fixtures/publisher/rules.json"));
 const ID = dnr.extensionIdFromHex(crypto.createHash("sha256").update(Buffer.from(manifest.key, "base64")).digest("hex"));
 const EXT = `chrome-extension://${ID}/`;
 const START = Date.UTC(2026, 10, 20, 12, 0, 0);
-const WORKER = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/store.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/cookies.js", "core/dnr.js", "core/browser-privacy.js", "core/privacy-hardening.js", "core/weekly.js", "worker/imported-cosmetic.js", "worker/consent.js", "worker/blocked-log.js", "worker/copy-link.js", "worker/bounce.js", "worker/learning.js", "worker/policy.js", "worker/messages.js", "background-chrome.js"];
+const WORKER = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/store.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/cookies.js", "core/dnr.js", "core/browser-privacy.js", "core/privacy-hardening.js", "core/weekly.js", "worker/imported-cosmetic.js", "worker/consent.js", "worker/blocked-log.js", "worker/copy-link.js", "worker/bounce.js", "worker/learning.js", "worker/policy.js", "worker/messages.js", "worker/scriptlets.js", "worker/easing.js", "background-chrome.js"];
 const event = () => { const fns = []; return {addListener: (fn) => fns.push(fn), fns, fire: (...a) => Promise.all(fns.map((f) => f(...a)))}; };
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(setImmediate); };
 
@@ -1662,4 +1662,24 @@ test("welcome page: reads Chrome's enabled lists and changes only its three sett
   }
   assert.match((await welcome({type: "welcome-state"}, 3)).error, /Not allowed/);
   assert.match((await w.page({type: "welcome-state"})).error, /Not allowed/);
+});
+
+test("eased rules: compiled for their site, shown in the popup, gone after Block again", async () => {
+  const DAY = 86400000;
+  const easing = {schema: 1, evidence: {}, kept: {}, log: [], eased: {"publisher.example cdn.widget-fixture.test":
+    {site: "publisher.example", host: "cdn.widget-fixture.test", list: "trackers", at: START - DAY, until: START + 29 * DAY, why: "paused, 2 times"}}};
+  const w = await worker({extraLocal: {egressGuardEasing: easing}});
+  await settle();
+  const tabUrl = "https://publisher.example/article";
+  const eased = w.dynamic().filter((r) => r.id >= 700000 && r.id < 800000);
+  assert.deepEqual(eased.map((r) => [r.priority, r.action.type, r.condition.requestDomains[0], r.condition.topDomains[0]]),
+    [[19, "allow", "cdn.widget-fixture.test", "publisher.example"], [20, "modifyHeaders", "cdn.widget-fixture.test", "publisher.example"]]);
+  assert.deepEqual((await w.popup({type: "popup-state", tabId: 1, tabUrl})).eased.map((e) => e.host), ["cdn.widget-fixture.test"]);
+  assert.deepEqual((await w.popup({type: "popup-state", tabId: 1, tabUrl: "https://other.example/"})).eased, []);
+  assert.match((await w.popup({type: "ease-block-again", tabId: 1, tabUrl, hosts: ["not a host"]})).error, /Bad message/);
+  assert.equal((await w.popup({type: "ease-block-again", tabId: 1, tabUrl, hosts: ["cdn.widget-fixture.test"]})).ok, true);
+  await settle();
+  assert.deepEqual(w.dynamic().filter((r) => r.id >= 700000 && r.id < 800000), []);
+  assert.deepEqual((await w.popup({type: "popup-state", tabId: 1, tabUrl})).eased, []);
+  assert.ok(w.local.egressGuardEasing.kept["publisher.example cdn.widget-fixture.test"]);
 });

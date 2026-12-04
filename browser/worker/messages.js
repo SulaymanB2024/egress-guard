@@ -17,7 +17,7 @@
     preparationFor, weekTotals, rulesApi, isolationFor, savedModeFor, countsReady, counts, MAX_MODE_SITES, saveModes, copyClean, isolationSelected,
     requestedPausedUntil, endPauses, MAX_PAUSES, PAUSE_MINUTES, savePauses, clearWorkers, MAX_ALLOWED_HOSTS, tiersApi, saveLearner, decoApi, fpApi,
     MAX_GENERIC_OFF, GENERIC_KEY, EXCEPTION_MINUTES_MAX, dropEndpointsNow, serial, hardeningStatus, setHardeningNow, retryHardeningNow,
-    browserPrivacy, recentBlocks, breakageSignal, decisionState, urlIndex, suspectOf, expectReload}) {
+    browserPrivacy, recentBlocks, breakageSignal, decisionState, urlIndex, suspectOf, expectReload, easing = null}) {
     // ---- messaging -------------------------------------------------------------------
     const extensionUrl = (sender, page) => typeof sender.url === "string" && sender.url.startsWith(OWN + page);
     // The popup normally has no tab; opened as popup.html?tab=<id> (development captures) it does.
@@ -272,6 +272,7 @@
             requestedMode: savedModeFor(hosts.siteOf(host)), requestedDefaultMode: shared.modes.defaultMode,
             paused: pausedUntil(hosts.siteOf(host)), resumeMode: savedModeFor(hosts.siteOf(host)),
             suspect: pausedUntil(hosts.siteOf(host)) || !suspectOf ? null : suspectOf(message.tabId, hosts.siteOf(host)),
+            eased: easing ? easing.forSite(hosts.siteOf(host)) : [],
             strictAllowed: [...(pol.applied && pol.applied.modes.allowHosts[hosts.siteOf(host)] || [])],
             scannedDirect: shared.modes.scannedDirect,
             cleaning: {on: cleaningOn(hosts.siteOf(host)), links: await countsReady.then(() => counts.links.get(message.tabId) || 0),
@@ -451,6 +452,17 @@
           }
           return result;
         }
+        case "ease-block-again": {
+          // Rules eased here after they broke the page (worker/easing.js) block on this site again, for good.
+          const site = hosts.siteOf(hosts.hostOfUrl(message.tabUrl) || "");
+          const named = Array.isArray(message.hosts) ? message.hosts.slice(0, 10) : [message.host];
+          const targets = named.map((h) => typeof h === "string" ? hosts.normalizeHost(h) : null);
+          if (!easing || !site || !targets.length || targets.some((t) => !t)) return {error: "Bad message."};
+          let changed = false;
+          for (const target of targets) changed = (await easing.again(site, target, {recompile: false})).had || changed;
+          if (changed) await afterChange();
+          return {ok: true, site, hosts: targets};
+        }
         case "remove-exception": { const ok = await dropEndpointsNow((exc) => exc.id === message.id); if (ok) await broadcast(); return {ok}; }
         default: return {error: "Unknown message."};
       }
@@ -506,6 +518,8 @@
       const involved = host ? [host] : recent.map((b) => b.host);
       const ago = recent.length ? Math.round((Date.now() - recent[recent.length - 1].at) / 1000) : null;
       learnerLoaded.then(() => breakageSignal(site, signal, {hosts: involved, detail: ago === null ? null : `${ago} s after a block`})).catch(() => {});
+      // Curated rules that keep breaking this site are eased here (worker/easing.js).
+      if (easing) easing.signal(site, signal, {hosts: involved, named: host}).catch(() => {});
     }
     function noteUndo(host, tabUrl, kind) {
       if (!learn.agg || typeof host !== "string" || !host) return;
