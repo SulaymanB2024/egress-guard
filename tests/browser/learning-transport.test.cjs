@@ -7,11 +7,12 @@ const T = require("../../browser/core/telemetry.js");
 const source = fs.readFileSync(require.resolve("../../browser/worker/learning.js"), "utf8");
 
 function setup({permission = true, native = async (_host, message) => message.command === "capabilities"
-  ? {schema: 1, ok: true, product: "egress-guard", transport: "native", learning: true} : {schema: 1, ok: true}, saved = {}} = {}) {
+  ? {schema: 1, ok: true, product: "egress-guard", transport: "native", learning: true} : {schema: 1, ok: true}, saved = {}, learnerState = null} = {}) {
   const calls = [], persisted = [];
   const C = {runtime: {sendNativeMessage: async (host, message) => { calls.push({host, message}); return native(host, message); }},
-    permissions: {contains: async () => permission}, storage: {session: {get: async () => saved, set: async value => persisted.push(value)}}};
-  const scope = vm.createContext({EGTelemetry: T, setTimeout, clearTimeout, URL, Date,
+    permissions: {contains: async () => permission}, storage: {local: {get: async () => ({})}, session: {get: async () => saved, set: async value => persisted.push(value)}}};
+  const scope = vm.createContext({EGTelemetry: T, EGLearner: learnerState ? {
+    validState: () => learnerState, createState: () => learnerState, prune: () => {}, learned: () => []} : null, setTimeout, clearTimeout, URL, Date,
     fetch: () => { throw new Error("learning must never contact a proxy"); }});
   vm.runInContext(source, scope);
   const learning = scope.EGWorkerLearning.create({chrome: C, hosts: {}, sync: async () => {}});
@@ -58,4 +59,18 @@ test("old temporary aggregates cannot reintroduce unredacted paths after worker 
     {site: "site.example", party: "tracker.example", count: 1, blocked: 0, features: {paths: {":reset:secret-value": 1}}}], feedback: []}}}});
   await learning.flushTelemetry();
   assert.equal(calls.some(c => c.message.command === "ingest"), false);
+});
+
+test("turning learning off drops queued sharing, including a change during native discovery", async () => {
+  for (const alreadyOff of [true, false]) {
+    const learnerState = {off: alreadyOff};
+    const {learning, calls} = setup({learnerState, native: async () => {
+      learnerState.off = true;
+      return {schema: 1, ok: true, product: "egress-guard", transport: "native", learning: true};
+    }});
+    observe(learning);
+    assert.equal((await learning.flushTelemetry()).sent, 0);
+    assert.equal(calls.filter(c => c.message.command === "ingest").length, 0);
+    assert.equal(T.empty(learning.agg), true);
+  }
 });

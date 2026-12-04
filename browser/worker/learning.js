@@ -318,12 +318,14 @@
     async function performFlush(now) {
       if (!agg) return {sent: 0};
       await aggLoaded;
+      await learnerLoaded;
       if (tiersApi && learning && learningOn()) telemetryApi.snapshot(agg, tiersApi.counts(learning.tiers), now);
       const old = agg;
       if (telemetryApi.stale(agg, now)) agg = telemetryApi.create(now);
       let sent = 0;
-      const local = await localLearningAvailable();
-      for (let i = 0; local && i < 8; i++) {
+      const enabled = () => !learnerApi || learningOn();
+      const local = enabled() && await localLearningAvailable();
+      for (let i = 0; local && enabled() && i < 8; i++) {
         const body = telemetryApi.drain(old);
         if (!body) break;
         try {

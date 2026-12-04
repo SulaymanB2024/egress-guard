@@ -7,7 +7,7 @@
  * and reloads right after one. The worker sends a bounded batch through the registered native learning host
  * and drops it when that optional local integration is unavailable. Browsing aggregates never use a network proxy.
  *
- * Batch contract (the proxy's /learn endpoint stores it with learn/store.py):
+ * Batch contract (the native receiver validates it before learn/store.py):
  *   {"schema": 1,
  *    "observations": [{"layer": "browser", "actor": <top site>, "host": <third party>, "count", "blocked", "features": {...}}],
  *    "feedback": [{"host", "signal", "site", "detail"}]}
@@ -19,7 +19,7 @@
   const SCHEMA = 1;
   const MAX_BYTES = 256 * 1024;
   const MAX_ROWS = 6000, MAX_FEEDBACK = 500, MAX_PATHS = 8, MAX_QNAMES = 16, MAX_KEYS = 24;
-  // The guard's /learn endpoint refuses a whole batch for one entry outside these (guard.py parse_learn_batch).
+  // The native receiver refuses a whole batch for one entry outside these (learn/ingest.py).
   const BATCH_ROWS = 2000, BATCH_FEEDBACK = 200;
   const HOST = /^(?=.{1,253}$)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{1,63}$/;
   const KEY = /^[A-Za-z0-9_.:-]{1,64}$/;
