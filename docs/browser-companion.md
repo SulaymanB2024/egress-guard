@@ -231,4 +231,6 @@ Optional real-browser fixture scripts remain in `tests/browser/`. They use throw
 
 The dedicated `tests/browser/chrome-0.8.mjs` adds native imported-CSS cases, Chrome's hypothetical Strict rule evaluator and an optional visible privacy-permission/setting check. Its `--check` mode only validates fixture contracts and launches no browser. See [commands and the remaining native matrix](releasing.md#focused-08-chrome-fixture).
 
+Three tracking-lab gaps were tried in the extension and stay open for reasons outside its reach: the ETag case (#6), cross-site fingerprint linking (#1) and the first images under a page's own `unsafe-url` referrer in Standard (#8). [What the companion cannot close](browser-companion-limits.md) says why and which lever outside the extension would help.
+
 The [0.6 guide and measurements](browser-companion-0.6.md), [0.7 record](release-0.7.md), [0.8 record](release-0.8.md), [0.9 record](release-0.9.md) and [0.10 record](release-0.10.md) are historical evidence. Current checks and remaining target work are recorded in the [0.11 release notes](release-0.11.md).
