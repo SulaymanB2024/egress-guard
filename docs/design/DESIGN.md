@@ -218,16 +218,17 @@ Rules:
 ## 12. Information architecture, per surface
 
 ### Popup (360 × ≤ 520)
-**Decision:** a main view that answers "what did Egress Guard do on this page" and holds the one control; three second-level tabs for everything else.
+**Decision:** the main view answers three questions at a glance: is this site protected, what was stopped here and why, and (one tab away) what Egress Guard is learning. It holds the one control. Revised Dec 3, 2026 (references: DuckDuckGo's "who" line, Privacy Badger's learned list, Ghostery's grouped counts, Brave's per-site levels; logged in DESIGN_REFERENCES.md).
 - Header (48): brand mark · site host (mono, truncates by section 8) · status dot and word.
-- Tabs (36): **This page · Blocked n · Rules n · Settings**.
-- This page: focal metric (requests blocked on this page, display) → metric row of exactly three facts (links cleaned, cookies removed, elements hidden) → "Protection on this site" with **Pause** as a quiet trailing button and the four-level segmented control. Natural height ≈ 410, so it fits 520 with room for the reduced callout.
+- Tabs (36): **This site · Blocked n · Learning · Settings**. Learning is hidden where there is no learning layer.
+- This site: when the status is not Protected and no callout already says why, **one cause line** in the reduced colour first ("Built with 2 out-of-date block lists." · Details → Settings) → focal metric (n, "blocked on this page") → who it came from, in caption ("From doubleclick.net, criteo.com and 3 more") → **what was stopped**: up to four reason rows (plain name, why in caption, count on the right; threats first in the threat state), then one "Cleaned up" row (links cleaned · tracking cookies removed · ad spaces hidden), and "n more in Blocked" when there are more reasons → the cookie-prompt line → "Protection on this site" with **Pause** as a quiet trailing button and the four-level segmented control. Rows appear only for what happened; nothing shows a zero.
 - Paused (Pause sets the site to Relaxed with no hiding or cleaning for 15 minutes): the header reads **Paused** in the reduced state; one callout "Paused on this site until HH:MM" with **Resume** as the filled (safe) button, and one muted line under it, "Malware and phishing blocking stays on."; the level control shows the level that will be restored, disabled.
-- Blocked: grouped by reason (group title + count), one row per request: URL (host ink, path muted) and type. **"Allow 15 min" lives in the row's trailing action, shown only on hover, focus or selection**, so it is never repeated at rest.
-- Rules: rules for this site (Add… in the heading), temporary exceptions with time left, and page tools as action rows (Block an element…, Show hidden ad slots, Restore everything hidden here).
-- Settings: default level for other sites, the mail-scanner switch, and list provenance (list name and update date).
-- Empty states: zero blocked shows `0` (not a special screen); a browser page shows "Chrome pages can't be filtered"; Blocked and Rules each have an empty state.
-*Why:* the current popup stacks eight equal sections to ~2,000 px. One number, three facts and one control is what a user opens the popup for; everything else is occasional and reached by name.
+- Blocked: what you loosened first (Allowed for now, with time left), then grouped by reason (group title + count), one row per address: URL (host ink, path muted) and type. **"Allow 15 min" lives in the row's trailing action, shown only on hover, focus or selection.** Below: your rules for this site (Add… in the heading) and page tools as action rows (Block an element…, Show hidden ad slots, Restore everything hidden here, Stop cleaning, Isolate this site).
+- Isolation is a page tool, not a fifth level: its caption names the cost ("Sign-in may stop working"); while isolated, no level is pressed and choosing one ends it.
+- Learning: a status line (Learning / Watching / Off, then "n in effect · n on trial · n rolled back · n allowed by you") → **This week** (cookie prompts rejected with how many were confirmed by reading back what the site saved, old acceptances changed, email link trackers skipped) → learned trackers with **Allow** on each → the learning switch and "How a learned tracker earns its place".
+- Settings: default level for other sites, the mail-scanner switch, cookie prompts, list provenance (list name and update date), browser privacy, local proxy.
+- Empty states: zero blocked shows `0` (not a special screen); a browser page shows "Chrome pages can't be filtered"; Blocked and This week each have an empty state.
+*Why:* a number alone does not say what happened; a person recognises "Ads and trackers · Follow you from site to site" and a company's domain, not a list name. A reduced status with no reason teaches people to ignore it.
 
 ### Decision pages (threat warning, scanner interstitial, unwrap failure)
 Stopping someone before a threat-listed site is the most consequential moment in the product, so these pages carry the most weight of any view.

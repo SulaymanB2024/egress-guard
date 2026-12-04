@@ -16,7 +16,7 @@ const fixture = JSON.parse(read("tests/browser/fixtures/publisher/rules.json"));
 const ID = dnr.extensionIdFromHex(crypto.createHash("sha256").update(Buffer.from(manifest.key, "base64")).digest("hex"));
 const EXT = `chrome-extension://${ID}/`;
 const START = Date.UTC(2026, 10, 20, 12, 0, 0);
-const WORKER = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/store.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/cookies.js", "core/dnr.js", "core/browser-privacy.js", "core/privacy-hardening.js", "background-chrome.js"];
+const WORKER = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/store.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/cookies.js", "core/dnr.js", "core/browser-privacy.js", "core/privacy-hardening.js", "core/weekly.js", "background-chrome.js"];
 const event = () => { const fns = []; return {addListener: (fn) => fns.push(fn), fns, fire: (...a) => Promise.all(fns.map((f) => f(...a)))}; };
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(setImmediate); };
 
@@ -1492,6 +1492,19 @@ test("first install opens the welcome page once; updates and restarts do not", a
   assert.deepEqual(w.chrome.tabs.created, []);
   await w.chrome.runtime.onInstalled.fire({reason: "install"});
   assert.deepEqual(JSON.parse(JSON.stringify(w.chrome.tabs.created)), [{url: `${EXT}welcome.html`}]);
+});
+
+test("this week: a rejected cookie prompt is counted once, kept in this profile with no site, and shown to the popup", async () => {
+  const w = await worker();
+  await w.page({type: "optOutResult", result: true});
+  await w.page({type: "optOutResult", result: false});
+  await new Promise((resolve) => setImmediate(resolve));
+  const state = await w.popup({type: "popup-state", tabId: 1, tabUrl: "https://publisher.example/article"});
+  assert.equal(state.week.consent_rejected, 1, "a failed rejection is not counted");
+  assert.equal(state.week.consent_confirmed, 0, "confirmed only after reading back what the site saved");
+  assert.doesNotMatch(JSON.stringify(w.local.egressGuardWeek), /publisher/, "counts per day only, never the site");
+  const reboot = await worker({extraLocal: {egressGuardWeek: w.local.egressGuardWeek}});
+  assert.equal((await reboot.popup({type: "popup-state", tabUrl: "chrome://newtab/"})).week.consent_rejected, 1, "survives a stopped worker");
 });
 
 test("welcome page: reads Chrome's enabled lists and changes only its three settings", async () => {
