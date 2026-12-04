@@ -73,7 +73,15 @@ Domains, list lag and malware:
 7. Earlier items still open: TrackerSift ratio and a Duumviri-style breakage oracle; FP-Inspector-lite; Khaleesi chains.
 
 ## Research log (what was tried, the numbers, what was dropped)
-- 2026-12-04, identifier detector: started. See the entry below once the first crawl is scored.
+- 2026-12-04, identifier detector (ranking item 1): shipped for query values; cookies and body values keep the hand rules.
+  - Data: two differential crawls (learn/idcrawl), 201 sites, 10,911 labelled values, 1,101 persistent, 301 receiving parties. Labels by behaviour: the same value on a revisit and a different one in a second profile.
+  - Model: logistic regression on 50 value-shape and key-name features plus 321 key-name words (each seen with 3+ parties), folds grouped by receiving party. Threshold per surface set to match the hand rules' recall, so the gain shows as precision. Best-F1 thresholds were too strict: query recall 0.26, and query evidence never marked a tracker.
+  - Query values, cross-validated on both crawls: precision 0.149 vs the rules' 0.076 at the same recall 0.667. Trained on crawl 1, tested on crawl 2: precision 0.30 vs 0.08, recall 0.61 vs 0.69, F1 0.40 vs 0.15.
+  - Per party, each party held out: the rules mark 11 true and 26 false parties, the model 10 true and 18 false. The one lost (demdex.net) was marked by the rules through a value that was not an identifier; the model scores its real one (`d_mid`) at 0.90.
+  - Kept the rules: cookies, where on the held-out crawl the rules scored F1 0.70 vs 0.63 and the model lost a true party; body values, ahead in one evaluation and behind in two. The rules' non-identifier names (`v`, `w`, `page`...) still veto the model: 48 fewer false and 7 fewer true positives, mostly `v`.
+  - Dropped: gradient-boosted trees (PR-AUC about 0.03 better, not worth the size in the extension), separate models per surface (worse).
+  - Cost: about 0.7 µs per query parameter in the extension worker, off the proxy path.
+  - Next: learn.id_nightly crawls 25 sites a night and records the model's and the rules' precision and recall as idmodel.*. Retraining stays a reviewed change.
 
 ## Techniques (Dec 1; what / features / model / reported numbers / open? / vantage / cost)
 - AdGraph (Iqbal, IEEE S&P 2020, arXiv 1805.09155): request classification on a page-execution graph (DOM+JS+network). Structural + content features, random forest. Original 95.3% acc / 89.1% P / 86.6% R; WebGraph authors reproduce 92.3/88.9/92.1. Needs Chromium Blink/V8 patches -> not usable in an MV3 extension. Evadable: 8.7% alone, 96.6% if colluding with first party (WebGraph paper). Vantage: none directly (c gets only a thin slice: initiator chain from webRequest, DOM position via content script).

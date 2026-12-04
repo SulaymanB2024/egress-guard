@@ -19,6 +19,7 @@ STEPS = (
     "learn.domain_nightly",  # domain risk scoring and feed publication (domain-risk workstream)
     "learn.browser_nightly", # browser telemetry rollups and compiled rules (browser workstream)
     "learn.exposure",        # what trackers got from this Mac yesterday (exposure lane)
+    "learn.id_nightly",      # differential crawl of a rotating site slice, scored against the identifier model (learning lane)
 )
 
 
