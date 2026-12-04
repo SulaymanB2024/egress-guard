@@ -61,6 +61,8 @@
         fpCookies: fpApi ? fpApi.validState(saved.fpCookies) : null};
       if (tiersApi) {
         tiersApi.prune(learning.tiers);
+        // A party that can no longer be learned (added to NEVER_LEARN after it was) stops watching and acting at once.
+        for (const [key, d] of Object.entries(learning.tiers.decisions)) if (d.kind === "party" && !learnerApi.learnable(d.subject)) delete learning.tiers.decisions[key];
         // Parties learned before tiers existed start in shadow; their clock started when they were learned.
         for (const {party, action, learnedAt} of learnerApi.learned(learnerState)) {
           const key = tiersApi.keyOf("party", party);
