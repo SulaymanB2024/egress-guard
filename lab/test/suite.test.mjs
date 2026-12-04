@@ -74,3 +74,25 @@ test("reached and carried verdicts", () => {
   carried.handle({}, response(), new URL("https://tr.test/a")); carried.handle({}, response(), new URL("https://tr.test/b"));
   assert.equal(carried.finish().tracked, false, "an unrelated value is not the identifier");
 });
+
+test("cookie sync is tracked only when the partner gets the same ID from both sites", () => {
+  const sync = TESTS.find((t) => t.id === "cookie-sync");
+  const run = (keepsCookie) => {
+    const suite = createSuite([sync]);
+    const c = suite.cases.find((x) => x.name === "unlisted");
+    suite.begin(c);
+    let jar = "";
+    for (const [step, site] of [[0, "site-a.test"], [1, "site-b.test"]]) {
+      suite.step(step, site);
+      const redirect = response();
+      suite.handle({headers: {cookie: jar}}, redirect, new URL(`https://${c.host}/getuid?sync=1`));
+      if (keepsCookie) jar = redirect.headers["set-cookie"].split(";")[0];
+      suite.handle({headers: {}}, response(), new URL(redirect.headers.location));
+    }
+    return suite.finish();
+  };
+  assert.equal(run(true).tracked, true, "a stored ID reaches the partner from both sites");
+  const fresh = run(false);
+  assert.equal(fresh.tracked, false, "a fresh ID on every visit links nothing, though each one reaches the partner");
+  assert.equal(fresh.journey, "cross-site");
+});
