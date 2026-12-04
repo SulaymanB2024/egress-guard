@@ -20,7 +20,7 @@ function lattice(scope = "device") {
 const assess = value => assessRegistry(value.observations, value.catalog, value.options);
 
 test("probe catalog has distinct versioned permissionless contracts and serializes into a fresh realm", () => {
-  assert.equal(REGISTRY.length, 20);
+  assert.equal(REGISTRY.length, 29);
   assert.equal(new Set(REGISTRY.map(row => row.id)).size, REGISTRY.length);
   for (const row of catalog()) {
     assert.equal(row.permission, "none"); assert.ok(Number.isInteger(row.version) && row.version >= 1);

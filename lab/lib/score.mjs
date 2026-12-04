@@ -56,6 +56,33 @@ function link(stable, base, other) {
     differing: keys.filter((k) => !same(base[k], other[k]))};
 }
 
+/**
+ * Linkability over a grid of observations [{profile, site, attributes}]: every pair is put to the same linker as
+ * above and counted by what separates it. `sites`: one profile on two sites (what per-site noise must break).
+ * `profiles`: two fresh profiles on the same machine, any site (what per-profile noise must break). For each, the
+ * share of pairs that link and the median and smallest matching bits, so a defense shows progress before it crosses
+ * the line. A fingerprinter that links nothing scores 0; one that links every pair scores 1.
+ */
+export function linkability(grid, stable) {
+  // Visits whose collector did not finish are left out, unless none finished (a configuration that blocks scripts).
+  const all = grid;
+  grid = grid.some((g) => g.ran !== false) ? grid.filter((g) => g.ran !== false) : grid;
+  const pairs = {sites: [], profiles: []};
+  for (let i = 0; i < grid.length; i++) for (let j = i + 1; j < grid.length; j++) {
+    const a = grid[i], b = grid[j];
+    if (a.profile === b.profile && a.site === b.site) continue;
+    const result = link(stable, a.attributes, b.attributes);
+    if (result) pairs[a.profile === b.profile ? "sites" : "profiles"].push(result);
+  }
+  const summary = (list) => {
+    if (!list.length) return null;
+    const bits = list.map((l) => l.bits).sort((x, y) => x - y);
+    return {pairs: list.length, linked: list.filter((l) => l.links).length, rate: Math.round(list.filter((l) => l.links).length / list.length * 1000) / 1000,
+      medianBits: bits[bits.length >> 1], minBits: bits[0]};
+  };
+  return {threshold: UNIQUE_BITS, sites: summary(pairs.sites), profiles: summary(pairs.profiles), failedVisits: all.length - grid.length};
+}
+
 export function fingerprintScore(obs) {
   const rows = stability(obs);
   const keys = Object.keys(rows);
@@ -71,6 +98,7 @@ export function fingerprintScore(obs) {
     linkSites: link(repeatable, obs.first, obs.otherSite),
     linkRestart: link(repeatable, obs.first, obs.restart),
     linkProfiles: link(repeatable, obs.first, obs.freshProfile),
+    linkability: obs.grid ? linkability(obs.grid, repeatable) : null,
     lies: obs.lies || [],
     rows,
   };
@@ -102,7 +130,8 @@ export function scorecard({fingerprint, suite, cost}) {
   return {
     fingerprint: {bits: fp.bits, exposed: fp.exposed, unknownEntropy: fp.unknownEntropy, attributes: fp.attributes, lies: fp.lies.length,
       linksSites: fp.linkSites?.links ?? null, linksProfiles: fp.linkProfiles?.links ?? null, linksRestart: fp.linkRestart?.links ?? null,
-      siteBits: fp.linkSites?.bits ?? null, profileBits: fp.linkProfiles?.bits ?? null},
+      siteBits: fp.linkSites?.bits ?? null, profileBits: fp.linkProfiles?.bits ?? null,
+      linkability: fp.linkability},
     tracking: st,
     cost: c,
   };
