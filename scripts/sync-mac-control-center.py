@@ -25,7 +25,7 @@ def main():
         parser.error("Choose the existing Mac runtime; this is not a new installation tool")
     adapter = ROOT / "macos/control-center"
     mapping = [(adapter / name, runtime / name) for name in
-               ("dashboard_core.py", "dashboard_server.py", "dashboard_overview.py")]
+               ("dashboard_core.py", "dashboard_server.py", "dashboard_overview.py", "input_shaper.py")]
     mapping += [(adapter / "dashboard" / name, runtime / "dashboard" / name) for name in
                 ("index.html", "app.js", "app.css", "monitor.js", "workspace.css", "fingerprint-lab.js", "PRODUCT.md", "DESIGN_REFERENCES.md")]
     mapping += [(ROOT / "src/egress_guard/evaluation_status.py", runtime / "evaluation_status.py"),

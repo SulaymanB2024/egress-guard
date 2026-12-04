@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Input timing check</title>
+<style>
+  :root { color-scheme: light dark; --ink: #1d1d1f; --muted: #6e6e73; --line: #d2d2d7; --bg: #fbfbfd; --pass: #1a7f37; --fail: #c62828; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #f5f5f7; --muted: #a1a1a6; --line: #424245; --bg: #161617; } }
+  body { margin: 0; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; color: var(--ink); background: var(--bg); }
+  #spacer { height: 6000px; }
+  .fixed { position: fixed; }
+  #guide { left: 24px; top: 20px; width: 460px; }
+  #guide h1 { font-size: 20px; margin: 0 0 6px; }
+  #guide ol { margin: 6px 0 0; padding-left: 20px; color: var(--muted); }
+  #target { left: 600px; top: 300px; width: 160px; height: 48px; font: inherit; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; cursor: pointer; }
+  #phrase { left: 24px; top: 400px; width: 460px; height: 32px; font: inherit; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; }
+  #panel { right: 24px; top: 20px; width: 340px; font-variant-numeric: tabular-nums; }
+  #panel table { border-collapse: collapse; width: 100%; }
+  #panel td { padding: 3px 0; border-bottom: 1px solid var(--line); }
+  #panel td + td { text-align: right; }
+  .pass { color: var(--pass); } .fail { color: var(--fail); } .none { color: var(--muted); }
+  #reset { margin-top: 10px; font: inherit; }
+</style>
+</head>
+<body>
+<div id="guide" class="fixed">
+  <h1>Input timing check</h1>
+  <div>What a page can learn from how you move. Nothing here leaves this tab.</div>
+  <ol>
+    <li>Move the pointer around for a few seconds.</li>
+    <li>Click the target five times.</li>
+    <li>Scroll down with the trackpad, below the middle of the page.</li>
+    <li>Click the box and type: <b>the quick brown fox jumps over the lazy dog</b></li>
+  </ol>
+</div>
+<button id="target" class="fixed" type="button">Target</button>
+<input id="phrase" class="fixed" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Type the phrase here">
+<div id="panel" class="fixed"><table id="out"></table><button id="reset" type="button">Start over</button></div>
+<div id="spacer"></div>
+<script src="metrics.js"></script>
+<script>
+(() => {
+  "use strict";
+  let log;
+  const target = document.getElementById("target");
+  function reset() {
+    log = {pointer: [], buttons: [], clicks: [], wheel: [], keys: [], scrollStart: scrollY, scrollY, clamped: false};
+  }
+  reset();
+  const opts = {capture: true, passive: true};
+  addEventListener("pointermove", (e) => {
+    const list = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+    for (const c of list.length ? list : [e]) log.pointer.push({t: c.timeStamp, x: c.clientX, y: c.clientY, trusted: e.isTrusted});
+  }, opts);
+  for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup"]) {
+    addEventListener(type, (e) => log.buttons.push({type, t: e.timeStamp, x: e.clientX, y: e.clientY, trusted: e.isTrusted}), opts);
+  }
+  addEventListener("click", (e) => {
+    const r = target.getBoundingClientRect();
+    log.clicks.push({t: e.timeStamp, onTarget: e.target === target, inside: e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom, trusted: e.isTrusted});
+  }, opts);
+  addEventListener("wheel", (e) => {
+    const max = document.documentElement.scrollHeight - innerHeight;
+    if ((e.deltaY < 0 && scrollY <= 0) || (e.deltaY > 0 && scrollY >= max - 1)) log.clamped = true;
+    log.wheel.push({t: e.timeStamp, dx: e.deltaX, dy: e.deltaY, mode: e.deltaMode, trusted: e.isTrusted});
+  }, opts);
+  addEventListener("scroll", () => { log.scrollY = scrollY; }, opts);
+  for (const type of ["keydown", "keyup"]) {
+    addEventListener(type, (e) => log.keys.push({type, t: e.timeStamp, code: e.code, repeat: e.repeat, trusted: e.isTrusted}), opts);
+  }
+  addEventListener("input", (e) => log.keys.push({type: "input", t: e.timeStamp, trusted: e.isTrusted}), opts);
+
+  const report = () => { log.scrollY = scrollY; return BehaviorMetrics.report(log); };
+  window.__behavior = {report, reset: () => { scrollTo(0, 0); reset(); }};
+  document.getElementById("reset").addEventListener("click", (e) => { e.stopPropagation(); window.__behavior.reset(); });
+
+  const mark = (v) => v === null ? '<span class="none">no data yet</span>' : v ? '<span class="pass">holds</span>' : '<span class="fail">broken</span>';
+  const num = (v, unit = "") => v == null ? "—" : v + unit;
+  function render() {
+    const r = report(), s = r.sanity;
+    const rows = [
+      ["Pointer rate", num(r.pointer.rateHz, " Hz")],
+      ["Pointer interval spread (sd)", num(r.pointer.intervalMs.sd, " ms")],
+      ["Wheel step entropy", num(r.wheel.bits, " bits") + " · " + r.wheel.distinct + " sizes"],
+      ["Sideways drift in vertical scroll", r.wheel.drift == null ? "—" : Math.round(r.wheel.drift * 100) + "%"],
+      ["Key dwell (median, p10–p90)", num(r.keys.dwellMs.median, " ms") + (r.keys.dwellMs.n ? ` · ${r.keys.dwellMs.p10}–${r.keys.dwellMs.p90}` : "")],
+      ["Key flight (median, p10–p90)", num(r.keys.flightMs.median, " ms") + (r.keys.flightMs.n ? ` · ${r.keys.flightMs.p10}–${r.keys.flightMs.p90}` : "")],
+      ["Every event trusted", mark(s.trusted)],
+      ["No input before its keydown", mark(s.inputAfterKeydown)],
+      ["No keyup before its keydown", mark(s.keyupAfterKeydown)],
+      ["Clicks land on the target", mark(s.clicksInside)],
+      ["Scroll matches the wheel", mark(s.scrollMatchesWheel) + ` <span class="none">${num(s.scrolled)} / ${num(s.wheelTotal)}</span>`],
+    ];
+    document.getElementById("out").innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
+  }
+  setInterval(render, 500);
+  render();
+})();
+</script>
+</body>
+</html>

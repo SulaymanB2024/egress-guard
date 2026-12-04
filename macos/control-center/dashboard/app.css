@@ -572,3 +572,7 @@ dialog form > * + * { margin-top: var(--s3); }
   .wall-detail { grid-column: 1; grid-row: 2 / 4; margin: 0; }
   .exposure-stat strong { font-size: var(--t-title); line-height: var(--lh-title); }
 }
+
+/* Input shaping */
+#shaper-detail:not(:empty) { margin-top: 6px; }
+#shaper-toggle { margin-top: 14px; }
