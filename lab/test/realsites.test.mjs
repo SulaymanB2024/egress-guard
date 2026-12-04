@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {outcome, byHost, realSummary, referenceLists, queryNames, cookieNames, redactPath, SAMPLE} from "../lib/realsites.mjs";
-import {realSection} from "../lib/report.mjs";
+import {realSection, realLead} from "../lib/report.mjs";
 
 test("the sample is dated, about sixty sites, each a home page with a category", () => {
   const sample = JSON.parse(fs.readFileSync(SAMPLE, "utf8"));
@@ -35,7 +35,7 @@ test("requests group by host, with third parties by registrable domain and ident
   assert.deepEqual(Object.keys(hosts).sort(), ["px.tracker.example", "static.news.example", "www.news.example"]);
   assert.equal(hosts["static.news.example"].third, false);
   assert.deepEqual(hosts["px.tracker.example"], {party: "tracker.example", third: true, attempted: 3, reached: 1, extension: 1, network: 1, cancelled: 0, failed: 0, pending: 0,
-    id: 2, idReached: 1, idExtension: 1, idNames: {"query uid": 1}, idRequests: {"Image /p [query uid]": 1}, types: {Image: 2, Ping: 1}});
+    id: 2, idReached: 1, idExtension: 1, idNetwork: 0, idNames: {"query uid": 1}, idRequests: {"Image /p [query uid]": 1}, types: {Image: 2, Ping: 1}});
 });
 
 test("what made a request identifying is kept by name, never by value", () => {
@@ -73,7 +73,10 @@ test("the summary counts hosts, leaves out refused sites, and ranks unlisted par
   const r = realSummary(record);
   assert.equal(r.sites, 2);
   assert.deepEqual(r.refused, [{url: "https://c.example/", category: "news", why: "chrome: HTTP 403; standard: HTTP 403"}]);
-  assert.deepEqual(r.totals.chrome, {hosts: 3, hostsReached: 3, reached: 3, extHosts: 0, netHosts: 0, idHosts: 3, idReached: 4, listedHosts: 1, listedExt: 0, listedNet: 0, listedReached: 1, malwareHosts: 0, malwareReached: 0});
+  assert.deepEqual(r.totals.chrome, {attempted: 3, extension: 0, network: 0, reached: 3, id: 4, idExtension: 0, idNetwork: 0, idReached: 4,
+    hosts: 3, hostsReached: 3, extHosts: 0, netHosts: 0, idHosts: 3, idParties: 2, listedHosts: 1, listedExt: 0, listedNet: 0, listedReached: 1, malwareHosts: 0, malwareReached: 0});
+  assert.equal(r.totals.standard.attempted, 904, "attempts include a retry loop the extension stopped");
+  assert.equal(r.totals.standard.extension, 901);
   assert.equal(r.totals.standard.hosts, 5);
   assert.equal(r.totals.standard.extHosts, 2);
   assert.equal(r.totals.standard.idHosts, 2);
@@ -82,7 +85,11 @@ test("the summary counts hosts, leaves out refused sites, and ranks unlisted par
   assert.deepEqual(r.unlisted, [{party: "new.example", sites: 2, idReached: 3, reference: false, names: []}]);
   assert.deepEqual(r.listedReached, [{host: "ads.listed.example", sites: 1}]);
   assert.deepEqual(r.loops, [{url: "https://a.example/", config: "standard", host: "loop.listed.example", attempts: 900, blockedBy: "companion"}]);
-  assert.deepEqual(r.rows.map((x) => x.url), ["https://b.example/", "https://a.example/"], "most identifier hosts first, then most hosts reached");
+  assert.deepEqual(r.rows.map((x) => x.url), ["https://b.example/", "https://a.example/"], "most identifier requests first");
+  assert.equal(r.totals.standard.idParties, 1, "new.example counts once across both sites");
+  assert.deepEqual(r.rows.map((x) => x.standard.idParties), [1, 1]);
+  assert.deepEqual(r.receivers.map((p) => [p.party, p.sites.length, p.idReached, p.verdict]), [["new.example", 2, 3, null]]);
+  assert.equal(realSummary(record, {reviews: {"new.example": {verdict: "block", reason: "ad sync"}}}).receivers[0].reason, "ad sync");
 });
 
 test("parties the learner never learns are not offered as candidates, and candidates name their identifiers", () => {
@@ -102,6 +109,14 @@ test("the reference lists cover a listed domain's subdomains, and record each li
   assert.equal(ref.malware, null, "a missing list is reported missing, not empty");
   assert.match(ref.lists.ads.date, /^\d{4}-\d{2}-\d{2}$/);
   fs.rmSync(dir, {recursive: true, force: true});
+});
+
+test("real sites lead the report: totals for requests, identifiers and listed hosts, with the review beside each party", () => {
+  const lead = realLead(record);
+  assert.match(lead.title, /^On 2 real sites, Standard lets an identifier reach 1 third party; plain Chrome, 2$/);
+  for (const label of ["third parties that received an identifier", "requests that carried one", "third-party requests that reached a server", "listed ad and tracker hosts reached"]) assert.match(lead.figures, new RegExp(label));
+  assert.equal(realLead(null), null);
+  assert.match(realSection(record, {"new.example": {verdict: "leave", reason: "sign-in"}}), /left on purpose<\/b> sign-in/);
 });
 
 test("the report's real-sites section shows the record, and says how to make one when there is none", () => {
