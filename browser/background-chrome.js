@@ -117,6 +117,16 @@
     }, 10000);
   }
   const learningOn = () => Boolean(learnerState && !learnerState.off);
+  // This week's results for the popup (core/weekly.js): counts per local day, no sites, kept in this profile only.
+  // Written on each count: these are rare (a cookie prompt, an email link) and must survive a stopped worker.
+  const weeklyApi = root.EGWeekly || null, WEEK_KEY = "egressGuardWeek";
+  let week = weeklyApi ? weeklyApi.create() : null;
+  const weekLoaded = !weeklyApi ? Promise.resolve() : C.storage.local.get(WEEK_KEY).then((stored) => { week = weeklyApi.clean(stored[WEEK_KEY]); }, () => {});
+  function countWeek(name) {
+    if (!weeklyApi) return;
+    weekLoaded.then(() => { if (weeklyApi.add(week, name)) C.storage.local.set({[WEEK_KEY]: week}).catch(() => {}); });
+  }
+  const weekTotals = async () => (weeklyApi ? (await weekLoaded, weeklyApi.totals(week)) : null);
   function siteOfHost(name) {
     let site = siteMemo.get(name);
     if (site === undefined) {
@@ -454,6 +464,7 @@
       case "optOutResult":
         await noteConsent(tabId, {state: msg.result ? "rejected" : "failed", ...(msg.result && msg.scheduleSelfTest ? {selfTestFrame: frameId} : {})});
         consentOutcome(url, msg.result ? "rejected" : "reject_failed");
+        if (msg.result) countWeek("consent_rejected");
         return {};
       case "autoconsentDone": {
         const entry = (await tabConsent(tabId)) || {};
@@ -514,7 +525,11 @@
         }
       }
     }
-    await noteConsent(tabId, {verified: verdict.state, tools: verdict.tools.map((t) => `${t.tool}: ${t.state}`).slice(0, 6), fixed});
+    // Counted once per answered prompt: verification also runs on every later page load, where nothing was answered.
+    const confirmed = verdict.state === "rejected" && entry.state === "rejected" && !entry.confirmed;
+    await noteConsent(tabId, {verified: verdict.state, tools: verdict.tools.map((t) => `${t.tool}: ${t.state}`).slice(0, 6), fixed, ...(confirmed ? {confirmed: true} : {})});
+    if (confirmed) countWeek("consent_confirmed");
+    if (fixed) countWeek("consent_corrected");
     if (verdict.state === "accepted" || verdict.state === "rejected") consentOutcome(entry.url, verdict.state === "accepted" ? (fixed ? "stored_accept_fixed" : "stored_accept_left") : `stored_${verdict.state}`);
   }
 
@@ -1412,10 +1427,11 @@
     const source = listOf(rule);
     // Email click trackers (core/links.js): a tracker carrying its destination opens it directly; an opaque one stops on
     // the page that names the service.
-    if (rule.rulesetId === "links" && request.type === "main_frame" && agg && learningOn()) {
+    if (rule.rulesetId === "links" && request.type === "main_frame") {
       const L = root.EGLinks, scanner = L.scannerOf(request.url), wrapper = scanner ? null : L.wrapperOf(request.url);
       const outcome = scanner && L.EMAIL_TRACKERS.includes(scanner) ? "stopped" : wrapper && EMAIL_DIRECT.has(wrapper.id) ? "direct" : null;
-      const party = outcome && siteOfUrl(request.url);
+      if (outcome) countWeek(`email_${outcome}`);
+      const party = outcome && agg && learningOn() && siteOfUrl(request.url);
       if (party) { telemetryApi.email(agg, {party, outcome}); saveAggSoon(); }
     }
     // The learning layer's block count names the list (onErrorOccurred does not say which rule blocked a request).
@@ -1837,7 +1853,7 @@
         const lists = listsSummary();
         if (!host) return {site: null, lists, policy: {...policy}, preparation: preparationForUrl(message.tabUrl), coverage: LISTS.coverage || {complete: false, missing: ["build metadata"]},
           mode: modeFor(null), siteMode: null, defaultMode: applied ? applied.modes.defaultMode : "unknown", requestedMode: modes.defaultMode, requestedDefaultMode: modes.defaultMode,
-          learning: await learnerSummary(), consent: {on: await consentOn(), tab: null}};
+          learning: await learnerSummary(), week: await weekTotals(), consent: {on: await consentOn(), tab: null}};
         const now = Date.now();
         const active = store.activeFor(host);
         const report = await blockedReport(message.tabId);
@@ -1858,7 +1874,7 @@
           scannedDirect: modes.scannedDirect,
           cleaning: {on: cleaningOn(hosts.siteOf(host)), links: await countsReady.then(() => counts.links.get(message.tabId) || 0),
             cookies: counts.cookies.get(hosts.siteOf(host)) || 0},
-          learning: await learnerSummary(),
+          learning: await learnerSummary(), week: await weekTotals(),
           consent: {on: await consentOn(), tab: await tabConsent(message.tabId)},
         };
       }
