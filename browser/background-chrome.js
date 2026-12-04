@@ -226,6 +226,7 @@
   function bump(kind, key, n = 1) {
     if (key === null || key === undefined) return;
     counts[kind].set(key, (counts[kind].get(key) || 0) + n);
+    countWeek(kind, n);
     if (countTimer) return;
     countTimer = setTimeout(() => {
       countTimer = null;
@@ -351,6 +352,8 @@
       matchedCategory.set(request.requestId, source.list);
     }
     if (!source) return;
+    countWeek("blocked");
+    if (source.list === "threats") countWeek("threats");
     await blocked.record(request, source);
   }
 

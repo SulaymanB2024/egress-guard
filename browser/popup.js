@@ -151,15 +151,22 @@
   }
   /**
    * The level control stays above the fold: when a callout, a cause or long names make this view taller than the
-   * popup, the least-blocked reasons move behind "N more in Blocked", one at a time, keeping at least one.
+   * popup, the least-blocked reasons move behind "N more in Blocked", one at a time, keeping at least one. The week
+   * at a glance (one tab away) takes only room that is left over: it never costs a reason.
    */
   function fitStopped() {
-    const main = document.querySelector("main"), list = $("stopped");
+    const main = document.querySelector("main"), list = $("stopped"), glance = $("glance-line");
+    const over = () => main.scrollHeight > main.clientHeight + 1;
+    glance.hidden = true;
     let reasons = list.querySelectorAll("[data-reason]");
-    while (reasons.length > 1 && main.scrollHeight > main.clientHeight + 1) {
+    while (reasons.length > 1 && over()) {
       reasons[reasons.length - 1].remove();
       setMore(++list.__rest);
       reasons = list.querySelectorAll("[data-reason]");
+    }
+    if (glance.dataset.want === "1" && !over()) {
+      glance.hidden = false;
+      if (over()) glance.hidden = true;
     }
   }
   function fitHeader() {
@@ -809,7 +816,8 @@
     const learning = state && state.learning;
     const week = state && state.week;
     $("tab-learning").hidden = !learning && !week;
-    renderWeek(week, state && state.consent);
+    renderWeek(week, state && state.consent, state && state.feedback);
+    renderGlance(state);
     $("learning-group").hidden = !learning;
     $("learning-tiers").hidden = !learning;
     if (!learning) return;
@@ -846,11 +854,44 @@
     $("learned").replaceChildren(...rows);
   }
 
-  /** This week: cookie prompts answered (and how many sites were read back as keeping the answer) and email links. */
-  function renderWeek(week, consent) {
+  /**
+   * This site's last line: the week at a glance, opening the Learning tab. What was blocked on every site (only where
+   * the worker hears each match, so the number is real) and the most telling of: threats among them, learned
+   * trackers at work, cookie prompts rejected, links cleaned. Hidden when there is nothing to say.
+   */
+  function renderGlance(state) {
+    const line = $("glance-line"), week = state && state.week, learning = state && state.learning;
+    if (!state || !state.site || (!week && !learning)) { line.hidden = true; line.dataset.want = ""; return; }
+    const w = week || {}, c = (learning && learning.on === true && learning.counts) || {};
+    const counted = state.feedback === "debug" && w.blocked > 0;
+    const facts = [
+      w.threats > 0 ? `${fmt(w.threats)} ${plural(w.threats, "threat", "threats")}` : null,
+      c.active > 0 ? `${fmt(c.active)} learned ${plural(c.active, "tracker", "trackers")} in effect`
+        : c.shadow > 0 ? `${fmt(c.shadow)} learned ${plural(c.shadow, "tracker", "trackers")} on trial` : null,
+      w.consent_rejected > 0 ? `${fmt(w.consent_rejected)} cookie ${plural(w.consent_rejected, "prompt", "prompts")} rejected` : null,
+      w.links > 0 ? `${fmt(w.links)} ${plural(w.links, "link", "links")} cleaned` : null,
+    ].filter(Boolean);
+    const text = counted ? `This week: ${fmt(w.blocked)} blocked${w.threats > 0 ? `, including ${facts[0]}` : facts.length ? ` · ${facts[0]}` : ""}`
+      : facts.length ? `This week: ${facts.slice(0, 2).join(" · ")}` : "";
+    $("glance").textContent = text;
+    line.dataset.want = text ? "1" : "";
+    line.hidden = !text;
+  }
+
+  /**
+   * This week: requests blocked on every site (with the threats among them), links cleaned, tracking cookies removed,
+   * cookie prompts answered (and how many sites were read back as keeping the answer) and email links.
+   */
+  function renderWeek(week, consent, feedback) {
     $("week-group").hidden = !week;
     if (!week) return;
     const rows = [];
+    const blocked = week.blocked || 0, threats = week.threats || 0, links = week.links || 0, cookies = week.cookies || 0;
+    // Packed builds hear per-list counts only while the popup asks, so a weekly total there would undercount: no row.
+    if (feedback === "debug" && blocked) rows.push(row({text: "Requests blocked", trail: fmt(blocked),
+      line2: threats ? `Including ${fmt(threats)} ${plural(threats, "threat", "threats")}` : undefined}));
+    if (links) rows.push(row({text: plural(links, "Link cleaned", "Links cleaned"), trail: fmt(links)}));
+    if (cookies) rows.push(row({text: plural(cookies, "Tracking cookie removed", "Tracking cookies removed"), trail: fmt(cookies)}));
     const rejected = week.consent_rejected || 0, confirmed = week.consent_confirmed || 0, corrected = week.consent_corrected || 0;
     const direct = week.email_direct || 0, stopped = week.email_stopped || 0;
     if (rejected || consent && consent.on) rows.push(row({text: "Cookie prompts rejected", trail: fmt(rejected),
@@ -910,6 +951,7 @@
     buildTypeBoxes();
     tab = await currentTabOf();
     for (const id of TABS) $(`tab-${id}`).addEventListener("click", () => selectTab(id));
+    $("glance").addEventListener("click", () => selectTab("learning", true));
     $("tabs").addEventListener("keydown", onTabKey);
     document.addEventListener("keydown", (event) => {
       // Escape closes the open sheet (the endpoint form), and focus returns to what opened it.

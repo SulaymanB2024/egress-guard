@@ -1,11 +1,12 @@
-/* Seven days of the companion's own results, for the popup's Learning view: cookie prompts rejected, confirmed by
+/* Seven days of the companion's own results, for the popup's "This week": requests the lists blocked (malware and
+ * phishing counted again on their own), links cleaned, tracking cookies removed, cookie prompts rejected, confirmed by
  * reading back what the site saved, earlier acceptances changed, and email click trackers skipped or stopped.
  * Counts per local day only (no sites, no addresses), kept in this Chrome profile and never sent anywhere.
  * Pure data: the worker loads, adds and saves; anything malformed reads as empty. */
 (function (root) {
   "use strict";
   const DAYS = 7;
-  const NAMES = Object.freeze(["consent_rejected", "consent_confirmed", "consent_corrected", "email_direct", "email_stopped"]);
+  const NAMES = Object.freeze(["blocked", "threats", "links", "cookies", "consent_rejected", "consent_confirmed", "consent_corrected", "email_direct", "email_stopped"]);
   const MAX = 1e9;
   const pad = (n) => String(n).padStart(2, "0");
   function dayOf(now) { const d = new Date(now); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
