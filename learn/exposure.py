@@ -704,7 +704,7 @@ def report_section(path: Path | None = None) -> str:
     cookie = d["chrome_by_cookie_only"]
     unmeasured = data["chrome_profiles"]["unmeasured"]
     out.append("<p class=muted>Chrome figures come from the companion; when local learning is not connected in the Mac app they are "
-               "missing, not zero." + (f" Chrome {e(', '.join(unmeasured))} had use this week without the companion and are not measured." if unmeasured else "") + (f" {cookie} of the Chrome companies are counted on an identifying cookie alone, which a profile "
+               "missing, not zero." + (f" Chrome profiles used this week without the companion are not measured: {e(', '.join(unmeasured))}." if unmeasured else "") + (f" {cookie} of the Chrome companies are counted on an identifying cookie alone, which a profile "
                "that blocks third-party cookies does not send." if cookie else "")
                + " For apps the proxy sees the connection, not the identifier inside it.</p>")
     return "".join(out)
