@@ -2,7 +2,7 @@ const counts = values => Object.fromEntries([...new Set(values)].sort().map(valu
 const quantile = (values, fraction) => { const sorted = values.filter(Number.isFinite).sort((a,b) => a-b); return sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * fraction))] : null; };
 const cellKey = row => [row.arm, row.profile, row.site, row.round, row.context].join(":");
 const measured = row => row.status === "MEASURED" && row.control === "PASS" && /^[a-f0-9]{64}$/.test(row.digest || "");
-const unavailable = row => ["UNSUPPORTED", "NOT_APPLICABLE"].includes(row.status);
+const unavailable = row => row.status === "UNSUPPORTED";
 const attempted = rows => rows.filter(row => !["NOT_APPLICABLE", "NOT_TESTED"].includes(row.status));
 
 export function assessRegistry(observations, catalog, {profiles, rounds, total_ms, contextRuns}) {
@@ -23,9 +23,14 @@ export function assessRegistry(observations, catalog, {profiles, rounds, total_m
     const usable = all.filter(measured), protectedUsable = protectedRows.filter(measured);
     const contextAssessments = probe.contexts.map(context => {
       const rows = protectedRows.filter(row => row.context === context);
-      const complete = rows.length === profiles * 2 * rounds && new Set(rows.map(cellKey)).size === rows.length;
-      const ready = complete && rows.every(measured);
-      const state = !complete ? "INCOMPLETE" : rows.every(unavailable) ? "UNAVAILABLE" : !ready ? "INCOMPLETE" : "MEASURED";
+      const contextRows = all.filter(row => row.context === context), baselineRows = contextRows.filter(row => row.arm === "baseline");
+      const contextExpected = expected([context]), contextKeys = contextRows.map(cellKey);
+      const complete = contextKeys.length === contextExpected.length && new Set(contextKeys).size === contextKeys.length && contextExpected.every(key => contextKeys.includes(key));
+      // A failed baseline cell is part of this comparison. Filtering to usable
+      // protected values would hide a failed control while claiming stability.
+      const baselineQualified = baselineRows.every(measured) || baselineRows.every(unavailable);
+      const ready = complete && baselineQualified && rows.every(measured);
+      const state = !complete || !baselineQualified ? "INCOMPLETE" : rows.every(unavailable) ? "UNAVAILABLE" : !ready ? "INCOMPLETE" : "MEASURED";
       const perProfile = Array.from({length: profiles}, (_, profile) => rows.filter(row => row.profile === profile));
       return {context, status: state,
         persistence: !ready ? state : perProfile.every(group => new Set(group.map(row => row.digest)).size === 1) ? "STABLE" : "VARIABLE",
@@ -46,12 +51,14 @@ export function assessRegistry(observations, catalog, {profiles, rounds, total_m
       const rows = usable.filter(row => row.context === context);
       return rows.length === profiles * 2 * rounds * 2 && new Set(rows.map(row => row.digest)).size === 1;
     });
+    const invalid = all.filter(row => !measured(row) && !unavailable(row));
+    const failureDetail = invalid.length ? ` ${invalid.length} invalid cell(s): ` + invalid.slice(0, 3).map(row => `${row.arm}/profile${row.profile}/${row.site}/round${row.round}/${row.context} ${row.status}${row.reason ? " (" + row.reason + ")" : ""}`).join("; ") + "." : "";
     return {id: probe.id, version: probe.version, family: probe.family, scope: probe.scope, status,
       contexts_measured: [...new Set(usable.map(row => row.context))].sort(), samples: usable.length, lattice_complete: latticeComplete,
       status_counts: counts(all.map(row => row.status)), persistence, cross_profile: crossProfile, realm_consistency: realmConsistency,
       lie_behavior: lieBehavior, unchanged_from_baseline_contexts: unchangedContexts, contexts: contextAssessments,
       timing_ms: {p50: quantile(attempted(all).map(row => row.timing_ms), .5), p95: quantile(attempted(all).map(row => row.timing_ms), .95)},
-      detail: persistence === "STABLE" ? `Stable within every measured profile across two sites and reloads (${present.length} contexts); one-machine repeatability, not population uniqueness.` : `Persistence ${persistence.toLowerCase()}; availability, variation and incomplete groups are reported separately.`};
+      detail: persistence === "STABLE" ? `Stable within every measured profile across two sites and reloads (${present.length} contexts); one-machine repeatability, not population uniqueness.` : `Persistence ${persistence.toLowerCase()}; availability, variation and incomplete groups are reported separately.${failureDetail}`};
   });
   const lab = {schema: 1, probe_count: catalog.length, observation_count: observations.length,
     context_counts: counts(contextRuns.map(row => row.context)), context_status_counts: counts(contextRuns.map(row => row.status)),

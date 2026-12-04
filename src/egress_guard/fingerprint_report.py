@@ -67,6 +67,7 @@ def summarize_fingerprint(native):
         conf[key] = configuration[key]
     if conf["public_uploads"] or conf["nonproxied_webrtc_udp"]:
         raise ValueError("Public fingerprint collection is not supported")
+    conf["render_scheduler"] = _enum(configuration.get("render_scheduler", "default"), {"default", "unthrottled"})
     clean_catalog, clean_probes, ids = [], [], set()
     for entry, probe in zip(catalog, probes):
         if not isinstance(entry, dict) or not isinstance(probe, dict):
@@ -109,6 +110,7 @@ def summarize_fingerprint(native):
                 or set(item["unchanged_from_baseline_contexts"]) - set(descriptor["contexts"])
                 or item["samples"] != item["status_counts"].get("MEASURED", 0)
                 or (not item["lattice_complete"] and item["persistence"] == "STABLE")
+                or (item["status"] == "PARTIAL" and (item["persistence"] == "STABLE" or item["cross_profile"] == "STABLE"))
                 or (conf["profiles_per_arm"] < 2 and item["cross_profile"] == "STABLE")):
             raise ValueError("Inconsistent fingerprint assessment")
         timing = probe.get("timing_ms", {})

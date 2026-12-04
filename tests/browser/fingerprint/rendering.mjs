@@ -104,7 +104,9 @@ export async function layout() {
     const range = document.createRange(); range.selectNodeContents(node);
     const values = [...range.getClientRects()].map(r => [r.x, r.y, r.width, r.height]);
     const box = node.getBoundingClientRect();
-    return {value: {values, box: [box.x, box.y, box.width, box.height]}, positive: box.width > 0 && values.length > 0};
+    return {value: {values, box: [box.x, box.y, box.width, box.height]}, positive: box.width > 0 && values.length > 0,
+      control_facts: {document_visible: document.visibilityState === "visible", document_focused: document.hasFocus(),
+        frame_width_positive: innerWidth > 0, body_connected: document.body.isConnected, rects_present: values.length > 0, box_positive: box.width > 0}};
   } finally { node.remove(); }
 }
 
@@ -114,6 +116,8 @@ export async function svg() {
   svg.append(path); document.body.append(svg);
   try {
     const length = path.getTotalLength(), points = [0, .13, .37, .71, 1].map(t => { const p = path.getPointAtLength(length * t); return [p.x, p.y]; });
-    const box = path.getBBox(); return {value: {length, points, box: [box.x, box.y, box.width, box.height]}, positive: length > 0 && box.width > 0};
+    const box = path.getBBox(); return {value: {length, points, box: [box.x, box.y, box.width, box.height]}, positive: length > 0 && box.width > 0,
+      control_facts: {document_visible: document.visibilityState === "visible", document_focused: document.hasFocus(),
+        frame_width_positive: innerWidth > 0, body_connected: document.body.isConnected, path_positive: length > 0, box_positive: box.width > 0}};
   } finally { svg.remove(); }
 }
