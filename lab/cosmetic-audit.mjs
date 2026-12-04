@@ -1,0 +1,212 @@
+#!/usr/bin/env node
+// Run separately from the real-sites lane, using its unchanged loader and Chrome setup.
+//   node lab/cosmetic-audit.mjs --out DIR --extension DIR/chrome --phase before
+//   node lab/cosmetic-audit.mjs --out DIR --extension DIR/chrome --phase after
+// The before phase fixes the EasyList snapshot and exact detail URL; both phases are resumable.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {fileURLToPath} from "node:url";
+import {registerHooks, createRequire} from "node:module";
+import {execFileSync} from "node:child_process";
+import {DEFAULT_CHROME, sleep, removeProfile, withInspection} from "./cosmetic/cdp.mjs";
+import {reference} from "./cosmetic/reference.mjs";
+import {detailLinks, installProbe} from "./cosmetic/dom.mjs";
+import {FILTER_LISTS, readCachedFilter} from "../scripts/build-browser.mjs";
+const require = createRequire(import.meta.url);
+const {siteOf} = require("../browser/core/hosts.js");
+
+// The shared loader presently has no after-load callback. Redirect just its import of
+// the existing CDP driver to an audit adapter; every other import/caller is unchanged.
+// Scoped to this process, removed immediately after import, no shared file edits.
+const real = new URL("./lib/realsites.mjs", import.meta.url).href;
+const adapter = new URL("./cosmetic/cdp.mjs", import.meta.url).href;
+const hooks = registerHooks({resolve(specifier, context, next) {
+  if (context.parentURL === real && specifier === "../../tests/browser/cdp.mjs") return {url: adapter, shortCircuit: true};
+  return next(specifier, context);
+}});
+const {loadRealSite, SAMPLE, freeGB} = await import(real);
+hooks.deregister();
+const sample = JSON.parse(fs.readFileSync(SAMPLE, "utf8"));
+
+export function pickDetail(links, home, category) {
+  const origin = new URL(home), party = siteOf(origin.hostname);
+  const scored = [];
+  for (const x of links || []) {
+    let u; try { u = new URL(x.href); } catch { continue; }
+    if (u.protocol !== "https:" || u.username || u.password || siteOf(u.hostname) !== party || !u.pathname || u.href === home) continue;
+    const p = u.pathname, low = p.toLowerCase();
+    if (/\/(?:login|signin|sign-in|register|account|cart|checkout|basket|subscribe|subscription|privacy|terms|help|support|about|contact|advertis(?:e|ing)|settings|search|jobs|careers|preferences|consent|accessibility)(?:\/|$)/.test(low) || /\.(?:pdf|zip|mp4|jpg|png|gif)$/.test(low)) continue;
+    const publicQuery = u.hostname.endsWith("youtube.com") && p === "/watch" && /^[\w-]{11}$/.test(u.searchParams.get("v") || "") ? `?v=${u.searchParams.get("v")}` : "";
+    u.search = publicQuery; u.hash = "";
+    if (p === "/" || u.href === home) continue;
+    const slug = p.split("/").filter(Boolean).at(-1) || "", parts = p.split("/").filter(Boolean).length;
+    let signal = 0;
+    if (category === "shopping") {
+      if (/\/(?:dp|gp\/product|ip|p|itm|listing|product|products|sku|site)\//i.test(p) && /\d/.test(p)) signal = 120;
+      else if (/\/(?:product|products|listing)\//i.test(p) && slug.length >= 10) signal = 95;
+      else continue;
+    } else if (category === "weather") {
+      if (/\/(?:weather\/today|forecast|local|weather-forecast|hourly|10day|daily-weather-forecast|weather)\//i.test(p)) signal = 110;
+      else if (slug.length >= 5 && parts >= 3) signal = 30;
+      else continue;
+    } else if (category === "social" || category === "video") {
+      if (publicQuery || /\/(?:comments|post|posts|status|watch|video|videos|title|pin|shorts|questions|clips)\//i.test(p)) signal = 120;
+      else if (parts >= 2 && slug.length >= 10) signal = 35;
+      else continue;
+    } else if (category === "reference") {
+      if (/^\/wiki\/(?![^/]*:).+/.test(p)) signal = 115;
+      else continue;
+    } else {
+      if (/\/(?:article|articles|story|stories|recipe|recipes|news\/article|id|read)\//i.test(p) || /\/20\d\d\/\d\d\//.test(p)) signal = 120;
+      else if (slug.length >= 22 && (slug.match(/-/g) || []).length >= 2) signal = 90;
+      else if (parts >= 2 && slug.length >= 14 && /\d/.test(slug)) signal = 55;
+      else continue;
+    }
+    scored.push({href: u.href, score: signal + (x.main ? 12 : 0) + Math.min(x.text || 0, 100) / 10});
+  }
+  scored.sort((a, b) => b.score - a.score);
+  return scored[0]?.href || null;
+}
+
+function args(argv) {
+  const opt = {phase: "before", chrome: DEFAULT_CHROME, out: null, extension: null, first: 1, last: sample.sites.length, settle: 4500, retry: false};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--retry") { opt.retry = true; continue; }
+    const v = argv[++i]; if (v == null) throw new Error(`${a} needs a value`);
+    if (["--out", "--extension", "--chrome", "--phase"].includes(a)) opt[a.slice(2)] = v;
+    else if (["--first", "--last", "--settle"].includes(a)) opt[a.slice(2)] = Number(v);
+    else throw new Error(`unknown option ${a}`);
+  }
+  if (!opt.out || !opt.extension || !["before", "after"].includes(opt.phase) || !Number.isInteger(opt.first) || !Number.isInteger(opt.last) || opt.first < 1 || opt.last > sample.sites.length || opt.first > opt.last || !(opt.settle >= 1000 && opt.settle <= 15000)) throw new Error("need --out DIR --extension DIR/chrome [--phase before|after] [--first N --last N] [--retry]");
+  opt.out = path.resolve(opt.out); opt.extension = path.resolve(opt.extension);
+  if (!fs.existsSync(path.join(opt.extension, "manifest.json"))) throw new Error("extension needs an unpacked Chrome build");
+  return opt;
+}
+
+function writeTable(out, record) {
+  const rows = [], arms = ["chrome", "standard-before", "standard-after"];
+  const fields = ["status", "ads", "placeholders", "overlays", "text", "main_text", "nav", "search", "sign_in", "cart", "bottom"];
+  const safe = v => String(v ?? "").replace(/[\t\r\n]/g, " ");
+  rows.push(["site", "page", "url", ...arms.flatMap(a => fields.map(f => `${a}_${f}`))].join("\t"));
+  for (const s of record.sites) for (const type of ["home", "detail"]) {
+    const p = s[type];
+    const data = arms.flatMap(a => {
+      const c = p.configs[a];
+      if (!c) return [p.url ? "not measured" : "no public detail found", ...Array(fields.length - 1).fill("")];
+      const bad = c.error || c.refused || c.auditError;
+      if (bad) return [bad, ...Array(fields.length - 1).fill("")];
+      const d = c.audit, t = d.settledTop || d.bottom || d.top;
+      return [d.bottomReached ? "ok" : "scroll incomplete", d.ad, d.placeholder, d.overlay, t.text, t.mainText, t.nav, t.search, t.signIn, t.cart, d.bottomReached ? "yes" : "no"];
+    });
+    rows.push([new URL(s.home.url).hostname, type, p.url || "", ...data].map(safe).join("\t"));
+  }
+  fs.writeFileSync(path.join(out, "per-page.tsv"), rows.join("\n") + "\n", {mode: 0o600});
+  const report = path.join(out, "audit.json"), tmp = `${report}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(record, null, 2) + "\n", {mode: 0o600}); fs.renameSync(tmp, report);
+}
+
+async function inspectPage(browser, page, failures, ref, shotBase, discover) {
+  const {frameTree} = await browser.cdp("Page.getFrameTree", {}, page);
+  const {executionContextId} = await browser.cdp("Page.createIsolatedWorld", {frameId: frameTree.frame.id, worldName: "egress-cosmetic-audit"}, page);
+  const evalPage = async expression => {
+    const r = await browser.cdp("Runtime.evaluate", {expression, contextId: executionContextId, awaitPromise: true, returnByValue: true}, page);
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.text || "DOM probe failed");
+    return r.result.value;
+  };
+  const href = await evalPage("location.href");
+  const photo = async key => {
+    const r = await browser.cdp("Page.captureScreenshot", {format: "jpeg", quality: 65, captureBeyondViewport: false}, page);
+    if (r.data) fs.writeFileSync(`${shotBase}-${key}.jpg`, Buffer.from(r.data, "base64"), {mode: 0o600});
+  };
+  await photo("initial").catch(() => {});
+  if (!/^https?:/.test(href)) throw new Error("Page did not render a public HTTP(S) document");
+  const props = ref.forPage(href);
+  await evalPage(`(${installProbe.toString()})(${JSON.stringify({...props, hosts: ref.hosts, failures: [...failures]})})`);
+  const scan = () => evalPage(`__egCosmeticAudit.scan(${JSON.stringify([...failures])})`);
+  const top = await scan();
+  const detail = discover ? pickDetail(await evalPage(`(${detailLinks.toString()})()`), href, discover) : null;
+  // Visit progressively so lazy ads have a chance to appear; scan all laid-out boxes at
+  // intervals (including content below the fold). Infinite feeds are marked incomplete.
+  let prior = top, bottomReached = false, stable = 0, scrolls = 0;
+  for (; scrolls < 40; scrolls++) {
+    const next = await evalPage(`(() => { scrollBy(0, Math.max(200, Math.floor(innerHeight * .88))); return true; })()`);
+    if (!next) break;
+    await sleep(180);
+    const state = await evalPage("({y: Math.round(scrollY), height: document.scrollingElement?.scrollHeight || 0, viewport: innerHeight})");
+    if ((scrolls + 1) % 6 === 0) await scan();
+    if (state.y + state.viewport >= state.height - 3 && state.height === prior.height) stable++; else stable = 0;
+    prior = state;
+    if (stable >= 2) { bottomReached = true; break; }
+  }
+  if (!bottomReached) { await evalPage("scrollTo(0, document.scrollingElement?.scrollHeight || 0)"); await sleep(500); }
+  await sleep(650);
+  const bottom = await scan();
+  bottomReached = !bottom.scrollLocked && (bottomReached || (bottom.y + bottom.viewport >= bottom.height - 3 && bottom.height === prior.height));
+  await photo("bottom").catch(() => {});
+  // Return to the top for comparison after lazy hydration has had its chance.
+  await evalPage("scrollTo(0, 0)"); await sleep(450);
+  const settledTop = await scan();
+  await photo("top").catch(() => {});
+  const summary = await evalPage("__egCosmeticAudit.summary()");
+  return {...summary, top, bottom, settledTop, bottomReached, scrolls, detail};
+}
+
+async function run() {
+  const opt = args(process.argv.slice(2));
+  fs.mkdirSync(opt.out, {recursive: true, mode: 0o700});
+  const profileDir = path.join(opt.out, "profiles"), shots = path.join(opt.out, "shots");
+  for (const dir of [profileDir, shots]) fs.mkdirSync(dir, {recursive: true, mode: 0o700});
+  const frozen = path.join(opt.out, "easylist.txt"), file = path.join(opt.out, "audit.json");
+  if (!fs.existsSync(frozen)) {
+    if (opt.phase === "after") throw new Error("run baseline first");
+    const filters = path.join(process.env.EGRESS_GUARD_DATA || path.join(os.homedir(), "Library/Application Support/Egress Guard/data"), "browser-filters");
+    const entry = readCachedFilter(filters, FILTER_LISTS.find(f => f.id === "easylist"));
+    fs.writeFileSync(frozen, entry.body, {mode: 0o600});
+  }
+  const ref = reference(fs.readFileSync(frozen, "utf8"));
+  const build = path.resolve(opt.extension);
+  const record = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {
+    schema: 1, sampleDate: sample.date, started: new Date().toISOString(), builds: {}, sites: sample.sites.map(s => ({category: s.category, home: {url: s.url, configs: {}}, detail: {url: null, configs: {}}}))};
+  if (record.sampleDate !== sample.date || JSON.stringify(record.sites.map(s => s.home.url)) !== JSON.stringify(sample.sites.map(s => s.url))) throw new Error("baseline used another real-sites sample");
+  if (record.builds[opt.phase] && record.builds[opt.phase].path !== build) throw new Error(`resume ${opt.phase} with its original companion path`);
+  record.builds[opt.phase] ||= {path: build, head: execFileSync("git", ["rev-parse", "HEAD"], {encoding: "utf8"}).trim()};
+  const failed = c => !c || c.error || c.auditError || c.refused || !c.audit?.bottomReached;
+  let failures = 0, stopping = false;
+  for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => { stopping = true; });
+  const visit = async (i, s, type, arm) => {
+    const p = s[type];
+    if (stopping) return false;
+    if (!p.url || (p.configs[arm] && !(opt.retry && failed(p.configs[arm])))) return true;
+    if (freeGB(opt.out) < 5) { console.log("Stopping: under 5 GB free"); return false; }
+    const profile = fs.mkdtempSync(path.join(profileDir, "site-"));
+    const shot = path.join(shots, `${String(i + 1).padStart(2, "0")}-${new URL(s.home.url).hostname.replace(/^www\./, "")}-${type}-${arm}`);
+    let c;
+    try {
+      const {result, audit, auditError} = await withInspection(loadRealSite, {chrome: opt.chrome, profile, url: p.url, extension: arm === "chrome" ? null : build, level: arm === "chrome" ? null : "standard", settleMs: opt.settle},
+        (browser, page, failedRequests) => inspectPage(browser, page, failedRequests, ref, shot, type === "home" ? s.category : null));
+      c = {status: result.status, finalHost: result.finalHost, refused: result.refused, loadMs: result.loadMs, view: result.view, audit, auditError};
+    } catch (error) { c = {error: String(error.message || error).slice(0, 200)}; }
+    finally { if (!await removeProfile(profile)) console.log("A closed audit profile could not yet be removed"); }
+    p.configs[arm] = c;
+    failures = c.error ? failures + 1 : 0;
+    writeTable(opt.out, record);
+    console.log(`${i + 1}/${sample.sites.length} ${new URL(s.home.url).hostname} ${type} ${arm}: ${c.error || c.refused || c.auditError || `${c.audit.ad} ads, ${c.audit.placeholder} gaps, ${c.audit.overlay} overlays`}`);
+    if (failures >= 3) { console.log("Stopping: three consecutive browser/loader errors; resume with --retry"); return false; }
+    return true;
+  };
+  outer: for (let i = opt.first - 1; i < opt.last; i++) {
+    const s = record.sites[i], arms = opt.phase === "before" ? (i % 2 ? ["standard-before", "chrome"] : ["chrome", "standard-before"]) : ["standard-after"];
+    for (const arm of arms) if (!await visit(i, s, "home", arm)) break outer;
+    if (opt.phase === "before" && !s.detail.url) {
+      const candidates = [s.home.configs.chrome, s.home.configs["standard-before"]];
+      s.detail.url = candidates.find(c => c && !c.refused && !c.error && !c.auditError && c.audit?.detail)?.audit.detail || null;
+      writeTable(opt.out, record);
+    }
+    for (const arm of arms) if (!await visit(i, s, "detail", arm)) break outer;
+  }
+  writeTable(opt.out, record);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await run();
