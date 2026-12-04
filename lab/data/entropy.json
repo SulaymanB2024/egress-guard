@@ -1,0 +1,78 @@
+{
+  "about": "Published population entropy per fingerprint attribute, in bits. An attribute missing here has unknown entropy and is reported as unknown, never guessed. Attributes in one group are near-redundant (the same underlying fact read different ways), so only the largest value in a group is counted. Every number was read from the cited paper; A21 bits are derived from its printed normalized entropy with the paper's own formula (bits = normalized entropy x 21.983).",
+  "sources": {
+    "A21": {
+      "cite": "Andriamilanto, Allard, Le Guelvouit, Garel. A Large-scale Empirical Analysis of Browser Fingerprints Properties for Web Authentication. ACM Transactions on the Web 16(1), 2021. doi:10.1145/3478026",
+      "url": "https://arxiv.org/pdf/2006.09511",
+      "population": "4,145,408 fingerprints from 1,989,365 browsers, one French website, Dec 2016 to Jun 2017",
+      "table": "Appendix E, Table 16 (normalized entropy)"
+    },
+    "GB18": {
+      "cite": "Gomez-Boix, Laperdrix, Baudry. Hiding in the Crowd: an Analysis of the Effectiveness of Browser Fingerprinting at Large Scale. WWW 2018",
+      "url": "https://hal.inria.fr/hal-01718234/document",
+      "population": "2,067,942 fingerprints, one top-15 French website, Dec 2016 to Jun 2017",
+      "table": "Table 3, 'This dataset' column (bits)"
+    },
+    "AMI16": {
+      "cite": "Laperdrix, Rudametkin, Baudry. Beauty and the Beast: Diverting modern web browsers to build unique browser fingerprints. IEEE S&P 2016 (AmIUnique), as tabulated in GB18 Table 3",
+      "url": "https://hal.inria.fr/hal-01718234/document",
+      "population": "118,934 fingerprints from AmIUnique visitors worldwide, Nov 2014 to Feb 2015",
+      "table": "GB18 Table 3, 'AmIUnique' column (bits)"
+    },
+    "E10": {
+      "cite": "Eckersley. How Unique Is Your Web Browser? PETS 2010 (Panopticlick)",
+      "url": "https://coveryourtracks.eff.org/static/browser-uniqueness.pdf",
+      "population": "470,161 browsers, Panopticlick visitors, Jan to Feb 2010",
+      "table": "Appendix Table 2 (mean surprisal, bits)"
+    }
+  },
+  "attributes": {
+    "navigator.userAgent": {"bits": 8.66, "source": "A21", "row": "N.userAgent 0.394", "group": "user-agent", "caveat": "Measured before Chrome's 2022-23 User-Agent reduction; likely overstates Chrome today."},
+    "navigator.appVersion": {"bits": 7.52, "source": "A21", "row": "N.appVersion 0.342", "group": "user-agent"},
+    "http.userAgent": {"bits": 7.69, "source": "A21", "row": "User-Agent HTTP header 0.350", "group": "user-agent"},
+    "navigator.platform": {"bits": 1.49, "source": "A21", "row": "N.platform 0.068", "group": "platform"},
+    "navigator.vendor": {"bits": 1.41, "source": "A21", "row": "N.vendor 0.064", "group": "user-agent"},
+    "navigator.productSub": {"bits": 1.47, "source": "A21", "row": "N.productSub 0.067", "group": "user-agent"},
+    "navigator.language": {"bits": 1.45, "source": "A21", "row": "N.language 0.066", "group": "language"},
+    "navigator.languages": {"bits": 2.07, "source": "A21", "row": "N.languages 0.094", "group": "language"},
+    "http.acceptLanguage": {"bits": 5.918, "source": "AMI16", "row": "Content language", "group": "language", "caveat": "Worldwide sample; the French datasets (2.7 bits) understate language diversity."},
+    "locale.dateTimeFormat": {"bits": 3.39, "source": "A21", "row": "Intl.DateTimeFormat().resolvedOptions() 0.154", "group": "language"},
+    "locale.intlLocales": {"bits": 2.13, "source": "A21", "row": "Intl.Collator().resolvedOptions() 0.097", "group": "language"},
+    "navigator.hardwareConcurrency": {"bits": 1.89, "source": "A21", "row": "N.hardwareConcurrency 0.086", "group": "hardwareConcurrency"},
+    "navigator.maxTouchPoints": {"bits": 2.15, "source": "A21", "row": "N.maxTouchPoints 0.098", "group": "touch"},
+    "navigator.cookieEnabled": {"bits": 0, "source": "A21", "row": "N.cookieEnabled 0.000", "group": "cookieEnabled"},
+    "navigator.doNotTrack": {"bits": 1.87, "source": "A21", "row": "doNotTrack 0.085", "group": "dnt"},
+    "http.dnt": {"bits": 1.87, "source": "A21", "row": "doNotTrack 0.085", "group": "dnt"},
+    "locale.timeZone": {"bits": 3.338, "source": "AMI16", "row": "Timezone", "group": "timezone", "caveat": "Published for the UTC offset; the time-zone name carries at least as much. Worldwide sample; the French datasets (0.2 bits) understate it."},
+    "locale.timezoneOffsets": {"bits": 3.04, "source": "E10", "row": "timezone", "group": "timezone"},
+    "display.screen": {"bits": 4.847, "source": "GB18", "row": "Screen resolution", "group": "screen"},
+    "display.availableScreen": {"bits": 5.89, "source": "A21", "row": "S.availHeight 0.268", "group": "screen"},
+    "display.devicePixelRatio": {"bits": 2.26, "source": "A21", "row": "W.devicePixelRatio 0.103", "group": "devicePixelRatio"},
+    "display.innerSize": {"bits": 8.53, "source": "A21", "row": "W.innerHeight 0.388", "group": "window", "caveat": "Depends on the window size, which changes whenever the window is resized."},
+    "display.outerSize": {"bits": 7.19, "source": "A21", "row": "W.outerHeight 0.327", "group": "window"},
+    "display.screenOrientation": {"bits": 2.35, "source": "A21", "row": "S.orientation.type 0.107", "group": "screen"},
+    "engine.math": {"bits": 1.91, "source": "A21", "row": "M.tan(-1e300) 0.087, the most variable Math row", "group": "math"},
+    "canvas.image": {"bits": 9.23, "source": "A21", "row": "Designed HTML5 canvas (PNG) 0.420", "group": "canvas"},
+    "canvas.pixels": {"bits": 9.23, "source": "A21", "row": "Designed HTML5 canvas (PNG) 0.420", "group": "canvas"},
+    "canvas.domRect": {"bits": 6.18, "source": "A21", "row": "Width of first bounding box 0.281", "group": "layout"},
+    "gpu.unmaskedRenderer": {"bits": 5.89, "source": "A21", "row": "WebGL renderer (unmasked) 0.268", "group": "gpu"},
+    "gpu.unmaskedVendor": {"bits": 2.53, "source": "A21", "row": "WebGL vendor (unmasked) 0.115", "group": "gpu"},
+    "gpu.renderer": {"bits": 1.96, "source": "A21", "row": "WG.RENDERER 0.089", "group": "gpu"},
+    "gpu.vendor": {"bits": 1.76, "source": "A21", "row": "WG.VENDOR 0.080", "group": "gpu"},
+    "gpu.version": {"bits": 2.26, "source": "A21", "row": "WG.SHADING_LANGUAGE_VERSION 0.103", "group": "gpu"},
+    "gpu.extensions": {"bits": 4.59, "source": "A21", "row": "WG.getSupportedExtensions() 0.209", "group": "gpu"},
+    "gpu.precision": {"bits": 1.56, "source": "A21", "row": "WebGL precision format 0.071", "group": "gpu"},
+    "gpu.image": {"bits": 5.78, "source": "A21", "row": "Designed WebGL canvas 0.263", "group": "gpu"},
+    "audio.samples": {"bits": 3.36, "source": "A21", "row": "Audio FP simple 0.153", "group": "audio"},
+    "audio.compressorSum": {"bits": 3.36, "source": "A21", "row": "Audio FP simple 0.153", "group": "audio"},
+    "fonts.installed": {"bits": 6.70, "source": "A21", "row": "Presence of fonts (JavaScript probing) 0.305", "group": "fonts"},
+    "devices.speechVoices": {"bits": 4.48, "source": "A21", "row": "List of speech synthesis voices 0.204", "group": "speech"},
+    "devices.mediaConstraints": {"bits": 1.98, "source": "A21", "row": "mediaDevices.getSupportedConstraints() 0.090", "group": "mediaConstraints"},
+    "devices.codecs": {"bits": 2.90, "source": "A21", "row": "Support of streaming codecs 0.132, the largest codec row", "group": "codecs"},
+    "devices.notificationPermission": {"bits": 0.95, "source": "A21", "row": "W.Notification.permission 0.043", "group": "notificationPermission"},
+    "devices.adBlockDetected": {"bits": 0.045, "source": "GB18", "row": "Ad blocker", "group": "adBlock", "caveat": "General-audience site; among privacy-minded visitors (AmIUnique) it was 0.995 bits."},
+    "http.accept": {"bits": 0.729, "source": "GB18", "row": "Accept", "group": "accept"},
+    "http.acceptEncoding": {"bits": 0.382, "source": "GB18", "row": "Content encoding", "group": "acceptEncoding"},
+    "http.headerOrder": {"bits": 1.783, "source": "GB18", "row": "List of HTTP headers", "group": "headers"}
+  }
+}
