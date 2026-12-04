@@ -30,11 +30,29 @@ test("the plan sets the persona natively on the page and the user agent in worke
   const {page, worker} = Shield.plan(real);
   const byName = Object.fromEntries(page);
   assert.equal(byName["Emulation.setUserAgentOverride"].userAgent, real.userAgent, "the user agent string is Chrome's own");
-  assert.equal(byName["Emulation.setUserAgentOverride"].acceptLanguage, "en-US,en;q=0.9");
-  assert.equal(byName["Emulation.setHardwareConcurrencyOverride"].hardwareConcurrency, 8);
+  assert.equal(byName["Emulation.setUserAgentOverride"].acceptLanguage, undefined, "Accept-Language stays Chrome's own");
+  assert.equal(byName["Emulation.setHardwareConcurrencyOverride"], undefined, "the CPU count is drawn per site");
   assert.equal(byName["Emulation.setDeviceMetricsOverride"], undefined, "screen and viewport are drawn per site");
-  assert.deepEqual(worker.map(([m]) => m), ["Network.setUserAgentOverride", "Emulation.setHardwareConcurrencyOverride"]);
+  assert.deepEqual(worker.map(([m]) => m), ["Network.setUserAgentOverride"]);
   assert.deepEqual(worker[0][1], byName["Emulation.setUserAgentOverride"], "workers tell the same story as the page");
+});
+
+test("each site sees an Apple-silicon CPU count, drawn per site and session, and its frames and workers see the same", () => {
+  const counts = new Set(Shield.MAC_CORES.map((c) => c.value));
+  const a = Shield.cores("news.example", "s1");
+  assert.ok(counts.has(a));
+  assert.equal(a, Shield.cores("news.example", "s1"), "one site, one session: one count");
+  const site = Shield.forSite("news.example", "s1", real);
+  const frames = Shield.forFrames("news.example", "s1");
+  assert.deepEqual(site.find(([m]) => m === "Emulation.setHardwareConcurrencyOverride"), frames[0], "the page and its workers agree");
+  assert.deepEqual(frames, [["Emulation.setHardwareConcurrencyOverride", {hardwareConcurrency: a}]]);
+  const seen = new Map();
+  for (let i = 0; i < 2000; i++) { const v = Shield.cores(`site${i}.example`, "s1"); seen.set(v, (seen.get(v) || 0) + 1); }
+  assert.deepEqual([...seen.keys()].sort((x, y) => x - y), [...counts].sort((x, y) => x - y), "every count is drawn");
+  assert.ok(seen.get(8) > seen.get(14), "the common count is drawn most");
+  let differ = 0;
+  for (let i = 0; i < 200; i++) if (Shield.cores(`site${i}.example`, "s1") !== Shield.cores(`site${i}.example`, "s2")) differ++;
+  assert.ok(differ > 100, `a new session redraws: ${differ} of 200 sites changed count`);
 });
 
 test("storage quota is drawn per site and per session from the plausible band", () => {
