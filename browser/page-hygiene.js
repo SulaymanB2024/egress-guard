@@ -1,11 +1,20 @@
-/* An identifier a page can hand to the next site, closed at document_start in the top frame.
+/* Two identifiers a page can hand to the next site, closed at document_start in the top frame.
  *   window.name  survives a script navigation from one site to another in Chrome (it is cleared only when the browsing
  *                context group changes). Firefox and Safari clear it on every cross-site navigation; so does this,
  *                when the page arrived from another site or from nowhere. A tab's first page keeps the name its
  *                opener gave it (window.open(url, name) must still find its popup).
- * Runs before any page script; no network, no storage. */
+ *   meta referrer  a page's own <meta name="referrer" content="unsafe-url"> sends its full address, path and query,
+ *                to every third party. The Referrer-Policy header is already fixed by a DNR rule; the meta tag is
+ *                rewritten here to Chrome's default, strict-origin-when-cross-origin, as the parser inserts it.
+ *                Chrome's preload scanner reads the tag from the network bytes and fetches the images and scripts
+ *                in the HTML with the page's policy before any extension code runs, so this covers what the page
+ *                fetches afterwards (script-made requests, frames, lazy images); Strict drops third-party image
+ *                and frame Referers outright.
+ * Runs before any page script; no network, no storage, and the observer stops at DOMContentLoaded. */
 (function (root) {
   "use strict";
+  const LEAKY = new Set(["unsafe-url", "always", "no-referrer-when-downgrade", "default", "origin-when-cross-origin", "origin-when-crossorigin"]);
+  const SAFE = "strict-origin-when-cross-origin";
 
   /** Whether the page that led here was another site (or there was none to name). */
   function arrivedCrossSite(referrer, here, siteOf) {
@@ -20,6 +29,34 @@
     return true;
   }
 
-  root.EGPageHygiene = Object.freeze({arrivedCrossSite, clearName});
-  if (root.document && root.EGHosts && root.top === root) clearName(root, (host) => root.EGHosts.siteOf(host));
+  function fixMeta(meta) {
+    if (String(meta.getAttribute("name") || "").trim().toLowerCase() !== "referrer") return false;
+    if (!LEAKY.has(String(meta.getAttribute("content") || "").trim().toLowerCase())) return false;
+    meta.setAttribute("content", SAFE);
+    return true;
+  }
+
+  function watchMeta(doc) {
+    for (const meta of doc.querySelectorAll("meta[name]")) fixMeta(meta);
+    const seen = (node) => {
+      if (node.nodeName === "META") fixMeta(node);
+      else if (node.querySelectorAll) for (const meta of node.querySelectorAll("meta[name]")) fixMeta(meta);
+    };
+    const observer = new root.MutationObserver((records) => {
+      for (const r of records) {
+        if (r.type === "attributes") { if (r.target.nodeName === "META") fixMeta(r.target); continue; }
+        for (const node of r.addedNodes) seen(node);
+      }
+    });
+    observer.observe(doc, {childList: true, subtree: true, attributes: true, attributeFilter: ["content", "name"]});
+    doc.addEventListener("DOMContentLoaded", () => observer.disconnect(), {once: true});
+    return observer;
+  }
+
+  root.EGPageHygiene = Object.freeze({LEAKY, SAFE, arrivedCrossSite, clearName, fixMeta, watchMeta});
+  if (root.document && root.EGHosts && root.top === root) {
+    const siteOf = (host) => root.EGHosts.siteOf(host);
+    clearName(root, siteOf);
+    watchMeta(root.document);
+  }
 })(globalThis);
