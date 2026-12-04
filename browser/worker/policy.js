@@ -13,7 +13,7 @@
    */
   function create({chrome: C, hosts, dnr, lists: LISTS, ownUrl: OWN, hardeningApi, store, learn, shared,
     ALARM, CONTINUE_MINUTES, CONTINUE_BASE, EMBED_BASE, PASS_BASE, PASS_MS,
-    loadGenericOff, loadModes, saveModes, loadPauses, savePauses, effectiveModes, crossesIsolation, retireNoise, isThreat, broadcastSite}) {
+    loadGenericOff, loadModes, saveModes, loadPauses, savePauses, effectiveModes, crossesIsolation, retireNoise, isThreat, broadcastSite, easing = null}) {
     const {learnerApi, tiersApi, decoApi, LEARNED_URLS, LEARNED_BASE, DECORATION_BASE, URL_OVERRIDE_BASE, urlIndex, learnerLoaded} = learn;
     // What the last reconcile compiled, for naming the rule behind a block (the blocked log reads these).
     let sources = {};                 // dynamic rule id -> store id
@@ -29,6 +29,7 @@
     const RECOVERY_ALARM = "eg-reconcile";
     const ENDPOINT_BASE = 400000;
     const PERSISTENT_ALLOW_BASE = 600000;
+    const EASE_BASE = 700000;         // curated rules eased on one site after they broke it (worker/easing.js)
     const MAX_GRANTS = 500;
     // Bounded, in-memory navigation prewarming, never a persistent visit history.
     // The registered dynamic policy/receipt can retain a site until reconciliation;
@@ -473,7 +474,11 @@
       const hardeningRules = hardeningApi ? hardeningApi.compile({enabled: hardening.enabled, priority: dnr.PRIORITY.clientHints}) : [];
       const learnedRules = learnerApi ? await compileLearned() : [];
       await reconcileLearnedRulesets();
-      const wantedDynamic = [...compiled.rules, ...siteModes.rules, ...hardeningRules, ...learnedRules];
+      // Eased rules stand only where the curated lists are what blocks: a site on Strict, No scripts or Isolation blocks
+      // by its own rules (priority 7), which an eased allow would otherwise lift.
+      const listsOnly = (site) => ["standard", "relaxed"].includes(requestedModes.sites[site] || requestedModes.defaultMode || "standard");
+      const easedRules = easing ? (await easing.loaded, easing.compile({firstId: EASE_BASE, now, only: listsOnly})) : [];
+      const wantedDynamic = [...compiled.rules, ...siteModes.rules, ...hardeningRules, ...learnedRules, ...easedRules];
       const wantedSession = [...grants.flatMap(rulesForGrant), ...persistent.rules, ...endpointRules];
       const snapshot = {schema: 2, epoch: EPOCH, modes: clone(shared.modes), effectiveModes: requestedModes, pauses: clone(shared.pauses), rules: store.snapshot(), topSites,
         preparationSchema: 1, preparationHold: siteModes.preparationHold, preparedSites: siteModes.preparedSites, privacyHardening: clone(hardening)};
@@ -498,7 +503,8 @@
       policy.dynamicRevision = revision; policy.appliedRevision = null;
       policy.topPartyCoverage = siteModes.preparationHold ? "closed-until-prepared" : "explicit-top-sites";
       sources = compiled.sources; modeKinds = {...siteModes.kinds, ...Object.fromEntries(hardeningRules.map(rule => [rule.id, "client-hints"])),
-        ...Object.fromEntries(learnedRules.map((rule) => [rule.id, rule.action.type !== "block" ? null : rule.id >= URL_OVERRIDE_BASE ? "learned-browser-T2" : "learned"]))};
+        ...Object.fromEntries(learnedRules.map((rule) => [rule.id, rule.action.type !== "block" ? null : rule.id >= URL_OVERRIDE_BASE ? "learned-browser-T2" : "learned"])),
+        ...Object.fromEntries(easedRules.map((rule) => [rule.id, null]))};
       decorationIds = new Set(learnedRules.filter((rule) => rule.id >= DECORATION_BASE && rule.id < URL_OVERRIDE_BASE).map((rule) => rule.id));
       allowIds = new Set(compiled.rules.filter((r) => r.action.type !== "block").map((r) => r.id));
 
