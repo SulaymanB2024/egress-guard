@@ -15,7 +15,10 @@ fs.mkdirSync(cache, {recursive: true});
 const work = fs.mkdtempSync(path.join(cache, "cosmetic-native-")), profile = path.join(work, "profile");
 fs.mkdirSync(profile); stockProfile(profile);
 const text = [
-  "site-a.test#?#.paid-card:has(> .label:has-text(/^Sponsored$/))",
+  // A synthetic disclosure isolates list execution from the separate native
+  // paid-placement classifier, which legitimately hides "Sponsored" on both
+  // sites even without a scoped procedural rule.
+  "site-a.test#?#.paid-card:has(> .label:has-text(/^Fixture disclosure$/))",
   "site-a.test#?#.badge:has-text(Ad label):upward(.offer):remove()",
   "site-a.test#?#.fixed-card:matches-css(position: fixed):has-text(Advertisement)",
   "##.ambiguous",
@@ -27,7 +30,7 @@ build({out, lists: loadLists(path.join(here, "fixtures/feeds"), {allowSmall: tru
 const markup = `<!doctype html><title>Cosmetic native fixture</title>
 <header><nav><a id="nav" class="ambiguous" href="/news">News</a></nav></header>
 <main id="main"><h1>Article stays</h1>
-<div class="paid-card" id="paid"><span class="label" id="label">Sponsored</span><a href="/ad">Offer</a></div>
+<div class="paid-card" id="paid"><span class="label" id="label">Fixture disclosure</span><a href="/ad">Offer</a></div>
 <div class="paid-card" id="organic"><span class="label">Editorial</span><a href="/story">Story</a></div>
 <div class="offer" id="upward"><span class="badge">Ad label</span>Paid placement</div>
 <div class="offer" id="checkout"><span class="badge">Ad label</span><form><button>Checkout</button></form></div>
