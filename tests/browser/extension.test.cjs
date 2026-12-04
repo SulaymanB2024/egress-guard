@@ -80,6 +80,7 @@ test("extension source has no HTML injection, eval or unapproved browser network
       .replace("fetch(HEALTH_URL, {credentials: \"omit\"", "ASK_GUARD_IDENTITY(");
     // The consent rules shipped in the package (vendor/autoconsent/compact-rules.json), read from the extension itself.
     if (path.relative(path.join(root, "browser"), file) === path.join("worker", "consent.js")) code = code.replace('fetch(ownUrl + "vendor/autoconsent/compact-rules.json")', "OWN_CONSENT_RULES");
+    if (path.relative(path.join(root, "browser"), file) === path.join("worker", "imported-cosmetic.js")) code = code.replace("fetch(C.runtime.getURL(FILE))", "OWN_COSMETIC_RULES");
     // Ban the network API identifier, not a local option such as includeWebSockets.
     for (const banned of [/innerHTML/, /outerHTML/, /insertAdjacentHTML/, /document\.write/, /\beval\s*\(/, /new Function/, /\bfetch\s*\(/, /XMLHttpRequest/, /\bWebSocket\b/, /sendBeacon/, /importScripts/, /setTimeout\(\s*["'`]/, /\bon[a-z]+\s*=\s*["']/]) {
       assert.doesNotMatch(code, banned, `${path.relative(root, file)} contains ${banned}`);

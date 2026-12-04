@@ -48,7 +48,8 @@
   let revealed = new WeakSet();        // shown by the user for this page load
   const protectedHits = new Set();     // rule ids that matched protected structure
   const overbroad = new Set();         // rule ids matching more than MAX_PER_RULE elements
-  let indexed = null, importedPolicy = null;
+  let indexed = null, importedPolicy = null, hostScoped = null;
+  const validScoped = (r) => r && r.kind === "cosmetic" && r.source === "scoped" && typeof r.selector === "string" && typeof r.id === "string";
   const genericCounts = new Map(), genericLimits = new Set();
   let genericVisited = 0;
   let pick = null, toast = null;
@@ -167,7 +168,10 @@
     const host = root.location && root.location.hostname || site;
     indexed = generic && generic.genericIndex ? generic.genericIndex(host, currentHref()) : null;
     importedPolicy = indexed ? indexed.policy : null;
-    scoped = generic && generic.scopedRules ? generic.scopedRules(host, undefined, 200, currentHref(), importedPolicy || undefined) : [];
+    // The worker sends this site's scoped rules with the page's rules; the page's own policy still decides whether
+    // they apply at this address. Without them (an older worker or a test), they are found in the page's data.
+    if (Array.isArray(hostScoped)) scoped = importedPolicy && importedPolicy.scoped ? hostScoped : [];
+    else scoped = generic && generic.scopedRules ? generic.scopedRules(host, undefined, 200, currentHref(), importedPolicy || undefined) : [];
     genericLimits.clear();
   }
   function noticeLocation() {
@@ -707,6 +711,7 @@
   }, true);
   const ready = B.runtime.sendMessage({type: "page-rules"}).then((reply) => {
     site = reply && reply.site ? reply.site : null;
+    hostScoped = reply && Array.isArray(reply.scoped) ? reply.scoped.filter(validScoped).slice(0, 200) : null;
     refreshImported();
     if (reply && reply.generic === false) setGeneric(false);
     const apply = () => setRules(reply && reply.rules);
