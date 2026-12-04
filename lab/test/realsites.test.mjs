@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {outcome, byHost, realSummary, referenceLists, queryNames, cookieNames, SAMPLE} from "../lib/realsites.mjs";
+import {outcome, byHost, realSummary, referenceLists, queryNames, cookieNames, redactPath, SAMPLE} from "../lib/realsites.mjs";
 import {realSection} from "../lib/report.mjs";
 
 test("the sample is dated, about sixty sites, each a home page with a category", () => {
@@ -35,7 +35,7 @@ test("requests group by host, with third parties by registrable domain and ident
   assert.deepEqual(Object.keys(hosts).sort(), ["px.tracker.example", "static.news.example", "www.news.example"]);
   assert.equal(hosts["static.news.example"].third, false);
   assert.deepEqual(hosts["px.tracker.example"], {party: "tracker.example", third: true, attempted: 3, reached: 1, extension: 1, network: 1, cancelled: 0, failed: 0, pending: 0,
-    id: 2, idReached: 1, idExtension: 1, idNames: {"query uid": 1}, types: {Image: 2, Ping: 1}});
+    id: 2, idReached: 1, idExtension: 1, idNames: {"query uid": 1}, idRequests: {"Image /p [query uid]": 1}, types: {Image: 2, Ping: 1}});
 });
 
 test("what made a request identifying is kept by name, never by value", () => {
@@ -45,6 +45,15 @@ test("what made a request identifying is kept by name, never by value", () => {
     {url: "https://sync.other.example/s?uid=a8Fj29dkLq0Zx", type: "XHR", cookie: ["sid"], responded: true}], "news.example");
   assert.deepEqual(hosts["sync.other.example"].idNames, {"cookie sid": 2, "query uid": 1});
   assert.doesNotMatch(JSON.stringify(hosts), /a8Fj29dkLq0Zx/);
+});
+
+test("an identifier request is kept as its type, a path with the variable segments starred, and names only", () => {
+  assert.equal(redactPath("https://c.paywall.example/xbuilder/experience/execute?aid=a8Fj29dkLq0Zx"), "/xbuilder/experience/execute");
+  assert.equal(redactPath("https://t.example/v2/12345678/a8Fj29dkLq0Zx/main.8f2c91ab.js"), "/v2/*/*/main.8f2c91ab.js");
+  const hosts = byHost([{url: "https://c.paywall.example/api/v3/a8Fj29dkLq0Zx?aid=Zq9kLm31PpQr7", type: "XHR", cookie: ["xbc"], responded: true},
+    {url: "https://c.paywall.example/api/v3/Qw8rTy21UiOp9?aid=Zq9kLm31PpQr7", type: "XHR", cookie: ["xbc"], responded: true}], "news.example");
+  assert.deepEqual(hosts["c.paywall.example"].idRequests, {"XHR /api/v3/* [query aid, cookie xbc]": 2});
+  assert.doesNotMatch(JSON.stringify(hosts), /a8Fj29dkLq0Zx|Zq9kLm31PpQr7/);
 });
 
 const host = (party, over = {}) => ({party, third: true, attempted: 1, reached: 1, extension: 0, network: 0, cancelled: 0, failed: 0, pending: 0, id: 0, idReached: 0, idExtension: 0, types: {}, ...over});
