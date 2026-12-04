@@ -9,7 +9,7 @@
 .week-hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); align-items: end; gap: var(--s6); }
 .week-lead { display: flex; flex-direction: column; gap: var(--s2); min-width: 0; }
 #week-blocked { overflow-wrap: anywhere; }
-.report-detail { max-width: 58ch; overflow-wrap: anywhere; }
+.report-detail { max-width: 58ch; overflow-wrap: anywhere; text-wrap: pretty; }
 .week-chart { min-width: 0; margin: 0; }
 .week-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--s2); margin-top: var(--s2); }
 .week-days li { min-width: 0; display: grid; grid-template-rows: auto 64px auto; gap: var(--s1); justify-items: center; text-align: center; }
