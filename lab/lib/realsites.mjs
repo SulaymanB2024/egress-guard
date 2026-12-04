@@ -13,7 +13,21 @@ import {setUpCompanion} from "./browser.mjs";
 
 const require = createRequire(import.meta.url);
 const {siteOf} = require("../../browser/core/hosts.js");
-const {queryIdentifiers, cookieIdentifies} = require("../../browser/core/learner.js");
+const {queryIdentifiers, cookieIdentifies, NEVER_LEARN} = require("../../browser/core/learner.js");
+
+/** Names, never values, of the query parameters whose value the companion judges an identifier. */
+export function queryNames(url) {
+  const values = new Set(queryIdentifiers(url));
+  if (!values.size) return [];
+  try { return [...new Set([...new URL(url).searchParams].filter(([, v]) => values.has(v)).map(([n]) => n))]; } catch { return []; }
+}
+/** Names, never values, of the cookies in a Cookie header that the companion judges identifying. */
+export function cookieNames(header) {
+  return [...new Set(String(header || "").split(";").slice(0, 64).map((pair) => pair.trim())
+    .filter((pair) => pair.indexOf("=") > 0 && cookieIdentifies(pair)).map((pair) => pair.slice(0, pair.indexOf("="))))];
+}
+// At most this many distinct identifier names are kept per host.
+const MAX_NAMES = 8;
 
 export const SAMPLE = new URL("../data/real-sites.json", import.meta.url);
 // Failures that mean this Mac's DNS filter or proxy refused the request, not the site or the companion.
@@ -43,12 +57,16 @@ export function byHost(requests, pageParty) {
     if (!/^https?:/.test(r.url)) continue;
     const party = siteOf(host) || host;
     const h = out[host] || (out[host] = {party, third: party !== pageParty, attempted: 0, reached: 0, extension: 0, network: 0, cancelled: 0, failed: 0, pending: 0,
-      id: 0, idReached: 0, idExtension: 0, types: {}});
-    const end = outcome(r), id = queryIdentifiers(r.url).length > 0 || r.cookie;
+      id: 0, idReached: 0, idExtension: 0, idNames: {}, types: {}});
+    // r.cookie is the identifying cookies' names (older records and tests may give true).
+    const cookies = Array.isArray(r.cookie) ? r.cookie.map((n) => `cookie ${n}`) : r.cookie ? ["cookie"] : [];
+    const names = [...queryNames(r.url).map((n) => `query ${n}`), ...cookies];
+    const end = outcome(r), id = names.length > 0;
     h.attempted++;
     h[end]++;
     h.types[r.type] = (h.types[r.type] || 0) + 1;
     if (id) { h.id++; if (end === "reached") h.idReached++; if (end === "extension") h.idExtension++; }
+    if (end === "reached") for (const n of names) if (n in h.idNames || Object.keys(h.idNames).length < MAX_NAMES) h.idNames[n] = (h.idNames[n] || 0) + 1;
   }
   return out;
 }
@@ -88,13 +106,15 @@ export async function loadRealSite({chrome, profile, url, extension = null, leve
         if (!internal) hops.push({...prior, responded: true, status: p.redirectResponse.status});
       }
       requests.set(k, {url: p.request.url, type: p.type || "Other", main: session === page && p.type === "Document" && p.frameId === targetId,
-        cookie: prior?.pendingCookie === true, responded: false, error: null, status: null});
+        cookie: prior?.pendingCookie ? prior.cookie : null, responded: false, error: null, status: null});
     });
     on("Network.requestWillBeSentExtraInfo", (p, session) => {
       const r = requests.get(key(session, p.requestId));
       const header = Object.entries(p.headers || {}).find(([name]) => name.toLowerCase() === "cookie")?.[1];
-      if (r && cookieIdentifies(header)) r.cookie = true;
-      else if (!r && cookieIdentifies(header)) requests.set(key(session, p.requestId), {pendingCookie: true});
+      const names = cookieNames(header);
+      if (!names.length) return;
+      if (r) r.cookie = names;
+      else requests.set(key(session, p.requestId), {pendingCookie: true, cookie: names});
     });
     on("Network.responseReceived", (p, session) => {
       const r = requests.get(key(session, p.requestId));
@@ -194,8 +214,9 @@ export function realSummary(record, {base = "chrome", product = "standard", top 
         if (malware.has(host)) { t.malwareHosts++; if (h.reached) t.malwareReached++; }
         if (h.attempted >= LOOP) loops.push({url: site.url, config: n, host, attempts: h.attempted, blockedBy: h.extension ? "companion" : h.network ? "network filter" : null});
         if (n !== product) continue;
-        const p = parties.get(h.party) || {party: h.party, sites: new Set(), idReached: 0, extension: 0, listed: false};
+        const p = parties.get(h.party) || {party: h.party, sites: new Set(), idReached: 0, extension: 0, listed: false, names: {}};
         p.idReached += h.idReached; p.extension += h.extension; p.listed ||= ads.has(host);
+        for (const [k, v] of Object.entries(h.idNames || {})) p.names[k] = (p.names[k] || 0) + v;
         if (h.idReached) p.sites.add(site.url);
         parties.set(h.party, p);
         if (h.reached && ads.has(host)) listedReached.set(host, (listedReached.get(host) || 0) + 1);
@@ -208,8 +229,10 @@ export function realSummary(record, {base = "chrome", product = "standard", top 
   }
   rows.sort((a, b) => b[product].idHosts - a[product].idHosts || b[product].hostsReached - a[product].hostsReached || a.url.localeCompare(b.url));
   // Unlisted: the companion blocked nothing from the party on any site, and it still received identifiers on two or more.
-  const unlisted = [...parties.values()].filter((p) => p.extension === 0 && p.sites.size >= 2)
-    .map((p) => ({party: p.party, sites: p.sites.size, idReached: p.idReached, reference: p.listed}))
+  // Parties the learner never learns (bot checks, payments, sign-in, consent) are left out: they are not candidates.
+  const unlisted = [...parties.values()].filter((p) => p.extension === 0 && p.sites.size >= 2 && !NEVER_LEARN.has(p.party))
+    .map((p) => ({party: p.party, sites: p.sites.size, idReached: p.idReached, reference: p.listed,
+      names: Object.entries(p.names).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3).map(([n]) => n)}))
     .sort((a, b) => b.sites - a.sites || b.idReached - a.idReached || a.party.localeCompare(b.party)).slice(0, top);
   const ranked = (map) => [...map].map(([host, sites]) => ({host, sites})).sort((a, b) => b.sites - a.sites || a.host.localeCompare(b.host));
   return {date: record.sample?.date, started: record.started, chrome: record.chrome, settleMs: record.settleMs, lists: record.reference?.lists || {},
