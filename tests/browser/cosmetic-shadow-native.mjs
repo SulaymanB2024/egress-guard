@@ -1,0 +1,72 @@
+// Native qualification for the reviewed MSN open-component rules. Local fixture,
+// actual MV3 in disposable Chrome; no real MSN requests or personal profile.
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import {fileURLToPath} from "node:url";
+import {build, loadLists, FILTER_LISTS} from "../../scripts/build-browser.mjs";
+import {startServer} from "../../lab/lib/server.mjs";
+import {setUpCompanion} from "../../lab/lib/browser.mjs";
+import {launch, stockProfile, removeProfile, DEFAULT_CHROME, sleep} from "./cdp.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url)), cache = path.join(here, "../../.cache");
+fs.mkdirSync(cache, {recursive:true});
+const work = fs.mkdtempSync(path.join(cache,"cosmetic-shadow-native-")), profile=path.join(work,"profile"), dist=path.join(work,"dist");
+fs.mkdirSync(profile); stockProfile(profile);
+const text = "@@||msn.com/private^$elemhide\n##.fixture-unrelated-ad\n";
+const source = {...FILTER_LISTS.find(s=>s.id==="easylist"),name:"Synthetic shadow fixture",url:"fixture://cosmetic-shadow",
+  stale:false,version:"fixture",fetched_at:Date.now()/1000,sha256:crypto.createHash("sha256").update(text).digest("hex")};
+build({out:dist,lists:loadLists(path.join(here,"fixtures/feeds"),{allowSmall:true,allowMissing:true}),filters:{easylist:{text,source}}});
+const html = `<!doctype html><title>MSN component fixture</title><h1 id="main">Main story</h1><entry-point id="entry"></entry-point>
+<script>
+const entry=document.getElementById("entry").attachShadow({mode:"open"});
+entry.innerHTML='<div id="banner" class="ad-banner-wrapper">Advertisement</div><cs-responsive-feed-layout id="feed"></cs-responsive-feed-layout><me-stripe-tile id="paid"></me-stripe-tile><me-stripe-tile id="organic"></me-stripe-tile><nav id="nav"><me-stripe-tile id="nav-tile"></me-stripe-tile></nav><views-native-ad id="native"></views-native-ad>';
+const feed=entry.getElementById("feed").attachShadow({mode:"open"});
+feed.innerHTML='<cs-responsive-card id="displayAdCard"></cs-responsive-card><cs-responsive-card id="nativead-river-1"></cs-responsive-card><cs-responsive-card id="nativead-river-protected"></cs-responsive-card><cs-responsive-card id="nativead-river-closed"></cs-responsive-card>';
+for(const id of ["displayAdCard","nativead-river-1"]) feed.getElementById(id).attachShadow({mode:"open"}).innerHTML='<div>Advertisement</div>';
+feed.getElementById("nativead-river-protected").attachShadow({mode:"open"}).innerHTML='<form><input aria-label="Search"><button>Checkout</button></form>';
+feed.getElementById("nativead-river-closed").attachShadow({mode:"closed"}).innerHTML='<p>Uninspectable content</p>';
+for(const id of ["paid","organic","nav-tile"]) {
+ const label=id==="organic"?"News":"ad";
+ entry.getElementById(id).attachShadow({mode:"open"}).innerHTML='<div class="me-stripe-tile-content"><a href="/story"><span class="me-stripe-title-subtitle">'+label+'</span>Link</a></div>';
+}
+entry.getElementById("native").attachShadow({mode:"open"}).innerHTML='<div class="native-ad-container" id="native-slot">Advertisement</div>';
+</script>`;
+const server=await startServer({certDir:path.join(work,"cert"),handle(req,res,url){
+  res.writeHead(200,{"content-type":"text/html"});res.end(html);
+}});
+const browser=launch({bin:DEFAULT_CHROME,profile,args:[`--host-resolver-rules=MAP * 127.0.0.1:${server.port}`,`--ignore-certificate-errors-spki-list=${server.spki}`,"--no-proxy-server","--disable-quic"],timeout:45000});
+try {
+  await browser.cdp("Browser.getVersion");
+  await setUpCompanion(browser,path.join(dist,"chrome"),"standard",[]);
+  const {targetId}=await browser.cdp("Target.createTarget",{url:"about:blank"});
+  const page=(await browser.cdp("Target.attachToTarget",{targetId,flatten:true})).sessionId;
+  let context=null;
+  browser.on("Runtime.executionContextCreated",(p,s)=>{if(s===page&&(p.context.name.includes("Egress Guard")||p.context.origin.startsWith("chrome-extension://")))context=p.context.id;});
+  browser.on("Runtime.executionContextDestroyed",(p,s)=>{if(s===page&&p.executionContextId===context)context=null;});
+  await browser.cdp("Runtime.enable",{},page);await browser.cdp("Page.enable",{},page);
+  const state=()=>browser.evaluate(page,`(()=>{const e=document.getElementById("entry")?.shadowRoot;if(!e)return null;const f=e.getElementById("feed").shadowRoot;
+    const show=n=>!!n&&getComputedStyle(n).display!=="none";
+    const tile=id=>{const t=e.getElementById(id);return show(t)&&show(t.shadowRoot.querySelector(".me-stripe-tile-content"));};
+    return {banner:show(e.getElementById("banner")),display:show(f.getElementById("displayAdCard")),native:show(f.getElementById("nativead-river-1")),protected:show(f.getElementById("nativead-river-protected")),closed:show(f.getElementById("nativead-river-closed")),paid:tile("paid"),organic:tile("organic"),nav:tile("nav-tile"),slot:show(e.getElementById("native").shadowRoot.getElementById("native-slot")),main:show(document.getElementById("main"))};})()`);
+  async function until(pred,label){let last;const end=Date.now()+45000;while(Date.now()<end){last=await state().catch(()=>null);if(last&&pred(last)){console.log("PASS",label);return last;}await sleep(250);}throw Error(label+": "+JSON.stringify(last));}
+  await browser.cdp("Page.navigate",{url:"https://www.msn.com/shadow-fixture"},page);
+  const found=await until(s=>["banner","display","native","paid","slot"].every(k=>s[k]===false),"reviewed MSN shadow ad slots and labelled tile hidden");
+  for(const k of ["protected","closed","organic","nav","main"])assert.equal(found[k],true,k);
+  console.log("PASS protected, closed shadow, editorial, navigation and main content remain");
+  await browser.evaluate(page,`document.getElementById("entry").shadowRoot.getElementById("feed").shadowRoot.getElementById("displayAdCard").shadowRoot.innerHTML='<h2>New real content</h2>'`);
+  await until(s=>s.display===true,"new shadow content releases the former blank ad reservation");
+  await browser.evaluate(page,`document.getElementById("entry").shadowRoot.getElementById("paid").shadowRoot.querySelector(".me-stripe-title-subtitle").textContent="News"`);
+  await until(s=>s.paid===true,"paid label mutation restores the component");
+  if(context!=null) {
+    await browser.cdp("Runtime.evaluate",{contextId:context,expression:"globalThis.__EGCosmetic?.setGeneric(false)",returnByValue:true},page);
+    await until(s=>s.banner&&s.native&&s.slot,"site pause restores shadow reservations");
+  }
+  await browser.cdp("Page.navigate",{url:"https://www.msn.com/private"},page);
+  await until(s=>s.banner&&s.display&&s.native&&s.paid&&s.slot,"source page exemption protects all shadow components");
+  await browser.cdp("Page.navigate",{url:"https://other.test/shadow-fixture"},page);
+  await until(s=>s.banner&&s.display&&s.native&&s.paid&&s.slot,"no arbitrary shadow rules on another site");
+}finally {
+  await browser.close(); await removeProfile(profile); await server.close();fs.rmSync(work,{recursive:true,force:true});
+}

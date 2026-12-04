@@ -37,6 +37,8 @@ const markup = `<!doctype html><title>Cosmetic native fixture</title>
 <div id="reserve" style="min-height:240px"><div><iframe src="https://sub.doubleclick.net/ad"></iframe></div><span>Advertisement</span></div>
 <div id="login" style="min-height:100px"><iframe src="/frame?ref=doubleclick.net"></iframe></div>
 <div class="fixed-card" id="overlay" style="position:fixed;bottom:0">Advertisement</div>
+<div class="slide-ad-wrapper" id="repeat-blank" style="height:150px">Advertisement</div>
+<div class="slide-ad-wrapper" id="repeat-protected"><form><button>Checkout</button></form></div>
 </main>`;
 const server = http.createServer((req, res) => {
   res.writeHead(200, {"content-type": "text/html"});
@@ -56,7 +58,7 @@ try {
   browser.on("Runtime.executionContextsCleared", (_, s) => { if (s === page) contentContext = null; });
   await browser.cdp("Runtime.enable", {}, page);
   await browser.cdp("Page.enable", {}, page);
-  const state = () => browser.evaluate(page, `Object.fromEntries(["paid","organic","upward","checkout","reserve","login","overlay","nav","main"].map(id=>[id,document.getElementById(id)?getComputedStyle(document.getElementById(id)).display!=="none":null]))`);
+  const state = () => browser.evaluate(page, `Object.fromEntries(["paid","organic","upward","checkout","reserve","login","overlay","nav","main","repeat-blank","repeat-protected"].map(id=>[id,document.getElementById(id)?getComputedStyle(document.getElementById(id)).display!=="none":null]))`);
   const until = async (predicate, label) => {
     const end = Date.now() + 45000;
     let last;
@@ -69,8 +71,8 @@ try {
     throw new Error(`${label}: ${JSON.stringify(last)}; content status ${JSON.stringify(diagnostics?.result?.value || "unavailable")}`);
   };
   await browser.cdp("Page.navigate", {url: `http://site-a.test:${port}/`}, page);
-  const actual = await until(s => ["paid","upward","reserve","overlay"].every(id=>s[id]===false), "native nested text, upward, style and ad reservation hide");
-  for (const id of ["organic","checkout","login","nav","main"]) assert.equal(actual[id], true, id);
+  const actual = await until(s => ["paid","upward","reserve","overlay","repeat-blank"].every(id=>s[id]===false), "native nested text, upward, style and ad reservation hide");
+  for (const id of ["organic","checkout","login","nav","main","repeat-protected"]) assert.equal(actual[id], true, id);
   console.log("PASS organic, navigation, login and checkout remain visible");
   assert.equal(await browser.evaluate(page, "Boolean(document.getElementById('upward'))"), true, "remove stays reversible");
   await browser.evaluate(page, "document.getElementById('label').textContent='Editorial'");
