@@ -159,7 +159,19 @@ test("retired advertising preferences remain supported and releasable without co
   for (const id of legacy) assert.equal(fake.controls.get(id).own, undefined);
 });
 
-test("browser privacy catalog has no write authority over DNT or fingerprint/device APIs", () => {
-  assert.equal(privacy.CATALOG.some(spec => /doNotTrack|sensor|camera|microphone|userAgent|clientHints/i.test(spec.path.join("."))), false);
+test("browser privacy catalog has no write authority over fingerprint/device APIs, and can only turn DNT off", () => {
+  assert.equal(privacy.CATALOG.some(spec => /sensor|camera|microphone|userAgent|clientHints/i.test(spec.path.join("."))), false);
+  const dnt = privacy.CATALOG.filter(spec => /doNotTrack/i.test(spec.path.join(".")));
+  assert.deepEqual(dnt.map(spec => [spec.id, spec.path.join("."), spec.value]), [["do-not-track", "websites.doNotTrackEnabled", false]],
+    "one control, which only stops sending DNT; nothing can turn it on");
   assert.throws(() => privacy.validateSelection(["doNotTrackEnabled"]), /listed browser privacy/);
+});
+
+test("turning off Do Not Track is the user's selection, applied and read back like every control", async () => {
+  const fake = browser(), controller = privacy.createController(fake.C); await controller.ready; fake.calls.length = 0;
+  const receipt = await controller.apply(["do-not-track"]);
+  assert.equal(fake.controls.get("do-not-track").own, false);
+  assert.equal(receipt.counts.active.confirmed, 1);
+  await controller.release();
+  assert.equal(fake.controls.get("do-not-track").own, undefined, "release removes the extension's layer and leaves the user's own setting");
 });

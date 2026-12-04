@@ -85,3 +85,9 @@ No native execution occurred during this pass. The production Client Hints contr
 ## Global Privacy Control in scripts (December 1, 2026)
 
 Chrome 158 ships its own `navigator.globalPrivacyControl` accessor (feature `GlobalPrivacyControlApi`). With no Chrome setting behind it, it reads `false`, while the companion's request rules send `Sec-GPC: 1`. `page-gpc.js` used to keep any existing value, so pages saw `Sec-GPC: 1` on the wire and `false` in script (ipleak.net header and CreepJS `gpc: false` on the owner's Chrome). Consent tools that read the property saw no opt-out, and the mismatch was one more identifying bit. The script now replaces Chrome's accessor when it reads `false`, using the same bound-native getter it already supplies where no property exists. A value that is already `true`, a non-configurable accessor, a getter that throws, an own property of `navigator` and a property inherited from above `Navigator.prototype` are kept. Workers are still outside the script.
+
+## Do Not Track, to blend in (December 4, 2026)
+
+The owner's goal is now to blend in: this browser should look like every other up-to-date Chrome on the same Mac, not like a privacy tool. Do Not Track is retired and sites ignore it, but it is still readable: `navigator.doNotTrack` and the `DNT` header. The lab's source (A21) puts it at 1.87 bits across browsers, and more for the few Chrome users who still send it. The owner's CreepJS run showed `dnt: 1`.
+
+The new Website tracking control, Stop sending Do Not Track, sets `websites.doNotTrackEnabled` to false when the user selects it. It can only turn the signal off, never on, and releasing it hands the setting back to the user's own preference. The 0.11 review rejected disabling DNT automatically. This control is not automatic: the user selects it. Global Privacy Control is unchanged.

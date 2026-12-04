@@ -10,6 +10,8 @@
       label: "Stop speculative page loading", detail: "Disables Chrome's prediction and page preloading, including Speculation Rules. Page-initiated preconnect and DNS-prefetch are outside this setting."},
     {id: "webrtc", group: "Network connections", path: ["network", "webRTCIPHandlingPolicy"], value: "disable_non_proxied_udp",
       label: "Restrict WebRTC UDP", detail: "Disables non-proxied UDP for WebRTC. Calls may use TCP or fail; TCP and the public IP address are not hidden by this control."},
+    {id: "do-not-track", group: "Website tracking", path: ["websites", "doNotTrackEnabled"], value: false,
+      label: "Stop sending Do Not Track", detail: "Sites ignore Do Not Track, and few Chrome users still send it, so it marks this browser out from the crowd. Global Privacy Control is unchanged."},
     {id: "auditing", group: "Website tracking", path: ["websites", "hyperlinkAuditingEnabled"], value: false,
       label: "Disable link-auditing pings", detail: "Stops HTML hyperlink auditing across this profile. Other tracking requests still need network rules."},
     {id: "third-party-cookies", group: "Website tracking", path: ["websites", "thirdPartyCookiesAllowed"], value: false,

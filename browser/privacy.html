@@ -50,7 +50,7 @@
   </section>
   <section aria-labelledby="signals-heading">
     <h2 id="signals-heading" class="t-title">Privacy signals and boundaries</h2>
-    <p>Egress Guard’s request rules send Sec-GPC: 1. Its document script makes navigator.globalPrivacyControl agree with that header: it supplies the property where none exists and replaces Chrome’s own accessor when it reads false (Chrome itself sends no GPC). A value that is already true, or one that cannot be replaced, is kept; worker JavaScript is outside that script. This is an opt-out signal, not proof that a site honors it. Egress Guard does not change Do Not Track.</p>
+    <p>Egress Guard’s request rules send Sec-GPC: 1. Its document script makes navigator.globalPrivacyControl agree with that header: it supplies the property where none exists and replaces Chrome’s own accessor when it reads false (Chrome itself sends no GPC). A value that is already true, or one that cannot be replaced, is kept; worker JavaScript is outside that script. This is an opt-out signal, not proof that a site honors it. Egress Guard changes Do Not Track only when you select Stop sending Do Not Track above, and only to turn it off.</p>
   </section>
 </main>
 <script src="core/browser-privacy.js"></script>
