@@ -33,7 +33,7 @@ Second, an extension cannot farble without adding lies:
 - Each patched readback has to pass 13 prototype checks.
 - A per-session seed has to reach a MAIN-world script synchronously, where the page can read it. This flaw is why noise was removed in 0.3.1 (`retireNoise` in `background-chrome.js`).
 
-The simulation script and full numbers are in the coordinator's notes folder (`lab-gap-1-farbling-evaluation.md`, `farble-sim.mjs`).
+Method: take the Standard observations from a lab run, overwrite the 45 farbled values per view (other site, restart, fresh profile), and rescore them with `fingerprintScore` in `lab/lib/score.mjs`.
 
 **What does reduce linking.** In real use, cross-site linking needs the same fingerprinting script on both sites. Two things already ship: blocking listed fingerprinting vendors in every mode, and blocking third-party scripts in Strict. The lab runs one first-party collector on both sites, so it cannot credit either.
 
