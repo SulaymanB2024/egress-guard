@@ -42,6 +42,12 @@ function linkHeading(C, names) {
   return `Only ${safe.join(" and ")} ${safe.length === 1 ? "stops" : "stop"} the fingerprint from linking sites`;
 }
 
+// Pairs of visits the fingerprint links, out of those compared (the linkability grid), or yes/no from older runs.
+function links(fp, kind, flag) {
+  const l = fp.linkability?.[kind];
+  return l ? `<span title="median ${esc(l.medianBits)} matching bits">${l.linked} of ${l.pairs}</span>` : yesNo(fp[flag]);
+}
+
 function scoreRows(C, names, main) {
   const max = (f) => Math.max(1, ...names.map((n) => f(C[n].card) ?? 0));
   const bitsMax = Math.max(max((c) => c.fingerprint.bits), UNIQUE_BITS), loadMax = max((c) => c.cost.loadMs);
@@ -51,9 +57,9 @@ function scoreRows(C, names, main) {
     const c = C[n].card;
     return `<div class="sr${n === main ? " main" : ""}"><span class="lab">${esc(C[n].label)}</span>${bar(c.fingerprint.bits, bitsMax, `${c.fingerprint.bits} bits`)}`
       + `${bar(c.tracking.tracked, c.tracking.testable, `${c.tracking.tracked} of ${c.tracking.testable}`)}${bar(c.cost.loadMs, loadMax, `${ms(c.cost.loadMs)} ms`)}`
-      + `<span class="yn">${yesNo(c.fingerprint.linksSites)}</span><span class="yn">${yesNo(c.fingerprint.linksProfiles)}</span></div>`;
+      + `<span class="yn">${links(c.fingerprint, "sites", "linksSites")}</span><span class="yn">${links(c.fingerprint, "profiles", "linksProfiles")}</span></div>`;
   }).join("");
-  return `<div class="sr head"><span class="lab">Configuration</span><span>Fingerprint bits exposed <small>(${UNIQUE_BITS} single out one browser in 4.1 million)</small></span><span>Tracking techniques that work</span><span>Median page load</span><span class="yn">Links sites</span><span class="yn">Links profiles</span></div>${rows}`;
+  return `<div class="sr head"><span class="lab">Configuration</span><span>Fingerprint bits exposed <small>(${UNIQUE_BITS} single out one browser in 4.1 million)</small></span><span>Tracking techniques that work</span><span>Median page load</span><span class="yn">Site pairs linked</span><span class="yn">Profile pairs linked</span></div>${rows}`;
 }
 
 function matrix(C, names, main) {
@@ -76,12 +82,18 @@ function evidence(C, main) {
   return `<details><summary>What each technique does, and the evidence in ${esc(C[main].label)}</summary><dl class="how">${how}</dl><div class="scroll"><table class="ev"><tbody>${rows}</tbody></table></div></details>`;
 }
 
-function findingRows(findings, C, main) {
+function findingRows(findings, C, main, cost = null) {
   if (!findings.length) return "";
   const at = new Map(C[main].tests.map((t) => [t.id, t]));
   const where = short(main, C[main]);
   // A finding is shown open or fixed from this run's own data: the suite cases it names, or one score-card fact.
   const status = (f) => {
+    // Page-load cost comes from the cost study: open while the lower end of the overhead's interval is above `above`.
+    if (f.study) {
+      const d = cost?.study?.overhead?.[main]?.[f.study];
+      if (!d || d.low == null) return {open: true, text: "No cost study yet: run node lab/run.mjs --cost-study"};
+      return {open: d.low > (f.above ?? 0), text: `${d.low > (f.above ?? 0) ? "Open" : "Fixed"} in ${where}: ${f.cardLabel} +${ms(d.difference)} ms (95% interval ${ms(d.low)} to ${ms(d.high)})`};
+    }
     if (f.card) {
       const value = f.card.split(".").reduce((o, k) => o?.[k], C[main].card);
       const open = typeof value === "number" ? value > (f.above ?? 0) : Boolean(value);
@@ -95,6 +107,36 @@ function findingRows(findings, C, main) {
     const s = status(f);
     return `<li><h3>${esc(f.title)}</h3><p class="st ${s.open ? "open" : "done"}">${esc(s.text)}</p><p>${esc(f.why)}</p><p><b>Fix.</b> ${esc(f.fix)}</p><p class="own">Owner: ${esc(f.owner)}</p></li>`;
   }).join("")}</ol>`;
+}
+
+// The yardstick for anti-fingerprinting work: how many pairs of visits the fingerprint links, and what it costs in lies.
+function linkTable(C, names) {
+  const rows = names.map((n) => {
+    const fp = C[n].card.fingerprint, l = fp.linkability;
+    const cell = (k) => l?.[k] ? `${l[k].linked} of ${l[k].pairs}` : "–";
+    const bits = (k) => l?.[k] ? `${ms(l[k].medianBits)}` : "–";
+    return `<tr><th>${esc(C[n].label)}</th><td>${cell("sites")}</td><td>${cell("profiles")}</td><td>${bits("profiles")}</td><td>${esc(fp.lies)}</td></tr>`;
+  }).join("");
+  return `<div class="scroll"><table class="lies"><thead><tr><th>Configuration</th><th>Site pairs linked</th><th>Profile pairs linked</th><th>Median bits matching across profiles</th><th>Lies</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+const PAGES = {trackers: "Page with ten trackers", clean: "Same page, no third parties"};
+function costSection(cost) {
+  const s = cost?.study;
+  if (!s) return `<p class="quiet">No cost study yet: run <code>node lab/run.mjs --cost-study</code>.</p>`;
+  const label = (arm) => s.labels?.[arm] || arm;
+  const arms = Object.keys(s.arms), pages = Object.keys(PAGES).filter((p) => s.arms[arms[0]]?.[p]);
+  const rows = pages.map((page) => `<tr><th>${esc(PAGES[page])}</th>${arms.map((arm) => { const i = s.arms[arm][page]; return `<td>${ms(i.median)} ms <small>(${ms(i.low)} to ${ms(i.high)})</small></td>`; }).join("")}`
+    + `${arms.filter((a) => a !== s.base).map((arm) => { const d = s.overhead[arm][page]; return `<td><b>+${ms(d.difference)} ms</b> <small>(${ms(d.low)} to ${ms(d.high)})</small></td>`; }).join("")}</tr>`).join("");
+  const head = `<tr><th>Page</th>${arms.map((a) => `<th>${esc(label(a))}, median</th>`).join("")}${arms.filter((a) => a !== s.base).map((a) => `<th>${esc(label(a))} adds</th>`).join("")}</tr>`;
+  const work = s.work ? arms.filter((a) => a !== s.base).map((arm) => {
+    const items = Object.entries(s.work[arm]?.clean || {}).slice(0, 6);
+    return `<p><b>${esc(label(arm))}, page with no third parties, main-thread work per load:</b> ${esc(items.map(([k, v]) => `${k} ${ms(v)} ms`).join(", "))}.</p>`;
+  }).join("") : "";
+  const stamp = cost.started ? cost.started.slice(0, 16).replace("T", " ") : "";
+  return `<p>${s.rounds} rounds of interleaved loads (the arms alternate order every round, so drift on the machine falls on all of them alike), stopping once every median's 95% interval is within ${Math.round(s.target * 100)}% of it${s.converged ? "" : "; it stopped at the round limit first"}. Medians with 95% intervals from order statistics; the added time with a bootstrap interval. Cache disabled, every load uncached.</p>`
+    + `<div class="scroll"><table class="lies"><thead>${head}</thead><tbody>${rows}</tbody></table></div>${work}`
+    + `<p class="quiet">Study of ${esc(stamp)} UTC, companion ${esc(cost.source?.commit?.slice(0, 7) || "")}, ${esc(s.chrome || "Chrome")} headless.</p>`;
 }
 
 function changeList(changes, C) {
@@ -163,7 +205,7 @@ nav.scroll{display:flex;gap:18px;white-space:nowrap;font-size:14px;padding:10px 
 @media(max-width:720px){.sr{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 12px}.sr.head{display:none}.sr .lab{grid-column:1/-1}.sr .yn{text-align:left;font-size:13px}.sr .yn::before{color:var(--sl)}.sr .yn:nth-last-child(2)::before{content:"links sites: "}.sr .yn:last-child::before{content:"links profiles: "}}
 @media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.how{grid-template-columns:1fr}}`;
 
-export function renderReport(summary, changes = [], findings = [], since = null) {
+export function renderReport(summary, changes = [], findings = [], since = null, cost = null) {
   const C = summary.configs;
   const names = Object.keys(C).filter((n) => C[n].card && C[n].tests);
   const failed = Object.keys(C).filter((n) => !names.includes(n));
@@ -180,18 +222,20 @@ export function renderReport(summary, changes = [], findings = [], since = null)
 <header class="band"><div class="wrap"><h1>${esc(title)}</h1><p class="lede">${esc(lede)}</p>
 <p class="quiet">Egress Guard ${esc(commit)} · ${esc(summary.chrome || "Chrome")} headless · run ${esc(when)} UTC${failed.length ? ` · failed: ${esc(failed.join(", "))}` : ""}</p>
 <div class="figs">${figures(C, base, main)}</div></div></header>
-<nav class="scroll" aria-label="Sections"><a href="#scores">Score cards</a><a href="#tracking">Tracking tests</a><a href="#gaps">Gaps to fix</a><a href="#changes">Changes</a><a href="#fingerprint">Fingerprint</a><a href="#lies">Lies</a><a href="#method">Method</a></nav>
+<nav class="scroll" aria-label="Sections"><a href="#scores">Score cards</a><a href="#tracking">Tracking tests</a><a href="#gaps">Gaps to fix</a><a href="#changes">Changes</a><a href="#fingerprint">Fingerprint</a><a href="#lies">Linkability and lies</a><a href="#cost">Page-load cost</a><a href="#method">Method</a></nav>
 <section class="band" id="scores"><div class="wrap"><h2>${esc(linkHeading(C, names))}</h2><p class="quiet">One row per configuration. Lower is better in every column.</p>${scoreRows(C, names, main)}</div></section>
 <section class="band" id="tracking"><div class="wrap"><h2>Which tracking techniques work, per configuration</h2>
 <p>Each row is one technique, played by a local tracker that reports what it could recover. A filled square means the tracker linked the visits or received the data.</p>
 <div class="key-l">${mark("hit")} tracked ${mark("safe")} protected ${mark("na")} inconclusive</div>${matrix(C, names, main)}${evidence(C, main)}</div></section>
-<section class="band" id="gaps"><div class="wrap"><h2>Gaps to fix, most trackable first</h2>${findingRows(findings, C, main) || '<p class="quiet">No ranked findings recorded for this run.</p>'}</div></section>
+<section class="band" id="gaps"><div class="wrap"><h2>Gaps to fix, most trackable first</h2>${findingRows(findings, C, main, cost) || '<p class="quiet">No ranked findings recorded for this run.</p>'}</div></section>
 <section class="band" id="changes"><div class="wrap"><h2>What changed since the previous run</h2>${since ? `<p class="quiet">Compared with the run of ${esc(since.started.slice(0, 16).replace("T", " "))} UTC, companion ${esc(since.source.commit.slice(0, 7))}.</p>` : ""}${changeList(changes, C)}</div></section>
 <section class="band" id="fingerprint"><div class="wrap"><h2>Fingerprint attributes, ranked by published entropy</h2>
 <p>Stability is measured in ${esc(C[base].label)}: the same value on reload, on another site, after a restart and in a new profile. An attribute counts toward the exposed bits only if it stays the same on reload, across sites and across profiles; within a group of near-duplicate attributes only the largest published value counts. Values are never shown; the last column names the configurations where it differs.</p>${attributes(C, names, base)}</div></section>
-<section class="band" id="lies"><div class="wrap"><h2>Lies a fingerprinter can detect</h2><p>A patched API that no longer looks native is itself a rare, identifying signal. Checks follow CreepJS's lie detection, plus value checks (a canvas or audio read that changes on every read) and cross-realm checks (page, iframe and worker disagree).</p>${lieTable(C, names)}</div></section>
+<section class="band" id="lies"><div class="wrap"><h2>Linkability and lies: the measure for anti-fingerprinting work</h2><p>Every profile visits both sites, and each pair of visits is put to the same linker as the score cards. Site pairs are one profile on two sites, which per-site noise must break; profile pairs are two fresh profiles on this machine, which per-profile noise must break. A defense succeeds when both reach zero with no new lies; the median matching bits show progress before a pair stops linking.</p>${linkTable(C, names)}
+<h3>Lies a fingerprinter can detect</h3><p>A patched API that no longer looks native is itself a rare, identifying signal. Checks follow CreepJS's lie detection, plus value checks (a canvas or audio read that changes on every read), noise traps whose native answer is exact (a silent oscillator renders zeros, random opaque pixels read back unchanged, a moved box returns to the same place) and cross-realm checks (page, iframe and worker disagree).</p>${lieTable(C, names)}</div></section>
+<section class="band" id="cost"><div class="wrap"><h2>What protection costs a page load</h2>${costSection(cost)}</div></section>
 <section class="band" id="method"><div class="wrap cols"><div><h2>How this was measured</h2>
-<p>One loopback server plays every website and tracker under real hostnames, so block lists, DNS lists and CNAME lists apply exactly as they would online, and nothing leaves the computer. Each configuration gets two fresh headless Chrome profiles: the fingerprint is read on site A, again on A, on site B, after a restart, and in the second profile. The companion is built from the commit above with the production build command and the real lists.</p>
+<p>One loopback server plays every website and tracker under real hostnames, so block lists, DNS lists and CNAME lists apply exactly as they would online, and nothing leaves the computer. Each configuration gets three fresh headless Chrome profiles: the fingerprint is read on site A, again on A, on site B and after a restart in the first, and on both sites in the others. The companion is built from the commit above with the production build command and the real lists.</p>
 <p>Two visits link when the matching attributes that stay the same on reload carry at least ${UNIQUE_BITS} bits of published entropy, log2 of the largest population studied, in the spirit of FP-Stalker's tolerant matching. Entropy is never guessed: attributes no study measured are listed as unknown. The total adds the largest value of each group as though the groups were independent, so it is an upper bound, and headless Chrome reports a few values a desktop browser would not: compare configurations with each other rather than reading the total as absolute. The IP address is not counted, because every request here stays on this machine.</p>
 <p class="quiet">Lie detection adapts CreepJS by abrahamjuliot (MIT). Run it again with <code>node lab/run.mjs</code>.</p></div>
 <div><h2>Entropy sources</h2><ul class="src">${sources}</ul></div></div></section>

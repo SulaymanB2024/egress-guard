@@ -41,6 +41,21 @@ export function saveRun(run, dir = DEFAULT_DIR) {
   return {file, summary};
 }
 
+/** Save a page-load cost study (timings only, nothing identifying); returns the file. */
+export function saveStudy(record, dir = DEFAULT_DIR) {
+  privateDir(dir);
+  const file = path.join(dir, "runs", `${record.started.replace(/[:.]/g, "-")}-${record.source.commit.slice(0, 7)}${record.source.dirty ? "-dirty" : ""}.cost.json`);
+  fs.writeFileSync(file, JSON.stringify(record, null, 1), {mode: 0o600});
+  return file;
+}
+
+/** The most recent cost study, or null. */
+export function latestStudy(dir = DEFAULT_DIR) {
+  const runs = path.join(dir, "runs");
+  const names = fs.existsSync(runs) ? fs.readdirSync(runs).filter((n) => n.endsWith(".cost.json")).sort() : [];
+  return names.length ? JSON.parse(fs.readFileSync(path.join(runs, names.at(-1)), "utf8")) : null;
+}
+
 /** The most recent earlier summary, or null. */
 export function previousSummary(dir = DEFAULT_DIR, before) {
   const runs = path.join(dir, "runs");
@@ -57,7 +72,7 @@ export function summarize(run, seal) {
     const rows = {};
     for (const [attr, s] of Object.entries(c.detail.rows || {})) rows[attr] = {...s, value: seal(attr, c.observations.first?.[attr])};
     configs[name] = {label: c.label, card: c.card, error: c.error || null, tests: c.suite.map(({id, title, category, tracked, evidence, journey, listed, mechanism}) => ({id, title, category, tracked, evidence, journey, listed, mechanism})),
-      rows, lies: c.detail.lies || [], groups: c.detail.groups || {}};
+      rows, lies: c.detail.lies || [], groups: c.detail.groups || {}, linkability: c.detail.linkability || null};
   }
   return {schema: 1, started: run.started, source: run.source, chrome: run.chrome, configs};
 }

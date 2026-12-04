@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
-import {bitsFor, entropyOf, entropySources, fingerprintScore, suiteScore, costScore, UNIQUE_BITS} from "../lib/score.mjs";
+import {bitsFor, entropyOf, entropySources, fingerprintScore, linkability, suiteScore, costScore, UNIQUE_BITS} from "../lib/score.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -52,4 +52,33 @@ test("suite and cost summaries count what they claim", () => {
     {tracked: null, journey: "single", test: "c"}, {tracked: true, journey: "respawn", test: "d"}, {tracked: true, journey: "single", test: "cookie-sync"}]);
   assert.deepEqual(s, {cases: 5, testable: 4, tracked: 3, protected: 1, crossSite: 2, respawn: 1, inconclusive: 1});
   assert.deepEqual(costScore([{ms: 30, sent: 10, blocked: 1}, {ms: 10, sent: 12, blocked: 1}, {ms: 20, sent: 11, blocked: 3}]), {loadMs: 20, requests: 11, blocked: 1, loads: 3});
+});
+
+test("linkability counts linked pairs by what separates them, and shows bits falling before the line is crossed", () => {
+  const keys = Object.keys(attrs());
+  const grid = (noise) => [0, 1, 2].flatMap((profile) => ["a", "b"].map((site) => ({profile, site, attributes: attrs(noise(profile, site))})));
+  const none = linkability(grid(() => ({})), keys);
+  assert.deepEqual([none.sites.linked, none.sites.pairs, none.profiles.linked, none.profiles.pairs], [3, 3, 12, 12]);
+  assert.equal(none.profiles.rate, 1);
+  // Per-profile noise on canvas, GPU and fonts: one profile still links across sites, fresh profiles no longer do.
+  const perProfile = linkability(grid((profile) => ({"canvas.image": `c${profile}`, "gpu.unmaskedRenderer": `g${profile}`, "fonts.installed": [String(profile)]})), keys);
+  assert.equal(perProfile.sites.rate, 1);
+  assert.equal(perProfile.profiles.rate, 0);
+  assert.ok(perProfile.profiles.medianBits < none.profiles.medianBits && perProfile.profiles.medianBits < UNIQUE_BITS);
+  // Per-site noise breaks both.
+  const perSite = linkability(grid((profile, site) => ({"canvas.image": `c${profile}${site}`, "gpu.unmaskedRenderer": `g${profile}${site}`, "fonts.installed": [site + profile]})), keys);
+  assert.equal(perSite.sites.rate, 0);
+  assert.equal(perSite.profiles.rate, 0);
+});
+
+test("a visit whose collector did not finish is left out of linkability, unless no visit finished", () => {
+  const keys = Object.keys(attrs());
+  const grid = [0, 1].flatMap((profile) => ["a", "b"].map((site) => ({profile, site, ran: true, attributes: attrs()})));
+  grid[3] = {profile: 1, site: "b", ran: false, attributes: {"navigator.userAgent": "ua"}};
+  const result = linkability(grid, keys);
+  assert.equal(result.failedVisits, 1);
+  assert.deepEqual([result.sites.linked, result.sites.pairs, result.profiles.linked, result.profiles.pairs], [1, 1, 2, 2]);
+  const blocked = linkability(grid.map((g) => ({...g, ran: false, attributes: {"navigator.userAgent": "ua"}})), keys);
+  assert.equal(blocked.failedVisits, 0);
+  assert.equal(blocked.profiles.rate, 0, "scripts blocked everywhere: nothing links");
 });

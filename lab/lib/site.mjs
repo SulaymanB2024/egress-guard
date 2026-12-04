@@ -45,6 +45,9 @@ const LOAD_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><t
 <img src="https://px.ads.linkedin.com/collect/?pid=1&fmt=gif" width="1" height="1" alt="">
 </body></html>`;
 
+// The same article with no third parties: what the extension costs on a page with nothing to block.
+const CLEAN_PAGE = LOAD_PAGE.replace(/<script async src="https:[^>]*><\/script>\n/g, "").replace(/<(iframe|img) src="https:[^>]*>(<\/iframe>)?\n/g, "");
+
 // Tracker scripts on the cost page do what their real counterparts do first: report the page view.
 const TRACKER_SCRIPTS = {
   "www.googletagmanager.com": "navigator.sendBeacon('https://www.google-analytics.com/g/collect?v=2&tid=G-LAB0001&en=page_view&dl='+encodeURIComponent(location.href));",
@@ -58,7 +61,7 @@ export function handleSite(req, res, url) {
   const host = url.hostname;
   if (url.pathname.startsWith("/lab/collector/")) {
     const file = path.resolve(COLLECTOR, "." + decodeURIComponent(url.pathname.slice("/lab/collector".length)));
-    if (!file.startsWith(COLLECTOR + path.sep) || !file.endsWith(".js") || !fs.existsSync(file)) { send(res, 404, "text/plain", "not found"); return true; }
+    if (!file.startsWith(COLLECTOR + path.sep) || !/\.m?js$/.test(file) || !fs.existsSync(file)) { send(res, 404, "text/plain", "not found"); return true; }
     js(res, fs.readFileSync(file));
     return true;
   }
@@ -68,6 +71,7 @@ export function handleSite(req, res, url) {
     return true;
   }
   if (PUBLISHERS.includes(host) && url.pathname === "/lab/load") { html(res, LOAD_PAGE); return true; }
+  if (PUBLISHERS.includes(host) && url.pathname === "/lab/load-clean") { html(res, CLEAN_PAGE); return true; }
   if (PUBLISHERS.includes(host) && url.pathname.startsWith("/lab/static/")) {
     if (url.pathname.endsWith(".css")) send(res, 200, "text/css", "body{font:16px/1.5 Georgia,serif;max-width:40rem;margin:2rem auto}img{display:block;margin:1rem 0}");
     else if (url.pathname.endsWith(".js")) js(res, "document.documentElement.dataset.app = 'ready';");

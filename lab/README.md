@@ -18,7 +18,10 @@ configuration in disposable headless Chrome profiles, saves the run, compares it
 | `--worktree` | Build it from the working tree, uncommitted changes included |
 | `--extension DIR` | Use an unpacked build you already have |
 | `--only hsts` | Run only the tracking cases whose id starts with this |
-| `--loads 20` | Page loads for the cost measurement (default 5) |
+| `--loads 20` | Page loads for the score card's cost column (default 20) |
+| `--profiles 3` | Fresh profiles per configuration for the linkability grid (default 3, at least 2) |
+| `--cost-study` | Instead of a run: Standard's page-load cost against Chrome as an interleaved study to a 5% interval, with a main-thread trace |
+| `--max-rounds 300` | Round limit for the cost study |
 | `--rerender` | Rebuild the report from the latest saved run |
 | `--runs DIR` | Where runs are kept (default below) |
 | `--out FILE` | Also write the run as a native report for the privacy evaluation runner (a new file) |
@@ -40,13 +43,21 @@ the run, otherwise it is NOT COVERED. Tracked cases, and a fingerprint that link
 **Fingerprint.** `collector/` reads about 110 attributes in the page: canvas, WebGL and WebGPU, audio, fonts by
 measurement, speech voices, media devices, screen and window, CSS media queries, time zone and Intl, navigator and
 Client Hints, math and engine quirks, timer resolution, WebRTC, permissions, storage quota, battery and sensors, plus
-the HTTP headers the server saw. Each is read on site A, again on A, on site B, after a restart, and in a fresh
-profile, which gives its stability. Its entropy comes from published population studies (`data/entropy.json`) or
+the HTTP headers the server saw. Each is read on site A, again on A, on site B, after a restart, and on both sites in
+two more fresh profiles, which gives its stability. Nine families are also probes in the evaluation registry
+(`collector/probes.mjs`, appended to `tests/browser/fingerprint/registry.mjs`), so the lab and Codex's fingerprint
+runner read them with the same code. Its entropy comes from published population studies (`data/entropy.json`) or
 is reported as unknown; it is never guessed.
 
 **Lies.** A patched API is itself an identifying signal. `collector/lies.js` adapts CreepJS's prototype lie checks
-(see NOTICE.md); `collector/index.js` adds value checks (canvas or audio that change on every read) and
+(see NOTICE.md); `collector/index.js` adds value checks (canvas or audio that change on every read),
+`collector/traps.js` adds noise traps whose native answer is exact (a 0 Hz oscillator renders silence, random opaque
+pixels and written audio samples read back unchanged, layout boxes agree across four APIs and return after a move), and
 `collector/realms.js` compares the page with an iframe and a worker.
+
+**Linkability.** Every pair of visits in the profiles-by-sites grid goes to the linker: site pairs (one profile, two
+sites) and profile pairs (two fresh profiles). The share that link, and the median matching bits, are the measure for
+anti-fingerprinting work: both should reach zero with no new lies.
 
 **Tracking.** `suite/tests.mjs` holds 17 techniques in 35 cases: third-party and partitioned cookies, third-party
 storage, ETag, cache, HSTS and favicon supercookies, bounce tracking, link decoration, window.name, cookie syncing,
@@ -55,7 +66,11 @@ browser's advertising APIs. Each case has a listed variant (a real tracker hostn
 unlisted one, or both. The tracker itself is the judge: a case is tracked when the identifier it handed out on the
 first visit comes back on a later one, or when the data it wanted arrives.
 
-**Cost.** Median load time, requests sent and requests blocked on a page with ten common trackers.
+**Cost.** Median load time, requests sent and requests blocked on a page with ten common trackers. `--cost-study`
+measures it properly: Chrome and Standard open side by side, loads alternate order every round, and sampling stops
+once every median's 95% interval (order statistics) is within 5%; the added time gets a bootstrap interval. The same
+page without third parties separates the extension's fixed cost from its tracker handling, and five traced loads
+split the main thread's time by script file.
 
 **Score card.** Per configuration: fingerprint bits exposed, whether the fingerprint links sites, restarts and
 profiles, lies detected, tracking cases that work, and page-load cost.
@@ -97,5 +112,5 @@ ad-block detected) is shown as is.
 ## Tests
 
 ```bash
-for f in lab/test/*.test.mjs; do node --test "$f"; done
+node --test lab/test/*.test.mjs
 ```

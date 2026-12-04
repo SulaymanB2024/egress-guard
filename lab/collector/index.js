@@ -13,6 +13,7 @@ import devicesSurface from "./surfaces/devices.js";
 import webrtcSurface from "./surfaces/webrtc.js";
 import {prototypeLies} from "./lies.js";
 import {realms} from "./realms.js";
+import {noiseTraps, TRAP_CHECKS} from "./traps.js";
 
 export const SURFACES = {
   navigator: navigatorSurface, display: displaySurface, locale: localeSurface, engine: engineSurface, canvas: canvasSurface,
@@ -22,7 +23,7 @@ export const SURFACES = {
 const timeout = (ms) => new Promise((_, reject) => setTimeout(() => reject(new Error(`timed out after ${ms} ms`)), ms));
 
 /** Values that contradict each other or change between two reads: evidence of injected noise or spoofing. */
-function valueLies(a, realmMismatches) {
+function valueLies(a, realmMismatches, traps = {}) {
   const lies = [];
   const flag = (api, check, bad) => { if (bad) lies.push({api, checks: [check]}); };
   flag("canvas.image", "changes between identical draws", a["canvas.repeatable"] === false);
@@ -31,6 +32,7 @@ function valueLies(a, realmMismatches) {
   flag("audio.samples", "changes between identical renders", a["audio.repeatable"] === false);
   flag("audio.samples", "getChannelData and copyFromChannel disagree", a["audio.copyAgrees"] === false);
   flag("display.screen", "CSS device size disagrees with screen", a["display.deviceSizeAgrees"] === false);
+  for (const [name, [api, check]] of Object.entries(TRAP_CHECKS)) flag(api, check, traps[name] === false);
   for (const key of realmMismatches) lies.push({api: `realm.${key}`, checks: ["differs from the page"]});
   return lies;
 }
@@ -50,8 +52,10 @@ export async function fingerprint() {
   }
   let realm = {mismatches: []};
   try { realm = await realms(); } catch (error) { errors.realms = String(error && error.message || error); }
+  let traps = {};
+  try { traps = await Promise.race([noiseTraps(), timeout(4000)]); } catch (error) { errors.traps = String(error && error.message || error); }
   let lies = [];
   try { lies = prototypeLies(); } catch (error) { errors.lies = String(error && error.message || error); }
-  lies = lies.concat(valueLies(attributes, realm.mismatches));
-  return {attributes, lies, realms: realm, errors, timings, ms: Math.round(performance.now() - started)};
+  lies = lies.concat(valueLies(attributes, realm.mismatches, traps));
+  return {attributes, lies, traps, realms: realm, errors, timings, ms: Math.round(performance.now() - started)};
 }
