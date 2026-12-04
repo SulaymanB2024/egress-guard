@@ -253,7 +253,9 @@ export async function setUpCompanion(browser, extension, level, sites, {blend = 
   }
   if (blend) {
     if (await run(`chrome.permissions.contains({permissions: ["privacy"]})`) !== true) throw new Error("blend needs the privacy permission");
-    const reply = await act({type: "browser-privacy-apply", selected: BLEND});
+    // The companion takes privacy-control changes from its own settings page only (worker/messages.js handlePrivacy).
+    const fromSettings = `{id: chrome.runtime.id, url: chrome.runtime.getURL("privacy.html"), frameId: 0}`;
+    const reply = await run(`__EGBackground.handle(${JSON.stringify({type: "browser-privacy-apply", selected: BLEND})}, ${fromSettings})`);
     if (!reply || reply.complete !== true) throw new Error(`could not apply blend: ${JSON.stringify(reply && (reply.error || reply.state))}`);
     const webrtc = await run(`chrome.privacy.network.webRTCIPHandlingPolicy.get({}).then((d) => d.value)`);
     if (webrtc !== "disable_non_proxied_udp") throw new Error(`blend left WebRTC at ${webrtc}`);
