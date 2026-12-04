@@ -70,16 +70,16 @@ export function pickDetail(links, home, category) {
 }
 
 function args(argv) {
-  const opt = {phase: "before", chrome: DEFAULT_CHROME, out: null, extension: null, candidate: null, first: 1, last: sample.sites.length, settle: 4500, retry: false};
+  const opt = {phase: "before", chrome: DEFAULT_CHROME, out: null, extension: null, candidate: null, first: 1, last: sample.sites.length, settle: 4500, jobs: 1, retry: false};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--retry") { opt.retry = true; continue; }
     const v = argv[++i]; if (v == null) throw new Error(`${a} needs a value`);
     if (["--out", "--extension", "--candidate", "--chrome", "--phase"].includes(a)) opt[a.slice(2)] = v;
-    else if (["--first", "--last", "--settle"].includes(a)) opt[a.slice(2)] = Number(v);
+    else if (["--first", "--last", "--settle", "--jobs"].includes(a)) opt[a.slice(2)] = Number(v);
     else throw new Error(`unknown option ${a}`);
   }
-  if (!opt.out || !opt.extension || !["before", "after"].includes(opt.phase) || !Number.isInteger(opt.first) || !Number.isInteger(opt.last) || opt.first < 1 || opt.last > sample.sites.length || opt.first > opt.last || !(opt.settle >= 1000 && opt.settle <= 15000)) throw new Error("need --out DIR --extension DIR/chrome [--phase before|after] [--first N --last N] [--retry]");
+  if (!opt.out || !opt.extension || !["before", "after"].includes(opt.phase) || !Number.isInteger(opt.first) || !Number.isInteger(opt.last) || opt.first < 1 || opt.last > sample.sites.length || opt.first > opt.last || !(opt.settle >= 1000 && opt.settle <= 15000) || ![1,2].includes(opt.jobs)) throw new Error("need --out DIR --extension DIR/chrome [--phase before|after] [--first N --last N] [--jobs 1|2] [--retry]");
   opt.out = path.resolve(opt.out); opt.extension = path.resolve(opt.extension);
   if (!fs.existsSync(path.join(opt.extension, "manifest.json"))) throw new Error("extension needs an unpacked Chrome build");
   if (opt.candidate) {
@@ -237,18 +237,25 @@ async function run() {
     if (failures >= 3) { console.log("Stopping: three consecutive browser/loader errors; resume with --retry"); return false; }
     return true;
   };
-  outer: for (let i = opt.first - 1; i < opt.last; i++) {
+  const oneSite = async i => {
     const s = record.sites[i], arms = opt.phase === "before" ? (i % 2 ? ["standard-before", "chrome"] : ["chrome", "standard-before"]) : ["standard-after"];
-    for (const arm of arms) if (!await visit(i, s, "home", arm)) break outer;
+    for (const arm of arms) if (!await visit(i, s, "home", arm)) return false;
     if (opt.phase === "before" && !s.detail.url) {
       const candidates = [s.home.configs.chrome, s.home.configs["standard-before"]];
       s.detail.url = candidates.find(c => c && !c.refused && !c.error && !c.auditError && c.audit?.detail)?.audit.detail || null;
       writeTable(opt.out, record);
     }
-    if (opt.candidate && !await visit(i, s, "home", "standard-after")) break outer;
-    for (const arm of arms) if (!await visit(i, s, "detail", arm)) break outer;
-    if (opt.candidate && !await visit(i, s, "detail", "standard-after")) break outer;
-  }
+    if (opt.candidate && !await visit(i, s, "home", "standard-after")) return false;
+    for (const arm of arms) if (!await visit(i, s, "detail", arm)) return false;
+    if (opt.candidate && !await visit(i, s, "detail", "standard-after")) return false;
+    return true;
+  };
+  let next = opt.first - 1;
+  // Site configurations remain sequential to keep their conditions similar.
+  // Async-local inspection state keeps optional independent sites isolated.
+  await Promise.all(Array.from({length: opt.jobs}, async () => {
+    while (!stopping && next < opt.last) if (!await oneSite(next++)) stopping = true;
+  }));
   writeTable(opt.out, record);
 }
 
