@@ -48,6 +48,9 @@ COMPANION_HOST = "companion.invalid"   # the companion's own snapshot row (brows
 ROOT = Path(__file__).resolve().parent.parent
 # Lists whose blocks count as tracker labels (browser/core/dnr.js categories). Not "learned" (our own output), not modes.
 TRACKER_LISTS = {"trackers", "cname", "easyprivacy", "fp-trackers", "beacons", "replay", "easylist"}
+# Lists that block a tracker's address in one request type only: "beacons" blocks third-party pings, so the same
+# collection endpoint still goes out as an image or a keepalive fetch (the lab's gap #9, lab/data/learner-fixtures.json).
+TYPE_LIMITED_LISTS = {"beacons"}
 WORDS = ("track", "pixel", "collect", "beacon", "analytic", "event", "log", "stat", "metric", "ads", "adserv", "tag", "gtm",
          "impression", "click", "sync", "match", "cookie", "visit", "telemetry", "measure", "rum", "insight", "conversion",
          "px", "1x1", "count", "hit", "ping", "audience", "segment", "identify", "fingerprint", "fp", "uid", "user",
@@ -124,7 +127,7 @@ def build_dataset(rows: list[dict], matcher: abp.Matcher | None = None) -> list[
     """One sample per (party, path): label, the evidence behind it and everything the features need."""
     party = defaultdict(lambda: {"sites": set(), "count": 0, "types": defaultdict(int), "hosts": defaultdict(int),
                                  "id_query": 0, "id_cookie": 0, "beacon": 0})
-    paths = defaultdict(lambda: {"seen": 0, "blocked": 0, "listed": 0, "sites": set(), "cut": False})
+    paths = defaultdict(lambda: {"seen": 0, "blocked": 0, "listed": 0, "listed_by": set(), "sites": set(), "cut": False})
     for r in rows:
         p, f = party[r["party"]], r["features"]
         p["sites"].add(r["site"])
@@ -155,6 +158,7 @@ def build_dataset(rows: list[dict], matcher: abp.Matcher | None = None) -> list[
             s["sites"].add(r["site"])
             if tracker_block:
                 s["listed"] += n
+                s["listed_by"] |= listed
     samples = []
     for (name, path), s in paths.items():
         if not SAFE_PATH.match(path):
@@ -169,7 +173,9 @@ def build_dataset(rows: list[dict], matcher: abp.Matcher | None = None) -> list[
             hit = next((m for m in (matcher.match(f"https://{h}{path}", site) for h in hosts[:3]) if m), None)
             if hit is not None:
                 label, why = 1, f"EasyPrivacy: {hit.text[:80]}"
-        samples.append({"party": name, "path": path, "cut": s["cut"], "host": hosts[0], "label": label, "why": why, "passed": s["seen"],
+        # A list proved this address collects tracking data but blocks it in one request type only, and it went out in another.
+        type_gap = bool(s["listed"]) and s["listed_by"] <= TYPE_LIMITED_LISTS and s["seen"] > 0
+        samples.append({"party": name, "path": path, "cut": s["cut"], "host": hosts[0], "label": label, "why": why, "passed": s["seen"], "type_gap": type_gap,
                         "blocked": s["blocked"], "path_sites": len(s["sites"]), "party_sites": len(p["sites"]),
                         "count": p["count"], "types": dict(p["types"]), "evidence": p["id_query"] + p["id_cookie"] + p["beacon"]})
     return samples
@@ -267,10 +273,12 @@ def train(samples: list[dict], precision: float = 0.95, seed: int = 7) -> dict:
 
 
 def candidates(samples: list[dict], scores: list[float], threshold: float, *, min_sites: int = 2, limit: int = 500) -> list[dict]:
-    """Unlisted addresses scored (out of fold) at or above the threshold, with behavioural evidence from this Mac."""
+    """Unlisted addresses scored (out of fold) at or above the threshold, with behavioural evidence from this Mac. Also,
+    without a score: addresses a type-limited list already proved are collection endpoints (sample["type_gap"]), which
+    still go out in the request types the list does not cover; the list, not the model, is the evidence for those."""
     exempt = never_learn()
     picked = [{**s, "score": float(score)} for s, score in zip(samples, scores)
-              if score >= threshold and s["label"] == 0 and not s["blocked"] and not s["cut"] and s["path"] not in ("/", "")
+              if (s.get("type_gap") or score >= threshold and s["label"] == 0 and not s["blocked"]) and not s["cut"] and s["path"] not in ("/", "")
               and s["party"] not in exempt and s["party_sites"] >= min_sites and s["evidence"] > 0]
     picked.sort(key=lambda s: (-s["score"], s["party"], s["path"]))
     return picked[:limit]
@@ -294,7 +302,10 @@ def write(db, fn, *, attempts: int = 8, wait: float = 15.0):
 
 
 def tier_for(sample: dict) -> str:
-    """T2 (block) for a party that receives beacons and pixels; T1 (cookies stripped only) for one pages load content from."""
+    """T2 (block) for a party that receives beacons and pixels; T1 (cookies stripped only) for one pages load content from.
+    A list-proved collection endpoint (type_gap) is T2 whatever else its party serves: the rule covers that path only."""
+    if sample.get("type_gap"):
+        return "T2"
     total = sum(sample["types"].values()) or 1
     return "T1" if sum(sample["types"].get(t, 0) for t in CONTENT_TYPES) / total > 0.1 else "T2"
 

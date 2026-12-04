@@ -1,0 +1,46 @@
+{
+  "about": "What the lab's unlisted tracking cases (gap #9) send, as the companion's learners see it, and which mechanism should catch each. lab/test/learners.test.mjs drives the on-device learners (browser/core/learner.js, decorations.js) with these events; lab/test/test_classifier_fixture.py drives the nightly classifier (learn/browser_classifier.py). Hosts and paths are the lab suite's (lab/suite/tests.mjs); sites c and d extend one lab visit to the three sites the learners need.",
+  "sites": ["site-a.test", "site-b.test", "site-c.test", "site-d.test"],
+  "cases": [
+    {
+      "id": "pixel:image (unlisted)",
+      "also": ["pixel:keepalive fetch (unlisted)"],
+      "party": "widgetly.test",
+      "host": "cdn.widgetly.test",
+      "requests": [
+        {"type": "script", "path": "/lab/widget.js", "cookie": true},
+        {"type": "image", "path": "/collect", "cookie": true, "query": ["t", "dl"]},
+        {"type": "xmlhttprequest", "path": "/collect", "cookie": true, "query": ["t", "dl"]}
+      ],
+      "blocked": [{"type": "ping", "path": "/collect", "by": "beacons"}],
+      "mechanism": "learn/browser_classifier.py: a path-level T2 rule for cdn.widgetly.test/collect",
+      "why": "The on-device learner can only strip this party's cookies (learner.js actionFor): it serves page scripts, and an image without an identifier in its query counts as page content even when it carries the page address and a cookie. Stripped, the visit report still arrives. The beacons rule blocks /collect as a ping only; the classifier then labels /collect as listed and drops it from its candidates, so the image and keepalive fetch forms of the same endpoint are never proposed. A path a type-limited list proved to be a beacon endpoint, still passing in another request type, should be a candidate."
+    },
+    {
+      "id": "link-decoration:unknown parameter",
+      "param": "ref_uid",
+      "navigations": [
+        {"from": "site-a.test", "to": "site-b.test"},
+        {"from": "site-a.test", "to": "site-c.test"},
+        {"from": "site-a.test", "to": "site-d.test"}
+      ],
+      "mechanism": "browser/core/decorations.js: same-value test, learned at three destination sites (T1 removeParams)",
+      "why": "Covered by design once the same value reaches three destination sites; one lab visit reaches one, and a learned name starts in shadow, so a lab run cannot show it acting."
+    },
+    {
+      "id": "cookie-sync:unlisted",
+      "party": "partnerly.test",
+      "host": "sync.partnerly.test",
+      "requests": [{"type": "image", "path": "/track/cmf/generic", "query": ["ttd_pid", "ttd_puid"], "sharedId": true}],
+      "mechanism": "browser/core/learner.js: shared-id test (the same identifier from two sites), learned at three sites",
+      "why": "Covered by design; a single lab visit cannot reach the three-site threshold."
+    },
+    {
+      "id": "first-party-proxy:disguised path",
+      "host": "site-a.test",
+      "requests": [{"type": "image", "path": "/k7/e", "query": ["d"]}],
+      "mechanism": "none",
+      "why": "Every learner watches third parties only (learner.js related(), telemetry rows are per third party), so a first-party collection path is invisible to all of them. Catching it needs first-party beacon telemetry and a first-party T2 tier with breakage gating: a design question, not a fix to an existing learner."
+    }
+  ]
+}
