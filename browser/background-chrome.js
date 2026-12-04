@@ -13,8 +13,6 @@
   const LISTS = root.EGLists || {lists: {}};
   const KEY = "egressGuard";
   const ALARM = "eg-expiry";
-  const MAX_LOG = 100;
-  const MAX_PATH = 256;             // characters of a blocked request's path kept in the per-tab log
   const CONTINUE_MINUTES = 10;
   const CONTINUE_BASE = 100000;   // session rule ids for "continue once"
   // The extension's own origin. Not runtime.getURL(): with use_dynamic_url (warning.html is web-accessible only by a
@@ -387,150 +385,18 @@
     return {state: d.undone ? "allowed" : d.demoted ? "stopped" : d.tier === "T0" ? "watching" : "acting", tier: d.tier, off: d.off.length};
   }
 
-  // ---- cookie consent: never more than what is necessary ----
-  // vendor/autoconsent (DuckDuckGo, MPL-2.0, unmodified) finds the consent prompt in each frame and runs its reject steps.
-  // This worker answers it with rules and an opt-out-only config (never optIn; heuristicMode "reject", never the tiers that
-  // click acknowledge or accept), runs its page snippets, and then reads back what the site actually stored
-  // (core/consent-verify.js), after a prompt and on every page load. A stored acceptance, including an old one or a site's
-  // default for US visitors, is rewritten to necessary-only where the tool's record allows it, or removed so the prompt
-  // returns and is rejected. consent-guard.js cancels scripted accept clicks inside prompts. Pause turns all of it off.
-  const AC = root.EGAutoconsent || null;
-  const consentVerify = root.EGConsentVerify || null;
-  const CONSENT_KEY = "egressGuardConsent";        // storage.local {off: true} only when the user switched it off
-  const CONSENT_TYPES = new Set(["init", "eval", "cmpDetected", "popupFound", "optOutResult", "optInResult", "selfTestResult",
-    "autoconsentDone", "autoconsentError", "report", "visualDelay", "eg-consent-veto"]);
-  const CONSENT_CONFIG = Object.freeze({autoAction: "optOut", enablePrehide: true, enableCosmeticRules: true, enableGeneratedRules: true,
-    enablePopupMutationObserver: true, detectRetries: 20, isMainWorld: false, prehideTimeout: 2000, heuristicMode: "reject",
-    logs: {lifecycle: false, rulesteps: false, detectionsteps: false, evals: false, errors: false, messages: false, waits: false}});
-  let consentRules = null, consentPrefs = null;
-  async function consentOn() {
-    if (!consentPrefs) consentPrefs = C.storage.local.get(CONSENT_KEY).then((r) => r[CONSENT_KEY] || {}, () => ({}));
-    return !(await consentPrefs).off;
-  }
-  const consentKey = (tabId) => `consent:${tabId}`;
-  async function tabConsent(tabId) { return (await C.storage.session.get(consentKey(tabId)).catch(() => ({})))[consentKey(tabId)] || null; }
-  async function noteConsent(tabId, change) {
-    const current = (await tabConsent(tabId)) || {};
-    await C.storage.session.set({[consentKey(tabId)]: {...current, ...change, at: Date.now()}}).catch(() => {});
-  }
-  const verifyTimers = new Map();
-  function scheduleVerify(tabId, delay) {
-    clearTimeout(verifyTimers.get(tabId));
-    verifyTimers.set(tabId, setTimeout(() => { verifyTimers.delete(tabId); verifyConsent(tabId).catch(() => {}); }, delay));
-  }
-  if (C.tabs && C.tabs.onRemoved) C.tabs.onRemoved.addListener((tabId) => {
-    clearTimeout(verifyTimers.get(tabId)); verifyTimers.delete(tabId);
-    C.storage.session.remove(consentKey(tabId)).catch(() => {});
-  });
-
-  async function consentHandle(msg, sender) {
-    if (sender.id !== C.runtime.id || !sender.tab || !Number.isInteger(sender.tab.id)) return {};
-    const tabId = sender.tab.id, frameId = Number.isInteger(sender.frameId) ? sender.frameId : 0;
-    const url = sender.url || (sender.origin ? `${sender.origin}/` : "");
-    const reply = (m) => C.tabs.sendMessage(tabId, m, {frameId}).catch(() => {});
-    switch (msg.type) {
-      case "init": {
-        await ready;
-        const host = hosts.hostOfUrl(url), site = host && hosts.siteOf(host);
-        const enabled = Boolean(AC && site && await consentOn() && !pausedUntil(site));
-        if (frameId === 0) {
-          await C.storage.session.set({[consentKey(tabId)]: {url, site, state: enabled ? "watching" : "off", at: Date.now()}}).catch(() => {});
-          if (enabled) scheduleVerify(tabId, 4000);   // audit a choice stored on an earlier visit, prompt or not
-        }
-        let rules = {autoconsent: []};
-        if (enabled) {
-          if (!consentRules) consentRules = fetch(OWN + "vendor/autoconsent/compact-rules.json").then((r) => r.json());
-          try { rules = {autoconsent: [], compact: AC.filterCompactRules(await consentRules, {url, mainFrame: frameId === 0})}; }
-          catch { consentRules = null; }
-        }
-        reply({type: "initResp", rules, config: {...CONSENT_CONFIG, enabled: enabled && Boolean(rules.compact)}});
-        return {};
-      }
-      case "eval": {
-        const fn = AC && AC.evalSnippets && AC.evalSnippets[msg.snippetId];
-        let result = false;
-        if (typeof fn === "function") {
-          try {
-            const [out] = await C.scripting.executeScript({target: {tabId, frameIds: [frameId]}, world: "MAIN", func: fn});
-            result = out ? out.result : false;
-          } catch { result = false; }
-        }
-        reply({type: "evalResp", id: msg.id, result});
-        return {};
-      }
-      case "popupFound":
-        await noteConsent(tabId, {cmp: String(msg.cmp || "").slice(0, 60), state: "prompt"});
-        return {};
-      case "optOutResult":
-        await noteConsent(tabId, {state: msg.result ? "rejected" : "failed", ...(msg.result && msg.scheduleSelfTest ? {selfTestFrame: frameId} : {})});
-        consentOutcome(url, msg.result ? "rejected" : "reject_failed");
-        if (msg.result) countWeek("consent_rejected");
-        return {};
-      case "autoconsentDone": {
-        const entry = (await tabConsent(tabId)) || {};
-        await noteConsent(tabId, {cmp: String(msg.cmp || entry.cmp || "").slice(0, 60), state: msg.isCosmetic ? "hidden" : "rejected"});
-        if (Number.isInteger(entry.selfTestFrame)) C.tabs.sendMessage(tabId, {type: "selfTest"}, {frameId: entry.selfTestFrame}).catch(() => {});
-        scheduleVerify(tabId, 1500);
-        return {};
-      }
-      case "selfTestResult": await noteConsent(tabId, {selfTest: Boolean(msg.result)}); return {};
-      case "autoconsentError": await noteConsent(tabId, {error: true}); return {};
-      case "eg-consent-veto": {
-        const entry = (await tabConsent(tabId)) || {};
-        await noteConsent(tabId, {vetoes: (entry.vetoes || 0) + 1});
-        consentOutcome(url, "accept_vetoed");
-        return {};
-      }
-      default: return {};   // report, cmpDetected, visualDelay, optInResult
-    }
-  }
-
-  /** A consent outcome for the learning store, on the site's own row. */
-  function consentOutcome(url, outcome) {
+  // ---- cookie prompts (worker/consent.js): rejected, then read back from what the site saved ------------------
+  const consent = root.EGWorkerConsent.create({chrome: C, hosts, whenReady: () => ready, ownUrl: OWN,
+    autoconsent: root.EGAutoconsent || null, verify: root.EGConsentVerify || null, isPaused: (site) => pausedUntil(site), onOutcome: consentResult});
+  /** What a consent outcome means here: this week's counts for the popup and, with learning on, the learning store's row. */
+  function consentResult(url, outcome) {
+    if (outcome === "rejected") countWeek("consent_rejected");
+    if (outcome === "stored_accept_fixed") countWeek("consent_corrected");
+    if (outcome === "confirmed") { countWeek("consent_confirmed"); return; }
     const site = typeof url === "string" ? siteOfUrl(url) : null;
     if (!site || !agg || !learningOn()) return;
     telemetryApi.consent(agg, {site, outcome});
     saveAggSoon();
-  }
-  async function verifyConsent(tabId) {
-    const entry = await tabConsent(tabId);
-    if (!consentVerify || !entry || !hosts.hostOfUrl(entry.url)) return;
-    const jar = await C.cookies.getAll({url: entry.url}).catch(() => []);
-    const cookies = Object.fromEntries(jar.map((c) => [c.name, c.value]));
-    let storage = {};
-    try {
-      const [out] = await C.scripting.executeScript({target: {tabId, frameIds: [0]}, args: [consentVerify.STORAGE_KEYS], func: (keys) => {
-        const found = {};
-        for (const key of keys) { try { const v = localStorage.getItem(key); if (v) found[key] = v.slice(0, 8192); } catch { /* storage blocked */ } }
-        return found;
-      }});
-      storage = (out && out.result) || {};
-    } catch { /* the page navigated or cannot be scripted */ }
-    const verdict = consentVerify.verdict(cookies, storage);
-    let fixed = 0;
-    if (verdict.state === "accepted" && await consentOn() && !pausedUntil(entry.site)) {
-      for (const fix of verdict.fixes) {
-        if (fix.op === "remove-storage") {
-          await C.scripting.executeScript({target: {tabId, frameIds: [0]}, args: [fix.key], func: (key) => { try { localStorage.removeItem(key); } catch { /* blocked */ } }})
-            .then(() => fixed++, () => {});
-          continue;
-        }
-        for (const c of jar.filter((x) => x.name === fix.name)) {
-          const where = `http${c.secure ? "s" : ""}://${c.domain.replace(/^\./, "")}${c.path}`;
-          const done = fix.op === "set-cookie"
-            ? C.cookies.set({url: where, name: c.name, value: fix.value, path: c.path, secure: c.secure, httpOnly: c.httpOnly, sameSite: c.sameSite,
-              storeId: c.storeId, ...(c.hostOnly ? {} : {domain: c.domain}), ...(c.session ? {} : {expirationDate: c.expirationDate})})
-            : C.cookies.remove({url: where, name: c.name, storeId: c.storeId});
-          await done.then(() => fixed++, () => {});
-        }
-      }
-    }
-    // Counted once per answered prompt: verification also runs on every later page load, where nothing was answered.
-    const confirmed = verdict.state === "rejected" && entry.state === "rejected" && !entry.confirmed;
-    await noteConsent(tabId, {verified: verdict.state, tools: verdict.tools.map((t) => `${t.tool}: ${t.state}`).slice(0, 6), fixed, ...(confirmed ? {confirmed: true} : {})});
-    if (confirmed) countWeek("consent_confirmed");
-    if (fixed) countWeek("consent_corrected");
-    if (verdict.state === "accepted" || verdict.state === "rejected") consentOutcome(entry.url, verdict.state === "accepted" ? (fixed ? "stored_accept_fixed" : "stored_accept_left") : `stored_${verdict.state}`);
   }
 
   const store = new RuleStore({persist: {
@@ -762,36 +628,8 @@
   }
   if (C.cookies && C.cookies.onChanged) C.cookies.onChanged.addListener((change) => { onCookie(change).catch(() => {}); });
 
-  // ---- "Copy clean link" (context menu) through an offscreen document, so the page never sees the copy ----------
-  const MENU = "eg-copy-clean";
-  /** The clean form of a link on a page at `fromHost`: a tracker is unwrapped only where the page is that tracker's own
-   * site (core/links.js allowedFrom); a mail scanner's link is never changed, not even its parameters. */
-  function cleanLink(href, fromHost = null) {
-    const L = root.EGLinks;
-    if (L && L.scannerOf(href)) return href;
-    let out = href;
-    if (L && L.wrapperOf(out)) { const r = L.unwrap(out, {from: fromHost}); if (r.url) out = r.url; }
-    if (L && L.scannerOf(out)) return out;
-    return root.EGParams ? root.EGParams.clean(out).url : out;
-  }
-  async function copyText(text) {
-    if (!C.offscreen) return {ok: false};
-    const has = C.runtime.getContexts ? (await C.runtime.getContexts({contextTypes: ["OFFSCREEN_DOCUMENT"]})).length > 0 : false;
-    if (!has) await C.offscreen.createDocument({url: "offscreen.html", reasons: ["CLIPBOARD"], justification: "Copy a cleaned link to the clipboard."});
-    try { return await C.runtime.sendMessage({type: "offscreen-copy", text}); } finally { C.offscreen.closeDocument().catch(() => {}); }
-  }
-  async function copyClean(linkUrl, pageUrl = null) {
-    if (typeof linkUrl !== "string" || !/^https?:/i.test(linkUrl)) return {ok: false};
-    const text = cleanLink(linkUrl, hosts.hostOfUrl(pageUrl || ""));
-    const result = await copyText(text);
-    return {ok: Boolean(result && result.ok), text};
-  }
-  if (C.contextMenus) {
-    C.runtime.onInstalled.addListener(() => {
-      C.contextMenus.removeAll(() => C.contextMenus.create({id: MENU, title: "Copy clean link", contexts: ["link"]}));
-    });
-    C.contextMenus.onClicked.addListener((info) => { if (info.menuItemId === MENU) copyClean(info.linkUrl, info.frameUrl || info.pageUrl).catch(() => {}); });
-  }
+  // ---- "Copy clean link" (worker/copy-link.js) ----
+  const {cleanLink, copyClean} = root.EGWorkerCopyLink.create({chrome: C, hosts, links: root.EGLinks || null, params: root.EGParams || null});
 
   // ---- reconciled browser policy -----------------------------------------------------------
   // A saved preference is intent. Only read-back from DNR makes it an applied receipt.
@@ -1386,23 +1224,8 @@
     return false;
   }
 
-  // ---- per-tab blocked log (unpacked builds report matches through onRuleMatchedDebug) ----
-  const logs = new Map();           // tabId -> Promise<{items: [...]}>, mirrored to storage.session
-  let flushTimer = null;
-  function tabLog(tabId) {
-    // Cache the promise, not the value, so concurrent matches for one tab share a single log.
-    if (!logs.has(tabId)) logs.set(tabId, C.storage.session.get(`log:${tabId}`).then((r) => r[`log:${tabId}`] || {items: []}, () => ({items: []})));
-    return logs.get(tabId);
-  }
-  function flushSoon() {
-    if (flushTimer) return;
-    flushTimer = setTimeout(async () => {
-      flushTimer = null;
-      const data = {};
-      for (const [tabId, log] of logs) data[`log:${tabId}`] = await log;
-      C.storage.session.set(data).catch(() => {});
-    }, 200);
-  }
+  // ---- per-tab blocked log (worker/blocked-log.js; unpacked builds report matches through onRuleMatchedDebug) ----
+  const blocked = root.EGWorkerBlockedLog.create({chrome: C, hosts, dnr, ownUrl: OWN, listOf});
 
   // A large list is split across rulesets "threats", "threats-2", …; they are one list to the user.
   function listKind(rulesetId) { return typeof rulesetId === "string" ? rulesetId.replace(/-[0-9]+$/, "") : rulesetId; }
@@ -1440,56 +1263,7 @@
       matchedCategory.set(request.requestId, source.list);
     }
     if (!source) return;
-    let parsed;
-    try { parsed = new URL(request.url); } catch { return; }
-    const host = hosts.normalizeHost(parsed.hostname);
-    if (!host) return;
-    const type = request.type === "main_frame" ? "main_frame" : (dnr.CHROME_TO_CORE[request.type] || "other");
-    const log = await tabLog(request.tabId);
-    const path = (parsed.pathname || "/").slice(0, MAX_PATH);
-    const prior = log.items.find((x) => x.host === host && x.path === path && x.type === type && x.list === source.list);
-    if (prior) prior.count++;
-    else if (log.items.length < MAX_LOG) log.items.push({host, path, type, list: source.list, ruleId: source.ruleId || null, count: 1});
-    // An unwrapped link is matched on the navigation that the page load then resets; carry it into the new log.
-    if (type === "main_frame") carried.set(request.tabId, {at: Date.now(), item: {host, path, type, list: source.list, ruleId: null, count: 1}});
-    flushSoon();
-  }
-
-  const carried = new Map();        // tabId -> the navigation-level match that led to this page load
-  async function resetTab(tabId, url) {
-    const carry = carried.get(tabId);
-    // The unwrap page itself is a stop on the way: the match is carried on to the page it opens.
-    if (!(typeof url === "string" && url.startsWith(OWN))) carried.delete(tabId);
-    const keep = carry && Date.now() - carry.at < 15000 ? [carry.item] : [];
-    logs.set(tabId, Promise.resolve({items: keep}));
-    await C.storage.session.remove(`log:${tabId}`);
-    await C.storage.session.set({[`nav:${tabId}`]: Date.now()});
-  }
-
-  /**
-   * What the popup can honestly show about blocked requests on a tab:
-   *   "debug"  (unpacked builds) every blocked endpoint, from onRuleMatchedDebug;
-   *   "counts" (packed builds) per-list counts from getMatchedRules, which reports rules, never addresses;
-   *   "badge"  when neither is available (or Chrome's getMatchedRules quota is spent): the toolbar badge only.
-   */
-  async function blockedReport(tabId) {
-    const D = C.declarativeNetRequest;
-    if (!Number.isInteger(tabId)) return {feedback: D.onRuleMatchedDebug ? "debug" : "badge", blocked: []};
-    if (D.onRuleMatchedDebug) return {feedback: "debug", blocked: (await tabLog(tabId)).items.map((x) => ({...x}))};
-    if (!D.getMatchedRules) return {feedback: "badge", blocked: []};
-    try {
-      const since = (await C.storage.session.get(`nav:${tabId}`))[`nav:${tabId}`];
-      const {rulesMatchedInfo = []} = await D.getMatchedRules({tabId, ...(Number.isFinite(since) ? {minTimeStamp: since} : {})});
-      const counts = {};
-      for (const info of rulesMatchedInfo) {
-        const source = listOf(info.rule);
-        if (!source) continue;
-        counts[source.list] = (counts[source.list] || 0) + 1;
-      }
-      return {feedback: "counts", blocked: [], counts};
-    } catch {
-      return {feedback: "badge", blocked: []};
-    }
+    await blocked.record(request, source);
   }
 
   function retireTab(tabId) {
@@ -1500,8 +1274,9 @@
     return serial(async () => {
       knownTabs.delete(tabId);
       prewarmContexts.delete(tabId);
-      logs.delete(tabId); carried.delete(tabId); counts.links.delete(tabId);
-      await C.storage.session.remove([`log:${tabId}`, `nav:${tabId}`]).catch(() => {});
+      const forgotten = blocked.forget(tabId);
+      counts.links.delete(tabId);
+      await forgotten;
       await saveEndpointRevocations(store.exceptions.filter((entry) => entry.tabId !== tabId));
       grants = grants.filter((entry) => entry.tabId !== tabId);
       await apply();
@@ -1545,7 +1320,7 @@
       C.tabs.sendMessage(tabId, {type: "page-location"}).catch(() => {});
     }
     else if (tab && typeof tab.url === "string") knownTabs.set(tabId, {id: tabId, url: tab.url});
-    if (info.status === "loading") resetTab(tabId, (tab && tab.url) || info.url).catch(() => {});
+    if (info.status === "loading") blocked.reset(tabId, (tab && tab.url) || info.url).catch(() => {});
     // A loaded embed is for that page only.
     if (info.status === "loading") dropEmbeds(tabId).catch(() => {});
     if (typeof info.url === "string" && !info.url.startsWith(OWN)) {
@@ -1635,30 +1410,28 @@
     const r = L.unwrap(hash, {from: first && !first.open ? first.sites[0] : null});
     return r.url && L.scannerOf(r.url) ? r.url : null;
   }
-  let candidateBounceRules = null;
+  /**
+   * Which baseline header rules an exact email-candidate pass must carry: the ones Chrome would have applied to this
+   * navigation without it. Read from the enabled rulesets and the packaged bounce rules' domains, never from a page.
+   */
   async function candidateSanitation(host) {
     if (typeof C.declarativeNetRequest.getEnabledRulesets !== "function") throw new Error("Enabled header policies could not be checked.");
     const enabled = await C.declarativeNetRequest.getEnabledRulesets();
     if (!Array.isArray(enabled)) throw new Error("Enabled header policies could not be checked.");
-    const result = {bounce: false, referrer: enabled.includes("referrer")};
-    if (!enabled.includes("bounce")) return result;
-    if (!candidateBounceRules) {
-      const files = ((LISTS.lists || {}).bounce || {}).files || ["rules/bounce.json"];
-      if (!Array.isArray(files) || !files.length || files.length > 64 || files.some(file => !/^rules\/bounce(-[0-9]+)?\.json$/.test(file))) throw new Error("Packaged bounce policy is unavailable.");
-      candidateBounceRules = Promise.all(files.map(async file => {
-        const response = await fetch(OWN + file);
-        if (!response.ok) throw new Error("Packaged bounce policy is unavailable.");
-        const rules = await response.json();
-        if (!Array.isArray(rules) || rules.length > 10000) throw new Error("Packaged bounce policy is invalid.");
-        return rules;
-      })).then(groups => groups.flat()).catch(error => { candidateBounceRules = null; throw error; });
-    }
-    const covers = (domains, name) => Array.isArray(domains) && domains.some(domain => typeof domain === "string" && (name === domain || name.endsWith("." + domain)));
-    result.bounce = (await candidateBounceRules).some(rule => rule.action?.type === "modifyHeaders" &&
-      rule.action.requestHeaders?.some(header => header.header === "cookie" && header.operation === "remove") &&
-      rule.action.responseHeaders?.some(header => header.header === "set-cookie" && header.operation === "remove") &&
-      rule.condition?.resourceTypes?.includes("main_frame") && covers(rule.condition.requestDomains, host) && !covers(rule.condition.excludedRequestDomains, host));
-    return result;
+    return {bounce: enabled.includes("bounce") && dnr.bounceCovers(host, await packagedBounceRules()), referrer: enabled.includes("referrer")};
+  }
+  /** The packaged bounce rules, read for each pass (one per click) and not kept. */
+  async function packagedBounceRules() {
+    const files = ((LISTS.lists || {}).bounce || {}).files || ["rules/bounce.json"];
+    if (!Array.isArray(files) || !files.length || files.length > 64 || files.some(file => !/^rules\/bounce(-[0-9]+)?\.json$/.test(file))) throw new Error("Packaged bounce policy is unavailable.");
+    const groups = await Promise.all(files.map(async file => {
+      const response = await fetch(OWN + file);
+      if (!response.ok) throw new Error("Packaged bounce policy is unavailable.");
+      const rules = await response.json();
+      if (!Array.isArray(rules) || rules.length > 10000) throw new Error("Packaged bounce policy is invalid.");
+      return rules;
+    }));
+    return groups.flat();
   }
   const senderTopHost = (sender) => (sender.tab && sender.frameId === 0 && !extensionUrl(sender, "") ? hosts.hostOfUrl(sender.url || sender.tab.url) : null);
   const plain = (rule) => ({...rule, ...(rule.types ? {types: [...rule.types]} : {})});
@@ -1758,8 +1531,8 @@
         const shown = hosts.hostOfUrl(new URL(sender.url).hash.slice(1));
         if (shown && !threat) {
           let path = "/";
-          try { path = new URL(new URL(sender.url).hash.slice(1)).pathname.slice(0, MAX_PATH); } catch { /* keep "/" */ }
-          carried.set(sender.tab.id, {at: Date.now(), item: {host: shown, path, type: "main_frame", list: "links", ruleId: null, count: 1}});
+          try { path = new URL(new URL(sender.url).hash.slice(1)).pathname; } catch { /* keep "/" */ }
+          blocked.carry(sender.tab.id, {host: shown, path, type: "main_frame", list: "links", ruleId: null, count: 1});
         }
         return {ok: true, threat};
       }
@@ -1829,7 +1602,7 @@
     if (!fromPopup(sender) && !(fromWelcome(sender) && WELCOME_TYPES.has(message.type))) return {error: "Not allowed from a page."};
     switch (message.type) {
       case "welcome-state":
-        return {check: await protectionCheck(), requestedDefaultMode: modes.defaultMode, consent: await consentOn(),
+        return {check: await protectionCheck(), requestedDefaultMode: modes.defaultMode, consent: await consent.on(),
           learning: learnerApi ? !((await learnerLoaded) || {}).off : null};
       case "retry-policy": {
         await apply(); await broadcast();
@@ -1853,10 +1626,10 @@
         const lists = listsSummary();
         if (!host) return {site: null, lists, policy: {...policy}, preparation: preparationForUrl(message.tabUrl), coverage: LISTS.coverage || {complete: false, missing: ["build metadata"]},
           mode: modeFor(null), siteMode: null, defaultMode: applied ? applied.modes.defaultMode : "unknown", requestedMode: modes.defaultMode, requestedDefaultMode: modes.defaultMode,
-          learning: await learnerSummary(), week: await weekTotals(), consent: {on: await consentOn(), tab: null}};
+          learning: await learnerSummary(), week: await weekTotals(), consent: {on: await consent.on(), tab: null}};
         const now = Date.now();
         const active = store.activeFor(host);
-        const report = await blockedReport(message.tabId);
+        const report = await blocked.report(message.tabId);
         return {
           host, site: hosts.siteOf(host), lists, ...report, generic: !genericOff.has(hosts.siteOf(host)),
           rebuilt: Boolean((await C.storage.session.get("rebuilt").catch(() => ({}))).rebuilt),
@@ -1875,7 +1648,7 @@
           cleaning: {on: cleaningOn(hosts.siteOf(host)), links: await countsReady.then(() => counts.links.get(message.tabId) || 0),
             cookies: counts.cookies.get(hosts.siteOf(host)) || 0},
           learning: await learnerSummary(), week: await weekTotals(),
-          consent: {on: await consentOn(), tab: await tabConsent(message.tabId)},
+          consent: {on: await consent.on(), tab: await consent.tab(message.tabId)},
         };
       }
       case "set-clean": {
@@ -1991,8 +1764,7 @@
       }
       case "consent-set": {
         if (typeof message.on !== "boolean") return {error: "Bad request."};
-        await C.storage.local.set({[CONSENT_KEY]: message.on ? {} : {off: true}});
-        consentPrefs = null;
+        await consent.set(message.on);
         return {ok: true};
       }
       case "learner-set": {
@@ -2077,7 +1849,7 @@
     // extension-owned privacy page's independent profile-control receipt.
     if (message && typeof message.type === "string" && message.type.startsWith("browser-privacy-")) return handlePrivacy(message, sender);
     // Consent automation messages are frequent and need no policy queue.
-    if (message && CONSENT_TYPES.has(message.type)) return consentHandle(message, sender);
+    if (message && root.EGWorkerConsent.TYPES.has(message.type)) return consent.handle(message, sender);
     // One queue owns all intent mutations and reconciliation. An event cannot
     // publish a half-saved message preference or overwrite a simultaneous edit.
     return serial(() => handleMessage(message, sender));
@@ -2127,5 +1899,5 @@
   const learningHooks = Object.freeze({tick: (now) => learningTick(now), flush: () => flushTelemetry(), loaded: () => learnerLoaded.then(() => true),
     state: () => JSON.parse(JSON.stringify({tiers: learning && learning.tiers, decorations: learning && learning.decorations, fpCookies: learning && learning.fpCookies})),
     age: (days) => learnerLoaded.then(() => { if (tiersApi && learning) tiersApi.age(learning.tiers, days * 86400000); return true; })});
-  root.__EGBackground = Object.freeze({store, ready, handle, sync, onMatched, tabLog, learning: learningHooks, continues, reloadIfRebuilt, onCookie, copyClean, cleanLink, counts, get sources() { return sources; }, get pauses() { return {...pauses}; }, get policy() { return {...policy}; }, get grants() { return grants.map(clone); }});
+  root.__EGBackground = Object.freeze({store, ready, handle, sync, onMatched, tabLog: (tabId) => blocked.log(tabId), learning: learningHooks, continues, reloadIfRebuilt, onCookie, copyClean, cleanLink, counts, get sources() { return sources; }, get pauses() { return {...pauses}; }, get policy() { return {...policy}; }, get grants() { return grants.map(clone); }});
 })(globalThis);

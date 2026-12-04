@@ -16,7 +16,7 @@ const fixture = JSON.parse(read("tests/browser/fixtures/publisher/rules.json"));
 const ID = dnr.extensionIdFromHex(crypto.createHash("sha256").update(Buffer.from(manifest.key, "base64")).digest("hex"));
 const EXT = `chrome-extension://${ID}/`;
 const START = Date.UTC(2026, 10, 20, 12, 0, 0);
-const WORKER = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/store.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/cookies.js", "core/dnr.js", "core/browser-privacy.js", "core/privacy-hardening.js", "core/weekly.js", "background-chrome.js"];
+const WORKER = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/store.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/cookies.js", "core/dnr.js", "core/browser-privacy.js", "core/privacy-hardening.js", "core/weekly.js", "worker/consent.js", "worker/blocked-log.js", "worker/copy-link.js", "background-chrome.js"];
 const event = () => { const fns = []; return {addListener: (fn) => fns.push(fn), fns, fire: (...a) => Promise.all(fns.map((f) => f(...a)))}; };
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(setImmediate); };
 
@@ -24,7 +24,7 @@ const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(setIm
 const THREATS = ["bad.example", "other-bad.example"];
 const isListed = (host) => THREATS.some((d) => host === d || host.endsWith(`.${d}`));
 
-async function worker({stored = fixture, packed = false, extraLocal = {}, extraSession = {}, initialDynamic = [], initialSession = [], now = START, faults = {}, threats = THREATS, why = null, tabUrl = null, bounceDomains = [],
+async function worker({stored = fixture, packed = false, extraLocal = {}, extraSession = {}, initialDynamic = [], initialSession = [], now = START, faults = {}, threats = THREATS, why = null, tabUrl = null, bounceDomains = [], bounceRules = null,
   tabs = [{id: 1, url: "https://publisher.example/article"}]} = {}) {
   const clock = {now};
   const reloads = [];
@@ -83,7 +83,7 @@ async function worker({stored = fixture, packed = false, extraLocal = {}, extraS
       return {ok: true, json: async () => why(decodeURIComponent(url.split("host=")[1]))};
     }
     if (url === `${EXT}rules/build.json`) return {ok: true, json: async () => ({...disk})};
-    if (url === `${EXT}rules/bounce.json`) return {ok: true, json: async () => dnr.compilePrivacy({bounceDomains}).bounce};
+    if (url === `${EXT}rules/bounce.json`) return {ok: true, json: async () => bounceRules || dnr.compilePrivacy({bounceDomains}).bounce};
     if (url !== `${EXT}rules/threats.json`) throw new Error(`unexpected fetch ${url}`);
     return {ok: true, json: async () => [{id: 1, priority: 2, action: {type: "block"}, condition: {requestDomains: threats}}]};
   };
@@ -446,6 +446,24 @@ test("automatic candidate grants retain only applicable baseline headers and rev
   const clean = await worker(); clean.chrome.declarativeNetRequest.isRegexSupported = async () => ({isSupported: true});
   await clean.unwrapPage({type: "unmatched-email-candidate", url: short}, short);
   assert.equal(clean.sessionRules().some(row => row.action.requestHeaders?.some(header => header.header === "cookie")), false, "ordinary functional cookies are not newly stripped");
+});
+
+test("a candidate keeps bounce cookie stripping however the packaged bounce rule is written", async () => {
+  const host = "click.mail.example", short = `https://${host}/?qs=ab12`;
+  const strip = (rows) => rows.some(row => row.condition.tabIds?.includes(6) && row.action.requestHeaders?.some(h => h.header === "cookie" && h.operation === "remove") &&
+    row.action.responseHeaders?.some(h => h.header === "set-cookie" && h.operation === "remove"));
+  // Same domains, another rule form (request cookie only, more resource types): the answer must not fail open.
+  const reshaped = dnr.compilePrivacy({bounceDomains: [host]}).bounce.map(rule => ({...rule,
+    action: {type: "modifyHeaders", requestHeaders: [{header: "cookie", operation: "remove"}]}, condition: {...rule.condition, resourceTypes: ["sub_frame", "main_frame", "xmlhttprequest"]}}));
+  const w = await worker({bounceRules: reshaped});
+  w.chrome.declarativeNetRequest.isRegexSupported = async () => ({isSupported: true});
+  assert.deepEqual(await w.unwrapPage({type: "unmatched-email-candidate", url: short}, short), {ok: true});
+  assert.ok(strip(w.sessionRules()));
+  // A built-in redirector is covered without any packaged name; a kept-out host never is.
+  const builtIn = "https://click.sendgrid.net/?qs=ab12", b = await worker({bounceRules: []});
+  b.chrome.declarativeNetRequest.isRegexSupported = async () => ({isSupported: true});
+  assert.deepEqual(await b.unwrapPage({type: "unmatched-email-candidate", url: builtIn}, builtIn), {ok: true});
+  assert.ok(strip(b.sessionRules()));
 });
 
 test("disabled candidate sanitation still reserves its IDs before a second tab receives a scanner pass", async () => {
