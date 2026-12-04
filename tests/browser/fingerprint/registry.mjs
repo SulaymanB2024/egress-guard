@@ -1,6 +1,7 @@
 import * as rendering from "./rendering.mjs";
 import * as platform from "./platform.mjs";
 import * as integrity from "./integrity.mjs";
+import {renderControl} from "./render-control.mjs";
 
 export const CONTEXTS = Object.freeze(["top", "same-frame", "cross-frame", "dedicated-worker", "shared-worker", "service-worker"]);
 const ALL = [...CONTEXTS], DOC = CONTEXTS.slice(0, 3);
@@ -39,9 +40,15 @@ export async function execute(registry, context) {
       this.unsupported("canvas-unavailable");
     },
   };
+  const render = typeof document === "object" && registry.some(probe => probe.family === "layout" && probe.contexts.includes(context))
+    ? await globalThis.__egRenderControl() : null;
   for (const probe of registry) {
     const base = {probe_id: probe.id, probe_version: probe.version, context, budget_ms: probe.timeout_ms};
     if (!probe.contexts.includes(context)) { out.push({...base, status: "NOT_APPLICABLE", control: "NOT_RUN", timing_ms: 0}); continue; }
+    if (probe.family === "layout" && render) {
+      base.precondition = render;
+      if (render.status !== "PASS") { out.push({...base, status: "CONTROL_FAILED", control: "FAIL", timing_ms: 0, reason: render.reason}); continue; }
+    }
     let timer;
     const start = performance.now();
     try {
@@ -53,6 +60,7 @@ export async function execute(registry, context) {
       if (performance.now() - start > probe.timeout_ms) { const error = new Error("probe-timeout"); error.code = "TIMEOUT"; throw error; }
       const valid = result && result.positive === true && result.value !== undefined;
       out.push({...base, status: valid ? "MEASURED" : "CONTROL_FAILED", control: valid ? "PASS" : "FAIL", value: result?.value,
+        ...(result?.control_facts ? {control_facts: Object.fromEntries(Object.entries(result.control_facts).filter(([key, value]) => /^[a-z_]{1,40}$/.test(key) && typeof value === "boolean").slice(0, 8))} : {}),
         checks: Object.fromEntries(Object.entries(result?.checks || {}).map(([key, value]) => [key, value === true ? "PASS" : "MISMATCH"])), timing_ms: Math.round((performance.now() - start) * 1000) / 1000});
     } catch (error) {
       out.push({...base, status: ["UNSUPPORTED", "TIMEOUT"].includes(error.code) ? error.code : "ERROR", control: "NOT_RUN",
@@ -64,7 +72,7 @@ export async function execute(registry, context) {
 
 export function browserSource() {
   const entries = REGISTRY.map(({run, ...meta}) => `{...${JSON.stringify(meta)},run:(${run.toString()})}`);
-  return `globalThis.__egFingerprintRun=(context)=>(${execute.toString()})([${entries.join(",")}],context);`;
+  return `globalThis.__egRenderControl=(${renderControl.toString()});globalThis.__egFingerprintRun=(context)=>(${execute.toString()})([${entries.join(",")}],context);`;
 }
 
 export const catalog = () => REGISTRY.map(({run, ...meta}) => meta);

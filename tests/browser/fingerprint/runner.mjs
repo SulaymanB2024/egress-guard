@@ -12,6 +12,7 @@ import {redact} from "./redaction.mjs";
 import {assessRegistry} from "./assessment.mjs";
 import {sourcePin, runCreep, compareCreep} from "./creepjs.mjs";
 import {artifactIdentity} from "./artifact.mjs";
+import {fixtureTargets} from "./targets.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 export function parseOptions(args) {
@@ -61,23 +62,27 @@ export async function run(options) {
             `--host-resolver-rules=${HOSTS.map(name => `MAP ${name} 127.0.0.1`).join(", ")}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`]});
         const {cdp, evaluate} = browser;
         const version = await cdp("Browser.getVersion"); report.nativeExecuted = true;
+        let extensionId;
         if (arm === "protected") {
           const loaded = await cdp("Extensions.loadUnpacked", {path: options.extension});
+          extensionId = loaded.id;
           const worker = await attachWorker(cdp, loaded.id, {tries: 50}); assert(worker, "Companion service worker did not start");
           await waitForBackground(browser, worker.sessionId);
         }
         report.arms[arm].profiles.push({profile, browser: version.product});
+        const targets = await fixtureTargets(browser, extensionId);
         const {targetId} = await cdp("Target.createTarget", {url: "about:blank", background: true});
         const {sessionId} = await cdp("Target.attachToTarget", {targetId, flatten: true});
         await cdp("Emulation.setDeviceMetricsOverride", {width: 1440, height: 900, deviceScaleFactor: 1, mobile: false}, sessionId);
         // Headless activation renders out-of-process frames. There is no window
         // or connection to the owner's Chrome, and launch is always headless.
-        await cdp("Page.bringToFront", {}, sessionId);
+        await targets.activate(sessionId);
         await restrictRequests(browser, sessionId, host.port);
         for (let round = 0; round < options.rounds; round++) for (let siteIndex = 0; siteIndex < HOSTS.length; siteIndex++) {
           const identity = {arm, profile, site: siteIndex === 0 ? "a" : "b", round};
           const hitStart = host.hits.length;
           await cdp("Page.navigate", {url: host.origin(siteIndex) + `/page?round=${round}`}, sessionId);
+          await targets.activate(sessionId);
           assert(await waitFor(() => evaluate(sessionId, "typeof __egFingerprintRun==='function' && document.getElementById('control')?.textContent==='owned fixture ready'"), 10000), "Controlled document did not load");
           const rawContexts = await evaluate(sessionId, `(${collectContexts.toString()})(${JSON.stringify(host.origin(1 - siteIndex))},${JSON.stringify(crypto.randomUUID())})`);
           const hit = host.hits.slice(hitStart).findLast(row => row.host === HOSTS[siteIndex] && row.route === "/page");
@@ -108,6 +113,7 @@ export async function run(options) {
           creep[arm] = await runCreep(browser, sessionId, host.origin(0), key);
           report.arms[arm].creepjs = creep[arm];
         }
+        report.arms[arm].profiles.at(-1).fixture_lifecycle = targets.state;
         await browser.close(); browser = null;
       }
     }
