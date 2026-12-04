@@ -296,6 +296,11 @@ class Handler(BaseHTTPRequestHandler):
                 elif parsed.path == "/api/domain":
                     values = parse_qs(parsed.query, max_num_fields=2)
                     data = self.server.application.domain(values.get("host", [""])[0])
+                elif parsed.path == "/api/connection":
+                    values = parse_qs(parsed.query, max_num_fields=1, strict_parsing=True)
+                    if set(values) != {"host"} or len(values["host"]) != 1:
+                        raise ValueError("Choose one destination.")
+                    data = self.server.application.connection(values["host"][0])
                 else:
                     self.reply(404, {"message": "Unknown control"})
                     return
