@@ -673,7 +673,10 @@
     // stopped before the request leaves.
     "ad-recovery": [
       {responseHeaders: [{header: "server", values: ["hoothoot/*"]}], resourceTypes: ["script", "xmlhttprequest", "sub_frame", "image", "ping", "other"]},
-      {requestDomains: ["almostunited.com", "cantpass.com", "tenfashions.com"], resourceTypes: ["script", "xmlhttprequest", "sub_frame", "image", "ping", "other"]},
+      // A response rule acts after the request has gone, body and all, so known domains are also stopped by name.
+      // succeedscene.com is where a page posts its page id once the first domain is blocked. EasyList lets that
+      // domain's scripts load as a decoy; the server rule stops them anyway.
+      {requestDomains: ["almostunited.com", "cantpass.com", "succeedscene.com", "tenfashions.com"], resourceTypes: ["script", "xmlhttprequest", "sub_frame", "image", "ping", "other"]},
     ],
   });
 
