@@ -5,7 +5,11 @@
  * are dismissed with "OK", which some sites record as consent. This listener is the backstop: a scripted click
  * (event.isTrusted false) on an accept-like control inside a consent prompt is cancelled before the page sees it,
  * unless the control also says reject, necessary, only, save, selection or similar. The user's own clicks are never
- * touched. A cancelled click is reported to the worker so the popup can say the prompt needed a veto. */
+ * touched. A cancelled click is reported to the worker so the popup can say the prompt needed a veto.
+ *
+ * It also says when a prompt is likely, so the worker runs the consent automation only in frames that need it: when the
+ * page has parsed, when it has loaded and a few times after (1, 3, 6 and 10 s, as consent tools render late), one
+ * querySelector for a cookie or consent element or a known consent tool's container. Never on every mutation. */
 (function () {
   "use strict";
   const B = globalThis.chrome;
@@ -34,4 +38,20 @@
     try { B.runtime.sendMessage({type: "eg-consent-veto"}).catch(() => {}); } catch { /* worker asleep or extension reloaded */ }
   }
   document.addEventListener("click", veto, true);
+
+  const TOKENS = ["cookie", "consent", "gdpr", "cmp", "onetrust", "optanon", "didomi", "usercentrics", "truste", "sp_message", "osano",
+    "termly", "iubenda", "ketch", "cc-window", "klaro", "evidon", "axeptio"];
+  const LIKELY = [...TOKENS.flatMap((t) => [`[id*="${t}" i]`, `[class*="${t}" i]`]), '[aria-label*="cookie" i]', '[aria-label*="consent" i]',
+    'iframe[src*="consent" i]', 'iframe[src*="privacy-mgmt" i]'].join(",");
+  let asked = false;
+  function look() {
+    if (asked || !document.documentElement) return;
+    try { if (!document.querySelector(LIKELY)) return; } catch { return; }
+    asked = true;
+    try { B.runtime.sendMessage({type: "eg-consent-likely"}).catch(() => {}); } catch { /* worker asleep or extension reloaded */ }
+  }
+  function watch() { look(); for (const ms of [1000, 3000, 6000, 10000]) setTimeout(look, ms); }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watch, {once: true});
+  else watch();
+  addEventListener("load", look, {once: true});
 })();
