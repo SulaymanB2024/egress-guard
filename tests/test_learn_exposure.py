@@ -5,6 +5,8 @@ import json
 import os
 import sqlite3
 import stat
+import subprocess
+import sys
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -195,6 +197,11 @@ class ExposureTest(LearnCase):
 
     def test_report_section_is_empty_before_the_first_run(self):
         self.assertEqual(exposure.report_section(self.paths), "")
+
+    def test_the_report_loads_when_the_classifier_does_not(self):
+        code = "import sys; sys.modules['learn.browser_classifier'] = None; import learn.metrics"
+        done = subprocess.run([sys.executable, "-B", "-c", code], cwd=exposure.ROOT, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_report_section_never_breaks_the_report(self):
         self.paths.out.write_text(json.dumps({"schema": exposure.SCHEMA, "day": TODAY}))  # fields missing
