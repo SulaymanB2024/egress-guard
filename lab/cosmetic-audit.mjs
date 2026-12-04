@@ -116,7 +116,8 @@ function writeTable(out, record) {
       const bad = c.error || c.refused || c.auditError;
       if (bad) return [bad, ...Array(fields.length - 1).fill("")];
       const d = c.audit, t = d.settledTop || d.bottom || d.top;
-      return [d.bottomReached ? "ok" : "scroll incomplete", d.ad, d.placeholder, d.overlay, t.text, t.mainText, t.nav, t.search, t.signIn, t.cart, d.bottomReached ? "yes" : "no"];
+      const policyPending = d.settledPolicy?.observed && (!d.settledPolicy.ready || d.settledPolicy.pending);
+      return [policyPending ? "cosmetic policy pending" : d.bottomReached ? "ok" : "scroll incomplete", d.ad, d.placeholder, d.overlay, t.text, t.mainText, t.nav, t.search, t.signIn, t.cart, d.bottomReached ? "yes" : "no"];
     });
     rows.push([new URL(s.home.url).hostname, type, p.url || "", ...data, contentCheck(p.configs)].map(safe).join("\t"));
   }
@@ -125,7 +126,7 @@ function writeTable(out, record) {
   fs.writeFileSync(tmp, JSON.stringify(record, null, 2) + "\n", {mode: 0o600}); fs.renameSync(tmp, report);
 }
 
-async function inspectPage(browser, page, failures, ref, shotBase, discover) {
+async function inspectPage(browser, page, failures, ref, shotBase, discover, contentContext, standard) {
   const {frameTree} = await browser.cdp("Page.getFrameTree", {}, page);
   const {executionContextId} = await browser.cdp("Page.createIsolatedWorld", {frameId: frameTree.frame.id, worldName: "egress-cosmetic-audit"}, page);
   const evalPage = async expression => {
@@ -134,6 +135,15 @@ async function inspectPage(browser, page, failures, ref, shotBase, discover) {
     return r.result.value;
   };
   const href = await evalPage("location.href");
+  const policyState = async () => {
+    if (!standard || contentContext == null) return standard ? {observed: false} : null;
+    try {
+      const r = await browser.cdp("Runtime.evaluate", {contextId: contentContext, returnByValue: true,
+        expression: "(()=>{const s=globalThis.__EGCosmetic?.status();return s?{observed:true,ready:!!s.site,on:!!s.generic?.on,pending:!!s.generic?.pending,workPending:!!s.workPending,hidden:s.hidden,error:s.generic?.error}: {observed:false}})()"}, page);
+      return r.result.value || {observed: false};
+    } catch { return {observed: false}; }
+  };
+  const initialPolicy = await policyState();
   const photo = async key => {
     const r = await browser.cdp("Page.captureScreenshot", {format: "jpeg", quality: 65, captureBeyondViewport: false}, page);
     if (r.data) fs.writeFileSync(`${shotBase}-${key}.jpg`, Buffer.from(r.data, "base64"), {mode: 0o600});
@@ -173,7 +183,7 @@ async function inspectPage(browser, page, failures, ref, shotBase, discover) {
   const settledTop = await scan();
   await photo("top").catch(() => {});
   const summary = await evalPage("__egCosmeticAudit.summary()");
-  return {...summary, top, bottom, settledTop, bottomReached, scrolls, detail};
+  return {...summary, top, bottom, settledTop, bottomReached, scrolls, detail, initialPolicy, settledPolicy: await policyState()};
 }
 
 async function run() {
@@ -216,7 +226,7 @@ async function run() {
     let c;
     try {
       const {result, audit, auditError} = await withInspection(loadRealSite, {chrome: opt.chrome, profile, url: p.url, extension: arm === "chrome" ? null : arm === "standard-after" ? afterBuild : build, level: arm === "chrome" ? null : "standard", settleMs: opt.settle},
-        (browser, page, failedRequests) => inspectPage(browser, page, failedRequests, ref, shot, type === "home" ? s.category : null));
+        (browser, page, failedRequests, contentContext) => inspectPage(browser, page, failedRequests, ref, shot, type === "home" ? s.category : null, contentContext, arm !== "chrome"));
       c = {status: result.status, finalHost: result.finalHost, refused: result.refused, loadMs: result.loadMs, view: result.view, audit, auditError};
     } catch (error) { c = {error: String(error.message || error).slice(0, 200)}; }
     finally { if (!await removeProfile(profile)) console.log("A closed audit profile could not yet be removed"); }

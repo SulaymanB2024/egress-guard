@@ -8,7 +8,8 @@ const arms = ["chrome", "standard-before", "standard-after"];
 const names = ["Plain Chrome", "Standard before", "Standard after"];
 const esc = s => String(s ?? "").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
 const usable = c => c && !c.error && !c.refused && !c.auditError && c.audit;
-const qualified = c => usable(c) && c.audit.bottomReached && !c.audit.nodeLimit && !c.audit.proceduralOverflow;
+const qualified = c => usable(c) && c.audit.bottomReached && !c.audit.nodeLimit && !c.audit.proceduralOverflow &&
+  !(c.audit.settledPolicy?.observed && (!c.audit.settledPolicy.ready || c.audit.settledPolicy.pending));
 const view = c => c.audit.settledTop || c.audit.bottom || c.audit.top;
 const pages = record.sites.flatMap((s,i) => ["home","detail"].map(type => ({site:s, i, type, ...s[type]})));
 const complete = pages.filter(p => arms.every(a => qualified(p.configs[a])));

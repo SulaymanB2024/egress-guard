@@ -8,8 +8,8 @@ let inspection = null;
 export async function withInspection(loader, options, inspect) {
   if (inspection) throw new Error("Cosmetic visits must be serial");
   let audit = null, auditError = null;
-  inspection = async (session, browser, failures) => {
-    try { audit = await inspect(browser, session, failures); }
+  inspection = async (session, browser, failures, contentContext) => {
+    try { audit = await inspect(browser, session, failures, contentContext); }
     catch (error) { auditError = String(error.message || error).slice(0, 200); }
   };
   try {
@@ -25,7 +25,7 @@ function resourceKey(url) {
 export function launch(options) {
   const browser = stockLaunch(options), inspect = inspection;
   if (!inspect) return browser;
-  let page = null;
+  let page = null, contentContext = null;
   const pending = new Map(), failures = new Set();
   browser.on("Network.requestWillBeSent", (p, s) => {
     if (page && /^(Document|Image|Media|Other)$/.test(p.type || "") && pending.size < 20000) {
@@ -38,12 +38,18 @@ export function launch(options) {
     pending.delete(key);
   });
   browser.on("Network.loadingFinished", (p, s) => pending.delete(`${s}:${p.requestId}`));
+  browser.on("Runtime.executionContextCreated", (p, s) => {
+    if (s === page && p.context.name.includes("Egress Guard")) contentContext = p.context.id;
+  });
+  browser.on("Runtime.executionContextDestroyed", (p, s) => {
+    if (s === page && p.executionContextId === contentContext) contentContext = null;
+  });
   const cdp = (method, params, session) => {
     if (method === "Page.navigate") page = session;
     return browser.cdp(method, params, session);
   };
   return {...browser, cdp, async close() {
-    try { if (page) await inspect(page, browser, failures); }
+    try { if (page) await inspect(page, browser, failures, contentContext); }
     finally { await browser.close(); }
   }};
 }
