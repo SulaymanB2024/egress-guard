@@ -43,8 +43,8 @@ export function pickDetail(links, home, category) {
     const slug = p.split("/").filter(Boolean).at(-1) || "", parts = p.split("/").filter(Boolean).length;
     let signal = 0;
     if (category === "shopping") {
-      if (/\/(?:dp|gp\/product|ip|p|itm|listing|product|products|sku|site)\//i.test(p) && /\d/.test(p)) signal = 120;
-      else if (/\/(?:product|products|listing)\//i.test(p) && slug.length >= 10) signal = 95;
+      if (/\/(?:dp|gp\/product|ip|p|pd|pdp|itm|item|listing|product|products|sku|site)\//i.test(p) && /\d/.test(p)) signal = 120;
+      else if (/\/(?:product|products|listing|pdp|pd)\//i.test(p) && slug.length >= 10) signal = 95;
       else continue;
     } else if (category === "weather") {
       if (/\/(?:weather\/today|forecast|local|weather-forecast|hourly|10day|daily-weather-forecast|weather)\//i.test(p)) signal = 110;
@@ -58,7 +58,7 @@ export function pickDetail(links, home, category) {
       if (/^\/wiki\/(?![^/]*:).+/.test(p)) signal = 115;
       else continue;
     } else {
-      if (/\/(?:article|articles|story|stories|recipe|recipes|news\/article|id|read)\//i.test(p) || /\/20\d\d\/\d\d\//.test(p)) signal = 120;
+      if (/\/(?:article|articles|story|stories|recipe|recipes|news\/article|id|read)\//i.test(p) || /\/20\d\d\/\d\d\//.test(p) || /\/ar-[a-z0-9]+$/i.test(p)) signal = 120;
       else if (slug.length >= 22 && (slug.match(/-/g) || []).length >= 2) signal = 90;
       else if (parts >= 2 && slug.length >= 14 && /\d/.test(slug)) signal = 55;
       else continue;
@@ -66,7 +66,9 @@ export function pickDetail(links, home, category) {
     scored.push({href: u.href, score: signal + (x.main ? 12 : 0) + Math.min(x.text || 0, 100) / 10});
   }
   scored.sort((a, b) => b.score - a.score);
-  return scored[0]?.href || null;
+  // The Wikipedia entry is a language chooser, not a feed of article links.
+  // Use one stable public article as its detail, never a login/private URL.
+  return scored[0]?.href || (category === "reference" && party === "wikipedia.org" ? "https://en.wikipedia.org/wiki/Advertising" : null);
 }
 
 function args(argv) {
