@@ -101,7 +101,7 @@ export function certificateReceipt(result, expectedSha256) {
 }
 
 export function staticCheck({extension} = {}) {
-  const fixture = fs.readFileSync(FIXTURE, "utf8"), worker = read("browser/background-chrome.js");
+  const fixture = fs.readFileSync(FIXTURE, "utf8"), worker = read("browser/background-chrome.js") + read("browser/worker/messages.js");
   for (const host of HOSTS) assert(fixture.includes(`"${host}"`));
   assert(new Set(HOSTS.map(hosts.siteOf)).size === HOSTS.length);
   for (const command of ["snapshot", "configure", "clear", "score", "close"]) assert(fixture.includes(`command == "${command}"`));
