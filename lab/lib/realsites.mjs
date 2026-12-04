@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {createRequire} from "node:module";
-import {launch, sleep} from "../../tests/browser/cdp.mjs";
+import {launch, sleep, stockProfile} from "../../tests/browser/cdp.mjs";
 import {setUpCompanion} from "./browser.mjs";
 
 const require = createRequire(import.meta.url);
@@ -114,6 +114,7 @@ export const PAGE_PROBE = `(() => {
  * looking into one party by hand (full addresses: never saved in a record).
  */
 export async function loadRealSite({chrome, profile, url, extension = null, level = null, settleMs = 6000, timeout = 30000, shot = null, raw = false}) {
+  stockProfile(profile);
   const browser = launch({bin: chrome, profile, args: ["--window-size=1440,900", "--lang=en-US"], timeout: 30000});
   try {
     const {cdp, on, evaluate} = browser;
