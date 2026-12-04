@@ -802,6 +802,7 @@
     const sitePaused = typeof state.paused === "number";
     if (sitePaused && state.feedback !== "badge") $("blocked-unit").textContent = "stops on this page";
     renderBroke(state, sitePaused);
+    renderEased(state, sitePaused);
     $("paused").hidden = !sitePaused;
     $("paused-note").hidden = !sitePaused;
     $("site-control").hidden = sitePaused;
@@ -951,6 +952,30 @@
     $("who").hidden = true;   // the callout names what was blocked; the "From …" line would say it twice
     const rest = hosts.length - 1;
     $("broke-text").replaceChildren("Egress Guard blocked ", el("span", hosts[0], "host"), rest ? ` and ${fmt(rest)} more` : "", " just before you reloaded.");
+  }
+
+  /**
+   * Blocks Egress Guard lifted on this site by itself, after the same blocked host kept coming before reloads or before
+   * the owner paused or relaxed the site (worker/easing.js). The host still gets no cookies. Block again restores it
+   * for good on this site.
+   */
+  function renderEased(state, sitePaused) {
+    const eased = state && Array.isArray(state.eased) ? state.eased.filter((e) => e && typeof e.host === "string" && e.host) : [];
+    const box = $("eased");
+    box.hidden = sitePaused || !eased.length;
+    if (box.hidden) return;
+    $("eased-text").textContent = eased.length === 1
+      ? "Allowed here, without cookies, because blocking it broke this page:"
+      : `${fmt(eased.length)} blocks are lifted here, without cookies, because they broke this page:`;
+    $("eased-list").replaceChildren(...eased.map((e) => {
+      const button = el("button", "Block again", "btn");
+      button.type = "button";
+      button.title = `Block ${e.host} on this site again and stop easing it`;
+      button.addEventListener("click", () => act({type: "ease-block-again", host: e.host}));
+      const row = el("li");
+      row.append(el("span", e.host, "host"), button);
+      return row;
+    }));
   }
 
   /**

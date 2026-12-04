@@ -1,0 +1,19 @@
+{
+  "about": "A fixed set of videos for `node lab/video-ads.mjs`: popular, monetized YouTube videos of different lengths (long ones carry mid-roll breaks), commercial searches that show search ads to a signed-out visitor, and one video page from each other video site in the real-sites sample that runs a video ad player. Chosen Dec 4, 2026; replace a video only when it is taken down, and say so in the run.",
+  "youtube": {
+    "videos": [
+      {"id": "6C-xmYnZ_Rc", "note": "MrBeast, 50 min"},
+      {"id": "kJQP7kiw5Fk", "note": "Luis Fonsi, Despacito (VEVO), 4 min"},
+      {"id": "dQw4w9WgXcQ", "note": "Rick Astley, 3.5 min"},
+      {"id": "9bZkp7q19f0", "note": "PSY, Gangnam Style, 4 min"},
+      {"id": "q6fgVVmdpgY", "note": "MrBeast, long"},
+      {"id": "JGwWNGJdvx8", "note": "Ed Sheeran, Shape of You, 4 min"}
+    ],
+    "searches": ["car insurance quote", "best laptop 2026", "running shoes"]
+  },
+  "other": [
+    {"site": "dailymotion.com", "url": "https://www.dailymotion.com/"},
+    {"site": "twitch.tv", "url": "https://www.twitch.tv/"},
+    {"site": "vimeo.com", "url": "https://vimeo.com/76979871"}
+  ]
+}

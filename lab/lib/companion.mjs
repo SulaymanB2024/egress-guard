@@ -36,7 +36,9 @@ export function buildCompanion({repo, ref = "HEAD", worktree = false, cacheDir, 
   if (worktree) {
     const diff = git(repo, ["diff", commit, "--", ...SOURCES]);
     const untracked = git(repo, ["ls-files", "--others", "--exclude-standard", "--", ...SOURCES]);
-    if (diff || untracked) dirty = crypto.createHash("sha256").update(diff + untracked).digest("hex").slice(0, 10);
+    // An untracked file's content counts, not only its name: editing a new file must not reuse the old build.
+    const contents = untracked ? untracked.split("\n").map((f) => fs.readFileSync(path.join(repo, f), "utf8")).join("\0") : "";
+    if (diff || untracked) dirty = crypto.createHash("sha256").update(diff + untracked + contents).digest("hex").slice(0, 10);
   }
   const name = `companion-${commit.slice(0, 12)}${dirty ? `-dirty-${dirty}` : ""}`;
   const out = path.join(cacheDir, name);
