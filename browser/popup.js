@@ -720,6 +720,7 @@
     const paused = Boolean(page && page.paused);   // element hiding restored on this page (Blocked › Restore)
     // Timed pause of the whole site: one callout with the filled Resume; the stale-lists callout waits.
     const sitePaused = typeof state.paused === "number";
+    renderBroke(state, sitePaused);
     $("paused").hidden = !sitePaused;
     $("paused-note").hidden = !sitePaused;
     if (sitePaused) $("paused-text").replaceChildren(document.createTextNode("Paused on this site until "), el("strong", clock(state.paused), "num"));
@@ -855,6 +856,20 @@
   }
 
   /**
+   * The page was reloaded within seconds of a block here, so it may have broken: say what was blocked and offer the
+   * one fix that always works, Pause (which reloads the page). Hidden once paused or after the tab moves on.
+   */
+  function renderBroke(state, sitePaused) {
+    const suspect = state && state.suspect, box = $("broke");
+    const hosts = suspect && Array.isArray(suspect.hosts) ? suspect.hosts.filter((h) => typeof h === "string" && h) : [];
+    box.hidden = sitePaused || !hosts.length;
+    if (box.hidden) return;
+    $("who").hidden = true;   // the callout names what was blocked; the "From …" line would say it twice
+    const rest = hosts.length - 1;
+    $("broke-text").replaceChildren("Egress Guard blocked ", el("span", hosts[0], "host"), rest ? ` and ${fmt(rest)} more` : "", " just before you reloaded.");
+  }
+
+  /**
    * This site's last line: the week at a glance, opening the Learning tab. What was blocked on every site (only where
    * the worker hears each match, so the number is real) and the most telling of: threats among them, learned
    * trackers at work, cookie prompts rejected, links cleaned. Hidden when there is nothing to say.
@@ -972,7 +987,10 @@
       catch (e) { showError(String(e && e.message || e)); }
     });
     $("restore").addEventListener("click", restoreOrResume);
-    $("pause").addEventListener("click", async () => { const r = await act({type: "pause-site"}); if (r && !r.error) $("resume").focus(); });
+    // Pause reloads the page, so one click both lifts the blocking and shows whether that was the cause.
+    const pauseAndReload = async () => { const r = await act({type: "pause-site", reload: true}); if (r && !r.error) $("resume").focus(); };
+    $("pause").addEventListener("click", pauseAndReload);
+    $("broke-pause").addEventListener("click", pauseAndReload);
     $("resume").addEventListener("click", async () => { const r = await act({type: "resume-site"}); if (r && !r.error) $("pause").focus(); });
     $("generic").addEventListener("click", () => act({type: "set-generic", on: !genericOn}));
     $("clean-toggle").addEventListener("click", () => act({type: "set-clean", on: !$("clean-toggle").__on}));

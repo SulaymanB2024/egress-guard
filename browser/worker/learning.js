@@ -43,6 +43,8 @@
     const partyCookie = new Map();    // party -> {at, value: boolean | Promise<boolean>}
     const jarSeen = new Map();        // site -> when its first-party cookies were last indexed
     const pages = new Map();          // tabId -> {site, decorations: Map(hash -> name), fired: Set(keys), blocks: [{host, at}], prev}
+    const suspects = new Map();       // tabId -> {site, hosts, at}: reloaded within RELOAD_WINDOW of a block, so it may have broken
+    const selfReloads = new Set();    // tabs the worker reloads itself (Pause and reload): not a breakage signal of their own
     const navFired = new Map();       // tabId -> decision keys a navigation's address fired (before Chrome rewrote it)
     const matchedCategory = new Map();// requestId -> list that blocked it (onRuleMatchedDebug, unpacked builds)
     const urlIndex = new Map(LEARNED_URLS.entries.filter((e) => e && typeof e.host === "string" && typeof e.path === "string")
@@ -334,7 +336,9 @@
       if (C.webRequest.onErrorOccurred) C.webRequest.onErrorOccurred.addListener((d) => {
         if (learnerState) observeBlocked(d); else learnerLoaded.then(() => observeBlocked(d)).catch(() => {});
       }, {urls: ["http://*/*", "https://*/*"]});
-      if (C.tabs && C.tabs.onRemoved) C.tabs.onRemoved.addListener((tabId) => { tabTop.delete(tabId); pages.delete(tabId); navFired.delete(tabId); });
+      if (C.tabs && C.tabs.onRemoved) C.tabs.onRemoved.addListener((tabId) => {
+        tabTop.delete(tabId); pages.delete(tabId); navFired.delete(tabId); suspects.delete(tabId); selfReloads.delete(tabId);
+      });
     }
     if (C.webNavigation && (decoApi || tiersApi)) {
       // The address a navigation started with, before Chrome's rules rewrote it: which learned decorations it carries.
@@ -350,14 +354,19 @@
         }
         if (keys.length) navFired.set(d.tabId, keys);
       }, {url: [{schemes: ["http", "https"]}]});
-      // A reload within RELOAD_WINDOW of a block on the page it reloads: the page probably broke.
+      // A reload within RELOAD_WINDOW of a block on the page it reloads: the page probably broke. The popup says so on
+      // that tab until it goes somewhere else; a reload the worker started itself says nothing.
       if (C.webNavigation.onCommitted) C.webNavigation.onCommitted.addListener((d) => {
-        if (d.frameId !== 0 || d.transitionType !== "reload") return;
+        if (d.frameId !== 0) return;
+        suspects.delete(d.tabId);
+        if (d.transitionType !== "reload") return;
         const page = pages.get(d.tabId), prev = page && page.prev;
+        if (selfReloads.delete(d.tabId)) { if (page) page.prev = null; return; }
         if (!prev || !prev.site) return;
         const now = Date.now(), recent = prev.blocks.filter((b) => now - b.at <= RELOAD_WINDOW);
         page.prev = null;
         if (!recent.length) return;
+        suspects.set(d.tabId, {site: prev.site, hosts: [...new Set(recent.map((b) => b.host))].slice(0, 8), at: now});
         learnerLoaded.then(() => breakageSignal(prev.site, "reload_after_block", {hosts: recent.map((b) => b.host), keys: prev.fired.size ? [...prev.fired] : null,
           detail: `reload ${Math.round((now - recent[recent.length - 1].at) / 100) / 10} s after a block`})).catch(() => {});
       }, {url: [{schemes: ["http", "https"]}]});
@@ -367,6 +376,13 @@
         if (!existing) C.alarms.create(LEARN_ALARM, {delayInMinutes: LEARN_MINUTES, periodInMinutes: LEARN_MINUTES});
       }).catch(() => {});
     }
+    /** What the popup says when this tab's page may have broken: the hosts blocked just before the reload, on `site`. */
+    function suspectOf(tabId, site) {
+      const s = suspects.get(tabId);
+      return s && s.site === site ? {hosts: [...s.hosts], at: s.at} : null;
+    }
+    /** The next reload of `tabId` comes from the worker (Pause and reload), not from a page that broke again. */
+    function expectReload(tabId) { if (Number.isInteger(tabId) && tabId >= 0) { selfReloads.add(tabId); suspects.delete(tabId); } }
     /** Learned decisions for the popup, in plain states: watching (shadow), acting, stopped (demoted or undone). */
     function decisionState(kind, subject) {
       const d = tiersApi && learning ? tiersApi.get(learning.tiers, tiersApi.keyOf(kind, subject)) : null;
@@ -378,7 +394,7 @@
     return {
       learnerApi, tiersApi, telemetryApi, decoApi, fpApi, LEARNED_URLS, LEARNED_BASE, DECORATION_BASE, URL_OVERRIDE_BASE, LEARN_ALARM, EMAIL_DIRECT,
       tabTop, partyCookie, matchedCategory, urlIndex, fpMemory, learnerLoaded, saveLearner, saveAggSoon, learningOn, countWeek, weekTotals,
-      siteOfHost, siteOfUrl, fired, recentBlocks, breakageSignal, flushTelemetry, learningTick, decisionState,
+      siteOfHost, siteOfUrl, fired, recentBlocks, breakageSignal, flushTelemetry, learningTick, decisionState, suspectOf, expectReload,
       // State that is reassigned (on load, on a new day): read it through these, never keep a copy.
       get learnerState() { return learnerState; },
       get learning() { return learning; },
