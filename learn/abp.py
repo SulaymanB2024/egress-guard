@@ -161,5 +161,17 @@ class Matcher:
             return None
         return hit
 
+    def covering(self, url: str) -> Filter | None:
+        """A block filter for third-party requests to `url` that applies on every site and to every request type (no
+        $domain and no type options), when no exception filter for `url` exists on any site: a learned rule for the
+        address (browser/core/dnr.js compileLearnedUrl: third-party subresources of every type, every site) then blocks
+        nothing the list would let through. Else None."""
+        tokens = list(dict.fromkeys(TOKEN.findall(url.lower())))
+        hits = lambda index: (f for key in [*tokens, None] for f in index.get(key, ())  # noqa: E731
+                              if f.third_party is not False and f.regex.search(url))
+        if next(hits(self.allow), None) is not None:
+            return None
+        return next((f for f in hits(self.block) if not f.include and not f.exclude and not f.types), None)
+
     def blocked(self, url: str, site: str | None = None, third_party: bool = True) -> bool:
         return self.match(url, site, third_party) is not None

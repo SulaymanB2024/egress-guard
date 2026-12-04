@@ -4,9 +4,10 @@ The fixture is lab/data/learner-fixtures.json. Each case's requests go through b
 blocked, then drain, run in Node) and the learning store's merge (learn/store.py add_observations), and the classifier
 reads them back as it does each night. The companion's beacons rule blocks cdn.widgetly.test/collect as a ping, while
 the same address goes out as an image and a keepalive fetch. That rule blocks every third-party ping, so it proves the
-request type and nothing about the address: the classifier proposes a block for that exact host and path only when a
-list that names hosts or paths (EasyPrivacy here) names it too, and a dual-use endpoint the beacons rule alone blocked
-is held. A sibling host serving the same path must not be blocked by it. Standard library and Node only (no model is
+request type and nothing about the address: the classifier proposes a block for that exact host and path only when an
+EasyPrivacy filter names it on every site and for every request type, as broadly as the learned rule blocks. A dual-use
+endpoint the beacons rule alone blocked is held, and so is one a narrower filter names. A sibling host serving the same
+path must not be blocked by it. Standard library and Node only (no model is
 trained):
 
     python3 -m unittest lab/test/test_classifier_fixture.py
@@ -26,7 +27,7 @@ from learn import abp, browser_classifier as bc, store  # noqa: E402
 FIXTURE = json.loads((ROOT / "lab" / "data" / "learner-fixtures.json").read_text(encoding="utf-8"))
 CASE = {c["id"]: c for c in FIXTURE["cases"]}
 PIXEL, SIBLING = CASE["pixel:image (unlisted)"], CASE["sibling hosts: one path, two hosts (negative)"]
-DUAL = CASE["dual-use endpoint: beacons only (negative)"]
+DUAL, SCOPED = CASE["dual-use endpoint: beacons only (negative)"], CASE["scoped source rule (negative)"]
 # EasyPrivacy as the nightly loads it (abp.Matcher), naming one endpoint, or the path on every host of the party.
 NAMES_CDN = abp.Matcher([abp.parse("||cdn.widgetly.test/collect^")])
 NAMES_PARTY = abp.Matcher([abp.parse("||widgetly.test/collect^")])
@@ -96,13 +97,31 @@ class ThroughTelemetry(unittest.TestCase):
         self.assertEqual([(e["address"], e["tier"]) for e in self.proposals(samples)], [("cdn.widgetly.test/collect", "T2")],
                          "a rule for that host and path: the party's scripts and other hosts keep working")
 
-    def test_an_endpoint_a_naming_list_blocked_on_another_site_is_blocked_on_its_exact_host(self):
+    def test_a_source_filter_narrower_than_the_learned_rule_proposes_nothing(self):
+        url = "https://cdn.widgetly.test/collect"
+        for rule in SCOPED["rules"]:
+            with self.subTest(rule=rule):
+                matcher = abp.Matcher.from_text(rule.replace(" with ", "\n"))
+                self.tmp.cleanup()
+                self.tmp = tempfile.TemporaryDirectory()
+                self.db.close()
+                self.db = store.connect(Path(self.tmp.name) / "learning.db")
+                collect = next(s for s in self.samples(events(PIXEL, [A, B, C]), matcher) if s["path"] == "/collect")
+                self.assertEqual((collect["gap_hosts"], collect["gap_held"]), ({}, {"cdn.widgetly.test": 3}))
+                self.assertEqual(self.proposals([collect]), [])
+        # The out-of-scope request: the publisher-limited filter blocks the endpoint on site A only. With nothing
+        # proposed, no learned rule blocks it on site B either, where the list itself lets it through.
+        only_a = abp.Matcher.from_text(SCOPED["rules"][0])
+        self.assertIsNotNone(only_a.match(url, A))
+        self.assertIsNone(only_a.match(url, B))
+
+    def test_a_block_by_another_list_on_another_site_is_held(self):
         image = next(e for e in events(PIXEL, [D], blocked=False) if e["type"] == "image")
         on_d = [e for e in events(PIXEL, [D], blocked=False) if e["type"] != "image"] + [{**image, "by": "easyprivacy"}]
         samples = self.samples(events(PIXEL, [A, B, C]) + on_d)
         collect = next(s for s in samples if s["path"] == "/collect")
-        self.assertEqual(collect["gap_named"], {"cdn.widgetly.test": "blocked by a list naming cdn.widgetly.test/collect on 1 site(s)"})
-        self.assertEqual([e["address"] for e in self.proposals(samples)], ["cdn.widgetly.test/collect"])
+        self.assertEqual(collect["gap_held"], {"cdn.widgetly.test": 3}, "which sites and types that list's rule covers is unknown")
+        self.assertEqual(self.proposals(samples), [])
 
     def test_a_sibling_host_elsewhere_does_not_widen_the_rule(self):
         samples = self.samples(events(PIXEL, [A, B, C]) + events(SIBLING, [D], blocked=False), NAMES_PARTY)
