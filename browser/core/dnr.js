@@ -74,6 +74,7 @@
     easyprivacy: {label: "Tracking request"},
     easylist: {label: "Ad request"},
     replay: {label: "Fingerprinting or session replay"},
+    "ad-recovery": {label: "Ad-block recovery tracker"},
     beacons: {label: "Third-party beacon"},
     links: {label: "Link tracker unwrapped"},
     surrogates: {label: "Tracker answered by a stub"},
@@ -665,13 +666,23 @@
       {urlFilter: "/events.js?sdkid=", resourceTypes: S},
       {regexFilter: "^https?://[^/?#]+/(?:[^?#]*/)?tr/?\\?id=[0-9]{6,}&ev=", resourceTypes: ["image", ...X]},
     ],
+    // Admiral, an ad-block recovery and engagement vendor, rotates random two-word domains faster than lists follow
+    // (almostunited.com on weather.com, cantpass.com on foxnews.com; the real-site study of Dec 4 2026) and its script
+    // POSTs page, session and segment ids in request bodies. Every domain answers as the same server, "hoothoot":
+    // stopping its script when the answer arrives stops everything it would send. The domains already seen are also
+    // stopped before the request leaves.
+    "ad-recovery": [
+      {responseHeaders: [{header: "server", values: ["hoothoot/*"]}], resourceTypes: ["script", "xmlhttprequest", "sub_frame", "image", "ping", "other"]},
+      {requestDomains: ["almostunited.com", "cantpass.com", "tenfashions.com"], resourceTypes: ["script", "xmlhttprequest", "sub_frame", "image", "ping", "other"]},
+    ],
   });
 
   /** Static rules for the hand-written filters of one category. */
   function compileHand(kind) {
     const list = HAND_FILTERS[kind];
     if (!list) throw new Error(`unknown filter set ${kind}`);
-    return list.map((c, i) => ({id: i + 1, priority: PRIORITY.hand, action: {type: "block"}, condition: {...c, isUrlFilterCaseSensitive: false}}));
+    return list.map((c, i) => ({id: i + 1, priority: PRIORITY.hand, action: {type: "block"},
+      condition: c.urlFilter || c.regexFilter ? {...c, isUrlFilterCaseSensitive: false} : {...c}}));
   }
 
   // Known tracker scripts answered by an inert stub (browser/surrogates/) instead of being blocked, so pages that call

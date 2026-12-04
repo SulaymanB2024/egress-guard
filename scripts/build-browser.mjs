@@ -378,7 +378,8 @@ export async function loadFilters(dir, {offline = false, allowMissing = false, l
  */
 export function compileFilterRulesets(filters, {maxSuspicious = MAX_SUSPICIOUS} = {}) {
   const P = dnr.PRIORITY;
-  const sets = {"fp-trackers": dnr.compileHand("fp-trackers"), easyprivacy: [], easylist: [], "filter-allow": [], replay: dnr.compileHand("replay")};
+  const sets = {"fp-trackers": dnr.compileHand("fp-trackers"), easyprivacy: [], easylist: [], "filter-allow": [], replay: dnr.compileHand("replay"),
+    "ad-recovery": dnr.compileHand("ad-recovery")};
   // Recognize source-backed wire formats even on a first-party, renamed route.
   // These remain ordinary hand-filter blocks: no new permission, allow tier or
   // runtime request inspection. The existing category toggle controls them.
