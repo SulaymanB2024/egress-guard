@@ -111,7 +111,7 @@
       `This week: ${fmt(learning.entered)} acting ${plural(learning.entered, "decision entered its", "decisions entered their")} current level; ${fmt(learning.newCandidates)} new ${plural(learning.newCandidates, "candidate", "candidates")} recorded.` : "";
     putCount("lists-fresh", lists && lists.dated ? lists.fresh : null, "Dates not available");
     if (lists && lists.dated) $("lists-fresh").textContent = `${fmt(lists.fresh)} list ${plural(lists.fresh, "source", "sources")} dated this week`;
-    $("lists-note").textContent = lists ? `${fmt(lists.dated)} of ${fmt(lists.total)} source dates known. Read from the toolbar ${dateLabel(new Date(lists.at))}.` :
+    $("lists-note").textContent = lists ? `${fmt(lists.dated)} of ${fmt(lists.total)} source dates known · toolbar, ${dateLabel(new Date(lists.at))}.` :
       "Open this report from the toolbar to read the current list source dates.";
   }
 
