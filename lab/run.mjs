@@ -4,6 +4,7 @@
 //   node lab/run.mjs                       build the companion from HEAD, run every configuration
 //   node lab/run.mjs --configs chrome,standard --worktree
 //   node lab/run.mjs --rerender               rebuild the report from the latest saved run
+//   node lab/run.mjs --extension DIR --out r.json   as the privacy evaluation runner's "tracking" profile
 //
 // Everything is local: one loopback server plays every website and tracker (real tracker hostnames, so block
 // lists apply), and each configuration gets disposable headless Chrome profiles. See lab/README.md.
@@ -18,6 +19,7 @@ import {dnsBlocked} from "./lib/dns.mjs";
 import {fingerprintScore, scorecard} from "./lib/score.mjs";
 import {saveRun, previousSummary, diff, DEFAULT_DIR} from "./lib/results.mjs";
 import {renderReport} from "./lib/report.mjs";
+import {nativeReport} from "./lib/native.mjs";
 import {createSuite} from "./suite/engine.mjs";
 import {TESTS} from "./suite/tests.mjs";
 import {DEFAULT_CHROME} from "../tests/browser/cdp.mjs";
@@ -44,23 +46,25 @@ const COST_PAGE_HOSTS = ["www.googletagmanager.com", "www.google-analytics.com",
   "in.hotjar.com", "cdn.widgetly.test", "googleads.g.doubleclick.net", "ib.adnxs.com", "px.ads.linkedin.com"];
 
 function parseArgs(argv) {
-  const o = {configs: Object.keys(CONFIGS), ref: "HEAD", worktree: false, chrome: DEFAULT_CHROME, loads: 5, out: DEFAULT_DIR,
+  const o = {configs: Object.keys(CONFIGS), ref: "HEAD", worktree: false, chrome: DEFAULT_CHROME, loads: 5, runs: DEFAULT_DIR, out: null, configsGiven: false,
     report: path.join(CACHE, "report.html"), only: null, extension: null, rerender: false};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], next = () => { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); return argv[++i]; };
-    if (a === "--configs") o.configs = next().split(",");
+    if (a === "--configs") { o.configs = next().split(","); o.configsGiven = true; }
     else if (a === "--ref") o.ref = next();
     else if (a === "--worktree") o.worktree = true;
     else if (a === "--extension") o.extension = path.resolve(next());
     else if (a === "--chrome") o.chrome = next();
     else if (a === "--loads") o.loads = Number(next());
+    else if (a === "--runs") o.runs = path.resolve(next());
     else if (a === "--out") o.out = path.resolve(next());
     else if (a === "--report") o.report = path.resolve(next());
     else if (a === "--only") o.only = next();
     else if (a === "--rerender") o.rerender = true;
-    else if (a === "-h" || a === "--help") { console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 10).join("\n").replace(/^\/\/ ?/gm, "")); process.exit(0); }
+    else if (a === "-h" || a === "--help") { console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 11).join("\n").replace(/^\/\/ ?/gm, "")); process.exit(0); }
     else throw new Error(`unknown argument ${a}`);
   }
+  if (o.out && fs.existsSync(o.out)) throw new Error(`${o.out} already exists; --out writes a new file`);
   for (const c of o.configs) if (!CONFIGS[c]) throw new Error(`unknown configuration ${c}; choose from ${Object.keys(CONFIGS).join(", ")}`);
   return o;
 }
@@ -124,10 +128,10 @@ function printCards(run) {
 }
 
 function rerender(options) {
-  const latest = previousSummary(options.out);
-  if (!latest) throw new Error(`no saved runs under ${options.out}`);
+  const latest = previousSummary(options.runs);
+  if (!latest) throw new Error(`no saved runs under ${options.runs}`);
   const stamp = latest.started.replace(/[:.]/g, "-");
-  const before = previousSummary(options.out, stamp);
+  const before = previousSummary(options.runs, stamp);
   fs.writeFileSync(options.report, renderReport(latest, diff(before, latest), findings(), before));
   console.log(`lab: report: ${options.report}`);
   return 0;
@@ -153,7 +157,12 @@ async function main() {
     sites: [...new Set([...PUBLISHERS, ...hosts.filter((h) => suite.cases.some((c) => c.site === h))].map(siteOf))],
     dnsBlocked: options.configs.some((c) => CONFIGS[c].dns) ? dnsBlocked(hosts, FEEDS) : [],
   };
-  if (shared.dnsBlocked === null) throw new Error(`DNS filter lists not found under ${FEEDS}; leave out the dns configurations`);
+  if (shared.dnsBlocked === null) {
+    if (options.configsGiven) throw new Error(`DNS filter lists not found under ${FEEDS}; leave out the dns configurations`);
+    log(`DNS filter lists not found under ${FEEDS}; skipping the dns configurations`);
+    options.configs = options.configs.filter((c) => !CONFIGS[c].dns);
+    shared.dnsBlocked = [];
+  }
   const trace = process.env.LAB_TRACE ? (req, url) => console.log(`  ${req.method} ${url.href} ${req.headers["if-none-match"] ? "INM=" + req.headers["if-none-match"] : ""}`) : () => {};
   shared.server = await startServer({certDir: path.join(CACHE, "cert"), handle: (req, res, url) => { trace(req, url); return suite.handle(req, res, url) || handleSite(req, res, url) || handleFallback(req, res, url); }});
   const run = {schema: 1, started: new Date().toISOString(), source, chrome: null, dnsBlocked: shared.dnsBlocked, configs: {}};
@@ -170,10 +179,11 @@ async function main() {
       }
     }
   } finally { await shared.server.close(); }
-  const {file, summary} = saveRun(run, options.out);
-  const before = previousSummary(options.out, path.basename(file, ".json") + ".summary.json");
+  const {file, summary} = saveRun(run, options.runs);
+  const before = previousSummary(options.runs, path.basename(file, ".json") + ".summary.json");
   const changes = diff(before, summary);
   fs.writeFileSync(options.report, renderReport(summary, changes, findings(), before));
+  if (options.out) fs.writeFileSync(options.out, JSON.stringify(nativeReport(run)), {mode: 0o600, flag: "wx"});
   printCards(run);
   log(`results: ${file}`);
   log(`report: ${options.report}`);

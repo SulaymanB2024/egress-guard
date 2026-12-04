@@ -24,6 +24,12 @@ from .evaluation_store import MAX_REPORT, read_json, publish
 
 
 
+# Native profiles: each script takes --chrome, --extension and --out and writes {nativeExecuted, checks, exposures}.
+# "tracking" is the lab (lab/README.md): tracker-judged tracking cases and fingerprint linking at every Protection level.
+NATIVE = {"browser": ("tests/browser/chrome-collector-lab.mjs", 660), "fingerprint": ("tests/browser/fingerprint-lab.mjs", 180),
+          "tracking": ("lab/run.mjs", 900)}
+
+
 def check(identifier, profile, name, status, detail, *, duration_ms=0, findings=None):
     if status not in STATUSES:
         raise ValueError("Unknown evaluation status")
@@ -170,7 +176,7 @@ def evaluate(root, profiles, *, python=sys.executable, chrome=None, extension=No
                                                     "status": "EXPOSED", "detail": residual, "profile": "core"})
                 except (OSError, ValueError):
                     row.update(status="ERROR", detail="The harness did not produce a valid qualification report.")
-        for profile in ("browser", "fingerprint"):
+        for profile, (script, timeout) in NATIVE.items():
             if profile not in profiles:
                 continue
             if not node or not chrome or not Path(chrome).is_file() or not extension or not (Path(extension) / "manifest.json").is_file():
@@ -184,8 +190,7 @@ def evaluate(root, profiles, *, python=sys.executable, chrome=None, extension=No
                                  minimum_checks=9, baseline=True)
                 native_challenge("browser-gpc", "gpc-native.mjs", "Native GPC receiver and realm controls", minimum_checks=12)
             output = work / (profile + ".json")
-            script = "chrome-collector-lab.mjs" if profile == "browser" else "fingerprint-lab.mjs"
-            argv = [node, "tests/browser/" + script, "--chrome", str(Path(chrome).resolve()),
+            argv = [node, script, "--chrome", str(Path(chrome).resolve()),
                     "--extension", str(Path(extension).resolve()), "--out", str(output)]
             if profile == "browser":
                 # A venv executable is commonly a symlink. Resolving it to the
@@ -193,7 +198,7 @@ def evaluate(root, profiles, *, python=sys.executable, chrome=None, extension=No
                 argv += ["--python", str(Path(python).absolute())]
             elif creepjs:
                 argv += ["--creepjs", str(Path(creepjs).resolve())]
-            result = run_command(argv, root, timeout=660 if profile == "browser" else 180)
+            result = run_command(argv, root, timeout=timeout)
             if result["timeout"] or result["spawn_error"]:
                 state, detail = outcome(result)
                 rows.append(check(profile, profile, "Native " + profile + " evaluation", state, detail, duration_ms=result["duration_ms"]))

@@ -4,6 +4,7 @@ import tempfile
 import unittest
 
 from egress_guard.evaluation_status import read_evaluations, read_learning_health
+from egress_guard.evaluation_outcome import PROFILES
 
 
 class EvaluationStatusTests(unittest.TestCase):
@@ -33,13 +34,13 @@ class EvaluationStatusTests(unittest.TestCase):
         report = read_evaluations(self.state, now=self.now)
         self.assertEqual(report["status"], "ATTENTION")
         self.assertEqual(report["summary"]["leaks"], 1)
-        self.assertEqual(report["summary"]["skipped"], 4)
+        self.assertEqual(report["summary"]["skipped"], len(PROFILES))  # one NOT_TESTED row plus every profile but core
 
     def test_error_is_failure_and_all_pass_is_scoped(self):
         for state, expected in [("ERROR", "FAIL"), ("FAIL", "FAIL"), ("NOT_TESTED", "INCOMPLETE"), ("PASS", "INCOMPLETE")]:
             self.write([{"name": "Fixture", "status": state, "profile": "core"}])
             self.assertEqual(read_evaluations(self.state, now=self.now)["status"], expected)
-        profiles = ["quick", "core", "browser", "fingerprint"]
+        profiles = list(PROFILES)
         self.write([{"id": name, "profile": name, "status": "PASS"} for name in profiles], profiles=profiles)
         self.assertEqual(read_evaluations(self.state, now=self.now)["status"], "PASS")
 

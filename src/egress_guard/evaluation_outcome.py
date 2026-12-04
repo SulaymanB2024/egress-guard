@@ -1,7 +1,7 @@
 """Outcome rules shared by evaluation production and read-only presentation."""
 from collections import Counter
 
-PROFILES = ("quick", "core", "browser", "fingerprint")
+PROFILES = ("quick", "core", "browser", "fingerprint", "tracking")
 STATUSES = ("PASS", "FAIL", "LEAK", "ERROR", "NOT_TESTED")
 
 
