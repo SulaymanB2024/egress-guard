@@ -473,9 +473,14 @@
     return {
       // Third-party requests to tracker hosts that are not blocked outright (social and ad hosts that embeds need,
       // hosts a list's own exception lets through) go without cookies, so they cannot recognise the visitor.
-      cookies: chunks(minimize([...TRACKER_COOKIE_HOSTS, ...trackerDomains]).filter((d) => !functional.has(d)), chunk).map((part) => ({id: cid++, priority: PRIORITY.clean,
+      // Every other third party's images, pings, scripts and XHR go without cookies too, so a tracker no list knows
+      // yet cannot keep or sync an identifier. Frames keep theirs (sign-in, embeds, comments), and so do the payment,
+      // sign-in and captcha hosts in FUNCTIONAL_HOSTS. Relaxed lifts both, as it lifts every cleaning rule.
+      cookies: [...chunks(minimize([...TRACKER_COOKIE_HOSTS, ...trackerDomains]).filter((d) => !functional.has(d)), chunk).map((part) => ({id: cid++, priority: PRIORITY.clean,
         action: strip, condition: {requestDomains: part, excludedRequestDomains: [...FUNCTIONAL_HOSTS], domainType: "thirdParty",
           resourceTypes: SUBRESOURCE_TYPES.filter((t) => t !== "websocket" && t !== "webtransport")}})),
+        {id: cid++, priority: PRIORITY.clean, action: strip, condition: {excludedRequestDomains: [...FUNCTIONAL_HOSTS], domainType: "thirdParty",
+          resourceTypes: ["image", "ping", "script", "xmlhttprequest"]}}],
       // Opaque redirectors (short links, email click trackers, disguised click-through subdomains): the hop still
       // happens, but the redirector can neither read nor set a cookie on the way through.
       bounce: chunks(minimize([...BOUNCE_HOSTS, ...bounceNames]), chunk).map((part) => ({id: bid++, priority: PRIORITY.clean,
