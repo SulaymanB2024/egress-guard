@@ -14,6 +14,7 @@ import path from "node:path";
 import {spawn} from "node:child_process";
 import {fileURLToPath} from "node:url";
 import {build, loadLists, loadLearnedFeeds, FILTER_LISTS} from "../../scripts/build-browser.mjs";
+import {stockProfile} from "./cdp.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
@@ -97,6 +98,12 @@ const server = http.createServer((req, res) => {
   if (url.pathname === "/name-read") return send(200, "text/html; charset=utf-8", `<!doctype html><title>Read</title><script>document.title = "name:" + window.name;</script>`);
   if (url.pathname === "/meta-referrer") return send(200, "text/html; charset=utf-8", `<!doctype html><head><meta name="referrer" content="unsafe-url"><title>Meta</title></head><img src="http://functional.mail.test/referrer-check?meta=1"><script>addEventListener("load", () => { new Image().src = "http://functional.mail.test/referrer-check?meta=2"; });</script>`);
   if (url.pathname === "/collect") return send(204, "text/plain", "");
+  // Ad-block recovery served under a domain no list names, answering as Admiral's server does, and a control beside it.
+  if (url.pathname === "/recovery") return send(200, "text/html; charset=utf-8", `<!doctype html><title>Recovery</title><script src="http://rotating-fixture.test:${port}/loader.js"></script><script src="http://rotating-fixture.test:${port}/plain.js"></script><p id="done">done</p>`);
+  if (host === "rotating-fixture.test") {
+    res.writeHead(200, {"content-type": "text/javascript", "cache-control": "no-store", server: url.pathname === "/loader.js" ? "hoothoot/1" : "nginx"});
+    return res.end(url.pathname === "/loader.js" ? "window.__recovery = 1;" : "window.__plain = 1;");
+  }
   if (url.pathname === "/learn-page") {
     return send(200, "text/html; charset=utf-8", `<!doctype html><title>Learn</title><p>${host}</p><img id="lp" src="http://learnme-tracker.test:${port}/p.gif?uid=a8F3kQ29xZ7mP4wL1vR6&v=1">`);
   }
@@ -139,7 +146,8 @@ port = server.address().port;
 const FIXTURE_HOSTS = ["publisher.example", "metrics.publisher.example", "tracker-fixture.test", "pixel.tracker-fixture.test",
   "malware-fixture.test", "clean-fixture.test", "phish.example", "site-a.test", "site-b.test", "site-c.test", "site-d.test",
   "learnme-tracker.test", "consent.test", "site-e.test", "dest-1.test", "dest-2.test", "dest-3.test", "dest-4.test",
-  "fp-a.test", "fp-b.test", "fp-c.test", "fp-d.test", "fp-e.test", "fp-tracker.test", "url-a.test", "url-b.test", "url-c.test"];
+  "fp-a.test", "fp-b.test", "fp-c.test", "fp-d.test", "fp-e.test", "fp-tracker.test", "url-a.test", "url-b.test", "url-c.test",
+  "rotating-fixture.test"];
 // Served on the fixture port under their portless addresses and expected to be reached: the local guard's learning
 // endpoint, and a host whose learned address rules (exact host and path) are tested.
 const PORT_FIXTURES = ["egress-guard.invalid", "learned-url.test"];
@@ -149,6 +157,7 @@ const PORT_MAPPED = ["r1.us-east-2.awstrack.me", "links.mail.test", "news.substa
 // ---- headless Chrome over the DevTools pipe --------------------------------------------
 const profile = path.join(work, "profile");
 fs.mkdirSync(profile);
+stockProfile(profile);   // stock cookie settings, whatever Chrome policies this Mac has
 const child = spawn(chromeBin, [
   "--headless", "--remote-debugging-pipe", "--enable-unsafe-extension-debugging", `--user-data-dir=${profile}`,
   "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-component-update",
@@ -317,6 +326,13 @@ try {
   await navigate(page, CONTROL);
   await until(page, pageReady, "control page loaded");
   check("control: /collect reaches the server outside the rule's site", await waitFor(() => hits.some((h) => h.path === "/collect")));
+
+  // Ad-block recovery on a domain nobody listed: the answer's server header stops the script before it runs.
+  hits.length = 0;
+  await navigate(page, `http://publisher.example:${port}/recovery`);
+  await until(page, "window.__plain === 1 && Boolean(document.getElementById('done'))", "recovery page loaded with the control script");
+  check("ad-recovery: a script answered by Admiral's server never runs; its neighbour does",
+    await evaluate(page, "window.__recovery === undefined && window.__plain === 1") && hits.some((h) => h.host === "rotating-fixture.test" && h.path === "/loader.js"));
 
   // Imported element hiding: the site-scoped rule comes from the worker with the page's rules, only on its site.
   await navigate(page, `http://site-a.test:${port}/imported-cosmetic`);

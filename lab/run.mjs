@@ -6,7 +6,7 @@
 //   node lab/run.mjs --rerender               rebuild the report from the latest saved run
 //   node lab/run.mjs --extension DIR --out r.json   as the privacy evaluation runner's "tracking" profile
 //   node lab/run.mjs --cost-study [--max-rounds N]   page-load cost of Standard against Chrome, to a 5% interval
-//   node lab/run.mjs --real-sites [--sites N]   the real sites in lab/data/real-sites.json, in Chrome and Standard
+//   node lab/run.mjs --real-sites [--sites N] [--jobs 2] [--shots DIR] [--before DIR] [--resume FILE]   the real sites in lab/data/real-sites.json
 //   node lab/run.mjs --adversaries [--adversary fppro,browserscan] [--profiles N]   public tracker pages: same ID? bot gate
 //   node lab/run.mjs --behavior        input timing a page can measure, raw and through the macOS input shaper
 //
@@ -30,7 +30,7 @@ import {costStudy} from "./lib/cost.mjs";
 import {median} from "./lib/stats.mjs";
 import {createSuite} from "./suite/engine.mjs";
 import {TESTS} from "./suite/tests.mjs";
-import {DEFAULT_CHROME} from "../tests/browser/cdp.mjs";
+import {DEFAULT_CHROME, removeProfile} from "../tests/browser/cdp.mjs";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CACHE = path.join(REPO, ".cache", "lab");
@@ -44,6 +44,9 @@ export const CONFIGS = {
   "dns": {label: "Chrome + DNS filter", level: null, dns: true},
   "relaxed": {label: "Egress Guard · Relaxed", level: "relaxed"},
   "standard": {label: "Egress Guard · Standard", level: "standard"},
+  // A second companion build (--before DIR) loaded beside the current one, so a change is compared site by site under the
+  // same conditions. Never part of the default set.
+  "standard-before": {label: "Egress Guard · Standard, before", level: "standard", before: true},
   "standard+dns": {label: "Egress Guard · Standard + DNS filter", level: "standard", dns: true},
   "strict": {label: "Egress Guard · Strict", level: "strict"},
   "noscript": {label: "Egress Guard · No scripts", level: "noscript"},
@@ -58,14 +61,16 @@ const COST_PAGE_HOSTS = ["www.googletagmanager.com", "www.google-analytics.com",
   "in.hotjar.com", "cdn.widgetly.test", "googleads.g.doubleclick.net", "ib.adnxs.com", "px.ads.linkedin.com"];
 
 function parseArgs(argv) {
-  const o = {configs: Object.keys(CONFIGS), ref: "HEAD", worktree: false, chrome: DEFAULT_CHROME, loads: 20, profiles: 3, maxRounds: 300, runs: DEFAULT_DIR, out: null, configsGiven: false, costStudy: false,
-    report: path.join(CACHE, "report.html"), only: null, extension: null, rerender: false, realSites: false, sites: 0, settle: 6000, adversaries: false, adversaryNames: null, behavior: false};
+  const o = {configs: Object.keys(CONFIGS).filter((c) => !CONFIGS[c].before), before: null, resume: null, ref: "HEAD", worktree: false, chrome: DEFAULT_CHROME, loads: 20, profiles: 3, maxRounds: 300, runs: DEFAULT_DIR, out: null, configsGiven: false, costStudy: false,
+    report: path.join(CACHE, "report.html"), only: null, extension: null, rerender: false, realSites: false, sites: 0, settle: 6000, jobs: 1, shots: null, adversaries: false, adversaryNames: null, behavior: false};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], next = () => { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); return argv[++i]; };
     if (a === "--configs") { o.configs = next().split(","); o.configsGiven = true; }
     else if (a === "--ref") o.ref = next();
     else if (a === "--worktree") o.worktree = true;
     else if (a === "--extension") o.extension = path.resolve(next());
+    else if (a === "--before") o.before = path.resolve(next());
+    else if (a === "--resume") o.resume = path.resolve(next());
     else if (a === "--chrome") o.chrome = next();
     else if (a === "--loads") o.loads = Number(next());
     else if (a === "--profiles") o.profiles = Math.max(2, Number(next()));
@@ -81,14 +86,17 @@ function parseArgs(argv) {
     else if (a === "--adversary") { o.adversaries = true; o.adversaryNames = next().split(","); }
     else if (a === "--behavior") o.behavior = true;
     else if (a === "--sites") o.sites = Number(next());
+    else if (a === "--jobs") o.jobs = Math.min(4, Math.max(1, Number(next())));
+    else if (a === "--shots") o.shots = path.resolve(next());
     else if (a === "--settle") o.settle = Number(next());
     else if (a === "-h" || a === "--help") { console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 12).join("\n").replace(/^\/\/ ?/gm, "")); process.exit(0); }
     else throw new Error(`unknown argument ${a}`);
   }
   if (o.out && fs.existsSync(o.out)) throw new Error(`${o.out} already exists; --out writes a new file`);
-  if ((o.costStudy || o.realSites) && !o.configsGiven) o.configs = ["chrome", "standard"];
+  if ((o.costStudy || o.realSites) && !o.configsGiven) o.configs = o.before && o.realSites ? ["chrome", "standard-before", "standard"] : ["chrome", "standard"];
   if (o.adversaries && !o.configsGiven) o.configs = ["chrome", "standard", "shield"];
   for (const c of o.configs) if (!CONFIGS[c]) throw new Error(`unknown configuration ${c}; choose from ${Object.keys(CONFIGS).join(", ")}`);
+  if (o.configs.some((c) => CONFIGS[c].before) && !(o.before && o.realSites)) throw new Error("standard-before needs --real-sites and --before DIR");
   for (const n of o.adversaryNames || []) if (!ADVERSARIES[n]) throw new Error(`unknown adversary ${n}; choose from ${Object.keys(ADVERSARIES).join(", ")}`);
   return o;
 }
@@ -149,7 +157,7 @@ async function runConfig(name, options, shared) {
     obs.freshProfile = grid.find((g) => g.profile === 1 && g.site === PUBLISHERS[0])?.attributes;
     obs.grid = grid;
   } finally {
-    for (const p of profiles) fs.rmSync(p, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
+    for (const p of profiles) await removeProfile(p);
   }
   const detail = fingerprintScore({...obs, lies});
   return {label: cfg.label, chrome, scriptsRan, observations: obs, realms, suite, cost, detail, card: scorecard({fingerprint: {...obs, lies}, suite, cost})};
@@ -192,7 +200,7 @@ async function runCostStudy(options, shared, log) {
     return {...study, labels: Object.fromEntries(options.configs.map((n) => [n, CONFIGS[n].label])), chrome: (await Object.values(arms)[0].version()).product};
   } finally {
     for (const arm of Object.values(arms)) await arm.close().catch(() => {});
-    for (const p of profiles) fs.rmSync(p, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
+    for (const p of profiles) await removeProfile(p);
   }
 }
 
@@ -207,35 +215,61 @@ function rerender(options) {
 }
 
 // Below this much free disk the real-sites run stops (each profile is deleted as soon as its site is done).
-const MIN_FREE_GB = 3;
+const MIN_FREE_GB = 5;
 
 /** Each sample site once per configuration, alternating which goes first, in a fresh profile deleted right after. */
 async function runRealSites(options, extension, source, log) {
   const sample = JSON.parse(fs.readFileSync(SAMPLE, "utf8"));
   const sites = options.sites ? sample.sites.slice(0, options.sites) : sample.sites;
   const record = {schema: 1, started: new Date().toISOString(), source, chrome: null, settleMs: options.settle,
-    sample: {date: sample.date, sites: sample.sites.length}, sites: [], stopped: null};
-  for (const [i, site] of sites.entries()) {
-    const free = freeGB(CACHE);
-    if (free < MIN_FREE_GB) { record.stopped = `free disk space fell to ${free} GB`; log(`stopping: ${record.stopped}`); break; }
-    const entry = {url: site.url, category: site.category, configs: {}};
+    sample: {date: sample.date, sites: sample.sites.length}, sites: [], stopped: null, ...(options.before ? {before: options.before} : {})};
+  if (options.shots) fs.mkdirSync(options.shots, {recursive: true, mode: 0o700});
+  const done = new Array(sites.length), leftovers = [];
+  // A run that stopped (disk) is finished later: sites an earlier record holds in every configuration are kept as they
+  // are, from the same build only.
+  if (options.resume) {
+    const earlier = JSON.parse(fs.readFileSync(options.resume, "utf8"));
+    if (JSON.stringify(earlier.source) !== JSON.stringify(source) || earlier.before !== record.before) throw new Error("--resume needs the same builds as the earlier run");
+    sites.forEach((site, i) => {
+      const had = earlier.sites.find((s) => s.url === site.url);
+      if (had && options.configs.every((n) => had.configs[n] && !had.configs[n].error)) done[i] = had;
+    });
+    record.chrome = earlier.chrome;
+    record.resumed = path.basename(options.resume);
+    log(`resuming: ${done.filter(Boolean).length} of ${sites.length} sites kept from ${record.resumed}`);
+  }
+  let next = 0;
+  const one = async (i) => {
+    const site = sites[i], entry = {url: site.url, category: site.category, configs: {}};
     for (const name of i % 2 ? [...options.configs].reverse() : options.configs) {
       const profile = fs.mkdtempSync(path.join(CACHE, "real-"));
       try {
         const cfg = CONFIGS[name];
-        entry.configs[name] = await loadRealSite({chrome: options.chrome, profile, url: site.url, extension: cfg.level ? extension : null, level: cfg.level, settleMs: options.settle});
+        const shot = options.shots ? path.join(options.shots, `${String(i + 1).padStart(2, "0")}-${new URL(site.url).hostname.replace(/^www\./, "")}-${name}.jpg`) : null;
+        entry.configs[name] = await loadRealSite({chrome: options.chrome, profile, url: site.url, extension: cfg.level ? cfg.before ? options.before : extension : null, level: cfg.level, settleMs: options.settle, shot});
         record.chrome ||= entry.configs[name].chrome;
         delete entry.configs[name].chrome;
       } catch (error) {
         entry.configs[name] = {error: String(error.message || error).slice(0, 200)};
       } finally {
-        fs.rmSync(profile, {recursive: true, force: true});
+        if (!await removeProfile(profile)) leftovers.push(profile);
       }
     }
-    record.sites.push(entry);
+    done[i] = entry;
     const brief = (c) => !c ? "–" : c.error ? "error" : c.refused ? `refused (${c.refused})` : `${Object.values(c.hosts).filter((h) => h.third).reduce((n, h) => n + h.reached, 0)} third-party reached`;
     log(`${i + 1}/${sites.length} ${site.url}: ${options.configs.map((n) => `${n} ${brief(entry.configs[n])}`).join(", ")}; ${freeGB(CACHE)} GB free`);
-  }
+  };
+  // `jobs` sites at a time; each site's configurations run one after another, so they see the same conditions.
+  await Promise.all(Array.from({length: options.jobs}, async () => {
+    while (next < sites.length && !record.stopped) {
+      if (done[next]) { next++; continue; }
+      const free = freeGB(CACHE);
+      if (free < MIN_FREE_GB) { record.stopped = `free disk space fell to ${free} GB`; log(`stopping: ${record.stopped}`); break; }
+      await one(next++);
+    }
+  }));
+  for (const profile of leftovers) if (!await removeProfile(profile)) log(`could not delete the throwaway profile ${profile}`);
+  record.sites = done.filter(Boolean);
   const hosts = [...new Set(record.sites.flatMap((s) => Object.values(s.configs).flatMap((c) => Object.keys(c.hosts || {}))))];
   record.reference = referenceLists(hosts, FEEDS);
   const file = saveReal(record, options.runs);

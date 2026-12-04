@@ -3,17 +3,18 @@
 // automation hiding): a site that refuses it is recorded as refused, never worked around. This Mac's DNS filter and
 // proxy stay in front of Chrome; what they stop is counted apart from what the companion blocks.
 //
-// collect: loadRealSite (Chrome over CDP). score: realSummary (pure). Records keep host names and counts, never
-// paths, query values or cookies.
+// collect: loadRealSite (Chrome over CDP). score: realSummary (pure). Records keep host names, counts, the names of
+// the parameters, cookies and body keys that carried an identifier, the request's type and its path with the variable
+// segments starred out; never query, cookie or body values.
 import fs from "node:fs";
 import path from "node:path";
 import {createRequire} from "node:module";
-import {launch, sleep} from "../../tests/browser/cdp.mjs";
+import {launch, sleep, stockProfile} from "../../tests/browser/cdp.mjs";
 import {setUpCompanion} from "./browser.mjs";
 
 const require = createRequire(import.meta.url);
 const {siteOf} = require("../../browser/core/hosts.js");
-const {queryIdentifiers, cookieIdentifies, NEVER_LEARN} = require("../../browser/core/learner.js");
+const {queryIdentifiers, cookieIdentifies, identifierLike, NEVER_LEARN} = require("../../browser/core/learner.js");
 
 /** Names, never values, of the query parameters whose value the companion judges an identifier. */
 export function queryNames(url) {
@@ -26,8 +27,40 @@ export function cookieNames(header) {
   return [...new Set(String(header || "").split(";").slice(0, 64).map((pair) => pair.trim())
     .filter((pair) => pair.indexOf("=") > 0 && cookieIdentifies(pair)).map((pair) => pair.slice(0, pair.indexOf("="))))];
 }
-// At most this many distinct identifier names are kept per host.
-const MAX_NAMES = 8;
+// Bodies up to this size are read, and at most this many identifier keys kept per body.
+const BODY_LIMIT = 65536, BODY_NAMES = 12;
+/** Key paths, never values, of the identifier-like values in a request body (JSON, one JSON value per line, nested JSON
+ *  strings, or form fields), judged like query values. A key that is itself identifier-like is starred. Compressed,
+ *  encoded and multipart bodies are not read. */
+export function bodyNames(body) {
+  if (typeof body !== "string" || !body || body.length > BODY_LIMIT) return [];
+  const out = new Set();
+  const label = (key) => key.length > 40 || identifierLike(key) ? "*" : key;
+  const walk = (value, path, key, depth) => {
+    if (depth > 6 || out.size >= BODY_NAMES) return;
+    if (typeof value === "string") {
+      if (/^\s*[[{]/.test(value)) { try { walk(JSON.parse(value), path, key, depth + 1); return; } catch {} }
+      if (queryIdentifiers(`https://body.invalid/?${encodeURIComponent(key || "text")}=${encodeURIComponent(value.slice(0, 401))}`).length) out.add(path || "(whole)");
+    } else if (Array.isArray(value)) value.slice(0, 50).forEach((v) => walk(v, `${path}[]`, key, depth + 1));
+    else if (value && typeof value === "object") for (const [k, v] of Object.entries(value).slice(0, 100)) walk(v, path ? `${path}.${label(k)}` : label(k), k, depth + 1);
+  };
+  const json = (text) => { try { return {value: JSON.parse(text)}; } catch { return null; } };
+  const whole = json(body);
+  if (whole) walk(whole.value, "", "", 0);
+  else if (json(body.split("\n", 1)[0])) for (const line of body.split("\n").slice(0, 100)) { const l = json(line); if (l) walk(l.value, "", "", 0); }
+  else if (/^[^=&{}<>\s]{1,100}=/.test(body)) { try { for (const [k, v] of [...new URLSearchParams(body)].slice(0, 100)) walk(v, label(k), k, 1); } catch {} }
+  return [...out];
+}
+// At most this many distinct identifier names, and distinct identifier-carrying requests, are kept per host.
+const MAX_NAMES = 8, MAX_SAMPLES = 24;
+
+/** A request path with the segments that vary by visit or item (long, numeric or mixed) starred out. */
+export function redactPath(url) {
+  let path;
+  try { path = new URL(url).pathname; } catch { return "/"; }
+  const file = /\.(?:js|mjs|css|json|html|gif|png|jpe?g|webp|svg|woff2?|ico|php)$/i;
+  return path.split("/").map((s) => s.length > 32 || /^\d{4,}$/.test(s) || (s.length >= 8 && /\d/.test(s) && /[A-Za-z]/.test(s) && !file.test(s)) ? "*" : s).join("/").slice(0, 120);
+}
 
 export const SAMPLE = new URL("../data/real-sites.json", import.meta.url);
 // Failures that mean this Mac's DNS filter or proxy refused the request, not the site or the companion.
@@ -47,7 +80,8 @@ export function outcome(r) {
 /**
  * Requests grouped by host: {host: {party, third, attempted, reached, extension, network, cancelled, failed, pending,
  * id, idReached, idExtension, types}}. A request carries an identifier when its address holds an identifier-like
- * query value or it sent an identifying cookie (the companion's own tests, browser/core/learner.js).
+ * query value, its body holds one (bodyNames) or it sent an identifying cookie (the companion's own tests,
+ * browser/core/learner.js).
  */
 export function byHost(requests, pageParty) {
   const out = {};
@@ -57,25 +91,64 @@ export function byHost(requests, pageParty) {
     if (!/^https?:/.test(r.url)) continue;
     const party = siteOf(host) || host;
     const h = out[host] || (out[host] = {party, third: party !== pageParty, attempted: 0, reached: 0, extension: 0, network: 0, cancelled: 0, failed: 0, pending: 0,
-      id: 0, idReached: 0, idExtension: 0, idNames: {}, types: {}});
+      id: 0, idReached: 0, idExtension: 0, idNetwork: 0, idNames: {}, idRequests: {}, types: {}});
     // r.cookie is the identifying cookies' names (older records and tests may give true).
     const cookies = Array.isArray(r.cookie) ? r.cookie.map((n) => `cookie ${n}`) : r.cookie ? ["cookie"] : [];
-    const names = [...queryNames(r.url).map((n) => `query ${n}`), ...cookies];
+    const names = [...queryNames(r.url).map((n) => `query ${n}`), ...cookies, ...bodyNames(r.body).map((n) => `body ${n}`)];
     const end = outcome(r), id = names.length > 0;
     h.attempted++;
     h[end]++;
     h.types[r.type] = (h.types[r.type] || 0) + 1;
-    if (id) { h.id++; if (end === "reached") h.idReached++; if (end === "extension") h.idExtension++; }
-    if (end === "reached") for (const n of names) if (n in h.idNames || Object.keys(h.idNames).length < MAX_NAMES) h.idNames[n] = (h.idNames[n] || 0) + 1;
+    if (id) { h.id++; if (end === "reached") h.idReached++; if (end === "extension") h.idExtension++; if (end === "network") h.idNetwork++; }
+    if (end !== "reached" || !id) continue;
+    for (const n of names) if (n in h.idNames || Object.keys(h.idNames).length < MAX_NAMES) h.idNames[n] = (h.idNames[n] || 0) + 1;
+    const sample = `${r.type} ${redactPath(r.url)} [${names.join(", ")}]`;
+    if (sample in h.idRequests || Object.keys(h.idRequests).length < MAX_SAMPLES) h.idRequests[sample] = (h.idRequests[sample] || 0) + 1;
   }
   return out;
 }
 
 /**
- * Load `url` once in a fresh profile and record every request the page and its frames and workers attempt.
- * Returns {chrome, status, finalHost, refused, loadMs, hosts, errors}.
+ * What a visitor would find on the loaded page, as counts only (no text is kept): visible text and headings, links and
+ * drawn images, the sign-in, cart or checkout and subscribe controls, whether something covers the middle of the window
+ * and whether scrolling is locked. Walks open shadow roots. Compared between configurations to find breakage.
  */
-export async function loadRealSite({chrome, profile, url, extension = null, level = null, settleMs = 6000, timeout = 30000}) {
+export const PAGE_PROBE = `(() => {
+  const all = [];
+  const walk = (root) => { for (const e of root.querySelectorAll("*")) { all.push(e); if (e.shadowRoot) walk(e.shadowRoot); } };
+  walk(document);
+  const seen = (e) => { const r = e.getBoundingClientRect(); if (r.width < 1 || r.height < 1) return false; const s = getComputedStyle(e); return s.visibility !== "hidden" && s.display !== "none" && s.opacity !== "0"; };
+  const controls = all.filter((e) => /^(A|BUTTON)$/.test(e.tagName) || e.getAttribute("role") === "button" || (e.tagName === "INPUT" && /submit|button/.test(e.type)));
+  const label = (e) => [e.innerText || e.value || "", e.getAttribute("aria-label") || "", e.getAttribute("title") || "", e.getAttribute("data-testid") || ""].join(" ").slice(0, 120);
+  const count = (re) => controls.filter((e) => re.test(label(e)) && seen(e)).length;
+  const body = document.body;
+  const middle = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+  let cover = false;
+  for (let e = middle; e && e !== body && e !== document.documentElement; e = e.parentElement) {
+    if (getComputedStyle(e).position === "fixed") { const r = e.getBoundingClientRect(); if (r.width * r.height > innerWidth * innerHeight * 0.5) cover = true; }
+  }
+  return {text: body ? body.innerText.length : 0, headings: all.filter((e) => /^H[1-3]$/.test(e.tagName) && seen(e)).length,
+    links: all.filter((e) => e.tagName === "A" && e.href && seen(e)).length, images: all.filter((e) => e.tagName === "IMG" && e.naturalWidth > 40 && seen(e)).length,
+    signIn: count(/\\b(sign|log)[ -]?(in|on)\\b|\\bmy account\\b/i), cart: count(/\\b(cart|bag|basket|checkout|check out)\\b/i), subscribe: count(/\\bsubscribe\\b/i),
+    covered: cover, scrollLocked: [body, document.documentElement].some((e) => e && getComputedStyle(e).overflowY === "hidden")};
+})()`;
+
+/** Why a load measures nothing, or null. A page that never arrived (a network error, or a block of the page itself) must
+ *  not count as a page with no third parties. */
+export function refusal(main, title) {
+  if (!main) return "the page did not load";
+  if (!main.responded) return `the page did not load (${main.error || "no answer in time"})`;
+  if (main.status >= 400) return `HTTP ${main.status}`;
+  return REFUSAL.test(title || "") ? "a bot challenge" : null;
+}
+
+/**
+ * Load `url` once in a fresh profile and record every request the page and its frames and workers attempt.
+ * Returns {chrome, status, finalHost, refused, loadMs, view, hosts, errors}, and with `raw` the requests themselves
+ * (with methods and bodies), for looking into one party by hand (full addresses: never saved in a record).
+ */
+export async function loadRealSite({chrome, profile, url, extension = null, level = null, settleMs = 6000, timeout = 30000, shot = null, raw = false}) {
+  stockProfile(profile);
   const browser = launch({bin: chrome, profile, args: ["--window-size=1440,900", "--lang=en-US"], timeout: 30000});
   try {
     const {cdp, on, evaluate} = browser;
@@ -91,7 +164,7 @@ export async function loadRealSite({chrome, profile, url, extension = null, leve
       if (!sessions.has(parent)) return;
       sessions.add(p.sessionId);
       try {
-        if (/^(iframe|worker|shared_worker)$/.test(p.targetInfo.type)) await cdp("Network.enable", {}, p.sessionId);
+        if (/^(iframe|worker|shared_worker)$/.test(p.targetInfo.type)) await cdp("Network.enable", {maxPostDataSize: BODY_LIMIT}, p.sessionId);
         if (p.targetInfo.type === "iframe") await cdp("Target.setAutoAttach", {autoAttach: true, waitForDebuggerOnStart: true, flatten: true}, p.sessionId);
       } catch {}
       try { await cdp("Runtime.runIfWaitingForDebugger", {}, p.sessionId); } catch {}
@@ -106,7 +179,8 @@ export async function loadRealSite({chrome, profile, url, extension = null, leve
         if (!internal) hops.push({...prior, responded: true, status: p.redirectResponse.status});
       }
       requests.set(k, {url: p.request.url, type: p.type || "Other", main: session === page && p.type === "Document" && p.frameId === targetId,
-        cookie: prior?.pendingCookie ? prior.cookie : null, responded: false, error: null, status: null});
+        cookie: prior?.pendingCookie ? prior.cookie : null, responded: false, error: null, status: null,
+        method: p.request.method, body: p.request.postData ?? null});
     });
     on("Network.requestWillBeSentExtraInfo", (p, session) => {
       const r = requests.get(key(session, p.requestId));
@@ -125,8 +199,11 @@ export async function loadRealSite({chrome, profile, url, extension = null, leve
       if (r && !r.pendingCookie && !r.responded) r.error = p.errorText || "failed";
     });
     on("Page.loadEventFired", (_, session) => { if (session === page) loaded = true; });
-    await cdp("Network.enable", {}, page);
+    let exceptions = 0;
+    on("Runtime.exceptionThrown", (_, session) => { if (session === page) exceptions++; });
+    await cdp("Network.enable", {maxPostDataSize: BODY_LIMIT}, page);
     await cdp("Page.enable", {}, page);
+    await cdp("Runtime.enable", {}, page);
     await cdp("Target.setAutoAttach", {autoAttach: true, waitForDebuggerOnStart: true, flatten: true}, page);
     const started = Date.now();
     await cdp("Page.navigate", {url}, page).catch(() => {});
@@ -135,14 +212,23 @@ export async function loadRealSite({chrome, profile, url, extension = null, leve
     await sleep(settleMs);
     let title = "", href = "";
     try { ({title, href} = await Promise.race([evaluate(page, "({title: document.title, href: location.href})"), sleep(3000).then(() => ({}))])); } catch {}
+    let view = null;
+    try { view = await Promise.race([evaluate(page, PAGE_PROBE), sleep(8000).then(() => null)]); } catch {}
+    if (view) view.errors = exceptions;
+    if (shot) {
+      try {
+        const {data} = await Promise.race([cdp("Page.captureScreenshot", {format: "jpeg", quality: 45, clip: {x: 0, y: 0, width: 1440, height: 900, scale: 0.5}}, page), sleep(8000).then(() => ({}))]);
+        if (data) fs.writeFileSync(shot, Buffer.from(data, "base64"), {mode: 0o600});
+      } catch {}
+    }
     // A request whose ExtraInfo came first and whose request never followed carries nothing to count.
     const latest = [...requests.values()].filter((r) => !r.pendingCookie), list = [...latest, ...hops];
     const main = latest.filter((r) => r.main).at(-1);
     const finalHost = (() => { try { return new URL(href || main?.url || url).hostname; } catch { return null; } })();
-    const refused = !main ? "the page did not load" : main.status >= 400 ? `HTTP ${main.status}` : REFUSAL.test(title || "") ? "a bot challenge" : null;
+    const refused = refusal(main, title);
     const errors = {};
     for (const r of list) if (r.error) errors[r.error] = (errors[r.error] || 0) + 1;
-    return {chrome: version, status: main?.status ?? null, finalHost, refused, loadMs, hosts: byHost(list, siteOf(new URL(url).hostname)), errors};
+    return {chrome: version, status: main?.status ?? null, finalHost, refused, loadMs, view, hosts: byHost(list, siteOf(new URL(url).hostname)), errors, ...(raw ? {requests: list} : {})};
   } finally {
     await browser.close();
   }
@@ -173,39 +259,45 @@ export function referenceLists(hosts, feedsDir) {
   return out;
 }
 
-// Per configuration, over third parties: distinct hosts (a page that re-requests a blocked address thousands of times
-// would swamp request counts) and requests that reached the network.
-const ZERO = () => ({hosts: 0, hostsReached: 0, reached: 0, extHosts: 0, netHosts: 0, idHosts: 0, idReached: 0,
+// Per configuration, over third parties. Requests: attempted by the browser, blocked by the extension, stopped by this
+// Mac's DNS or proxy filter, reached a server, and the same four for requests carrying an identifier. Hosts: distinct
+// hosts, since a page that re-requests a blocked address thousands of times would swamp request counts.
+const ZERO = () => ({attempted: 0, extension: 0, network: 0, reached: 0, id: 0, idExtension: 0, idNetwork: 0, idReached: 0,
+  hosts: 0, hostsReached: 0, extHosts: 0, netHosts: 0, idHosts: 0, idParties: 0,
   listedHosts: 0, listedExt: 0, listedNet: 0, listedReached: 0, malwareHosts: 0, malwareReached: 0});
 // A host attempted this many times in one load is a retry loop, reported on its own.
 const LOOP = 500;
 
 /**
  * The score: sites that loaded in both configurations (refusals are listed, not counted); per configuration, third-party
- * hosts the page contacted, those any request reached, those the companion blocked and those this Mac's DNS or proxy
- * filter stopped, requests that reached the network, hosts and requests that received an identifier, and hosts on the
- * reference ad/tracker and malware lists; per-site rows; reference-listed hosts still reached with the companion on;
- * the unlisted parties that still received identifiers with it on (candidates for its learner); and retry loops.
+ * requests and hosts, what the companion blocked and what this Mac's DNS or proxy filter stopped, what reached a server,
+ * requests, hosts and parties that received an identifier, and hosts on the reference ad/tracker and malware lists;
+ * per-site rows; every party that still received an identifier with the companion on, with its sites, the requests that
+ * carried it and the review's verdict; reference-listed hosts still reached; the unlisted parties that still received
+ * identifiers (candidates for its learner); and retry loops. `reviews` maps a party to {verdict, reason}.
  */
-export function realSummary(record, {base = "chrome", product = "standard", top = 15} = {}) {
+export function realSummary(record, {base = "chrome", product = "standard", top = 15, reviews = {}} = {}) {
   const names = [base, product];
   const ads = new Set(record.reference?.ads || []), malware = new Set(record.reference?.malware || []);
   const refused = [], rows = [], loops = [], totals = Object.fromEntries(names.map((n) => [n, ZERO()]));
   const parties = new Map(), listedReached = new Map(), malwareReached = new Map();
+  const everyIdParty = Object.fromEntries(names.map((n) => [n, new Set()]));
+  const add = (into, from) => { for (const [k, v] of Object.entries(from || {})) into[k] = (into[k] || 0) + v; };
   for (const site of record.sites) {
     const configs = names.map((n) => site.configs[n]);
     const why = configs.map((c, i) => !c ? `${names[i]}: not run` : c.error ? `${names[i]}: ${c.error}` : c.refused ? `${names[i]}: ${c.refused}` : null).filter(Boolean);
     if (why.length) { refused.push({url: site.url, category: site.category, why: why.join("; ")}); continue; }
     const row = {url: site.url, category: site.category};
     for (const n of names) {
-      const t = ZERO();
+      const t = ZERO(), siteParties = new Set();
       for (const [host, h] of Object.entries(site.configs[n].hosts)) {
         if (!h.third) continue;
-        t.hosts++; t.reached += h.reached; t.idReached += h.idReached;
+        t.hosts++;
+        for (const k of ["attempted", "extension", "network", "reached", "id", "idExtension", "idNetwork", "idReached"]) t[k] += h[k] || 0;
         if (h.reached) t.hostsReached++;
         if (h.extension) t.extHosts++;
         if (h.network) t.netHosts++;
-        if (h.idReached) t.idHosts++;
+        if (h.idReached) { t.idHosts++; siteParties.add(h.party); everyIdParty[n].add(h.party); }
         if (ads.has(host)) {
           t.listedHosts++;
           if (h.reached) t.listedReached++;
@@ -214,29 +306,40 @@ export function realSummary(record, {base = "chrome", product = "standard", top 
         if (malware.has(host)) { t.malwareHosts++; if (h.reached) t.malwareReached++; }
         if (h.attempted >= LOOP) loops.push({url: site.url, config: n, host, attempts: h.attempted, blockedBy: h.extension ? "companion" : h.network ? "network filter" : null});
         if (n !== product) continue;
-        const p = parties.get(h.party) || {party: h.party, sites: new Set(), idReached: 0, extension: 0, listed: false, names: {}};
+        const p = parties.get(h.party) || {party: h.party, sites: new Set(), hosts: new Set(), idReached: 0, extension: 0, listed: false, names: {}, requests: {}};
         p.idReached += h.idReached; p.extension += h.extension; p.listed ||= ads.has(host);
-        for (const [k, v] of Object.entries(h.idNames || {})) p.names[k] = (p.names[k] || 0) + v;
-        if (h.idReached) p.sites.add(site.url);
+        add(p.names, h.idNames); add(p.requests, h.idRequests);
+        if (h.idReached) { p.sites.add(site.url); p.hosts.add(host); }
         parties.set(h.party, p);
         if (h.reached && ads.has(host)) listedReached.set(host, (listedReached.get(host) || 0) + 1);
         if (h.reached && malware.has(host)) malwareReached.set(host, (malwareReached.get(host) || 0) + 1);
       }
+      t.idParties = siteParties.size;
       row[n] = t;
       for (const k of Object.keys(t)) totals[n][k] += t[k];
     }
     rows.push(row);
   }
-  rows.sort((a, b) => b[product].idHosts - a[product].idHosts || b[product].hostsReached - a[product].hostsReached || a.url.localeCompare(b.url));
+  // Across the sample a party counts once, however many sites it is on.
+  for (const n of names) totals[n].idParties = everyIdParty[n].size;
+  rows.sort((a, b) => b[product].idReached - a[product].idReached || b[product].reached - a[product].reached || a.url.localeCompare(b.url));
+  const most = (map, n) => Object.entries(map).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, n).map(([k]) => k);
+  const receivers = [...parties.values()].filter((p) => p.idReached).map((p) => ({party: p.party, sites: [...p.sites].sort(), hosts: [...p.hosts].sort(),
+    idReached: p.idReached, listed: p.listed, names: most(p.names, 4), requests: most(p.requests, 4), verdict: reviews[p.party]?.verdict || null, reason: reviews[p.party]?.reason || null}))
+    .sort((a, b) => b.sites.length - a.sites.length || b.idReached - a.idReached || a.party.localeCompare(b.party));
   // Unlisted: the companion blocked nothing from the party on any site, and it still received identifiers on two or more.
   // Parties the learner never learns (bot checks, payments, sign-in, consent) are left out: they are not candidates.
   const unlisted = [...parties.values()].filter((p) => p.extension === 0 && p.sites.size >= 2 && !NEVER_LEARN.has(p.party))
-    .map((p) => ({party: p.party, sites: p.sites.size, idReached: p.idReached, reference: p.listed,
-      names: Object.entries(p.names).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3).map(([n]) => n)}))
+    .map((p) => ({party: p.party, sites: p.sites.size, idReached: p.idReached, reference: p.listed, names: most(p.names, 3)}))
     .sort((a, b) => b.sites - a.sites || b.idReached - a.idReached || a.party.localeCompare(b.party)).slice(0, top);
   const ranked = (map) => [...map].map(([host, sites]) => ({host, sites})).sort((a, b) => b.sites - a.sites || a.host.localeCompare(b.host));
   return {date: record.sample?.date, started: record.started, chrome: record.chrome, settleMs: record.settleMs, lists: record.reference?.lists || {},
-    sites: rows.length, of: record.sites.length, sample: record.sample?.sites || record.sites.length, stopped: record.stopped || null, totals, rows, refused, unlisted,
+    sites: rows.length, of: record.sites.length, sample: record.sample?.sites || record.sites.length, stopped: record.stopped || null, totals, rows, refused, receivers, unlisted,
     listedReached: ranked(listedReached).slice(0, top), listedReachedHosts: listedReached.size, malwareReached: ranked(malwareReached),
     loops: loops.sort((a, b) => b.attempts - a.attempts)};
+}
+
+/** The review of identifier-receiving parties (lab/data/real-sites-id-hosts.json) as {party: {verdict, reason}}. */
+export function loadReviews(file = new URL("../data/real-sites-id-hosts.json", import.meta.url)) {
+  try { return Object.fromEntries((JSON.parse(fs.readFileSync(file, "utf8")).parties || []).map((p) => [p.party, {verdict: p.verdict, reason: p.reason}])); } catch { return {}; }
 }
