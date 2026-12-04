@@ -13,8 +13,6 @@
   const LISTS = root.EGLists || {lists: {}};
   const KEY = "egressGuard";
   const ALARM = "eg-expiry";
-  const MAX_LOG = 100;
-  const MAX_PATH = 256;             // characters of a blocked request's path kept in the per-tab log
   const CONTINUE_MINUTES = 10;
   const CONTINUE_BASE = 100000;   // session rule ids for "continue once"
   // The extension's own origin. Not runtime.getURL(): with use_dynamic_url (warning.html is web-accessible only by a
@@ -1254,23 +1252,8 @@
     return false;
   }
 
-  // ---- per-tab blocked log (unpacked builds report matches through onRuleMatchedDebug) ----
-  const logs = new Map();           // tabId -> Promise<{items: [...]}>, mirrored to storage.session
-  let flushTimer = null;
-  function tabLog(tabId) {
-    // Cache the promise, not the value, so concurrent matches for one tab share a single log.
-    if (!logs.has(tabId)) logs.set(tabId, C.storage.session.get(`log:${tabId}`).then((r) => r[`log:${tabId}`] || {items: []}, () => ({items: []})));
-    return logs.get(tabId);
-  }
-  function flushSoon() {
-    if (flushTimer) return;
-    flushTimer = setTimeout(async () => {
-      flushTimer = null;
-      const data = {};
-      for (const [tabId, log] of logs) data[`log:${tabId}`] = await log;
-      C.storage.session.set(data).catch(() => {});
-    }, 200);
-  }
+  // ---- per-tab blocked log (worker/blocked-log.js; unpacked builds report matches through onRuleMatchedDebug) ----
+  const blocked = root.EGWorkerBlockedLog.create({chrome: C, hosts, dnr, ownUrl: OWN, listOf});
 
   // A large list is split across rulesets "threats", "threats-2", …; they are one list to the user.
   function listKind(rulesetId) { return typeof rulesetId === "string" ? rulesetId.replace(/-[0-9]+$/, "") : rulesetId; }
@@ -1308,56 +1291,7 @@
       matchedCategory.set(request.requestId, source.list);
     }
     if (!source) return;
-    let parsed;
-    try { parsed = new URL(request.url); } catch { return; }
-    const host = hosts.normalizeHost(parsed.hostname);
-    if (!host) return;
-    const type = request.type === "main_frame" ? "main_frame" : (dnr.CHROME_TO_CORE[request.type] || "other");
-    const log = await tabLog(request.tabId);
-    const path = (parsed.pathname || "/").slice(0, MAX_PATH);
-    const prior = log.items.find((x) => x.host === host && x.path === path && x.type === type && x.list === source.list);
-    if (prior) prior.count++;
-    else if (log.items.length < MAX_LOG) log.items.push({host, path, type, list: source.list, ruleId: source.ruleId || null, count: 1});
-    // An unwrapped link is matched on the navigation that the page load then resets; carry it into the new log.
-    if (type === "main_frame") carried.set(request.tabId, {at: Date.now(), item: {host, path, type, list: source.list, ruleId: null, count: 1}});
-    flushSoon();
-  }
-
-  const carried = new Map();        // tabId -> the navigation-level match that led to this page load
-  async function resetTab(tabId, url) {
-    const carry = carried.get(tabId);
-    // The unwrap page itself is a stop on the way: the match is carried on to the page it opens.
-    if (!(typeof url === "string" && url.startsWith(OWN))) carried.delete(tabId);
-    const keep = carry && Date.now() - carry.at < 15000 ? [carry.item] : [];
-    logs.set(tabId, Promise.resolve({items: keep}));
-    await C.storage.session.remove(`log:${tabId}`);
-    await C.storage.session.set({[`nav:${tabId}`]: Date.now()});
-  }
-
-  /**
-   * What the popup can honestly show about blocked requests on a tab:
-   *   "debug"  (unpacked builds) every blocked endpoint, from onRuleMatchedDebug;
-   *   "counts" (packed builds) per-list counts from getMatchedRules, which reports rules, never addresses;
-   *   "badge"  when neither is available (or Chrome's getMatchedRules quota is spent): the toolbar badge only.
-   */
-  async function blockedReport(tabId) {
-    const D = C.declarativeNetRequest;
-    if (!Number.isInteger(tabId)) return {feedback: D.onRuleMatchedDebug ? "debug" : "badge", blocked: []};
-    if (D.onRuleMatchedDebug) return {feedback: "debug", blocked: (await tabLog(tabId)).items.map((x) => ({...x}))};
-    if (!D.getMatchedRules) return {feedback: "badge", blocked: []};
-    try {
-      const since = (await C.storage.session.get(`nav:${tabId}`))[`nav:${tabId}`];
-      const {rulesMatchedInfo = []} = await D.getMatchedRules({tabId, ...(Number.isFinite(since) ? {minTimeStamp: since} : {})});
-      const counts = {};
-      for (const info of rulesMatchedInfo) {
-        const source = listOf(info.rule);
-        if (!source) continue;
-        counts[source.list] = (counts[source.list] || 0) + 1;
-      }
-      return {feedback: "counts", blocked: [], counts};
-    } catch {
-      return {feedback: "badge", blocked: []};
-    }
+    await blocked.record(request, source);
   }
 
   function retireTab(tabId) {
@@ -1368,8 +1302,9 @@
     return serial(async () => {
       knownTabs.delete(tabId);
       prewarmContexts.delete(tabId);
-      logs.delete(tabId); carried.delete(tabId); counts.links.delete(tabId);
-      await C.storage.session.remove([`log:${tabId}`, `nav:${tabId}`]).catch(() => {});
+      const forgotten = blocked.forget(tabId);
+      counts.links.delete(tabId);
+      await forgotten;
       await saveEndpointRevocations(store.exceptions.filter((entry) => entry.tabId !== tabId));
       grants = grants.filter((entry) => entry.tabId !== tabId);
       await apply();
@@ -1413,7 +1348,7 @@
       C.tabs.sendMessage(tabId, {type: "page-location"}).catch(() => {});
     }
     else if (tab && typeof tab.url === "string") knownTabs.set(tabId, {id: tabId, url: tab.url});
-    if (info.status === "loading") resetTab(tabId, (tab && tab.url) || info.url).catch(() => {});
+    if (info.status === "loading") blocked.reset(tabId, (tab && tab.url) || info.url).catch(() => {});
     // A loaded embed is for that page only.
     if (info.status === "loading") dropEmbeds(tabId).catch(() => {});
     if (typeof info.url === "string" && !info.url.startsWith(OWN)) {
@@ -1626,8 +1561,8 @@
         const shown = hosts.hostOfUrl(new URL(sender.url).hash.slice(1));
         if (shown && !threat) {
           let path = "/";
-          try { path = new URL(new URL(sender.url).hash.slice(1)).pathname.slice(0, MAX_PATH); } catch { /* keep "/" */ }
-          carried.set(sender.tab.id, {at: Date.now(), item: {host: shown, path, type: "main_frame", list: "links", ruleId: null, count: 1}});
+          try { path = new URL(new URL(sender.url).hash.slice(1)).pathname; } catch { /* keep "/" */ }
+          blocked.carry(sender.tab.id, {host: shown, path, type: "main_frame", list: "links", ruleId: null, count: 1});
         }
         return {ok: true, threat};
       }
@@ -1724,7 +1659,7 @@
           learning: await learnerSummary(), week: await weekTotals(), consent: {on: await consent.on(), tab: null}};
         const now = Date.now();
         const active = store.activeFor(host);
-        const report = await blockedReport(message.tabId);
+        const report = await blocked.report(message.tabId);
         return {
           host, site: hosts.siteOf(host), lists, ...report, generic: !genericOff.has(hosts.siteOf(host)),
           rebuilt: Boolean((await C.storage.session.get("rebuilt").catch(() => ({}))).rebuilt),
@@ -1994,5 +1929,5 @@
   const learningHooks = Object.freeze({tick: (now) => learningTick(now), flush: () => flushTelemetry(), loaded: () => learnerLoaded.then(() => true),
     state: () => JSON.parse(JSON.stringify({tiers: learning && learning.tiers, decorations: learning && learning.decorations, fpCookies: learning && learning.fpCookies})),
     age: (days) => learnerLoaded.then(() => { if (tiersApi && learning) tiersApi.age(learning.tiers, days * 86400000); return true; })});
-  root.__EGBackground = Object.freeze({store, ready, handle, sync, onMatched, tabLog, learning: learningHooks, continues, reloadIfRebuilt, onCookie, copyClean, cleanLink, counts, get sources() { return sources; }, get pauses() { return {...pauses}; }, get policy() { return {...policy}; }, get grants() { return grants.map(clone); }});
+  root.__EGBackground = Object.freeze({store, ready, handle, sync, onMatched, tabLog: (tabId) => blocked.log(tabId), learning: learningHooks, continues, reloadIfRebuilt, onCookie, copyClean, cleanLink, counts, get sources() { return sources; }, get pauses() { return {...pauses}; }, get policy() { return {...policy}; }, get grants() { return grants.map(clone); }});
 })(globalThis);
