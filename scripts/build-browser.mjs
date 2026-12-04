@@ -475,7 +475,8 @@ function mergeStats(a, b) {
 export function compileFilterRulesets(filters, {maxSuspicious = MAX_SUSPICIOUS, maxRegex = Infinity, maxRules = Infinity,
     coveredHosts = null, prepared = null, deferParams = false, compilePrivacy = null, globalPoolRules = 0} = {}) {
   const P = dnr.PRIORITY;
-  const sets = {"fp-trackers": dnr.compileHand("fp-trackers"), easyprivacy: [], easylist: [], "filter-allow": [], replay: dnr.compileHand("replay"),
+  // The hand-written "measurement" filters ride in the EasyPrivacy ruleset, under its popup label and switch.
+  const sets = {"fp-trackers": dnr.compileHand("fp-trackers"), easyprivacy: dnr.compileHand("measurement"), easylist: [], "filter-allow": [], replay: dnr.compileHand("replay"),
     "ad-recovery": dnr.compileHand("ad-recovery")};
   // Recognize source-backed wire formats even on a first-party, renamed route.
   // These remain ordinary hand-filter blocks: no new permission, allow tier or
@@ -533,7 +534,7 @@ export function compileFilterRulesets(filters, {maxSuspicious = MAX_SUSPICIOUS, 
   // cookie policy to the new lists' typed mail pixels or unbreak destinations.
   const trackerDomains = [];
   for (const id of ["fp-trackers", "easyprivacy", "easylist"]) {
-    for (const r of sets[id]) if (r.action.type === "block" && r.condition.requestDomains && !r.condition.initiatorDomains && !r.condition.urlFilter && !r.condition.regexFilter) trackerDomains.push(...r.condition.requestDomains);
+    for (const r of sets[id]) if (r.action.type === "block" && r.condition.requestDomains && !r.condition.initiatorDomains && !r.condition.topDomains && !r.condition.urlFilter && !r.condition.regexFilter) trackerDomains.push(...r.condition.requestDomains);
   }
   const privacy = compilePrivacy ? compilePrivacy(trackerDomains) : null;
   if (privacy) maxRules -= Object.values(privacy).flat().length;
@@ -944,7 +945,7 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
   const compiledHosts = Object.fromEntries(["threats", "trackers", "cname"].map(kind => [kind,
     dnr.compileList(kind, lists?.[kind]?.names || [], {chunk, warningUrl})]));
   const learnedUrls = compileLearnedUrls(learned);
-  const fixed = [...compiledParams.rules, ...dnr.compileLinks(unwrapUrl), ...dnr.compileSurrogates(),
+  const fixed = [...compiledParams.rules, ...dnr.compileEmbedParams(), ...dnr.compileLinks(unwrapUrl), ...dnr.compileSurrogates(),
     ...Object.values(compiledHosts).flatMap(c => c.rules), ...Object.values(learnedUrls.rulesets).flat()];
   const fixedRegex = fixed.filter(r => r.condition.regexFilter).length;
   const coveredHosts = new Set([...compiledHosts.trackers.rules, ...compiledHosts.cname.rules].flatMap(r => r.condition.requestDomains));
@@ -1034,7 +1035,7 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
       const row = spec.id === "url-tracking" ? compiledParams.primaryCoverage : compiledFilters.stats[spec.id]?.coverage;
       if (row) sourceCoverage.push(listCoverage.validateRow({...row, id: spec.id, name: spec.name}));
     }
-    let extra = {params: compiledParams.rules, links: dnr.compileLinks(unwrapUrl), gpc: privacy.gpc, referrer: privacy.referrer,
+    let extra = {params: compiledParams.rules, "embed-params": dnr.compileEmbedParams(), links: dnr.compileLinks(unwrapUrl), gpc: privacy.gpc, referrer: privacy.referrer,
       beacons: privacy.beacons, cookies: privacy.cookies, bounce: privacy.bounce, surrogates: dnr.compileSurrogates(), ...compiledFilters.rulesets};
     const optimization = optimizeRegex ? optimizeRulesets(extra, re2Python) : null;
     if (optimization) extra = optimization.rulesets;

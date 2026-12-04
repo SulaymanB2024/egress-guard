@@ -513,14 +513,14 @@ test("the referrer baseline is built once and shared by the privacy rules and ca
   assert.deepEqual(referrer.condition.responseHeaders, dnr.compileReferrer()[0].condition.responseHeaders);
 });
 
-test("Standard strips cookies from every third party's images, pings, scripts and XHR, never frames or functional hosts", () => {
+test("Standard strips cookies from every third party's subresources, never frames, media, sockets or functional hosts", () => {
   const {cookies} = dnr.compilePrivacy({trackerDomains: ["tracker.example"]});
   const wide = cookies.filter((rule) => !rule.condition.requestDomains && rule.action.requestHeaders);
   assert.equal(wide.length, 1, "one rule covers unlisted third parties");
   const [rule] = wide;
   assert.equal(rule.condition.domainType, "thirdParty");
-  assert.deepEqual(rule.condition.resourceTypes, ["image", "ping", "script", "xmlhttprequest"]);
-  assert.ok(!rule.condition.resourceTypes.includes("sub_frame"), "frames keep cookies: sign-in and embeds work");
+  assert.deepEqual([...rule.condition.resourceTypes], ["csp_report", "font", "image", "object", "other", "ping", "script", "stylesheet", "xmlhttprequest"]);
+  for (const kept of ["sub_frame", "media", "websocket", "webtransport"]) assert.ok(!rule.condition.resourceTypes.includes(kept), `${kept} keeps cookies`);
   assert.deepEqual(rule.condition.excludedRequestDomains, [...dnr.FUNCTIONAL_HOSTS]);
   assert.ok(rule.action.requestHeaders.some((h) => h.header === "cookie" && h.operation === "remove"));
   assert.ok(rule.action.responseHeaders.some((h) => h.header === "set-cookie" && h.operation === "remove"));
