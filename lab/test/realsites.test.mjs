@@ -54,6 +54,11 @@ test("an inner link that leaves for another business is not the site's page", ()
   assert.ok(!sameOwner("ap.org", ["map.org"]), "short names are too common to compare");
 });
 
+test("an identifier either the learned detector or the hand rules see is counted", () => {
+  assert.deepEqual(queryNames("https://t.example/p?uid=a8Fj29dkLq0Zx"), ["uid"], "short random ids the model passes over");
+  assert.deepEqual(queryNames("https://t.example/p?_ga=GA1.2.1234567890.1700000000"), ["_ga"], "an analytics id the rules pass over");
+});
+
 test("what made a request identifying is kept by name, never by value", () => {
   assert.deepEqual(queryNames("https://px.tracker.example/p?uid=a8Fj29dkLq0Zx&v=3&page=home"), ["uid"]);
   assert.deepEqual(cookieNames("sid=a8Fj29dkLq0Zx9; theme=dark"), ["sid"]);
