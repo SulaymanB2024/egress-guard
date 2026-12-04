@@ -1229,6 +1229,7 @@
 
   // ---- per-tab blocked log (worker/blocked-log.js; unpacked builds report matches through onRuleMatchedDebug) ----
   const blocked = root.EGWorkerBlockedLog.create({chrome: C, hosts, dnr, ownUrl: OWN, listOf});
+  const importedCosmetic = root.EGWorkerImportedCosmetic.create({chrome: C, cosmetic: root.EGCosmeticList || null});
 
   // A large list is split across rulesets "threats", "threats-2", …; they are one list to the user.
   function listKind(rulesetId) { return typeof rulesetId === "string" ? rulesetId.replace(/-[0-9]+$/, "") : rulesetId; }
@@ -1485,7 +1486,8 @@
       case "page-rules":
         if (!pageHost) return {rules: []};
         if (pausedUntil(hosts.siteOf(pageHost))) return {site: hosts.siteOf(pageHost), rules: [], generic: false};
-        return {site: hosts.siteOf(pageHost), rules: store.activeFor(pageHost).cosmeticRules.map(plain), generic: !genericOff.has(hosts.siteOf(pageHost))};
+        return {site: hosts.siteOf(pageHost), rules: store.activeFor(pageHost).cosmeticRules.map(plain), generic: !genericOff.has(hosts.siteOf(pageHost)),
+          scoped: await importedCosmetic.forHost(pageHost)};
       case "add-cosmetic": {
         if (!pageHost) return {error: "Not a page."};
         const result = await attempt(() => store.addRule({kind: "cosmetic", site: hosts.siteOf(pageHost), selector: message.selector, note: "Added with Block this element"}));
