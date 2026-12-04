@@ -13,16 +13,15 @@ from pathlib import Path
 import stat
 import time
 try:
-    from .evaluation_outcome import complete_checks, summarize
+    from .evaluation_outcome import PROFILES, complete_checks, summarize
     from .fingerprint_report import read_fingerprint_summary
 except ImportError:  # source-only legacy Mac adapter
-    from evaluation_outcome import complete_checks, summarize
+    from evaluation_outcome import PROFILES, complete_checks, summarize
     from fingerprint_report import read_fingerprint_summary
 
 STALE_SECONDS = 36 * 3600
 MAX_BYTES = 1024 * 1024
 CHECK_STATES = {"PASS", "FAIL", "LEAK", "ERROR", "NOT_TESTED"}
-PROFILES = {"quick", "core", "browser", "fingerprint"}
 
 
 def _read(path):
@@ -68,7 +67,7 @@ def read_evaluations(state, *, now=None):
     checks = data.get("checks")
     profiles = data.get("profiles")
     if (data.get("schema") != 1 or not generated or generated > now + 300
-            or not isinstance(profiles, list) or not 1 <= len(profiles) <= 4
+            or not isinstance(profiles, list) or not 1 <= len(profiles) <= len(PROFILES)
             or any(not isinstance(profile, str) or profile not in PROFILES for profile in profiles)
             or len(set(profiles)) != len(profiles)
             or not isinstance(checks, list) or not 1 <= len(checks) <= 500
