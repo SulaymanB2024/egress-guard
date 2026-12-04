@@ -1,0 +1,50 @@
+"use strict";
+const test = require("node:test"), assert = require("node:assert/strict");
+const H = require("./content-harness.cjs"), C = require("../../browser/core/cosmetic.js");
+const {compileCosmetics} = require("../../scripts/lib/cosmetic-compiler.cjs");
+const page = (options = {}) => H.content({generic: true, semantic: false, data: compileCosmetics(["##.simple-ad", C.reviewedSiteRules()]), ...options});
+const mutate = (p, target, type = "attributes", extra = {}) => { p.t.emit([{type, target, ...extra}]); p.t.flush(); };
+
+test("dedicated ad frame recognition uses the actual hostname, never a substring in an ordinary embed", () => {
+  const d = H.parseHTML('<html><body><iframe id="ad" src="https://sub.doubleclick.net/ad"></iframe><iframe id="query" src="https://video.example/embed?ref=doubleclick.net"></iframe><iframe id="suffix" src="https://doubleclick.net.example/embed"></iframe><iframe id="google_ads_iframe_1" src="about:blank"></iframe></body></html>');
+  assert.equal(C.adFrame(d.getElementById("ad")), true);
+  assert.equal(C.adFrame(d.getElementById("query")), false);
+  assert.equal(C.adFrame(d.getElementById("suffix")), false);
+  assert.equal(C.adFrame(d.getElementById("google_ads_iframe_1")), true);
+  assert.ok(C.GENERIC_SELECTORS.length <= C.MAX_SELECTORS);
+  assert.ok(!C.GENERIC_SELECTORS.some(s => s.startsWith('iframe[src*=')));
+});
+
+test("collapse a reserved ad-only outer box through an intermediate wrapper, with no replacement row", async () => {
+  const p = await page({markup: '<div id="reserve" style="min-height:250px"><div><iframe id="ad" src="https://sub.doubleclick.net/ad"></iframe></div><span>Advertisement</span></div><p id="story">Keep the article</p>'});
+  p.t.flush();
+  assert.equal(p.hidden("reserve"), true);
+  assert.equal(p.hidden("story"), false);
+  assert.equal(H.walk(p.doc, n => n.localName === "egress-guard-hidden").length, 0);
+  await p.send({type: "restore-page"}); assert.equal(p.hidden("reserve"), false);
+  await p.send({type: "resume"}); p.t.flush(); assert.equal(p.hidden("reserve"), true);
+  await p.send({type: "generic", on: false}); assert.equal(p.hidden("reserve"), false);
+});
+
+test("do not collapse an ad's surrounding content grid, valid iframe, or commerce controls", async () => {
+  const p = await page({markup: '<div id="grid" style="min-height:300px"><div><iframe id="ad" src="https://sub.doubleclick.net/ad"></iframe></div><div id="organic"></div></div><div id="login" style="height:240px"><iframe id="legit" src="https://auth.example/login?ad=doubleclick.net"></iframe></div><div id="commerce" style="min-height:250px"><iframe src="https://sub.doubleclick.net/ad"></iframe><button>Add to cart</button></div>'});
+  p.t.flush();
+  assert.equal(p.hidden("ad"), true);
+  for (const id of ["grid", "organic", "login", "legit", "commerce"]) assert.equal(p.hidden(id), false, id);
+});
+
+test("an ad-only sticky box can contain a close button; a newly inserted account control releases it", async () => {
+  const p = await page({markup: '<div id="sticky" style="height:90px"><iframe src="https://sub.doubleclick.net/ad"></iframe><button type="button" aria-label="Close ad">Close</button></div>'});
+  p.t.flush(); assert.equal(p.hidden("sticky"), true);
+  const box = p.doc.getElementById("sticky"), input = p.doc.createElement("input"); box.append(input);
+  mutate(p, box, "childList", {addedNodes: [input]}); assert.equal(p.hidden("sticky"), false);
+});
+
+test("reviewed named reservations hide only when ad-only, never on another site or after content is inserted", async () => {
+  const markup = '<div id="taboola" class="gnt_tb gnt_tbb" style="min-height:400px">Advertisement</div><div id="other" class="gnt_tb gnt_tbr"><iframe src="https://payment.example/checkout"></iframe></div>';
+  const p = await page({host: "www.usatoday.com", markup}); p.t.flush();
+  assert.equal(p.hidden("taboola"), true); assert.equal(p.hidden("other"), false);
+  const slot = p.doc.getElementById("taboola"); slot.textContent = "An actual article"; mutate(p, slot, "characterData");
+  assert.equal(p.hidden("taboola"), false);
+  const elsewhere = await page({host: "another.example", markup}); elsewhere.t.flush(); assert.equal(elsewhere.hidden("taboola"), false);
+});

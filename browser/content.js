@@ -20,6 +20,10 @@
   const PROTECTED_INSIDE = new Set(["main", "nav", "form", "video", "audio", "input", "textarea", "select", "button", "dialog", "iframe"]);
   const PROTECTED_ROLES = new Set(["main", "navigation", "dialog", "alertdialog", "textbox", "searchbox", "combobox"]);
   const PROTECTED_CONTEXT = new Set(["form", "video", "audio", "dialog", "button", "input", "textarea", "select"]);
+  const SLOT_CONTAINERS = new Set(["div", "aside", "section", "span", "ins", "amp-ad", "amp-sticky-ad", "iframe", "frame"]);
+  const SLOT_INERT = new Set(["script", "style", "template", "noscript", "link"]);
+  const SLOT_NON_AD_CONTENT = new Set(["article", "h1", "h2", "h3", "h4", "h5", "h6", "picture", "img", "canvas", "svg", "object", "embed", "video", "audio"]);
+  const MAX_SLOT_WALK = 160, MAX_SLOT_ANCESTORS = 3;
   const UI = "data-eg-page-ui";
   const CSS = `
     :host { all: initial; display: block; font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1b1f1d; }
@@ -83,7 +87,7 @@
   };
 
   /** Never hide page structure, media, forms or editors, or anything containing them or focus. */
-  function safe(node) {
+  function safe(node, adShell = false) {
     if (!node.isConnected || !node.parentElement || inUi(node)) return false;
     if (PROTECTED_TAGS.has(node.localName) || protectedRole(node) || editable(node)) return false;
     if (document.activeElement && document.activeElement !== document.body && node.contains(document.activeElement)) return false;
@@ -97,6 +101,10 @@
     while (stack.length) {
       const child = stack.pop();
       if (++seen > MAX_WALK) return false;
+      // A verified ad-only shell may contain a dedicated ad frame or its
+      // dismiss button. Arbitrary iframes, players, checkout and login controls
+      // retain exactly the same protection as manual rules.
+      if (adShell && generic && (generic.adFrame(child) || generic.adClose(child))) continue;
       if (PROTECTED_INSIDE.has(child.localName) || protectedRole(child) || editable(child)) return false;
       stack.push(...child.children);
     }
@@ -104,6 +112,52 @@
   }
   const protectedRole = (n) => String(n.getAttribute("role") || "").split(/\s+/).some((r) => PROTECTED_ROLES.has(r));
   const editable = (n) => n.isContentEditable === true || (n.getAttribute("contenteditable") !== null && n.getAttribute("contenteditable") !== "false");
+
+  // No layout read for ordinary content. Called only beside a known ad marker,
+  // after checking that the wrapper has no other branches or material text.
+  function reserved(node) {
+    const pixels = value => /^\d+(?:\.\d+)?px$/.test(value || "") && parseFloat(value) > 50;
+    if (pixels(node.style.getPropertyValue("height")) || pixels(node.style.getPropertyValue("min-height"))) return true;
+    if (typeof root.getComputedStyle !== "function") return false;
+    const s = root.getComputedStyle(node);
+    return pixels(s.minHeight) || pixels(s.height);
+  }
+
+  /** Verify an ad reservation structurally, not just by a class substring or
+   * by a currently blank grid cell. Never swallow another content branch. */
+  function adOnlyShell(node, anchor = node, reviewed = false) {
+    if (!generic || !node || !anchor || !node.contains(anchor) || !SLOT_CONTAINERS.has(node.localName) ||
+        !(reviewed || generic.slotMarker(anchor))) return false;
+    if (node !== anchor && !generic.slotMarker(node)) {
+      let branch = anchor;
+      while (branch && branch.parentElement !== node) branch = branch.parentElement;
+      if (!branch) return false;
+      for (const c of node.children) {
+        if (c === branch || SLOT_INERT.has(c.localName) || generic.slotMarker(c) || generic.adClose(c)) continue;
+        if (c.children.length || !generic.slotLabel(c.textContent)) return false;
+      }
+    }
+    const stack = [node]; let walked = 0, label = "";
+    while (stack.length) {
+      const c = stack.pop();
+      if (++walked > MAX_SLOT_WALK) return false;
+      if (c.nodeType === 3) {
+        const t = String(c.textContent || "").trim();
+        if (t) { if (label.length + t.length > 100) return false; label += ` ${t}`; }
+        continue;
+      }
+      if (c.nodeType !== 1 || SLOT_INERT.has(c.localName)) continue;
+      if (generic.adFrame(c) || generic.adClose(c)) continue;
+      if (c.localName === "iframe" || c.localName === "frame" || PROTECTED_TAGS.has(c.localName) ||
+          SLOT_NON_AD_CONTENT.has(c.localName) || protectedRole(c) || editable(c) || c.shadowRoot ||
+          /\b(?:sign[ -]?in|log[ -]?in|checkout|cart|search|navigation|menu)\b/i.test(c.getAttribute("aria-label") || "") ||
+          (c.localName === "a" && c.hasAttribute("href"))) return false;
+      const children = c.childNodes || [];
+      if (children.length + stack.length + walked > MAX_SLOT_WALK) return false;
+      for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+    }
+    return !label.trim() || generic.slotLabel(label);
+  }
 
   function ownsDisplay(record) {
     return record.node.style.getPropertyValue("display") === "none" && record.node.style.getPropertyPriority("display") === "important";
@@ -120,9 +174,11 @@
       restoreDisplay(record);
     }
     record.hidden = hidden;
-    record.label.textContent = hidden ? (record.source === "native" || record.source === "model" ? "Paid placement hidden on this page." : record.source === "generic" ? "Hidden by an imported ad rule." : record.source === "scoped" ? "Hidden by a rule for this site." : "Hidden by your rule for this site.") : "Shown for this page load.";
-    record.button.textContent = hidden ? "Show" : "Hide again";
-    record.button.setAttribute("aria-expanded", String(!hidden));
+    if (record.label) {
+      record.label.textContent = hidden ? (record.source === "native" || record.source === "model" ? "Paid placement hidden on this page." : record.source === "generic" ? "Hidden by an imported ad rule." : record.source === "scoped" ? "Hidden by a rule for this site." : "Hidden by your rule for this site.") : "Shown for this page load.";
+      record.button.textContent = hidden ? "Show" : "Hide again";
+      record.button.setAttribute("aria-expanded", String(!hidden));
+    }
   }
 
   function restoreDisplay(record) {
@@ -134,7 +190,7 @@
   function release(record) {
     if (records.get(record.node) !== record) return;
     restoreDisplay(record);
-    record.placeholder.remove();
+    if (record.placeholder) record.placeholder.remove();
     records.delete(record.node);
     if (record.source === "generic") {
       const count = (genericCounts.get(record.ruleId) || 1) - 1;
@@ -144,6 +200,17 @@
 
   function hide(node, rule) {
     if (records.size >= MAX_RECORDS) return false;
+    if (rule.silent) {
+      // Obvious empty ad slots do not need an injected review row replacing
+      // the advertisement. They are still reversible via Restore or Pause.
+      const record = {node, parent: node.parentElement, placeholder: null, label: null, button: null, ruleId: rule.id,
+        source: rule.source || "slot", silent: true, anchor: rule.anchor || node, reviewed: Boolean(rule.reviewed),
+        seed: rule.seed || null, hidden: false, display: "", priority: ""};
+      records.set(node, record);
+      if (record.source === "generic") genericCounts.set(record.ruleId, (genericCounts.get(record.ruleId) || 0) + 1);
+      setHidden(record, true);
+      return true;
+    }
     const {node: placeholder, shadow} = uiHost("egress-guard-hidden");
     placeholder.style.setProperty("display", "block", "important");
     placeholder.style.setProperty("margin", "6px 0", "important");
@@ -151,7 +218,7 @@
     const label = element("span", null, "label");
     const button = element("button");
     button.type = "button";
-    const record = {node, placeholder, label, button, ruleId: rule.id, source: rule.source || "user", fingerprint: rule.fingerprint || null, hidden: false, display: "", priority: ""};
+    const record = {node, placeholder, label, button, ruleId: rule.id, source: rule.source || "user", seed: rule.seed || null, fingerprint: rule.fingerprint || null, hidden: false, display: "", priority: ""};
     button.addEventListener("click", () => { if (records.get(node) === record && (record.hidden || safe(node))) setHidden(record, !record.hidden); });
     row.append(label, button);
     shadow.append(row);
@@ -164,6 +231,29 @@
 
   const activeRules = () => rules.concat(genericWanted && !genericPaused ? scoped : []);
   const indexedOn = () => genericWanted && !genericPaused && indexed && indexed.policy.generic && indexed.rules.size > 0;
+  const collapseOn = () => genericWanted && !genericPaused && importedPolicy && importedPolicy.generic;
+  let nextSlot = 0;
+  const hiddenAncestor = node => {
+    for (let p = node.parentElement, i = 0; p && i < 8; p = p.parentElement, i++) if (records.get(p)?.hidden) return true;
+    return false;
+  };
+  function collapseSlot(anchor, rule = null) {
+    if (!generic) return false;
+    const reviewed = Boolean(rule && generic.reviewedSlot?.(root.location?.hostname || site, rule.selector));
+    if (!(reviewed || generic.slotMarker(anchor)) || revealed.has(anchor)) return false;
+    let target = adOnlyShell(anchor, anchor, reviewed) && safe(anchor, true) ? anchor : null;
+    // An imported rule stays bound to its validated target; following a known
+    // ad frame into a reservation is discovery, not an expansion of that rule.
+    if (!rule) for (let p = anchor.parentElement, i = 0; p && i < MAX_SLOT_ANCESTORS; p = p.parentElement, i++) {
+      if (!adOnlyShell(p, anchor) || !safe(p, true) || revealed.has(p)) break;
+      if (generic.slotMarker(p) || reserved(p)) target = p;
+    }
+    if (!target) return false;
+    if (records.has(target) || hiddenAncestor(target)) return true;
+    // Prefer the existing USER-origin sheet to DOM writes for its exact slots.
+    if (genericStyle && generic.GENERIC_SELECTORS.some(s => { try { return target.matches(s); } catch { return false; } })) return true;
+    return hide(target, {...(rule || {id: `slot-${++nextSlot}`, source: "slot"}), silent: true, anchor, reviewed});
+  }
   function refreshImported() {
     const host = root.location && root.location.hostname || site;
     indexed = generic && generic.genericIndex ? generic.genericIndex(host, currentHref()) : null;
@@ -185,7 +275,7 @@
   function observe() {
     if (observer && !paused && document.documentElement) observer.observe(document.documentElement, {
       childList: true, subtree: true, characterData: true, attributes: true,
-      attributeFilter: [...new Set(["class", "id", "hidden", "role", "contenteditable", "aria-label", "href", "type", "autocomplete"].concat(attrNames()))],
+      attributeFilter: [...new Set(["class", "id", "hidden", "role", "contenteditable", "aria-label", "href", "type", "autocomplete"].concat(collapseOn() ? ["src", "data-src", "data-ad-slot", "data-ad-unit", "data-google-query-id"] : [], attrNames()))],
     });
   }
   function enqueue(scope = document, complete = false) {
@@ -209,12 +299,12 @@
     for (const rule of live.values()) if (rule.relational) tasks.push({kind: "rule", scope: document, rule});
     for (const scope of scopes) {
       for (const rule of live.values()) if (!rule.relational) tasks.push({kind: "rule", scope, rule});
-      if (indexedOn()) tasks.push({kind: "generic", scope, stack: [{node: scope === document ? document.documentElement : scope, child: -1}], visited: 0});
+      if (indexedOn() || collapseOn()) tasks.push({kind: "generic", scope, stack: [{node: scope === document ? document.documentElement : scope, child: -1}], visited: 0});
       if (semantic && genericWanted && !genericPaused && !semanticMuted) tasks.push({kind: "native", scope});
     }
   }
   function genericTask(task) {
-    if (!indexedOn() || !task.stack.length || (task.scope !== document && !task.scope.isConnected)) return true;
+    if ((!indexedOn() && !collapseOn()) || !task.stack.length || (task.scope !== document && !task.scope.isConnected)) return true;
     let consumed = 0;
     while (task.stack.length && consumed < GENERIC_NODES_PER_TASK) {
       if (records.size >= MAX_RECORDS) { genericLimits.add("hide-records"); return true; }
@@ -226,8 +316,14 @@
         if (!records.has(node) && !revealed.has(node)) {
           const classes = node.classList || [];
           if (classes.length > 32) genericLimits.add("class-tokens");
-          const matches = generic.genericMatches(indexed, node.id || "", classes);
-          if (matches.length && safe(node)) for (const rule of matches) {
+          const matches = indexedOn() ? generic.genericMatches(indexed, node.id || "", classes) : [];
+          // Reuse the indexed pass. Do not run an extra document-wide query or
+          // style measurement for every element of an otherwise clean page.
+          const slot = collapseOn() && (matches.length || node.localName === "iframe" || node.localName === "frame" ||
+            node.localName === "amp-ad" || node.localName === "amp-sticky-ad" || node.localName === "ins" ||
+            (node.id || "").startsWith("div-gpt-ad") || node.hasAttribute("data-ad-slot") || node.hasAttribute("data-ad-unit") || node.hasAttribute("data-google-query-id"));
+          if (slot && collapseSlot(node)) { /* exact CSS or a collapsed ad-only reservation */ }
+          else if (matches.length && safe(node)) for (const rule of matches) {
             if ((genericCounts.get(rule.id) || 0) >= MAX_PER_RULE) { genericLimits.add("per-selector-records"); continue; }
             if (hide(node, rule)) break;
           }
@@ -253,8 +349,10 @@
         const {record, rule} = task;
         if (records.get(record.node) !== record) continue;
         const semanticRecord = record.source === "native" || record.source === "model";
-        if (!safe(record.node) || record.placeholder.parentElement !== record.node.parentElement ||
-            (semanticRecord ? record.stale || fingerprint(record.node) !== record.fingerprint : !rule || !record.node.matches(rule.selector))) release(record);
+        const slotRecord = record.source === "slot";
+        const validShell = !record.silent || (record.parent === record.node.parentElement && adOnlyShell(record.node, record.anchor, record.reviewed));
+        if (!validShell || !safe(record.node, record.silent) || (record.placeholder && record.placeholder.parentElement !== record.node.parentElement) ||
+            (slotRecord ? !collapseOn() : semanticRecord ? record.stale || fingerprint(record.node) !== record.fingerprint : !rule || !record.node.matches(rule.selector))) release(record);
       } else if (task.kind === "generic") {
         if (!genericTask(task)) { taskAt--; break; }
       } else if (task.kind === "native") {
@@ -277,6 +375,8 @@
         overbroad.delete(rule.id);
         for (const node of nodes) {
           if (records.has(node) || revealed.has(node)) continue;
+          if (rule.source === "scoped" && collapseSlot(node, rule)) continue;
+          if (rule.source === "scoped" && generic?.reviewedSlot?.(root.location?.hostname || site, rule.selector)) continue; // reviewed reservation acquired other content
           if (!safe(node)) { protectedHits.add(rule.id); continue; }
           hide(node, rule);
         }
@@ -313,7 +413,7 @@
     rules = Array.isArray(list) ? list.filter((r) => r && r.kind === "cosmetic" && typeof r.selector === "string" && typeof r.id === "string") : [];
     protectedHits.clear();
     applyGeneric(); // Recovery broadcasts retry a previously rejected stylesheet operation.
-    if (!observer && (rules.length || scoped.length || indexedOn() || semantic) && typeof root.MutationObserver === "function") observer = new root.MutationObserver(onMutations);
+    if (!observer && (rules.length || scoped.length || indexedOn() || collapseOn() || semantic) && typeof root.MutationObserver === "function") observer = new root.MutationObserver(onMutations);
     tasks = []; taskAt = 0; fullScan = true; dirtyRoots.clear();
     clearTimeout(timer); timer = null;
     scan();
@@ -355,7 +455,7 @@
       // Whole-site Pause uses this same switch. Previously selected semantic hides
       // must not survive a user action that restores this site's automatic hiding.
       if (observer) observer.disconnect();
-      for (const record of [...records.values()]) if (["native", "model", "generic", "scoped"].includes(record.source)) release(record);
+      for (const record of [...records.values()]) if (["native", "model", "generic", "scoped", "slot"].includes(record.source)) release(record);
       invalidateCandidates(); observe();
     }
     enqueue(document, true); return status();

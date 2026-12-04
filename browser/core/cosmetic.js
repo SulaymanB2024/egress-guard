@@ -15,6 +15,11 @@
   const MAX_IMPORTED_RULES = 30000, MAX_SCOPE_NAMES = 128;
   const MAX_EXCEPTION_STEPS = 250000;
 
+  // Dedicated ad-serving frame hosts. A URL substring is not a hostname:
+  // a perfectly good embed can have an ad domain in a query parameter.
+  const AD_FRAME_DOMAINS = Object.freeze(["googlesyndication.com", "doubleclick.net", "amazon-adsystem.com", "adnxs.com"]);
+  const AD_FRAME_HOSTS = ["googleads.g.doubleclick.net", "securepubads.g.doubleclick.net", "ad.doubleclick.net",
+    "tpc.googlesyndication.com", "pagead2.googlesyndication.com", "aax.amazon-adsystem.com", "s.amazon-adsystem.com", "ib.adnxs.com"];
   const GENERIC_SELECTORS = Object.freeze([
     // Google AdSense and Publisher Tag (GPT) slots.
     "ins.adsbygoogle",
@@ -24,10 +29,7 @@
     "div[data-google-query-id]",
     "div[data-ad-slot]",
     // Ad-server frames whose host the lists already block: the frame is empty, so hide the box.
-    "iframe[src*=\"googlesyndication.com\"]",
-    "iframe[src*=\"doubleclick.net\"]",
-    "iframe[src*=\"amazon-adsystem.com\"]",
-    "iframe[src*=\"adnxs.com\"]",
+    ...AD_FRAME_HOSTS.flatMap(host => [`iframe[src^="https://${host}/"]`, `iframe[src^="//${host}/"]`]),
     // AMP ad elements.
     "amp-ad", "amp-sticky-ad", "amp-embed[type=\"taboola\"]", "amp-embed[type=\"outbrain\"]",
     // Content-recommendation ad widgets.
@@ -38,12 +40,65 @@
     // Common ad-slot class names (also on EasyList's generic list for years).
     ".ad-slot", ".ad-slot-container", ".ad-container", ".ad-wrapper", ".ad-unit", ".adunit", ".ad-placeholder",
     ".ad-banner", ".dfp-ad", ".gpt-ad", ".advertisement", ".ad-label", ".ad__slot", ".ad-slot__label",
+    // Reserved wrappers, not general banners, players or content recommendations.
+    "div.ad-slot-header__wrapper", "div.ad-slot__ad-wrapper", "div.ad-slot-dynamic", "div.ad-slot-top", "div.ad-slot-bottom",
+    "div.ad-sticky-footer", "div.ad-sticky-slot", "div.ad-banner-wrapper", "div[data-ad-unit]",
   ]);
   const MAX_SELECTORS = 80;
 
   /** One stylesheet. Each selector is its own rule so a selector Chrome rejects cannot void the others. */
   function stylesheet(selectors = GENERIC_SELECTORS) {
     return selectors.slice(0, MAX_SELECTORS).map((s) => `${s}{display:none!important}`).join("\n");
+  }
+
+  // The real-site audit found these explicit, empty reservations after network
+  // blocking (CNN home and USA Today's home/article). They are site rules, not
+  // global class guesses; the runtime requires an ad-only shell before collapse.
+  const REVIEWED_SITE_SLOTS = Object.freeze([
+    ["cnn.com", ".ad-slot-header__wrapper"], ["cnn.com", ".ad-slot__ad-wrapper"],
+    ["cnn.com", ".container__ads"], ["cnn.com", ".stack__ads"], ["cnn.com", ".zone__ads"],
+    ["usatoday.com", ".gnt_tb.gnt_tbb"], ["usatoday.com", ".gnt_tb.gnt_tbr"],
+  ]);
+  const reviewedSiteRules = () => REVIEWED_SITE_SLOTS.map(([host, selector]) => `${host}##${selector}`).join("\n");
+  const reviewedSlot = (host, selector) => REVIEWED_SITE_SLOTS.some(([scope, s]) => s === selector && matchesScope(host, scope));
+
+  // Only a real URL hostname, or a GPT-owned id on a not-yet-loaded frame, can
+  // establish that a frame is an ad. Unknown media/login/checkout frames stay.
+  function adFrame(node) {
+    if (!node || !["iframe", "frame"].includes(node.localName)) return false;
+    const src = node.getAttribute("src") || node.getAttribute("data-src") || "";
+    if (src.length > 4096) return false;
+    if (!src || /^about:blank(?:#.*)?$/i.test(src)) return /^google_ads_iframe(?:_|$)/.test(node.id || "");
+    try {
+      const u = new URL(src, "https://egress.invalid/");
+      return /^https?:$/.test(u.protocol) && AD_FRAME_DOMAINS.some(d => u.hostname === d || u.hostname.endsWith(`.${d}`));
+    } catch { return false; }
+  }
+  const SLOT_NAME = /^(?:div-gpt-ad(?:-|$)|google_ads_iframe(?:_|$)|adsbygoogle$|(?:dfp|gpt)[-_]ad(?:[-_]|$)|ad(?:s)?[-_](?:slot|unit|wrapper|wrap|container|box|placeholder|banner|spacer|rail|leaderboard|sticky|interstitial)(?:[-_]|$)|advertisement(?:[-_](?:container|wrapper|slot))?$)/i;
+  function slotMarker(node) {
+    if (!node || node.nodeType !== 1) return false;
+    if (adFrame(node) || ["amp-ad", "amp-sticky-ad"].includes(node.localName)) return true;
+    if (node.hasAttribute("data-ad-slot") || node.hasAttribute("data-ad-unit") || node.hasAttribute("data-google-query-id")) return true;
+    if (/^advertisement$/i.test(node.getAttribute("aria-label") || "") || SLOT_NAME.test(node.id || "")) return true;
+    let count = 0;
+    for (const name of node.classList || []) { if (count++ >= 32) break; if (SLOT_NAME.test(name)) return true; }
+    return false;
+  }
+  const slotLabel = text => {
+    const label = String(text || "").trim();
+    return label.length <= 100 && /^(?:ad|ads|advertisements?|advertising|sponsored(?: content)?)(?:[\s:·-]+(?:ad|ads|advertisements?|advertising|sponsored(?: content)?))*$/i.test(label);
+  };
+  function adClose(node) {
+    if (!node || node.localName !== "button" || node.getAttribute("type") === "submit" || node.hasAttribute("form") || node.hasAttribute("contenteditable") || node.hasAttribute("role")) return false;
+    // A close label is not permission to hide other controls inside it.
+    const stack = Array.from(node.children || []); let visited = 0;
+    while (stack.length) {
+      const c = stack.pop();
+      if (++visited > 16 || !["span", "svg", "g", "path", "use", "circle", "line", "rect"].includes(c.localName) || c.hasAttribute("contenteditable") || c.hasAttribute("tabindex")) return false;
+      stack.push(...c.children);
+    }
+    const label = (node.getAttribute("aria-label") || node.getAttribute("title") || node.textContent || "").trim();
+    return label.length <= 40 && /^(?:close|dismiss)(?: (?:this )?ad(?:vertisement)?)?$/i.test(label);
   }
 
   // Entity scopes are cosmetic syntax, not an assertion of common ownership and
@@ -255,6 +310,7 @@
   }
 
   const api = Object.freeze({GENERIC_SELECTORS, MAX_SELECTORS, MAX_IMPORTED_RULES, MAX_SCOPE_NAMES, MAX_EXCEPTION_STEPS, stylesheet,
+    AD_FRAME_DOMAINS, adFrame, slotMarker, slotLabel, adClose, reviewedSiteRules, reviewedSlot,
     normalizeScope, matchesScope, patternProgram, matchesPattern, parseHideException, importPolicy, scopedRules, hostScopedRules, genericIndex, genericMatches});
   if (isNode) module.exports = api;
   else root.EGCosmeticList = api;
