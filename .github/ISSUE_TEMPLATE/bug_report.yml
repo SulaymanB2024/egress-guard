@@ -1,0 +1,51 @@
+name: Bug report
+description: Something is blocked that should not be, something gets through that should not, or Egress Guard misbehaves.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not post security vulnerabilities here. Use [private vulnerability reporting](https://github.com/SulaymanB2024/egress-guard/security/advisories/new) instead.
+        Never paste real browsing history, cookies, keys or tokens.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Chrome extension
+        - macOS proxy and dashboard
+        - Local learning
+        - Chrome policies (os/macos)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Egress Guard version
+      description: Shown in chrome://extensions, or `egress-guard --version` for the proxy.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Browser and operating system
+      placeholder: Chrome 146 on macOS 26.1
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+      description: For a broken or unblocked site, give the site's domain and the protection level (Standard or Strict).
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+    validations:
+      required: false

@@ -83,4 +83,5 @@ Google, and change nothing a page can read.
 - Design system and the principles we build by: [docs/design](docs/design/DESIGN.md),
   [principles](docs/design/principles.md).
 - Tests: `node --test tests/browser/*.test.cjs` and `node tests/browser/chrome-headless.mjs`.
-- [Contributing](CONTRIBUTING.md), [security policy](SECURITY.md), [third-party notices](THIRD_PARTY_NOTICES.md).
+- [Contributing](CONTRIBUTING.md), [code of conduct](CODE_OF_CONDUCT.md), [security policy](SECURITY.md),
+  [third-party notices](THIRD_PARTY_NOTICES.md). Bugs and ideas go in [issues](https://github.com/SulaymanB2024/egress-guard/issues).
