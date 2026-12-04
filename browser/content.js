@@ -20,6 +20,8 @@
   const PROTECTED_INSIDE = new Set(["main", "nav", "form", "video", "audio", "input", "textarea", "select", "button", "dialog", "iframe"]);
   const PROTECTED_ROLES = new Set(["main", "navigation", "dialog", "alertdialog", "textbox", "searchbox", "combobox"]);
   const PROTECTED_CONTEXT = new Set(["form", "video", "audio", "dialog", "button", "input", "textarea", "select"]);
+  // Site menus and headers, where a placeholder row would push links aside or lie over them.
+  const MENU_TAGS = new Set(["nav", "header"]), MENU_ROLES = new Set(["navigation", "banner", "menu", "menubar"]);
   const UI = "data-eg-page-ui";
   const CSS = `
     :host { all: initial; display: block; font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1b1f1d; }
@@ -105,6 +107,11 @@
   const protectedRole = (n) => String(n.getAttribute("role") || "").split(/\s+/).some((r) => PROTECTED_ROLES.has(r));
   const editable = (n) => n.isContentEditable === true || (n.getAttribute("contenteditable") !== null && n.getAttribute("contenteditable") !== "false");
 
+  function inMenu(node) {
+    for (let p = node.parentElement; p; p = p.parentElement) if (MENU_TAGS.has(p.localName) || String(p.getAttribute("role") || "").split(/\s+/).some((r) => MENU_ROLES.has(r))) return true;
+    return false;
+  }
+
   function ownsDisplay(record) {
     return record.node.style.getPropertyValue("display") === "none" && record.node.style.getPropertyPriority("display") === "important";
   }
@@ -155,6 +162,8 @@
     button.addEventListener("click", () => { if (records.get(node) === record && (record.hidden || safe(node))) setHidden(record, !record.hidden); });
     row.append(label, button);
     shadow.append(row);
+    // An imported rule hides inside a menu without a visible placeholder; "Restore page" still brings the element back.
+    if ((record.source === "generic" || record.source === "scoped") && inMenu(node)) placeholder.style.setProperty("display", "none", "important");
     node.before(placeholder);
     records.set(node, record);
     if (record.source === "generic") genericCounts.set(record.ruleId, (genericCounts.get(record.ruleId) || 0) + 1);

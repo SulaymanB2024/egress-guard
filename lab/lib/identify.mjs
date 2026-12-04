@@ -1,0 +1,62 @@
+// Values the companion's identifier test (browser/core/learner.js) takes for identifiers that cannot single out a
+// visitor, because everyone who loads the page sends the same ones. The real-sites study does not count them. Each rule
+// needs the parameter's name AND the value's shape, so a tracker that puts an id under one of these names is still
+// counted.
+const FONT_NAMES = /^[A-Za-z][A-Za-z0-9]*(?: [A-Za-z0-9]+)*(?::[\w@,;.\- ]+)?(?:\|[A-Za-z][A-Za-z0-9]*(?: [A-Za-z0-9]+)*(?::[\w@,;.\- ]+)?)*$/;
+// Hex or base64 digests, subresource-integrity strings, and the "size-checksum" stamps some players write.
+const FILE_HASH = /^(?:[a-f0-9]{32}|[a-f0-9]{40}|[a-f0-9]{64}|[A-Za-z0-9+/_-]{22}(?:==)?|\d+-[a-f0-9]{8}|sha(?:256|384|512)-[A-Za-z0-9+/=]+)$/i;
+const STATIC_FILE = /\.(?:js|mjs|css|woff2?|ttf|otf|png|jpe?g|gif|webp|avif|svg|ico|json|mp4)$/i;
+// A function name: words with trailing counters or timestamps, a camel-case verb, or one that says what it is. A random
+// id, with digits between its letters, is none of these.
+const CALLBACK = /^[A-Za-z_$]+\d*(?:[._]\d+)*$|^(?:get|set|load|on|handle|process|render|update|init)[A-Z_$][\w$.]*$/;
+const CALLBACK_WORD = /^[\w$.]*(?:jquery|callback|jsonp|angular)[\w$.]*$/i;
+// Image transforms: sizes, ratios and crop boxes. One character or one whole word at a time, so it cannot backtrack.
+const TRANSFORM = /^(?:[\d.x*whp=:;,()|%+\-]|resize|aspectcrop|aspectfill|crop|rect|fill|fit|scale|center|top|bottom|left|right|auto)+$/i;
+// A search service's own facet filter ("collection:596"), and its client library's name and version.
+const FACETS = /^[A-Za-z_]\w*:[\w\-]{1,32}(?: (?:AND|OR|NOT) [A-Za-z_]\w*:[\w\-]{1,32})*$/;
+const SEARCH_API = /^\/1\/indexes\//;
+const FEATURES = /^~?[A-Za-z][\w.\-~]*(?:\|[a-z]+)*(?:,~?[A-Za-z][\w.\-~]*(?:\|[a-z]+)*)+$/;
+const words = (v) => v.split(/\s+/).length >= 3 && (v.match(/\p{L}{2,}/gu) || []).length >= 2;
+
+const RULES = [
+  ["font list", /^(?:family|families|fonts?)$/, (v) => /[ :|]/.test(v) && FONT_NAMES.test(v)],
+  ["file hash", /^(?:md5|sha1|sha256|checksum|integrity|filehash|contenthash)$/, (v, {path}) => FILE_HASH.test(v) && STATIC_FILE.test(path || "")],
+  ["page title", /^(?:og:|twitter:)?(?:title|page_?title|doc_?title|dt|headline|description)$/, (v) => words(v)],
+  ["callback name", /^(?:callback|jsonp|jsonpcallback|jsoncallback|cbfn|callbackname|onload|onready|onerror|oniframeready)$/, (v) => CALLBACK.test(v) || CALLBACK_WORD.test(v)],
+  // A key the site ships to every visitor so its own service answers (the learner skips "apikey" and "api_key" too).
+  ["public API key", /^(?:x[-_]api[-_]key|app[-_]?key)$/, () => true],
+  // Which glyphs a web font file holds: the same for every visitor shown the same text.
+  ["font subset", /^(?:primer|kit|skey)$/, (v, {type}) => type === "Font" && /^[A-Za-z0-9_\-]+$/.test(v)],
+  // What a related-content or recommendation request says about the page it is on.
+  ["page text", /^(?:page_?description|search)$/, (v) => words(v)],
+  // A comment service's thread: the id of the article, which everyone reading it sends (OpenWeb, Viafoura, Disqus).
+  ["comment thread", /^conversation_id$/, (v) => /^sp_[A-Za-z0-9]{8}_[A-Za-z0-9]+$/.test(v)],
+  ["comment thread", /^container_id$/, (v, {path}) => /\/livecomments\//.test(path || "")],
+  ["comment thread", /^(?:t_i|thread:ident)$/, (v, {path}) => /^\/(?:api\/3\.0\/threads\/|embed\/comments\/)/.test(path || "")],
+  // Which videos a page asks YouTube's data service about.
+  ["video id", /^(?:id|playlistid|channelid)$/, (v, {path}) => /^\/youtube\/v3\//.test(path || "")],
+  // The client library a service was called with, and its version.
+  ["library version", /^ixlib$/, (v) => /^[a-z][a-z\-]*-\d+(?:\.\d+)+$/i.test(v)],
+  ["library version", /^x-hubspot-static-app-info$/, (v) => /^[A-Za-z0-9_.\-]+$/.test(v)],
+  // A cloud service's configuration, named by project and location.
+  ["config name", /^name$/, (v) => /^projects\/[a-z0-9\-]+\/locations\/[a-z0-9\-]+\/[A-Za-z]*[Cc]onfigs?\/[A-Za-z0-9_\-]+$/.test(v)],
+  // A Flash-era window setting left in embed addresses.
+  ["window mode", /^wmode$/, (v) => /^(?:opaque|transparent|window)(?:\?|$)/.test(v)],
+  ["search settings", /^x-algolia-agent$/, (v) => /^algolia for /i.test(v)],
+  ["search settings", /^filters$/, (v, {path}) => SEARCH_API.test(path || "") && FACETS.test(v)],
+  // The element a video player is to draw itself in.
+  ["page element id", /^divid$/, (v, {path}) => /\/placements\/[^/]+\/embed\.js$/.test(path || "") && /^[A-Za-z][\w\-]{0,80}$/.test(v)],
+  // Which show an embedded podcast player is to play.
+  ["podcast id", /^p$/, (v, {host, path}) => host === "playlist.megaphone.fm" && path === "/" && /^[A-Z]{3,5}\d{8,12}$/.test(v)],
+  ["image size", /^(?:im|imwidth|crop|resize|rect|fit)$/, (v) => /[x*:,()=]/i.test(v) && TRANSFORM.test(v.replace(/\s+/g, ""))],
+  ["feature list", /^features?$/, (v) => FEATURES.test(v)],
+  ["browser name", /^brand$/, (v) => /^(?:google chrome|chromium)$|not.{0,3}a.{0,3}brand/i.test(v)],
+];
+
+/** Why `value`, sent as `name` (a query name or a body key path), is the same for every visitor, or null. */
+export function constantValue(name, value, context = {}) {
+  const key = String(name || "").replace(/\[\]/g, "").split(".").at(-1).toLowerCase();
+  const v = String(value ?? "").trim();
+  for (const [why, names, fits] of RULES) if (names.test(key) && fits(v, context)) return why;
+  return null;
+}

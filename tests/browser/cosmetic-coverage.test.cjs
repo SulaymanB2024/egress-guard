@@ -153,6 +153,15 @@ test("generic traversal yields, finishes later and keeps independent per-selecto
   assert.equal(p.hidden("row-0"), true, "busy-page limits do not restore existing hides");
 });
 
+test("an imported rule inside a menu or header hides without a placeholder row, which would cover the links", async () => {
+  const p = await genericPage({data: build("##.indexed-ad"), markup: '<nav><div id="slot" class="indexed-ad">Sponsored By</div><a href="/business">Business</a></nav><div id="body" class="indexed-ad">Ad</div>'});
+  assert.equal(p.hidden("slot"), true); assert.equal(p.hidden("body"), true);
+  const shown = H.walk(p.doc, (n) => n.localName === "egress-guard-hidden").map((n) => [n.parentNode.localName, n.style.getPropertyValue("display")]);
+  assert.deepEqual(shown.sort(), [["body", "block"], ["nav", "none"]]);
+  await p.send({type: "restore-page"});
+  assert.equal(p.hidden("slot"), false);
+});
+
 test("generic Show, Pause, Restore and resumed discovery preserve reversible controls", async () => {
   const p = await genericPage({data: build("##.indexed-ad"), markup: '<div id="ad" class="indexed-ad" style="display:grid!important">Placement</div>'});
   const placeholder = H.walk(p.doc, (n) => n.localName === "egress-guard-hidden")[0];

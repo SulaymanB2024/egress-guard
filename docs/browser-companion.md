@@ -66,7 +66,7 @@ The fixed development public key gives the unpacked build the ID `danbhmcinakkkk
 | Level | Behavior |
 | --- | --- |
 | Relaxed | Domain lists, threat protection and manual rules; reduced URL and cleaning behavior. |
-| Standard | Domain and URL filters, supported tracker substitutes, beacon/link protections and normal cleaning. |
+| Standard | Domain and URL filters, supported tracker substitutes, beacon/link protections and normal cleaning. Every third party's images, pings, scripts, data requests, stylesheets and fonts go without cookies; frames, media and sockets keep theirs, as do sign-in, payment and captcha hosts. |
 | Strict | Standard plus restrictions on third-party scripts, frames and fonts, stronger header cleaning, and held supported embeds. Default Strict additionally holds active resources on unprepared sites. |
 | No scripts | Strict plus script-request blocks and response policy restrictions, intended for reading. Existing execution and cached/service-worker responses require separate care. |
 | Isolated | A named-site choice that blocks all cross-top-site subresource types, including images, fetches and socket handshakes. Removes Cookie, Authorization, Referer and Set-Cookie for covered site resources and navigations to the site. Sign-in and third-party services can stop working. |
@@ -129,7 +129,7 @@ Imported rules use a restricted selector grammar and reversible hide records. Fo
 
 Use **Rules → Block an element** for a manual rule. The picker tries a precise ID or attribute value before broader shared attributes. **Restore everything hidden here** and individual Show/Hide controls remain available.
 
-Generic rules use token maps and bounded DOM traversal, not a query for every imported rule. Scoped rules support PSL-derived entity scopes and narrowly bounded native `:has()` relations. Entity names describe cosmetic scope, not verified ownership; they never grant network access or change the manual-rule grammar.
+An element an imported rule hides inside a menu or page header gets no visible placeholder, since the row would push menu links aside or cover them (NBC News); Restore page brings it back. Generic rules use token maps and bounded DOM traversal, not a query for every imported rule. Scoped rules support PSL-derived entity scopes and narrowly bounded native `:has()` relations. Entity names describe cosmetic scope, not verified ownership; they never grant network access or change the manual-rule grammar.
 
 Imported `#@#` exceptions suppress imported rules with the same canonical selector and matching scope. Supported `generichide`, `specifichide` and `elemhide` page exceptions disable their imported families, including after same-document URL changes. Unsupported exceptions quarantine the affected selector or disable the affected family and mark coverage reduced. Exceptions do not disable the independent fixed slot stylesheet; the site's built-in-hiding switch controls that. Complex generic selectors, procedural filters, scriptlets and unrestricted CSS remain unsupported.
 
