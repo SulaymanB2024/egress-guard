@@ -252,10 +252,10 @@ async function runAdversaries(options, extension, log) {
         loads.push(await meetAdversary({chrome: options.chrome, cacheDir: CACHE, name, extension: cfg.level ? extension : null, level: cfg.level, shield: Boolean(cfg.shield)}));
       }
       const verdict = reidentified(loads);
-      record.results[name][config] = {loads, ...verdict};
+      record.results[name][config] = {...verdict, each: loads};
       log(`${name} ${config}: ${verdict.same ? "same ID in every fresh profile" : `${verdict.ids} IDs in ${verdict.loads} fresh profiles`}; lies ${loads.map((l) => l.lies ?? "?").join("/")}; headless ${loads.map((l) => l.headless ?? "?").join("/")}`);
     }
-    const byConfig = Object.fromEntries(Object.entries(record.results[name]).map(([config, r]) => [config, r.loads]));
+    const byConfig = Object.fromEntries(Object.entries(record.results[name]).map(([config, r]) => [config, r.each]));
     const shifts = sectionShifts(byConfig);
     if (Object.values(shifts).some((r) => r.varies.length + r.changed.length + r.same.length)) {
       record.sections = {...record.sections, [name]: shifts};
