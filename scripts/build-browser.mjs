@@ -823,7 +823,7 @@ export function buildCoverage(lists, filters, compilation = null, cosmeticData =
   const cosmeticCoverage = cosmeticData ? {
     scopedRules: cosmeticData.rules.length, genericRules: cosmeticData.genericRules.length,
     selectorExceptions: cosmeticData.exceptions.length, pageExceptions: cosmeticData.hideExceptions.length,
-    relationalRules: cosmeticData.stats.relational, entityScoped: cosmeticData.stats.entityScoped,
+    relationalRules: cosmeticData.stats.relational, proceduralRules: cosmeticData.stats.procedural, entityScoped: cosmeticData.stats.entityScoped,
     disabledFamilies: ["generic", "scoped"].filter(kind => cosmeticData.fallback[kind] === true),
     quarantinedSelectors: cosmeticData.fallback.selectors.length,
     fallbackCounts: {...cosmeticData.stats.fallbacks},
@@ -836,7 +836,7 @@ export function buildCoverage(lists, filters, compilation = null, cosmeticData =
     ineffective, development, filterSyntax: "supported-subset", compilation: compilation || {},
     cosmetics: cosmeticCoverage,
     parameters: parameterCoverage,
-    capabilities: ["domain-blocking", "url-filtering", "tracking-protocol-signatures", "maintained-parameter-cleaning", "named-site-isolation", "site-cosmetics", "indexed-generic-cosmetics", "bounded-relational-cosmetics", "local-ad-review", "optional-browser-privacy"],
+    capabilities: ["domain-blocking", "url-filtering", "tracking-protocol-signatures", "maintained-parameter-cleaning", "named-site-isolation", "site-cosmetics", "indexed-generic-cosmetics", "bounded-relational-cosmetics", "bounded-procedural-cosmetics", "local-ad-review", "optional-browser-privacy"],
     compiler: "egress-guard-0.10"};
 }
 

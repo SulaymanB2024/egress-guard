@@ -48,3 +48,11 @@ test("reviewed named reservations hide only when ad-only, never on another site 
   assert.equal(p.hidden("taboola"), false);
   const elsewhere = await page({host: "another.example", markup}); elsewhere.t.flush(); assert.equal(elsewhere.hidden("taboola"), false);
 });
+
+test("imported selectors cannot hide links in navigation/header or named account, search and purchase controls", async () => {
+  const data = compileCosmetics(["##.ambiguous", "nbcnews.com##.ambiguous"]);
+  const p = await page({host: "www.nbcnews.com", data, markup: '<header><div class="ambiguous" id="header-links"><a href="/section">News</a></div></header><div role="navigation"><span class="ambiguous" id="nav-links">Sports</span></div><div class="ambiguous" id="login"><a href="/account/signin">Continue</a></div><div class="ambiguous" id="cart"><a role="button" aria-label="Add to cart">Buy</a></div><div class="ambiguous" id="search"><a href="/search?q=">Find</a></div><div class="ambiguous" id="ad">Paid placement</div>'});
+  p.t.flush();
+  for (const id of ["header-links", "nav-links", "login", "cart", "search"]) assert.equal(p.hidden(id), false, id);
+  assert.equal(p.hidden("ad"), true);
+});

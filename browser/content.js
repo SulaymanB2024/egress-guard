@@ -17,9 +17,9 @@
   const MAX_WALK = 3000;
   const GENERIC_NODES_PER_TASK = 96, MAX_GENERIC_DEPTH = 64, MAX_GENERIC_NODES = 50000;
   const PROTECTED_TAGS = new Set(["html", "head", "body", "main", "nav", "header", "footer", "form", "video", "audio", "dialog", "input", "textarea", "select", "button"]);
-  const PROTECTED_INSIDE = new Set(["main", "nav", "form", "video", "audio", "input", "textarea", "select", "button", "dialog", "iframe"]);
-  const PROTECTED_ROLES = new Set(["main", "navigation", "dialog", "alertdialog", "textbox", "searchbox", "combobox"]);
-  const PROTECTED_CONTEXT = new Set(["form", "video", "audio", "dialog", "button", "input", "textarea", "select"]);
+  const PROTECTED_INSIDE = new Set(["main", "nav", "header", "footer", "form", "video", "audio", "input", "textarea", "select", "button", "dialog", "iframe"]);
+  const PROTECTED_ROLES = new Set(["main", "navigation", "banner", "contentinfo", "search", "dialog", "alertdialog", "textbox", "searchbox", "combobox"]);
+  const PROTECTED_CONTEXT = new Set(["nav", "form", "video", "audio", "dialog", "button", "input", "textarea", "select"]);
   const SLOT_CONTAINERS = new Set(["div", "aside", "section", "span", "ins", "amp-ad", "amp-sticky-ad", "iframe", "frame"]);
   const SLOT_INERT = new Set(["script", "style", "template", "noscript", "link"]);
   const SLOT_NON_AD_CONTENT = new Set(["article", "h1", "h2", "h3", "h4", "h5", "h6", "picture", "img", "canvas", "svg", "object", "embed", "video", "audio"]);
@@ -43,6 +43,7 @@
   // Built-in ad-slot hiding (Chrome build only: core/cosmetic.js is not in the Firefox manifest).
   // Requested at document_start, removed again if this site has it switched off.
   const generic = root.EGCosmeticList || null;
+  const procedural = root.EGCosmeticSelectors || null;
   const semantic = root.EGSemantic || null;
   // "Restore this page" lifts the stylesheet for this load. Discovery backpressure
   // does not undo this independent, browser-enforced CSS policy.
@@ -53,7 +54,8 @@
   const protectedHits = new Set();     // rule ids that matched protected structure
   const overbroad = new Set();         // rule ids matching more than MAX_PER_RULE elements
   let indexed = null, importedPolicy = null, hostScoped = null;
-  const validScoped = (r) => r && r.kind === "cosmetic" && r.source === "scoped" && typeof r.selector === "string" && typeof r.id === "string";
+  const validScoped = (r) => r && r.kind === "cosmetic" && r.source === "scoped" && typeof r.selector === "string" && typeof r.id === "string" &&
+    (!r.program || (procedural && procedural.validProgram(r.program)));
   const genericCounts = new Map(), genericLimits = new Set();
   let genericVisited = 0;
   let pick = null, toast = null;
@@ -89,12 +91,13 @@
   /** Never hide page structure, media, forms or editors, or anything containing them or focus. */
   function safe(node, adShell = false) {
     if (!node.isConnected || !node.parentElement || inUi(node)) return false;
-    if (PROTECTED_TAGS.has(node.localName) || protectedRole(node) || editable(node)) return false;
+    if (PROTECTED_TAGS.has(node.localName) || protectedRole(node) || editable(node) || essentialLink(node)) return false;
     if (document.activeElement && document.activeElement !== document.body && node.contains(document.activeElement)) return false;
     let depth = 0;
     for (let parent = node.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
       if (++depth > MAX_GENERIC_DEPTH || PROTECTED_CONTEXT.has(parent.localName) || editable(parent) ||
-          /(?:^|\s)(?:dialog|alertdialog|textbox|searchbox|combobox)(?:\s|$)/.test(parent.getAttribute("role") || "")) return false;
+          (!adShell && (parent.localName === "header" || parent.localName === "footer" || /(?:^|\s)(?:banner|contentinfo)(?:\s|$)/.test(parent.getAttribute("role") || ""))) ||
+          /(?:^|\s)(?:navigation|search|dialog|alertdialog|textbox|searchbox|combobox)(?:\s|$)/.test(parent.getAttribute("role") || "")) return false;
     }
     const stack = [...node.children];
     let seen = 0;
@@ -105,13 +108,22 @@
       // dismiss button. Arbitrary iframes, players, checkout and login controls
       // retain exactly the same protection as manual rules.
       if (adShell && generic && (generic.adFrame(child) || generic.adClose(child))) continue;
-      if (PROTECTED_INSIDE.has(child.localName) || protectedRole(child) || editable(child)) return false;
+      if (PROTECTED_INSIDE.has(child.localName) || protectedRole(child) || editable(child) || essentialLink(child)) return false;
       stack.push(...child.children);
     }
     return true;
   }
   const protectedRole = (n) => String(n.getAttribute("role") || "").split(/\s+/).some((r) => PROTECTED_ROLES.has(r));
   const editable = (n) => n.isContentEditable === true || (n.getAttribute("contenteditable") !== null && n.getAttribute("contenteditable") !== "false");
+  // Not all navigation, account and purchase controls are actual buttons or
+  // descendants of <nav>; preserve labelled links and explicitly named routes.
+  function essentialLink(n) {
+    if (n.localName !== "a" && !/^(?:link|button)$/.test(n.getAttribute("role") || "")) return false;
+    const href = n.getAttribute("href") || "";
+    if (/\/(?:login|log-in|signin|sign-in|register|account|checkout|cart|basket|search)(?:[/?#]|$)/i.test(href)) return true;
+    const label = (n.getAttribute("aria-label") || n.getAttribute("title") || (n.children.length <= 2 ? n.textContent : "") || "").trim();
+    return label.length <= 65 && /^(?:log[ -]?in|sign[ -]?in|sign[ -]?up|my account|menu|search|cart|shopping cart|basket|checkout|check out|add to (?:cart|bag|basket))(?:\s|$|[(:])/i.test(label);
+  }
 
   // No layout read for ordinary content. Called only beside a known ad marker,
   // after checking that the wrapper has no other branches or material text.
@@ -296,12 +308,15 @@
     // :has() can change an ancestor outside the mutation's immediate subtree.
     // Schedule each applicable relational rule once for the document, within the
     // same bounded task queue, rather than missing the changed outer container.
-    for (const rule of live.values()) if (rule.relational) tasks.push({kind: "rule", scope: document, rule});
+    for (const rule of live.values()) if (rule.relational && !rule.program) tasks.push({kind: "rule", scope: document, rule});
     for (const scope of scopes) {
       for (const rule of live.values()) if (!rule.relational) tasks.push({kind: "rule", scope, rule});
       if (indexedOn() || collapseOn()) tasks.push({kind: "generic", scope, stack: [{node: scope === document ? document.documentElement : scope, child: -1}], visited: 0});
       if (semantic && genericWanted && !genericPaused && !semanticMuted) tasks.push({kind: "native", scope});
     }
+    // Site-only procedural work follows CSS/token discovery, sharing the same
+    // yielded queue instead of adding a load-time observer or polling loop.
+    for (const rule of live.values()) if (rule.source === "scoped" && rule.program) tasks.push({kind: "rule", scope: document, rule});
   }
   function genericTask(task) {
     if ((!indexedOn() && !collapseOn()) || !task.stack.length || (task.scope !== document && !task.scope.isConnected)) return true;
@@ -351,8 +366,13 @@
         const semanticRecord = record.source === "native" || record.source === "model";
         const slotRecord = record.source === "slot";
         const validShell = !record.silent || (record.parent === record.node.parentElement && adOnlyShell(record.node, record.anchor, record.reviewed));
+        const stillMatches = () => {
+          if (!rule) return false;
+          if (rule.source === "scoped" && rule.program) return procedural && procedural.matchProgram(record.seed || record.node, rule.program) === record.node;
+          try { return record.node.matches(rule.selector); } catch { return false; }
+        };
         if (!validShell || !safe(record.node, record.silent) || (record.placeholder && record.placeholder.parentElement !== record.node.parentElement) ||
-            (slotRecord ? !collapseOn() : semanticRecord ? record.stale || fingerprint(record.node) !== record.fingerprint : !rule || !record.node.matches(rule.selector))) release(record);
+            (slotRecord ? !collapseOn() : semanticRecord ? record.stale || fingerprint(record.node) !== record.fingerprint : !stillMatches())) release(record);
       } else if (task.kind === "generic") {
         if (!genericTask(task)) { taskAt--; break; }
       } else if (task.kind === "native") {
@@ -369,16 +389,26 @@
         if (scope !== document && !scope.isConnected) continue;
         // A task queued before a setting/rule change cannot resurrect a removed policy.
         if (!activeRules().some((r) => r.id === rule.id && r.selector === rule.selector)) continue;
-        let nodes;
-        try { nodes = [...(scope.querySelectorAll ? scope.querySelectorAll(rule.selector) : [])]; if (scope.nodeType === 1 && scope.matches(rule.selector)) nodes.unshift(scope); } catch { continue; }
-        if (nodes.length > MAX_PER_RULE) { overbroad.add(rule.id); continue; }
+        let matches;
+        if (rule.source === "scoped" && rule.program) {
+          if (!procedural) continue;
+          const result = procedural.queryProgram(scope, rule.program, MAX_PER_RULE);
+          if (result.overflow) { overbroad.add(rule.id); continue; }
+          matches = result.matches;
+        } else {
+          let nodes;
+          try { nodes = [...(scope.querySelectorAll ? scope.querySelectorAll(rule.selector) : [])]; if (scope.nodeType === 1 && scope.matches(rule.selector)) nodes.unshift(scope); } catch { continue; }
+          if (nodes.length > MAX_PER_RULE) { overbroad.add(rule.id); continue; }
+          matches = nodes.map(node => ({node, seed: null}));
+        }
         overbroad.delete(rule.id);
-        for (const node of nodes) {
+        for (const {node, seed} of matches) {
           if (records.has(node) || revealed.has(node)) continue;
-          if (rule.source === "scoped" && collapseSlot(node, rule)) continue;
+          const selected = seed ? {...rule, seed} : rule;
+          if (rule.source === "scoped" && collapseSlot(node, selected)) continue;
           if (rule.source === "scoped" && generic?.reviewedSlot?.(root.location?.hostname || site, rule.selector)) continue; // reviewed reservation acquired other content
           if (!safe(node)) { protectedHits.add(rule.id); continue; }
-          hide(node, rule);
+          hide(node, selected);
         }
       }
     }
@@ -388,7 +418,10 @@
 
   function attrNames() {
     const names = new Set();
-    for (const r of activeRules()) for (const m of r.selector.matchAll(/\[([a-z][a-z0-9_:-]*)/g)) names.add(m[1]);
+    for (const r of activeRules()) {
+      for (const m of r.selector.matchAll(/\[([a-z][a-z0-9_:-]*)/g)) names.add(m[1]);
+      if (r.program && r.selector.includes(":matches-css(")) names.add("style");
+    }
     return [...names].slice(0, 100);
   }
 

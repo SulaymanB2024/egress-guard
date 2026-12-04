@@ -19,7 +19,7 @@ test("domain cosmetic rules and global/scoped exceptions preserve exact scope", 
 test("cosmetic compiler refuses executable syntax and any unrepresentable scope", () => {
   const result = compileCosmetics([[
     "example.com##+js(set, foo, bar)", "example.com#$#body{display:none}",
-    "example.com##body", "example.com##form", "example.com##.ad:has-text(Sponsored)",
+    "example.com##body", "example.com##form", "example.com##.ad:has-text(/(a+)+$/)",
     "example.com,~site.*.bad##.ad", "com##.ad", "example.com##div[style]",
     "example.com##div[data-note=\"url(secret)\"]",
   ].join("\n")]);

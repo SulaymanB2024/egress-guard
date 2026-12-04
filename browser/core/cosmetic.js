@@ -225,12 +225,12 @@
     if (fallback.scoped === true) disable("scoped", "A source scoped-hiding exception could not be represented.");
     if (fallback.selectors !== undefined && (!Array.isArray(fallback.selectors) || fallback.selectors.length > MAX_IMPORTED_RULES)) disable("all", "Malformed cosmetic exception fallback.");
     for (const selector of Array.isArray(fallback.selectors) ? fallback.selectors.slice(0, MAX_IMPORTED_RULES) : []) {
-      if (selectors.validateSelector(selector).ok) policy.excepted.add(selector);
+      if (selectors.compileSelector(selector).ok) policy.excepted.add(selector);
     }
     if (data.exceptions.length > MAX_IMPORTED_RULES) { disable("all", "Cosmetic exception budget exceeded."); return policy; }
     for (const r of data.exceptions) {
       if (!validScopes(r, true) || typeof r.selector !== "string") { disable("all", "Malformed cosmetic exception scope."); continue; }
-      if (selectors.validateSelector(r.selector).ok && applies(h, r)) policy.excepted.add(r.selector);
+      if (applies(h, r) && selectors.compileSelector(r.selector).ok) policy.excepted.add(r.selector);
     }
     let page = "";
     try { const u = new URL(href || `https://${h}/`); if (/^https?:$/.test(u.protocol) && u.hostname === h) page = `${u.protocol}//${u.host}${u.pathname}${u.search}`; } catch { /* keep empty */ }
@@ -257,10 +257,14 @@
     const seen = new Set(), out = [];
     for (const r of data.rules) {
       if (!validScopes(r) || !r.include.length || !applies(policy.host, r) || policy.excepted.has(r.selector) || seen.has(r.selector)) continue;
-      const validation = selectors.validateSelector(r.selector);
+      // Programs are compiled and serialized with the lists; only the host's
+      // validated programs are sent to its content script. Do not reparse text
+      // expressions or compile arbitrary page-supplied code.
+      const validation = r.program ? {ok: selectors.validProgram(r.program), relational: true} : selectors.validateSelector(r.selector);
       if (!validation.ok) continue;
       seen.add(r.selector);
-      out.push({id: `scoped-${out.length}`, kind: "cosmetic", selector: r.selector, source: "scoped", relational: validation.relational === true});
+      out.push({id: `scoped-${out.length}`, kind: "cosmetic", selector: r.selector, source: "scoped", relational: validation.relational === true,
+        ...(r.program ? {program: r.program} : {})});
       if (out.length >= Math.max(1, Math.min(limit, 200))) break;
     }
     return out;
