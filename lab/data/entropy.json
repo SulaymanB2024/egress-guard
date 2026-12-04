@@ -1,5 +1,5 @@
 {
-  "about": "Published population entropy per fingerprint attribute, in bits. An attribute missing here has unknown entropy and is reported as unknown, never guessed. Attributes in one group are near-redundant (the same underlying fact read different ways), so only the largest value in a group is counted. Every number was read from the cited paper; A21 bits are derived from its printed normalized entropy with the paper's own formula (bits = normalized entropy x 21.983).",
+  "about": "Published population entropy per fingerprint attribute, in bits. An attribute missing here has unknown entropy and is reported as unknown, never guessed. Attributes in one group are near-redundant (the same underlying fact read different ways), so only the largest value in a group is counted. Every number was read from the cited paper; A21 bits are derived from its printed normalized entropy with the paper's own formula (bits = normalized entropy x 21.983). L23 prints normalized entropy only; its bits assume the AmIUnique normalization it cites (bits = normalized x log2 1,848). ADF24 normalizes by the number of observed values, so bits = h x log2(values). A caveat marks every value that is a lower bound (one component of what the lab joins) or comes from a narrow population.",
   "sources": {
     "A21": {
       "cite": "Andriamilanto, Allard, Le Guelvouit, Garel. A Large-scale Empirical Analysis of Browser Fingerprints Properties for Web Authentication. ACM Transactions on the Web 16(1), 2021. doi:10.1145/3478026",
@@ -24,6 +24,24 @@
       "url": "https://coveryourtracks.eff.org/static/browser-uniqueness.pdf",
       "population": "470,161 browsers, Panopticlick visitors, Jan to Feb 2010",
       "table": "Appendix Table 2 (mean surprisal, bits)"
+    },
+    "B25": {
+      "cite": "Berke, Bacis, Kamath, Kumar, Manurangsi, Syed. How Unique is Whose Web Browser? The Role of Demographics in Browser Fingerprinting among US Users. PoPETs 2025(1):720-758. doi:10.56553/popets-2025-0038",
+      "url": "https://arxiv.org/pdf/2410.06954",
+      "population": "8,400 US survey participants who shared browser data (N=12,461 surveyed), consented, collected Dec 2023",
+      "table": "Table 1 (Shannon entropy in bits)"
+    },
+    "L23": {
+      "cite": "Lin, Araujo, Taylor, Jang, Polakis. Fashion Faux Pas: Implicit Stylistic Fingerprints for Bypassing Browsers' Anti-Fingerprinting Defenses. IEEE S&P 2023",
+      "url": "https://par.nsf.gov/servlets/purl/10425906",
+      "population": "1,848 devices of an enterprise pilot study, Jun to Aug 2022 (866 after repeat filtering; entropy computed on all 1,848)",
+      "table": "Table 9 (FingerprintJS attribute normalized entropy). Bits = normalized x log2(1,848) = x 10.852, using the AmIUnique normalization the paper cites (H/log2 N); the paper prints N but not this multiplication."
+    },
+    "ADF24": {
+      "cite": "Bermejo-Agueda, Callejo, Cuevas, Cuevas, Mayol. adF: a Novel System for Measuring Web Fingerprinting through Ads. IEEE TETC on Cyber Security and Resilience, 2024. arXiv 2311.08769",
+      "url": "https://arxiv.org/pdf/2311.08769",
+      "population": "about 161k browser fingerprints collected through ad campaigns in Europe and elsewhere, Feb to Jun 2022, May 2023, Sep 2023; per device configuration",
+      "table": "Table II (cardinality |S| and normalized entropy h per device configuration). Paper's formula: h = H / log2(M), M = number of values of the attribute, so bits = h x log2(|S|). Column used: Chrome on Windows."
     }
   },
   "attributes": {
@@ -65,14 +83,33 @@
     "gpu.image": {"bits": 5.78, "source": "A21", "row": "Designed WebGL canvas 0.263", "group": "gpu"},
     "audio.samples": {"bits": 3.36, "source": "A21", "row": "Audio FP simple 0.153", "group": "audio"},
     "audio.compressorSum": {"bits": 3.36, "source": "A21", "row": "Audio FP simple 0.153", "group": "audio"},
-    "fonts.installed": {"bits": 6.70, "source": "A21", "row": "Presence of fonts (JavaScript probing) 0.305", "group": "fonts"},
+    "fonts.installed": {"bits": 6.7, "source": "A21", "row": "Presence of fonts (JavaScript probing) 0.305", "group": "fonts"},
     "devices.speechVoices": {"bits": 4.48, "source": "A21", "row": "List of speech synthesis voices 0.204", "group": "speech"},
     "devices.mediaConstraints": {"bits": 1.98, "source": "A21", "row": "mediaDevices.getSupportedConstraints() 0.090", "group": "mediaConstraints"},
-    "devices.codecs": {"bits": 2.90, "source": "A21", "row": "Support of streaming codecs 0.132, the largest codec row", "group": "codecs"},
+    "devices.codecs": {"bits": 2.9, "source": "A21", "row": "Support of streaming codecs 0.132, the largest codec row", "group": "codecs"},
     "devices.notificationPermission": {"bits": 0.95, "source": "A21", "row": "W.Notification.permission 0.043", "group": "notificationPermission"},
     "devices.adBlockDetected": {"bits": 0.045, "source": "GB18", "row": "Ad blocker", "group": "adBlock", "caveat": "General-audience site; among privacy-minded visitors (AmIUnique) it was 0.995 bits."},
     "http.accept": {"bits": 0.729, "source": "GB18", "row": "Accept", "group": "accept"},
     "http.acceptEncoding": {"bits": 0.382, "source": "GB18", "row": "Content encoding", "group": "acceptEncoding"},
-    "http.headerOrder": {"bits": 1.783, "source": "GB18", "row": "List of HTTP headers", "group": "headers"}
+    "http.headerOrder": {"bits": 1.783, "source": "GB18", "row": "List of HTTP headers", "group": "headers"},
+    "navigator.deviceMemory": {"bits": 1.611, "source": "B25", "row": "Device memory 1.611", "group": "deviceMemory", "caveat": "US-only consented survey sample, Dec 2023; the browser rounds the value to a few buckets."},
+    "navigator.plugins": {"bits": 1.3, "source": "L23", "row": "plugins 0.12 x 10.852", "group": "plugins", "caveat": "2022 data (post fixed Chrome plugin list), enterprise sample of mixed browsers; bits rely on the assumed H/log2 N normalization. Chrome on Windows alone is 0.28 bits (ADF24 Table II, Plugins |S|=51, h=0.05)."},
+    "navigator.mimeTypes": {"bits": 0.22, "source": "ADF24", "row": "MIME type, Chrome Windows: |S|=21, h=0.05 -> 0.05 x log2(21)", "group": "plugins", "caveat": "2022-23 data, Chrome on Windows only; h printed to two decimals so +/-10%. Near-duplicate of plugins."},
+    "navigator.pdfViewerEnabled": {"bits": 0.06, "source": "ADF24", "row": "PDF viewer enabled, Chrome Windows: |S|=3, h=0.04 -> 0.04 x log2(3)", "group": "pdfViewer", "caveat": "Two-decimal rounding (0.035 to 0.045 gives 0.055 to 0.071 bits). Chrome on Windows only."},
+    "navigator.connection": {"bits": 0.7, "source": "A21", "row": "N.connection.downlink 0.032", "group": "connection", "caveat": "Lower bound for the object (lab also reads effectiveType, rtt, saveData). 2016-17 data; the downlink value is quantized differently in current Chrome."},
+    "display.mediaFeatures": {"bits": 1.84, "source": "L23", "row": "colorGamut 0.17 x 10.852", "group": "mediaFeatures", "caveat": "Lower bound: the largest single prefers/color media attribute (hdr 0.10, invertedColors 0.05, forcedColors 0.05, contrast 0.04, reducedMotion 0.02, monochrome 0.00); the lab joins 19 features. Small enterprise sample; assumed normalization."},
+    "display.systemColors": {"bits": 2.13, "source": "A21", "row": "Color of Highlight element 0.097, the largest of 25 colour rows", "group": "systemColors", "caveat": "Lower bound: the lab hashes 19 modern system colours, A21 measured 25 legacy Windows colour names in 2016-17 via getComputedStyle."},
+    "locale.formatted": {"bits": 2.59, "source": "A21", "row": "new Date(0) 0.118", "group": "timezone", "caveat": "Lower bound: Date string text is mostly timezone name and offset; lab also hashes locale number and Intl strings. Grouped with timezone so it does not add to it."},
+    "engine.heapLimit": {"bits": 1.82, "source": "A21", "row": "W.[performance, console].jsHeapSizeLimit 0.083", "group": "heapLimit", "caveat": "2016-17 data; Chromium-only property."},
+    "gpu.parameters": {"bits": 2.84, "source": "A21", "row": "WG.ALIASED_POINT_SIZE_RANGE 0.129, the largest of the 20 per-parameter rows", "group": "gpu", "caveat": "Lower bound: the lab hashes 20 parameters jointly; A21 printed each separately. Same convention as gpu.extensions and gpu.precision."},
+    "gpu.contextAttributes": {"bits": 2.51, "source": "A21", "row": "WG.getContextAttributes() 0.114", "group": "gpu"},
+    "audio.context": {"bits": 1.54, "source": "A21", "row": "A.sampleRate 0.070, the largest AudioContext property row", "group": "audioContext", "caveat": "Lower bound (lab joins five properties). Newer sources disagree: Chalise & Vadrevu 2021 print AudioContext baseLatency 1.5 bits (2,093 users); ADF24 Chrome Windows shows baseLatency 0.02 x log2(18) = 0.08 bits."},
+    "fonts.fallbackSizes": {"bits": 4.37, "source": "A21", "row": "Width and height of fallback font text 0.199", "group": "fontFallback", "caveat": "Lab measures three generic families at 72px; A21 measured one fallback font text. Measured on the same quantity class, not an identical probe."},
+    "devices.gamepads": {"bits": 1.98, "source": "A21", "row": "N.getGamepads() 0.090", "group": "gamepads", "caveat": "Lab reads the gamepad count; A21 the returned list (18 distinct values)."},
+    "devices.mediaDevices": {"bits": 0.85, "source": "ADF24", "row": "Media devices, Chrome Windows: |S|=66, h=0.14 -> 0.14 x log2(66)", "group": "mediaDevices", "caveat": "2022-23, Chrome on Windows only; lab keeps counts per kind plus two flags. Same row on Chrome Android is 39 values, h=0.17 (1.0 bit)."},
+    "devices.permissions": {"bits": 0.89, "source": "ADF24", "row": "User Permissions state, Chrome Windows: |S|=113, h=0.13 -> 0.13 x log2(113)", "group": "permissions", "caveat": "2022-23, Chrome on Windows only; permission list differs from the lab's 27 names. Chrome Linux h=0.22."},
+    "devices.storageQuota": {"bits": 11.75, "source": "ADF24", "row": "Storage: quota, Chrome Windows: |S|=23,271, h=0.81 -> 0.81 x log2(23,271)", "group": "storageQuota", "caveat": "Chrome on Windows only; quota tracks free disk so it is near-unique but changes over time (Safari macOS: |S|=20, h=0.02, 0.09 bits). Highly configuration dependent."},
+    "devices.battery": {"bits": 0.13, "source": "ADF24", "row": "Battery status: charging, Chrome Windows: |S|=3, h=0.08 -> 0.08 x log2(3)", "group": "battery", "caveat": "Lower bound: only the charging flag was measured; the lab also reads level and times, which the paper did not report."},
+    "devices.hardwareApis": {"bits": 0.13, "source": "ADF24", "row": "Bluetooth availability, Chrome Windows: |S|=3, h=0.08 -> 0.08 x log2(3)", "group": "hardwareApis", "caveat": "Lower bound: one of the 11 APIs the lab tests."}
   }
 }

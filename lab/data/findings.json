@@ -3,10 +3,10 @@
   "findings": [
     {
       "title": "The fingerprint links every visit across sites, restarts and new profiles",
-      "card": "fingerprint.linksSites",
-      "cardLabel": "fingerprint links sites:",
+      "card": "fingerprint.linkability.profiles.linked",
+      "cardLabel": "pairs of fresh profiles the fingerprint links:",
       "why": "Only blocking known fingerprinting vendors helps today. Canvas, window size, fonts, layout, language, screen and GPU are untouched at every level except No scripts, and any script that reads them gets far more than the 22 bits needed to single out one browser among 4 million.",
-      "fix": "Start with the largest groups the lab measures: per-site, per-session noise on canvas, WebGL and audio readbacks (Brave's approach), applied at document_start in every frame and patched so it passes the lab's lie checks (no prototype, illegal invocation on a foreign receiver, same value in page, iframe and worker). Ship it in Strict first and gate it on this lab: bits must fall, lies must stay at zero.",
+      "fix": "Start with the largest groups the lab measures: per-site, per-session noise on canvas, WebGL and audio readbacks (Brave's approach), applied at document_start in every frame and patched so it passes the lab's lie checks (no prototype, illegal invocation on a foreign receiver, same value in page, iframe and worker). Ship it in Strict first and gate it on this lab: profile and site pairs linked must fall to zero (the Linkability and lies table), lies must stay at zero.",
       "owner": "Companion product lane; measured by this lab"
     },
     {
@@ -88,12 +88,12 @@
       "owner": "Learning system (learn/)"
     },
     {
-      "title": "Standard adds load time on a tracker-heavy page, and five loads cannot pin down how much",
-      "card": "cost.loadMs",
-      "cardLabel": "median load, ms:",
-      "above": 40,
-      "why": "On a local page with ten tracker requests and no network latency, Standard's median was 46 to 66 ms against 32 to 33 ms for plain Chrome across the first two runs; Strict ranged from 46 to 103 ms. The extra time is the extension's own work, but the spread is as large as the effect.",
-      "fix": "Measure with --loads 20 and a performance trace of document_start work (main-world content scripts, cosmetic filtering); move anything that need not block the first paint to after it.",
+      "title": "Standard adds a fixed cost to every page load, before it handles a single tracker",
+      "study": "clean",
+      "cardLabel": "time added to a page with no third parties:",
+      "above": 2,
+      "why": "In an interleaved study (arms alternate every round, medians to a 5% interval) Standard adds time even to a page that loads nothing from third parties, and most of its extra time on the tracker page is the same fixed cost. A trace puts it in content scripts that every page gets at document_start whether it needs them or not: the 196 KB consent-banner bundle (in every frame), 1.6 MB of cosmetic-filter data, 1.6 MB of link-parameter data and 162 KB of public-suffix data, compiled in the page's main thread, plus the garbage collection that follows.",
+      "fix": "Load the data on demand: keep the parameter and cosmetic tables in the service worker or storage and send a content script only its site's slice; inject the consent bundle only where a cheap check finds a consent manager, and never into ad-sized frames. Measure with node lab/run.mjs --cost-study: the time added to the clean page should fall below 2 ms.",
       "owner": "Companion product lane"
     }
   ]

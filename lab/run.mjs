@@ -5,6 +5,7 @@
 //   node lab/run.mjs --configs chrome,standard --worktree
 //   node lab/run.mjs --rerender               rebuild the report from the latest saved run
 //   node lab/run.mjs --extension DIR --out r.json   as the privacy evaluation runner's "tracking" profile
+//   node lab/run.mjs --cost-study [--max-rounds N]   page-load cost of Standard against Chrome, to a 5% interval
 //
 // Everything is local: one loopback server plays every website and tracker (real tracker hostnames, so block
 // lists apply), and each configuration gets disposable headless Chrome profiles. See lab/README.md.
@@ -17,9 +18,11 @@ import {openBrowser} from "./lib/browser.mjs";
 import {buildCompanion} from "./lib/companion.mjs";
 import {dnsBlocked} from "./lib/dns.mjs";
 import {fingerprintScore, scorecard} from "./lib/score.mjs";
-import {saveRun, previousSummary, diff, DEFAULT_DIR} from "./lib/results.mjs";
+import {saveRun, previousSummary, diff, saveStudy, latestStudy, DEFAULT_DIR} from "./lib/results.mjs";
 import {renderReport} from "./lib/report.mjs";
 import {nativeReport} from "./lib/native.mjs";
+import {costStudy} from "./lib/cost.mjs";
+import {median} from "./lib/stats.mjs";
 import {createSuite} from "./suite/engine.mjs";
 import {TESTS} from "./suite/tests.mjs";
 import {DEFAULT_CHROME} from "../tests/browser/cdp.mjs";
@@ -46,7 +49,7 @@ const COST_PAGE_HOSTS = ["www.googletagmanager.com", "www.google-analytics.com",
   "in.hotjar.com", "cdn.widgetly.test", "googleads.g.doubleclick.net", "ib.adnxs.com", "px.ads.linkedin.com"];
 
 function parseArgs(argv) {
-  const o = {configs: Object.keys(CONFIGS), ref: "HEAD", worktree: false, chrome: DEFAULT_CHROME, loads: 5, runs: DEFAULT_DIR, out: null, configsGiven: false,
+  const o = {configs: Object.keys(CONFIGS), ref: "HEAD", worktree: false, chrome: DEFAULT_CHROME, loads: 20, profiles: 3, maxRounds: 300, runs: DEFAULT_DIR, out: null, configsGiven: false, costStudy: false,
     report: path.join(CACHE, "report.html"), only: null, extension: null, rerender: false};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], next = () => { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); return argv[++i]; };
@@ -56,15 +59,19 @@ function parseArgs(argv) {
     else if (a === "--extension") o.extension = path.resolve(next());
     else if (a === "--chrome") o.chrome = next();
     else if (a === "--loads") o.loads = Number(next());
+    else if (a === "--profiles") o.profiles = Math.max(2, Number(next()));
+    else if (a === "--max-rounds") o.maxRounds = Number(next());
     else if (a === "--runs") o.runs = path.resolve(next());
     else if (a === "--out") o.out = path.resolve(next());
     else if (a === "--report") o.report = path.resolve(next());
     else if (a === "--only") o.only = next();
     else if (a === "--rerender") o.rerender = true;
-    else if (a === "-h" || a === "--help") { console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 11).join("\n").replace(/^\/\/ ?/gm, "")); process.exit(0); }
+    else if (a === "--cost-study") o.costStudy = true;
+    else if (a === "-h" || a === "--help") { console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 12).join("\n").replace(/^\/\/ ?/gm, "")); process.exit(0); }
     else throw new Error(`unknown argument ${a}`);
   }
   if (o.out && fs.existsSync(o.out)) throw new Error(`${o.out} already exists; --out writes a new file`);
+  if (o.costStudy && !o.configsGiven) o.configs = ["chrome", "standard"];
   for (const c of o.configs) if (!CONFIGS[c]) throw new Error(`unknown configuration ${c}; choose from ${Object.keys(CONFIGS).join(", ")}`);
   return o;
 }
@@ -82,8 +89,9 @@ async function runConfig(name, options, shared) {
   const cfg = CONFIGS[name];
   const base = {chrome: options.chrome, port: shared.server.port, spki: shared.server.spki, extension: cfg.level ? shared.extension : null,
     level: cfg.level, sites: shared.sites, blockedHosts: cfg.dns ? shared.dnsBlocked : []};
-  const profiles = [fs.mkdtempSync(path.join(CACHE, "profile-")), fs.mkdtempSync(path.join(CACHE, "profile-"))];
-  const obs = {}, suite = [];
+  // Profile 0 carries the suite and the restart; every profile visits every publisher, for the linkability grid.
+  const profiles = Array.from({length: options.profiles}, () => fs.mkdtempSync(path.join(CACHE, "profile-")));
+  const obs = {}, suite = [], grid = [];
   let cost = [], lies = [], realms = null, chrome = null, scriptsRan = true;
   try {
     let browser = await openBrowser({...base, profile: profiles[0]});
@@ -92,7 +100,9 @@ async function runConfig(name, options, shared) {
       const first = await fingerprintAt(browser, PUBLISHERS[0]);
       obs.first = first.attributes; lies = first.lies; realms = first.realms; scriptsRan = first.ran;
       obs.reload = (await fingerprintAt(browser, PUBLISHERS[0])).attributes;
-      obs.otherSite = (await fingerprintAt(browser, PUBLISHERS[1])).attributes;
+      const other = await fingerprintAt(browser, PUBLISHERS[1]);
+      obs.otherSite = other.attributes;
+      grid.push({profile: 0, site: PUBLISHERS[0], ran: first.ran, attributes: obs.first}, {profile: 0, site: PUBLISHERS[1], ran: other.ran, attributes: obs.otherSite});
       for (const c of shared.suite.cases) {
         if (options.only && !c.id.startsWith(options.only)) continue;
         shared.suite.begin(c);
@@ -108,8 +118,19 @@ async function runConfig(name, options, shared) {
       await browser.restart();
       obs.restart = (await fingerprintAt(browser, PUBLISHERS[0])).attributes;
     } finally { await browser.close(); }
-    browser = await openBrowser({...base, profile: profiles[1]});
-    try { obs.freshProfile = (await fingerprintAt(browser, PUBLISHERS[0])).attributes; } finally { await browser.close(); }
+    for (let p = 1; p < profiles.length; p++) {
+      browser = await openBrowser({...base, profile: profiles[p]});
+      try {
+        for (const site of PUBLISHERS) {
+          // A visit whose collector did not finish where scripts do run is a failed measurement, not protection: retry once.
+          let seen = await fingerprintAt(browser, site);
+          if (!seen.ran && scriptsRan) seen = await fingerprintAt(browser, site);
+          grid.push({profile: p, site, ran: seen.ran, attributes: seen.attributes});
+        }
+      } finally { await browser.close(); }
+    }
+    obs.freshProfile = grid.find((g) => g.profile === 1 && g.site === PUBLISHERS[0])?.attributes;
+    obs.grid = grid;
   } finally {
     for (const p of profiles) fs.rmSync(p, {recursive: true, force: true});
   }
@@ -127,12 +148,43 @@ function printCards(run) {
   for (const r of [head, ...rows]) console.log(r.map((cell, i) => (cell || "").padEnd(width[i])).join("  "));
 }
 
+/** Open every arm at once and alternate loads between them until each median is pinned to the target interval. */
+async function runCostStudy(options, shared, log) {
+  const arms = {}, profiles = [];
+  try {
+    for (const name of options.configs) {
+      const cfg = CONFIGS[name], profile = fs.mkdtempSync(path.join(CACHE, "profile-"));
+      profiles.push(profile);
+      arms[name] = await openBrowser({chrome: options.chrome, profile, port: shared.server.port, spki: shared.server.spki, extension: cfg.level ? shared.extension : null,
+        level: cfg.level, sites: shared.sites, blockedHosts: cfg.dns ? shared.dnsBlocked : []});
+    }
+    const pages = {trackers: `https://${PUBLISHERS[0]}/lab/load`, clean: `https://${PUBLISHERS[0]}/lab/load-clean`};
+    const study = await costStudy(arms, pages, {base: options.configs[0], max: options.maxRounds,
+      onRound: (n, all) => { if (n % 10 === 0) log(`cost study: round ${n}, widest interval ${(Math.max(...all.map((i) => i.relative ?? 1)) * 100).toFixed(1)}%`); }});
+    // Where the time goes: main-thread work by kind, the median of five traced loads per arm and page.
+    study.work = {};
+    for (const [arm, browser] of Object.entries(arms)) {
+      study.work[arm] = {};
+      for (const [page, url] of Object.entries(pages)) {
+        const traces = [];
+        for (let i = 0; i < 5; i++) traces.push((await browser.trace(url)).work || {});
+        const keys = [...new Set(traces.flatMap((t) => Object.keys(t)))];
+        study.work[arm][page] = Object.fromEntries(keys.map((k) => [k, median(traces.map((t) => t[k] ?? 0))]).filter(([, v]) => v >= 0.1).sort((a, b) => b[1] - a[1]));
+      }
+    }
+    return {...study, labels: Object.fromEntries(options.configs.map((n) => [n, CONFIGS[n].label])), chrome: (await Object.values(arms)[0].version()).product};
+  } finally {
+    for (const arm of Object.values(arms)) await arm.close().catch(() => {});
+    for (const p of profiles) fs.rmSync(p, {recursive: true, force: true});
+  }
+}
+
 function rerender(options) {
   const latest = previousSummary(options.runs);
   if (!latest) throw new Error(`no saved runs under ${options.runs}`);
   const stamp = latest.started.replace(/[:.]/g, "-");
   const before = previousSummary(options.runs, stamp);
-  fs.writeFileSync(options.report, renderReport(latest, diff(before, latest), findings(), before));
+  fs.writeFileSync(options.report, renderReport(latest, diff(before, latest), findings(), before, latestStudy(options.runs)));
   console.log(`lab: report: ${options.report}`);
   return 0;
 }
@@ -165,6 +217,17 @@ async function main() {
   }
   const trace = process.env.LAB_TRACE ? (req, url) => console.log(`  ${req.method} ${url.href} ${req.headers["if-none-match"] ? "INM=" + req.headers["if-none-match"] : ""}`) : () => {};
   shared.server = await startServer({certDir: path.join(CACHE, "cert"), handle: (req, res, url) => { trace(req, url); return suite.handle(req, res, url) || handleSite(req, res, url) || handleFallback(req, res, url); }});
+  if (options.costStudy) {
+    let study;
+    try { study = await runCostStudy(options, shared, log); } finally { await shared.server.close(); }
+    const file = saveStudy({started: new Date().toISOString(), source, study}, options.runs);
+    for (const [arm, pages] of Object.entries(study.arms)) for (const [page, i] of Object.entries(pages)) log(`${arm} ${page}: median ${i.median} ms (95% CI ${i.low} to ${i.high}, n ${i.n})`);
+    for (const [arm, pages] of Object.entries(study.overhead)) for (const [page, d] of Object.entries(pages)) log(`${arm} over ${study.base} on ${page}: ${d.difference} ms (95% CI ${d.low} to ${d.high})`);
+    for (const [arm, pages] of Object.entries(study.work)) for (const [page, work] of Object.entries(pages)) log(`${arm} ${page} main thread: ${Object.entries(work).slice(0, 6).map(([k, v]) => `${k} ${v} ms`).join(", ")}`);
+    log(`${study.converged ? "converged" : "did NOT converge"} after ${study.rounds} rounds; saved ${file}`);
+    if (previousSummary(options.runs)) rerender(options);
+    return study.converged ? 0 : 1;
+  }
   const run = {schema: 1, started: new Date().toISOString(), source, chrome: null, dnsBlocked: shared.dnsBlocked, configs: {}};
   try {
     for (const name of options.configs) {
@@ -182,7 +245,7 @@ async function main() {
   const {file, summary} = saveRun(run, options.runs);
   const before = previousSummary(options.runs, path.basename(file, ".json") + ".summary.json");
   const changes = diff(before, summary);
-  fs.writeFileSync(options.report, renderReport(summary, changes, findings(), before));
+  fs.writeFileSync(options.report, renderReport(summary, changes, findings(), before, latestStudy(options.runs)));
   if (options.out) fs.writeFileSync(options.out, JSON.stringify(nativeReport(run)), {mode: 0o600, flag: "wx"});
   printCards(run);
   log(`results: ${file}`);
