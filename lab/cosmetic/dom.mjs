@@ -196,7 +196,7 @@ export function installProbe({selectors, programs = [], hosts, party, failures})
     controls.cart = labels.filter(x => /\b(?:cart|basket|checkout|check out|add to bag)\b/i.test(x)).length;
     // body.innerText alone can be zero on real component-based sites (MSN).
     // Keep its original value and add visible open-root text for comparison.
-    const shadowText = openRoots.reduce((n, r) => n + [...r.children].filter(shown).reduce((m,e)=>m+(e.innerText?.length||0),0), 0);
+    const shadowText = openRoots.reduce((n, r) => n + [...r.children].filter(e => shown(e)).reduce((m,e)=>m+(e.innerText?.length||0),0), 0);
     const text = body?.innerText.length || 0;
     return {text, composedText: text + shadowText, shadowText, mainText: main?.innerText.length || 0, ...controls, y: Math.round(scrollY), height: document.scrollingElement?.scrollHeight || 0, viewport: innerHeight, scrollLocked: [body, document.documentElement].some(e => e && /^(hidden|clip)$/.test(getComputedStyle(e).overflowY))};
   }
