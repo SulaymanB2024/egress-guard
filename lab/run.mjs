@@ -147,7 +147,7 @@ async function runConfig(name, options, shared) {
     obs.freshProfile = grid.find((g) => g.profile === 1 && g.site === PUBLISHERS[0])?.attributes;
     obs.grid = grid;
   } finally {
-    for (const p of profiles) fs.rmSync(p, {recursive: true, force: true});
+    for (const p of profiles) fs.rmSync(p, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
   }
   const detail = fingerprintScore({...obs, lies});
   return {label: cfg.label, chrome, scriptsRan, observations: obs, realms, suite, cost, detail, card: scorecard({fingerprint: {...obs, lies}, suite, cost})};
@@ -190,7 +190,7 @@ async function runCostStudy(options, shared, log) {
     return {...study, labels: Object.fromEntries(options.configs.map((n) => [n, CONFIGS[n].label])), chrome: (await Object.values(arms)[0].version()).product};
   } finally {
     for (const arm of Object.values(arms)) await arm.close().catch(() => {});
-    for (const p of profiles) fs.rmSync(p, {recursive: true, force: true});
+    for (const p of profiles) fs.rmSync(p, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
   }
 }
 
