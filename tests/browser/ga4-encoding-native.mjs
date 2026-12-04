@@ -12,6 +12,7 @@ import {readArtifactRegexInventory, attestNativeRegexes, artifactRegexesUnchange
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const option = name => { const index = process.argv.indexOf(name); return index < 0 ? null : process.argv[index + 1]; };
 const extension = option("--extension"), baseline = option("--baseline"), output = option("--out");
+const chrome = option("--chrome");
 assert(extension && baseline && output, "Use --extension /candidate/chrome --baseline /existing/chrome --out /new/result.json");
 const challengeBytes = fs.readFileSync(path.join(ROOT, "tests/browser/fixtures/ga4-encoding-v1.json"));
 const challenge = JSON.parse(challengeBytes);
@@ -36,7 +37,8 @@ try {
   const cases = [...challenge.tracking.map(row => ({...row, tracking: true})), ...challenge.functional.map(row => ({...row, tracking: false}))];
   for (const arm of ["raw", "current", "candidate"]) {
     const profile = path.join(work, arm); fs.mkdirSync(profile);
-    browser = launch({profile, args: ["--no-proxy-server", "--disable-quic", `--host-resolver-rules=MAP ${HOST} 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`]});
+    browser = launch({profile, ...(chrome ? {bin: chrome} : {}), detached: false,
+      args: ["--no-proxy-server", "--disable-quic", `--host-resolver-rules=MAP ${HOST} 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`]});
     const version = await browser.cdp("Browser.getVersion"); report.nativeExecuted = true;
     let loaded, worker, inventory, newRuleIds = [];
     if (arm !== "raw") {

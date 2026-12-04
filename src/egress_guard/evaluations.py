@@ -110,6 +110,38 @@ def evaluate(root, profiles, *, python=sys.executable, chrome=None, extension=No
         return row
     with tempfile.TemporaryDirectory(prefix="evaluations-", dir=cache) as work:
         work = Path(work)
+        def native_challenge(identifier, script, name, *, minimum_checks, baseline=False):
+            output = work / (identifier + ".json")
+            argv = [node, "tests/browser/" + script, "--chrome", str(Path(chrome).absolute()),
+                    "--extension", str(Path(extension).resolve()), "--out", str(output)]
+            if baseline:
+                # Repeatability compares the supplied artifact with itself;
+                # historical before/after gains remain separate evidence.
+                argv += ["--baseline", str(Path(extension).resolve())]
+            result = run_command(argv, root, timeout=180)
+            if result["timeout"] or result["spawn_error"]:
+                state, detail = outcome(result)
+            else:
+                try:
+                    native = read_json(output)
+                    controls = native.get("checks")
+                    if (type(native.get("schema")) is not int or native.get("schema") != 1 or native.get("nativeExecuted") is not True
+                            or native.get("qualification") not in ("PASS", "FAIL")
+                            or not isinstance(controls, list) or not minimum_checks <= len(controls) <= 100
+                            or any(not isinstance(row, dict) or row.get("status") not in ("PASS", "FAIL") for row in controls)):
+                        raise ValueError("Incomplete native challenge")
+                    failures = [row for row in controls if row["status"] == "FAIL"]
+                    if failures:
+                        state, detail = "FAIL", f"{len(failures)}/{len(controls)} native controls failed against the supplied artifact."
+                    elif native["qualification"] != "PASS" or result["exit_code"] != 0:
+                        state, detail = "ERROR", "Native qualification and process completion disagree; no passing credit was given."
+                    else:
+                        state, detail = "PASS", f"{len(controls)} native controls passed against the supplied artifact."
+                        if baseline:
+                            detail += " The same artifact was the no-regression baseline; no new historical improvement was claimed."
+                except (OSError, ValueError, TypeError):
+                    state, detail = "ERROR", "No complete native challenge qualification was produced; no passing credit was given."
+            rows.append(check(identifier, "browser", name, state, detail, duration_ms=result["duration_ms"]))
         if "quick" in profiles:
             command("policy-controls", "quick", "Rule precedence and private accounting controls",
                     [python, "-B", "-m", "unittest", "test_policy", "test_privacy_accounting", "test_address_guard"])
@@ -148,6 +180,9 @@ def evaluate(root, profiles, *, python=sys.executable, chrome=None, extension=No
             if profile == "browser":
                 command("browser-behaviors", "browser", "Native companion behavior and functional controls",
                         [node, "tests/browser/chrome-headless.mjs", "--chrome", str(Path(chrome).absolute())], 240)
+                native_challenge("browser-ga4", "ga4-encoding-native.mjs", "Native GA4 encoded-field delivery and functional controls",
+                                 minimum_checks=9, baseline=True)
+                native_challenge("browser-gpc", "gpc-native.mjs", "Native GPC receiver and realm controls", minimum_checks=12)
             output = work / (profile + ".json")
             script = "chrome-collector-lab.mjs" if profile == "browser" else "fingerprint-lab.mjs"
             argv = [node, "tests/browser/" + script, "--chrome", str(Path(chrome).resolve()),

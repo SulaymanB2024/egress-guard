@@ -9,6 +9,7 @@ import {launch, attachWorker, waitFor, waitForBackground} from "./cdp.mjs";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const option = name => { const index = process.argv.indexOf(name); return index < 0 ? null : process.argv[index + 1]; };
 const extension = option("--extension"), output = option("--out");
+const chrome = option("--chrome");
 assert(extension && output, "Use --extension /built/chrome --out /new/result.json");
 const report = {schema: 1, checks: [], cases: [], nativeExecuted: false, qualification: "FAIL",
   scope: "GPC signal and native Navigator branding only; no stealth, worker-shim or fingerprint-resistance claim."};
@@ -26,7 +27,8 @@ try {
   const url = `http://127.0.0.1:${server.address().port}/page`;
   for (const mode of ["native-false", "native-absent"]) for (const arm of ["baseline", "protected"]) {
     const profile = path.join(work, `${mode}-${arm}`); fs.mkdirSync(profile);
-    browser = launch({profile, args: ["--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+    browser = launch({profile, ...(chrome ? {bin: chrome} : {}), detached: false,
+      args: ["--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
       mode === "native-false" ? "--enable-features=GlobalPrivacyControlApi" : "--disable-features=GlobalPrivacyControlApi"]});
     const version = await browser.cdp("Browser.getVersion"); report.nativeExecuted = true;
     if (arm === "protected") {

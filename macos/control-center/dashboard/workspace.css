@@ -71,6 +71,10 @@
   #overview .status-line .dot {width:8px;height:8px}
   #overview .status-fact {max-width:520px;font-size:12px;line-height:18px}
   #overview .status-actions .btn {font-size:12px}
+  #overview>.monitor-workspace {margin-top:0;height:calc(100dvh - 164px);min-height:520px}
+  .monitor-list {max-height:none;flex:1;min-height:0}
+  .monitor-inspector {overflow:auto}
+  #monitor-detail {position:static}
 }
 @media(max-width:999px) {
   .monitor-workspace {grid-template-columns:minmax(0,1fr) 300px}
