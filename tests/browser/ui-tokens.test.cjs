@@ -170,8 +170,11 @@ test("isolation shows its confirmed boundary and suppresses ordinary repair and 
     cleaning: {...STATE.cleaning, on: false}, blocked: [...STATE.blocked,
       {host: "external.example", path: "/pixel", type: "image", list: "isolated", count: 1},
       {host: "external.example", path: "/library.js", type: "script", list: "strict", count: 1}]}, undefined, {chrome: true});
-  assert.equal(p.$("modes").children.length, 5);
-  assert.equal(p.$("modes").children.find(button => button.textContent === "Isolated").getAttribute("aria-pressed"), "true");
+  assert.equal(p.$("modes").children.length, 4, "isolation is a page tool, not a fifth level");
+  assert.equal(p.$("modes").children.some(button => button.getAttribute("aria-pressed") === "true"), false);
+  assert.equal(p.$("isolate-item").hidden, false);
+  assert.equal(p.$("isolate").getAttribute("aria-pressed"), "true");
+  assert.equal(p.text("isolate-label"), "Stop isolating this site");
   assert.equal(p.$("default-modes").children.length, 2, "isolation is a named-site choice");
   assert.equal(p.$("pause").disabled, true);
   assert.equal(p.$("isolation-note").hidden, false);
@@ -231,15 +234,17 @@ test("popup tabs follow the ARIA tabs pattern: one tab stop, arrows, Home and En
   assert.equal(tab("page").getAttribute("aria-selected"), "true", "wraps around");
   key("ArrowLeft");
   assert.equal(tab("settings").getAttribute("aria-selected"), "true");
-  for (const id of ["page", "blocked", "rules", "settings"]) assert.equal(tab(id).getAttribute("aria-controls"), `panel-${id}`);
+  for (const id of ["page", "blocked", "learning", "settings"]) assert.equal(tab(id).getAttribute("aria-controls"), `panel-${id}`);
+  assert.equal(tab("learning").hidden, true, "no learning layer and no weekly counts: no Learning tab to step through");
 });
 
 test("popup: a stopped threat is counted in the threat colour and never offered a timed exception", async () => {
   const p = await popupWith(STATE);
   assert.equal(p.text("blocked-count"), "3");
-  assert.equal(p.$("threat-line").hidden, false);
-  assert.equal(p.$("threat-line").getAttribute("data-state"), "threat");
-  assert.match(p.text("threat-line"), /1 threat stopped/);
+  const first = p.$("stopped").childNodes[0];
+  assert.equal(first.getAttribute("data-state"), "threat", "a threat leads what was stopped, in the threat state");
+  assert.match(allText(first), /Malware and phishing/);
+  assert.equal(allText(first.querySelector(".trail")), "1");
   const groups = p.$("blocked").childNodes;
   assert.equal(groups[0].getAttribute("data-state"), "threat", "the threat group heading uses the threat state");
   assert.equal(groups[1].getAttribute("data-state"), null, "nothing else uses it");
@@ -254,16 +259,15 @@ test("popup: a stopped threat is counted in the threat colour and never offered 
 
 test("popup: the endpoint form opens from Add…, closes with Escape and returns focus", async () => {
   const p = await popupWith(STATE);
-  assert.equal(p.$("rules-empty").hidden, false, "no rules: the designed empty state");
-  userClick(p.$("rule-add-empty"));
+  assert.equal(p.$("rules-group").hidden, false, "your rules sit under what was blocked, with Add…");
+  userClick(p.$("rule-add"));
   assert.equal(p.$("add-rule").hidden, false);
-  assert.equal(p.$("rules-empty").hidden, true);
   assert.equal(p.doc.activeElement, p.$("rule-path"));
   const esc = event("keydown", {key: "Escape"});
   p.doc.dispatchEvent(esc);
   assert.equal(p.$("add-rule").hidden, true);
   assert.equal(p.$("rule-add").getAttribute("aria-expanded"), "false");
-  assert.equal(p.doc.activeElement, p.$("rule-add-empty"));
+  assert.equal(p.doc.activeElement, p.$("rule-add"));
 });
 
 test("popup: every second-level view has its empty state; unsupported pages say so", async () => {
@@ -271,7 +275,7 @@ test("popup: every second-level view has its empty state; unsupported pages say 
   assert.equal(p.$("blocked-empty").hidden, false);
   assert.match(p.text("blocked-empty"), /Nothing blocked on this page/);
   assert.equal(p.text("blocked-count"), "0", "zero is shown as 0");
-  assert.equal(p.$("rules-empty").hidden, false);
+  assert.equal(p.$("who").hidden, true);
   const none = await popupWith({site: null});
   assert.equal(none.$("unsupported").hidden, false);
   assert.equal(none.$("tab-blocked").hidden, true);
@@ -290,7 +294,8 @@ test("popup: protection levels are a segmented control; Pause and the default st
   assert.deepEqual(p.$("default-modes").childNodes.map((b) => b.textContent), ["Standard", "Strict"]);
   const ff = await popupWith({...STATE, mode: undefined, cleaning: undefined});
   assert.equal(ff.$("protection").hidden, true, "a build without levels (Firefox) shows none");
-  assert.equal(ff.$("fact-links").hidden, true);
+  assert.equal(ff.$("clean-item").hidden, true);
+  assert.equal(ff.$("isolate-item").hidden, true);
   assert.equal(ff.text("status-word"), "Manual rules");
 });
 
@@ -353,6 +358,57 @@ test("popup does not present saved-but-unapplied policy or incomplete lists as p
   const reduced = await popupWith({...STATE, policy: {state: "applied"}, coverage: {complete: false, missing: ["easyprivacy"], stale: []}});
   assert.equal(reduced.text("status-word"), "Reduced");
   assert.match(reduced.text("coverage-note"), /easyprivacy/);
+  assert.equal(reduced.$("cause").hidden, false, "the reason for Reduced is on the main view");
+  assert.equal(reduced.text("cause-text"), "Built without some block lists.");
+});
+
+test("popup: what was stopped is grouped into plain reasons with why, who it came from, and cleaning that happened", async () => {
+  const p = await popupWith({...STATE, cleaning: {on: true, links: 2, cookies: 0}, blocked: [
+    {host: "stats.g.doubleclick.net", path: "/a", type: "image", list: "trackers", count: 4},
+    {host: "ads.criteo.com", path: "/b", type: "script", list: "easylist", count: 2},
+    {host: "cdn.segment.com", path: "/c", type: "script", list: "easyprivacy", count: 1},
+    {host: "rec.hotjar.com", path: "/d", type: "script", list: "replay", count: 1},
+    {host: "t.publisher.example", path: "/e", type: "script", list: "cname", count: 1},
+    {host: "x.example", path: "/f", type: "script", list: "user", count: 1},
+    {host: "y.example", path: "/g", type: "image", list: "learned", count: 1}]},
+    {site: STATE.site, paused: false, hidden: 3, shown: 0, protectedRules: [], overbroadRules: []});
+  const rows = p.$("stopped").childNodes.map((li) => [".line1", ".line2", ".trail"].map((c) => (li.querySelector(c) ? allText(li.querySelector(c)) : "")));
+  assert.deepEqual(rows[0], ["Ads and trackers", "Follow you from site to site", "7"], "three lists, one reason");
+  assert.equal(rows.length, 5, "four reasons and one cleaning row");
+  assert.deepEqual(rows[4], ["Cleaned up", "2 links cleaned · 3 ad spaces hidden", ""]);
+  assert.equal(p.text("stopped-all"), "1 more in Blocked");
+  userClick(p.$("stopped-all"));
+  assert.equal(p.$("tab-blocked").getAttribute("aria-selected"), "true");
+  assert.equal(p.text("who"), "From doubleclick.net, criteo.com and 4 more", "not the site itself");
+  assert.doesNotMatch(p.text("page-view"), /request|ruleset|endpoint/i, "no internal words on the main view");
+  const stale = await popupWith({...STATE, policy: {state: "applied"}, coverage: {complete: true, missing: [], stale: ["easyprivacy", "easylist"]}});
+  assert.equal(stale.text("status-word"), "Reduced");
+  assert.equal(stale.text("cause-text"), "Built with 2 out-of-date block lists.");
+  userClick(stale.$("cause-more"));
+  assert.equal(stale.$("tab-settings").getAttribute("aria-selected"), "true", "Details opens the lists");
+  const kept = await popupWith({...STATE, policy: {state: "applied"}, coverage: {complete: false, missing: [], stale: [], parameters: {reduced: true, disabled: false, quarantined: ["analytics_trace_id"]}}});
+  assert.equal(kept.text("cause-text"), "1 link parameter is kept to avoid breaking sites.", "the specific reason, not a generic one");
+  const fine = await popupWith({...STATE, policy: {state: "applied"}, coverage: {complete: true, missing: [], stale: []}});
+  assert.equal(fine.text("status-word"), "Protected");
+  assert.equal(fine.$("cause").hidden, true);
+});
+
+test("popup: Learning shows decisions on trial and in effect, and this week's prompts and email links", async () => {
+  const learning = {on: true, counts: {shadow: 1, active: 2, demoted: 0, undone: 0},
+    learned: [{party: "tracker.example", why: ["shared-id"], sites: 3, tier: "T2", state: "active"}], decorations: [], cookies: [], urls: []};
+  const week = {consent_rejected: 5, consent_confirmed: 4, consent_corrected: 1, email_direct: 2, email_stopped: 1};
+  const p = await popupWith({...STATE, learning, week, consent: {on: true, tab: null}}, undefined, {chrome: true});
+  assert.equal(p.$("tab-learning").hidden, false);
+  assert.match(p.text("learning-tiers"), /Learning.*2 in effect · 1 on trial/);
+  const rows = p.$("week").childNodes.map((li) => [allText(li.querySelector(".line1")), allText(li.querySelector(".trail"))]);
+  assert.deepEqual(rows, [["Cookie prompts rejected", "5"], ["Old acceptance changed", "1"], ["Email link trackers skipped", "3"]]);
+  assert.match(p.text("week"), /4 checked: the site saved your answer/);
+  assert.match(p.text("week"), /2 opened the real link · 1 stopped first/);
+  assert.match(p.text("learned"), /tracker\.example/);
+  const empty = await popupWith({...STATE, learning: {...learning, counts: {shadow: 0, active: 0}, learned: []},
+    week: {consent_rejected: 0, consent_confirmed: 0, consent_corrected: 0, email_direct: 0, email_stopped: 0}, consent: {on: false, tab: null}}, undefined, {chrome: true});
+  assert.match(empty.text("week"), /will show up here/);
+  assert.match(empty.text("learning-tiers"), /on trial for a week/);
 });
 
 test("popup reports failed or pending built-in CSS instead of calling the page protected", async () => {

@@ -21,22 +21,29 @@ body { width: var(--popup-w); }
 main { max-height: calc(var(--popup-h) - var(--bar-h) - var(--tabs-h)); overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; }
 main > .inline-error { padding: var(--s3) var(--s4) 0; }
 .panel { display: flex; flex-direction: column; padding: var(--s4) var(--s4) var(--s4); }
-#panel-page { padding-top: var(--s5); }
+#panel-page { padding-top: var(--s4); }
 
-/* This page: the focal number, three facts, the one control. */
+/* This site: the cause of a reduced status first, then the focal number, who it came from, and what was stopped
+   and why (one row per reason, count on the right), then the one control. */
+.cause { margin-bottom: var(--s3); color: var(--state); }
 .focal .label { margin-top: var(--s1); font-size: var(--t-body); line-height: var(--lh-body); color: var(--muted); }
-.threat-line { margin-top: var(--s2); }
-.facts { margin-top: var(--s5); }
-.facts .value { font-size: var(--t-title); line-height: var(--lh-title); }
-.facts.cols-1 { --cols: 1; }
+.who { margin-top: var(--s1); }
+.stopped { margin-top: var(--s3); }
+/* Two-line rows at 44: the reason list must leave the level control above the fold at 520. */
+.panel .stopped .row { min-height: 44px; padding-block: var(--s1); }
+.stopped:empty { display: none; }
+.stopped .row .trail { color: var(--ink); }
+.stopped .row[data-state="threat"] .line1, .stopped .row[data-state="threat"] .trail { color: var(--state); font-weight: var(--w-strong); }
+#stopped-more { margin-top: var(--s1); }
+.link { display: inline; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer;
+  text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
+.link:hover { text-decoration-color: currentColor; }
 .callout { margin-top: var(--s4); display: flex; align-items: center; justify-content: space-between; gap: var(--s3); }
 .callout p { color: var(--ink); }
-.control { margin-top: var(--s6); display: flex; flex-direction: column; gap: var(--s2); }
+.control { margin-top: var(--s5); display: flex; flex-direction: column; gap: var(--s2); }
 .callout:not([hidden]) ~ .control { margin-top: var(--s5); }
 .paused-note { margin-top: var(--s1); }
 .seg button[disabled] { cursor: default; }
-#modes:has([data-mode="isolated"]) { grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-#modes [data-mode="isolated"] { grid-column: 1 / -1; }
 .control .head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: var(--hit); }
 .control h2, .group > h2 { font-size: var(--t-body); line-height: var(--lh-body); font-weight: var(--w-strong); }
 #unsupported { padding-top: 0; }
@@ -93,5 +100,4 @@ button.row .line1, button.row .line2 { display: block; }
 .consent-line .fact, .learning-status .fact { grid-column: 2; }
 .consent-line > .fact:first-child { grid-column: 1 / -1; }
 .consent-line { margin-top: var(--s3); }
-.learning-status { margin-bottom: var(--s1); font-size: var(--t-caption); line-height: var(--lh-caption); }
-.learned-line { margin-top: var(--s1); }
+.learning-status { margin-bottom: var(--s4); font-size: var(--t-caption); line-height: var(--lh-caption); }

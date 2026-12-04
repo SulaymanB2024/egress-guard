@@ -1,5 +1,8 @@
-/* Popup: one answer first (requests blocked on this page), three facts and the one control; Blocked, Rules and
- * Settings are tabs (ARIA tabs pattern). Layout and wording follow docs/design/DESIGN.md section 12.
+/* Popup: answers three questions at a glance. This site: is it protected (status, and the cause when it is not
+ * fully), how much was blocked and what it was, in plain words. Blocked: every address, with your rules and page
+ * tools. Learning: what Egress Guard worked out by itself and what it did this week. Settings: defaults and lists.
+ * Tabs follow the ARIA tabs pattern. Layout and wording follow docs/design/DESIGN.md section 12 and
+ * docs/design/principles.md.
  * Works in Firefox (browser.*) and Chrome (chrome.*). All page-derived strings are set with textContent. */
 (function (root) {
   "use strict";
@@ -11,7 +14,24 @@
   const $ = (id) => document.getElementById(id);
   const FORM_TYPES = ["beacon", "ping", "xmlhttprequest", "image", "script", "sub_frame"];
   const EXCEPTION_MINUTES = 15;
-  const LIST_LABELS = {threats: "Malware and phishing", trackers: "Ads and trackers", cname: "Disguised trackers", user: "Your rules", learned: "Learned on this Mac", "learned-browser-T2": "Learned on this Mac (addresses)"};
+  const LIST_LABELS = {threats: "Malware and phishing", trackers: "Ads and trackers", cname: "Disguised trackers", user: "Your rules", learned: "Learned by Egress Guard", "learned-browser-T2": "Learned by Egress Guard (addresses)"};
+  // This site's "what was stopped": block-list categories folded into reasons a person recognises, each with why it
+  // was stopped. Order is severity, then the lists; anything unknown keeps its own label.
+  const GROUPS = [
+    ["threat", ["threats"], "Malware and phishing", "Known to attack visitors"],
+    ["ads", ["trackers", "easyprivacy", "fp-trackers", "beacons", "surrogates", "easylist"], "Ads and trackers", "Follow you from site to site"],
+    ["disguised", ["cname"], "Disguised trackers", "Trackers using this site’s own name"],
+    ["recording", ["replay"], "Recording and fingerprinting", "Watch what you click and type, or identify your device"],
+    ["learned", ["learned", "learned-browser-T2"], "Learned by Egress Guard", "Found on this computer, not from a list"],
+    ["links", ["links"], "Link trackers skipped", "Went straight to the real address"],
+    ["strict", ["strict", "preparation"], "Held by Strict", "Other companies’ scripts, frames and fonts"],
+    ["noscript", ["noscript"], "Scripts off", "Scripts are off on this site"],
+    ["embeds", ["embeds"], "Embeds held", "Videos and posts load when you click"],
+    ["isolated", ["isolated"], "Held by isolation", "Everything from other sites"],
+    ["user", ["user"], "Your rules", "Blocked because you asked"],
+  ];
+  const GROUP_OF = new Map(GROUPS.flatMap(([key, ids]) => ids.map((id) => [id, key])));
+  const STOPPED_REASONS = 4;
   const LIST_ORDER = ["threats", "trackers", "cname", "fp-trackers", "easyprivacy", "replay", "beacons", "easylist", "links", "surrogates", "preparation", "isolated", "strict", "noscript", "embeds", "user"];
   // Categories whose entries are a request you could let through for a while. Unwrapped links are navigations.
   const NO_EXCEPTION = new Set(["threats", "links", "preparation", "isolated"]);
@@ -25,7 +45,7 @@
   const TYPE_NAMES = {beacon: "Beacon", ping: "Ping", xmlhttprequest: "Fetch", image: "Image", imageset: "Image", script: "Script", stylesheet: "Stylesheet",
     font: "Font", media: "Media", sub_frame: "Frame", main_frame: "Page", object: "Plug-in", csp_report: "CSP report", websocket: "Socket",
     webtransport: "Transport", webbundle: "Web bundle", other: "Other"};
-  const TABS = ["page", "blocked", "rules", "settings"];
+  const TABS = ["page", "blocked", "learning", "settings"];
   // Real layout (Chrome, Firefox) truncates by measurement; the test DOM has none and shows strings whole.
   const LAYOUT = typeof root.getComputedStyle === "function";
   let tab = null;
@@ -250,7 +270,8 @@
     // While the site is paused the control shows the level that comes back, and cannot be changed.
     const paused = typeof state.paused === "number";
     const current = (paused ? state.resumeMode : state.mode) || "standard";
-    $("modes").replaceChildren(...(supported ? MODES : []).filter(([id]) => id !== "isolated" || !IS_FIREFOX).map(([id, label, about]) => {
+    // Isolation is a separate, deliberate step (Blocked › On this page), so the levels stay four segments.
+    $("modes").replaceChildren(...(supported ? MODES : []).filter(([id]) => id !== "isolated").map(([id, label, about]) => {
       const button = el("button", label);
       button.type = "button";
       button.disabled = paused;
@@ -310,18 +331,11 @@
     return receipt || {state: "pending", active: false};
   }
 
-  /** Link and cookie cleaning: two facts on the main view; the per-site brake is a page tool. */
+  /** Link and cookie cleaning: counted in "what was stopped"; the per-site brake is a page tool. */
   function renderCleaning(state) {
     const c = state.cleaning;
-    $("fact-links").hidden = !c;
-    $("fact-cookies").hidden = !c;
-    $("facts").className = c ? "metric-row facts" : "metric-row facts cols-1";
     $("clean-item").hidden = !c;
     if (!c) return;
-    $("links-cleaned").textContent = fmt(c.links);
-    $("links-unit").textContent = plural(c.links, "link cleaned", "links cleaned");
-    $("cookies-removed").textContent = fmt(c.cookies);
-    $("cookies-unit").textContent = plural(c.cookies, "cookie removed", "cookies removed");
     $("clean-label").textContent = c.on ? "Stop cleaning on this site" : "Clean links and cookies on this site";
     $("clean-note").textContent = c.on ? "Tracking parameters and cookies are removed here" : "Off: links keep their parameters, tracking cookies stay";
     if (isolationSelected(state)) $("clean-note").textContent = c.on
@@ -331,6 +345,19 @@
     $("clean-toggle").__on = c.on;
   }
 
+  /** Isolation: a page tool with its consequence in the caption; choosing a level ends it. */
+  function renderIsolate(state) {
+    const shown = !IS_FIREFOX && Boolean(state.site) && typeof state.mode === "string";
+    $("isolate-item").hidden = !shown;
+    if (!shown) return;
+    const on = state.requestedMode === "isolated" || state.mode === "isolated";
+    $("isolate-label").textContent = on ? "Stop isolating this site" : "Isolate this site";
+    $("isolate-note").textContent = on ? "Goes back to the default level for this site." : "Blocks everything from other sites. Sign-in may stop working.";
+    $("isolate").setAttribute("aria-pressed", String(on));
+    $("isolate").__on = on;
+    $("isolate").disabled = typeof state.paused === "number";
+  }
+
   function totals(blocked, counts) {
     const out = {};
     if (counts) for (const [id, n] of Object.entries(counts)) out[id] = n;
@@ -338,12 +365,78 @@
     return out;
   }
 
-  function renderFocal(sum, threats, feedback) {
+  function renderFocal(sum, feedback) {
     $("blocked-count").textContent = feedback === "badge" ? "–" : fmt(sum);
-    $("blocked-unit").textContent = feedback === "badge" ? "blocked count is on the toolbar badge" : `${plural(sum, "request", "requests")} blocked on this page`;
-    $("threat-line").hidden = !(threats > 0);
-    $("threat-count").textContent = `${fmt(threats)} ${plural(threats, "threat", "threats")} stopped`;
+    $("blocked-unit").textContent = feedback === "badge" ? "The blocked count is on the toolbar badge" : "blocked on this page";
     $("blocked-tab-count").textContent = feedback === "badge" ? "" : fmt(sum);
+  }
+
+  /** Who it came from: the registrable domains that were blocked most, as people recognise companies by them. */
+  function renderWho(items, own) {
+    const bySite = new Map();
+    for (const b of items) {
+      if (b.list === "threats") continue;
+      const labels = String(b.host || "").split(".");
+      const site = labels.length > 2 && labels[labels.length - 1].length === 2 && /^(co|com|org|net|ac|gov|edu)$/.test(labels[labels.length - 2])
+        ? labels.slice(-3).join(".") : labels.slice(-2).join(".");
+      if (site && site !== own) bySite.set(site, (bySite.get(site) || 0) + b.count);
+    }
+    const top = [...bySite].sort((a, b) => b[1] - a[1]).map(([site]) => site);
+    $("who").hidden = !top.length;
+    $("who").textContent = !top.length ? "" : top.length <= 2 ? `From ${top.join(" and ")}` : `From ${top.slice(0, 2).join(", ")} and ${fmt(top.length - 2)} more`;
+  }
+
+  /**
+   * What was stopped and why: one row per reason, its count on the right, threats first, then by count; then one row
+   * for the cleaning this page got (links, cookies, hidden ad spaces). Four reasons at most; the rest is a link to
+   * Blocked, which lists every one.
+   */
+  function renderStopped(state, sums, page) {
+    const byGroup = new Map();
+    for (const [id, n] of Object.entries(sums)) {
+      if (!n) continue;
+      const key = GROUP_OF.get(id) || `list:${id}`;
+      byGroup.set(key, (byGroup.get(key) || 0) + n);
+    }
+    const reasons = [...byGroup].map(([key, n]) => {
+      const g = GROUPS.find(([k]) => k === key);
+      return {rank: g ? GROUPS.indexOf(g) : GROUPS.length, n, name: g ? g[2] : listLabel(key.slice(5), state.lists || []), why: g ? g[3] : null, state: key === "threat" ? "threat" : null};
+    }).sort((a, b) => Number(Boolean(b.state)) - Number(Boolean(a.state)) || b.n - a.n || a.rank - b.rank);
+    const shown = reasons.slice(0, STOPPED_REASONS);
+    const items = shown.map((r) => row({text: r.name, line2: r.why, trail: fmt(r.n), state: r.state}));
+    const c = state.cleaning, hidden = page && !page.paused ? page.hidden : 0;
+    const cleaned = [
+      c && c.links > 0 ? `${fmt(c.links)} ${plural(c.links, "link", "links")} cleaned` : null,
+      c && c.cookies > 0 ? `${fmt(c.cookies)} tracking ${plural(c.cookies, "cookie", "cookies")} removed` : null,
+      hidden > 0 ? `${fmt(hidden)} ad ${plural(hidden, "space", "spaces")} hidden` : null,
+    ].filter(Boolean);
+    if (cleaned.length) items.push(row({text: "Cleaned up", line2: cleaned.join(" · ")}));
+    $("stopped").replaceChildren(...items);
+    const rest = reasons.length - shown.length;
+    $("stopped-more").hidden = !rest;
+    $("stopped-all").textContent = rest ? `${fmt(rest)} more in Blocked` : "";
+  }
+
+  /** Why the status is not Protected, on the main view, in one line, with the details one click away. */
+  function renderCause(state, policyState, contentIssue) {
+    const coverage = state && state.coverage;
+    let text = null, details = true;
+    if (!policyState.issue && state && state.site && typeof state.paused !== "number") {
+      const stale = (coverage && coverage.stale || []).length, missing = (coverage && coverage.missing || []).length;
+      const params = coverage && coverage.parameters && coverage.parameters.reduced ? coverage.parameters : null;
+      const kept = params ? (params.quarantined || []).length : 0;
+      // The most specific reason wins; "not fully checked" is only for a build that names no reason.
+      if (missing) text = "Built without some block lists.";
+      else if (stale) text = `Built with ${fmt(stale)} out-of-date block ${plural(stale, "list", "lists")}.`;
+      else if (params && params.disabled) text = "Link cleaning is off in this copy.";
+      else if (kept) text = `${fmt(kept)} link ${plural(kept, "parameter is", "parameters are")} kept to avoid breaking sites.`;
+      else if (coverage && coverage.cosmetics && coverage.cosmetics.reduced) text = "Some hiding rules are held back to avoid breaking sites.";
+      else if (coverage && (!coverage.complete || coverage.development)) text = "This copy was built without the usual checks.";
+      else if (contentIssue) { text = "Some ad hiding could not run on this page."; details = false; }
+    }
+    $("cause").hidden = !text;
+    $("cause-text").textContent = text || "";
+    $("cause-more").hidden = !text || !details;
   }
 
   // ---- Blocked ---------------------------------------------------------------------------------------------------
@@ -353,17 +446,14 @@
     const sums = totals(items, counted);
     const ids = Object.keys(sums).sort((a, b) => LIST_ORDER.indexOf(a) - LIST_ORDER.indexOf(b));
     const sum = ids.reduce((n, id) => n + sums[id], 0);
-    renderFocal(sum, sums.threats || 0, state.feedback);
-    // Same words as the Mac app and the dashboard: what the learning loop added on top of the lists, on this page.
-    const learnedHere = (sums.learned || 0) + (sums["learned-browser-T2"] || 0);
-    $("learned-line").hidden = !(learnedHere > 0) || state.feedback === "badge";
-    $("learned-line").textContent = learnedHere > 0 ? `${fmt(learnedHere)} of these ${learnedHere === 1 ? "was" : "were"} learned on this Mac, not from a list.` : "";
+    renderFocal(sum, state.feedback);
+    renderWho(items, state.site);
 
     // Packed build: counts by reason only.
     $("breakdown-group").hidden = !(counted && ids.length);
     $("breakdown").replaceChildren(...(counted ? ids.map((id) => row({text: listLabel(id, lists), trail: fmt(sums[id]), state: id === "threats" ? "threat" : null})) : []));
     $("hero-note").hidden = !(counted && ids.length);
-    $("hero-note").textContent = "Counts by list from Chrome. This installed build cannot see which addresses were blocked.";
+    $("hero-note").textContent = "Counts by reason from Chrome. This copy cannot see which addresses were blocked.";
 
     const byList = new Map();
     for (const b of items) { const id = b.list || "user"; if (!byList.has(id)) byList.set(id, []); byList.get(id).push(b); }
@@ -384,14 +474,15 @@
     $("blocked-empty").hidden = !none;
     if (state.feedback === "badge") {
       $("blocked-empty-title").textContent = "Counts are on the toolbar badge";
-      $("blocked-empty-text").textContent = "This build cannot count or list blocked requests here; the toolbar badge shows Chrome's count.";
+      $("blocked-empty-text").textContent = "This copy cannot list what was blocked; the toolbar badge shows Chrome's count.";
     } else if (state.feedback === "counts") {
       $("blocked-empty-title").textContent = "Nothing blocked on this page";
-      $("blocked-empty-text").textContent = "Addresses are listed only in a development (unpacked) build.";
+      $("blocked-empty-text").textContent = "Addresses are listed only when Egress Guard is loaded unpacked.";
     } else {
       $("blocked-empty-title").textContent = "Nothing blocked on this page";
-      $("blocked-empty-text").textContent = "Requests appear here as the page makes them.";
+      $("blocked-empty-text").textContent = "Trackers and ads appear here as the page loads them.";
     }
+    return sums;
   }
 
   // ---- Rules -----------------------------------------------------------------------------------------------------
@@ -407,23 +498,14 @@
     $("rules").replaceChildren(...rules);
     $("exceptions").replaceChildren(...state.exceptions.map((e) => row({host: e.host, path: e.path, line2: `${typeName(e.type)} · ${minutesLeft(e.msLeft)}`},
       [["End now", () => act({type: "remove-exception", id: e.id}), `Remove exception for ${e.host}${e.path}`, true]])));
-    const n = rules.length + state.exceptions.length;
-    $("rules-tab-count").textContent = n ? fmt(n) : "";
-    layoutRules();
-  }
-  function layoutRules() {
-    const open = !$("add-rule").hidden;
-    const rules = $("rules").childNodes.length, exceptions = $("exceptions").childNodes.length;
-    $("rules-group").hidden = !rules && !open;
-    $("exceptions-group").hidden = !exceptions;
-    $("rules-empty").hidden = Boolean(rules || exceptions || open);
+    // Timed exceptions sit at the top of Blocked: they are what you loosened, and they run out.
+    $("exceptions-group").hidden = !state.exceptions.length;
   }
   function openForm(open, focus = true) {
     $("add-rule").hidden = !open;
     $("rule-add").setAttribute("aria-expanded", String(open));
-    layoutRules();
     if (open && focus) $("rule-path").focus();
-    if (!open && focus) ($("rules-group").hidden ? $("rule-add-empty") : $("rule-add")).focus();
+    if (!open && focus) $("rule-add").focus();
   }
 
   // ---- Settings ----------------------------------------------------------------------------------------------------
@@ -580,21 +662,23 @@
       $("unsupported").hidden = false;
       $("unsupported-title").textContent = held ? "This address cannot use site-scoped rules" : IS_FIREFOX ? "Browser pages can't be filtered" : "Chrome pages can't be filtered";
       $("unsupported-note").textContent = held ? "The default protection level is available in Settings. Browser privacy controls are also available there." : "Open a website to see what Egress Guard blocks on it.";
-      for (const id of ["blocked", "rules"]) $(`tab-${id}`).hidden = true;
+      $("tab-blocked").hidden = true;
       for (const id of ["pick", "restore"]) $(id).disabled = true;
       $("protection").hidden = true;
-      renderFocal(0, 0, "debug");
+      $("cause").hidden = true;
+      renderFocal(0, "debug");
       fitVisible();
       return;
     }
     $("page-view").hidden = false;
     $("unsupported").hidden = true;
-    for (const id of ["blocked", "rules"]) $(`tab-${id}`).hidden = false;
+    $("tab-blocked").hidden = false;
     $("site").textContent = state.host;
     $("site").setAttribute("title", state.host);
     if (!$("rule-host").value) $("rule-host").value = state.host;
     renderCleaning(state);
-    renderBlocked(state, lists);
+    renderIsolate(state);
+    const sums = renderBlocked(state, lists);
     renderRules(state);
 
     const page = await tabMessage({type: "status"});
@@ -608,9 +692,8 @@
       if (page.imported && (page.imported.limits || []).length) notes.push("Page-work limits were reached; some cosmetic matches may remain");
       $("hidden").textContent = `${page.hidden} element${page.hidden === 1 ? "" : "s"} hidden, ${page.shown} shown by you.${notes.length ? ` ${notes.join("; ")}.` : ""}`;
     }
-    $("hidden-count").textContent = page ? fmt(page.paused ? 0 : page.hidden) : "–";
-    $("hidden-unit").textContent = page && page.hidden === 1 && !page.paused ? "element hidden" : "elements hidden";
-    const paused = Boolean(page && page.paused);   // element hiding restored on this page (Rules › Restore)
+    renderStopped(state, sums, page);
+    const paused = Boolean(page && page.paused);   // element hiding restored on this page (Blocked › Restore)
     // Timed pause of the whole site: one callout with the filled Resume; the stale-lists callout waits.
     const sitePaused = typeof state.paused === "number";
     $("paused").hidden = !sitePaused;
@@ -630,6 +713,7 @@
     else if (preparation && preparation.state === "unknown") setStatus("reduced", "Degraded");
     else if (IS_FIREFOX && typeof state.mode !== "string") setStatus("reduced", "Manual rules");
     else setStatus(state.rebuilt === true || policyState.reduced || contentIssue ? "reduced" : "protected", state.rebuilt === true || policyState.reduced || contentIssue ? "Reduced" : "Protected");
+    renderCause(state, policyState, contentIssue);
 
     // Built-in ad-slot hiding (Chrome): on by default, switchable per site, takes effect at once on open tabs.
     const genericShown = Boolean(page && page.generic && page.generic.available && typeof state.generic === "boolean");
@@ -699,33 +783,33 @@
     line.hidden = !text;
   }
 
-  /** Learned trackers (Settings): what the extension worked out from browsing, each with its evidence, its state and an undo. */
+  /**
+   * Learning tab: what Egress Guard worked out by itself (each with its evidence, its state and an undo) and what it
+   * did for you this week. The shared words (docs/design/DESIGN.md, "One grammar on every surface"): on trial (not
+   * acting yet), in effect, rolled back after a page broke, allowed by you.
+   */
   function renderLearning(state) {
     const learning = state && state.learning;
+    const week = state && state.week;
+    $("tab-learning").hidden = !learning && !week;
+    renderWeek(week, state && state.consent);
     $("learning-group").hidden = !learning;
+    $("learning-tiers").hidden = !learning;
     if (!learning) return;
     $("learning-on").checked = learning.on === true;
     const parties = learning.learned || [], decorations = learning.decorations || [], cookies = learning.cookies || [], urls = learning.urls || [];
     $("learning-count").textContent = fmt(parties.length + decorations.length + cookies.length + urls.length);
-    // The shared words (docs/design/DESIGN.md, "One grammar on every surface"): on trial (logged, not acting yet),
-    // blocking or removing, rolled back after a page broke, allowed by you.
     const c = learning.counts || {shadow: 0, active: 0, demoted: 0};
-    const parts = [c.active ? `${fmt(c.active)} acting` : null, c.shadow ? `${fmt(c.shadow)} on trial` : null,
+    const parts = [c.active ? `${fmt(c.active)} in effect` : null, c.shadow ? `${fmt(c.shadow)} on trial` : null,
       c.demoted ? `${fmt(c.demoted)} rolled back after a page broke` : null, c.undone ? `${fmt(c.undone)} allowed by you` : null].filter(Boolean);
     const tiers = $("learning-tiers");
-    const [word, kind] = learning.on !== true ? ["Off", "neutral"] : c.active ? ["Learning", "protected"] : ["Collecting", "neutral"];
+    const [word, kind] = learning.on !== true ? ["Off", "neutral"] : c.active ? ["Learning", "protected"] : ["Watching", "neutral"];
     tiers.dataset.state = kind;
-    const dot = document.createElement("span");
-    dot.className = kind === "neutral" ? "dot hollow" : "dot";
+    const dot = el("span", null, kind === "neutral" ? "dot hollow" : "dot");
     dot.setAttribute("aria-hidden", "true");
-    const w = document.createElement("span");
-    w.className = "word";
-    w.textContent = word;
-    const fact = document.createElement("span");
-    fact.className = "fact";
-    fact.textContent = parts.length ? parts.join(" · ") : "Nothing learned yet. New finds go on trial for a week first.";
-    tiers.replaceChildren(dot, w, fact);
-    tiers.hidden = false;
+    tiers.replaceChildren(dot, el("span", word, "word"),
+      el("span", learning.on !== true ? "Nothing new is learned while this is off. What was learned keeps working."
+        : parts.length ? parts.join(" · ") : "Nothing learned yet. A new find is on trial for a week before it does anything.", "fact"));
     const status = (x, acting) => x.state === "allowed" ? "Allowed by you" : x.state === "stopped" ? "Rolled back after a page broke" : x.state === "watching" ? "On trial, not acting yet" :
       `${acting}${x.off ? ` (not on ${fmt(x.off)} site${x.off === 1 ? "" : "s"} where it broke)` : ""}`;
     const why = (w) => w.includes("shared-id") && w.includes("cookie") ? "a cookie and a shared identifier" : w.includes("shared-id") ? "a shared identifier" : "an identifying cookie";
@@ -743,6 +827,22 @@
         [["Allow", () => act({type: "learned-undo", kind: "url", subject: x.subject}), `Stop acting on ${x.subject}`]])),
     ];
     $("learned").replaceChildren(...rows);
+  }
+
+  /** This week: cookie prompts answered (and how many sites were read back as keeping the answer) and email links. */
+  function renderWeek(week, consent) {
+    $("week-group").hidden = !week;
+    if (!week) return;
+    const rows = [];
+    const rejected = week.consent_rejected || 0, confirmed = week.consent_confirmed || 0, corrected = week.consent_corrected || 0;
+    const direct = week.email_direct || 0, stopped = week.email_stopped || 0;
+    if (rejected || consent && consent.on) rows.push(row({text: "Cookie prompts rejected", trail: fmt(rejected),
+      line2: confirmed ? `${fmt(confirmed)} checked: the site saved your answer` : consent && consent.on === false ? "Off in Settings" : "Each answer is checked against what the site saved"}));
+    if (corrected) rows.push(row({text: plural(corrected, "Old acceptance changed", "Old acceptances changed"), trail: fmt(corrected), line2: "A saved “accept” turned into necessary-only"}));
+    if (direct + stopped) rows.push(row({text: "Email link trackers skipped", trail: fmt(direct + stopped),
+      line2: [direct ? `${fmt(direct)} opened the real link` : null, stopped ? `${fmt(stopped)} stopped first` : null].filter(Boolean).join(" · ")}));
+    if (!rows.length) rows.push(el("li", "Cookie prompts and email links you open will show up here.", "muted t-caption"));
+    $("week").replaceChildren(...rows);
   }
 
   async function act(message) {
@@ -821,7 +921,9 @@
     $("learning-on").addEventListener("change", (event) => act({type: "learner-set", on: event.target.checked}));
     $("consent-on").addEventListener("change", (event) => act({type: "consent-set", on: event.target.checked}));
     $("rule-add").addEventListener("click", () => openForm($("add-rule").hidden));
-    $("rule-add-empty").addEventListener("click", () => openForm(true));
+    $("isolate").addEventListener("click", () => act({type: "set-mode", mode: $("isolate").__on ? "default" : "isolated"}));
+    $("cause-more").addEventListener("click", () => selectTab("settings", true));
+    $("stopped-all").addEventListener("click", () => selectTab("blocked", true));
     $("rule-cancel").addEventListener("click", () => openForm(false));
     $("add-rule").addEventListener("submit", async (event) => {
       event.preventDefault();

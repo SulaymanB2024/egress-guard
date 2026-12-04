@@ -329,16 +329,26 @@ try {
   check("exception: the excepted tracker endpoint now loads (beats the static list by priority)", after[0] === "ok" && hitPaths().includes("pixel.tracker-fixture.test/pixel.gif"), after.join(","));
   check("exception: another path on the same tracker host stays blocked", after[1] === "error" && !hitPaths().includes("pixel.tracker-fixture.test/other.gif"));
 
-  if (shots) {
-    fs.mkdirSync(shots, {recursive: true});
+  {
+    // The popup on this page, as Chrome lays it out: the reasons, and the level control above the 520 px fold even
+    // with the reduced-cause line showing (this fixture build is reduced).
+    if (shots) fs.mkdirSync(shots, {recursive: true});
     const pop = (await cdp("Target.attachToTarget", {targetId: (await cdp("Target.createTarget", {url: "about:blank"})).targetId, flatten: true})).sessionId;
     await cdp("Page.enable", {}, pop);
-    for (const scheme of ["light", "dark"]) {
+    for (const scheme of shots ? ["light", "dark"] : ["light"]) {
       await cdp("Emulation.setEmulatedMedia", {features: [{name: "prefers-color-scheme", value: scheme}]}, pop);
+      await cdp("Emulation.setDeviceMetricsOverride", {width: 360, height: 600, deviceScaleFactor: 1, mobile: false}, pop);
       await navigate(pop, `chrome-extension://${id}/popup.html?tab=${tabId}`);
       await until(pop, "Number(document.getElementById('blocked-count').textContent) > 0 && Boolean(document.querySelector('#exceptions li')) && document.getElementById('hidden').textContent.length > 0", "popup rendered blocked items");
       await sleep(300);
-      await screenshot(pop, path.join(shots, `popup-${scheme}.png`), 360);
+      if (scheme === "light") {
+        const layout = await evaluate(pop, `JSON.stringify({reasons: [...document.querySelectorAll('#stopped li .line1')].map((n) => n.textContent),
+          cause: document.getElementById('cause').hidden ? null : document.getElementById('cause-text').textContent,
+          control: Math.round(document.getElementById('modes').getBoundingClientRect().bottom)})`).then(JSON.parse);
+        check("popup: what was stopped is named by reason, and the level control is above the fold", layout.reasons.includes("Ads and trackers") &&
+          Boolean(layout.cause) && layout.control <= 520, JSON.stringify(layout));
+      }
+      if (shots) await screenshot(pop, path.join(shots, `popup-${scheme}.png`), 360);
     }
     await cdp("Target.closeTarget", {targetId: (await cdp("Target.getTargets")).targetInfos.find((t) => t.url.includes("popup.html")).targetId});
   }
@@ -570,27 +580,6 @@ try {
   check("telemetry: nothing is posted unless the proxy answering egress-guard.invalid identifies as the local guard",
     foreign.sent === 0 && learnPosts.length === 0, JSON.stringify({foreign, posts: learnPosts.length}));
 
-  if (shots) {
-    // Settings -> Learned trackers, as the popup shows it after the learning checks (360 px wide, light and dark).
-    const pop = (await cdp("Target.attachToTarget", {targetId: (await cdp("Target.createTarget", {url: "about:blank"})).targetId, flatten: true})).sessionId;
-    await cdp("Page.enable", {}, pop);
-    for (const scheme of ["light", "dark"]) {
-      await cdp("Emulation.setEmulatedMedia", {features: [{name: "prefers-color-scheme", value: scheme}]}, pop);
-      await cdp("Emulation.setDeviceMetricsOverride", {width: 360, height: 600, deviceScaleFactor: 2, mobile: false}, pop);
-      await navigate(pop, `chrome-extension://${id}/popup.html`);
-      await evaluate(pop, "document.getElementById('tab-settings').click()");
-      await until(pop, "!document.getElementById('learning-group').hidden", "popup learning section rendered");
-      await sleep(300);
-      // The popup scrolls inside a fixed height, as Chrome shows it: scroll the section to the top and take the viewport.
-      await evaluate(pop, "document.getElementById('learning-group').scrollIntoView({block: 'start'})");
-      await sleep(200);
-      const {data} = await cdp("Page.captureScreenshot", {format: "png"}, pop);
-      fs.writeFileSync(path.join(shots, `learning-${scheme}.png`), Buffer.from(data, "base64"));
-      console.log(`screenshot ${path.join(shots, `learning-${scheme}.png`)}`);
-    }
-    // Close it again: a second open tab takes focus from the page the consent checks click in.
-    await cdp("Target.closeTarget", {targetId: (await cdp("Target.getTargets")).targetInfos.find((t) => t.url.includes("popup.html")).targetId});
-  }
 
   // ---- cookie consent: reject, read back, never accept by script ---------------------------------------------------
   await navigate(page, `http://consent.test:${port}/consent-accepted`);
@@ -662,6 +651,31 @@ try {
   check("telemetry: email links opened directly and stopped are reported, with the companion's decision snapshot",
     emailOut("direct") && emailOut("stopped") && snapshotRow && Number.isInteger(snapshotRow.features.decisions_active_max),
     JSON.stringify(emailRows.map((o) => [o.host, o.features.email || o.features.decisions_active_max])).slice(0, 300));
+
+  // This week (core/weekly.js): what the popup's Learning tab counts, from the consent and email runs above.
+  const weekOf = () => swEval(`chrome.storage.local.get("egressGuardWeek").then((r) => EGWeekly.totals(EGWeekly.clean(r.egressGuardWeek)))`);
+  let week = null;
+  await waitFor(async () => { week = await weekOf(); return Boolean(week && week.email_stopped >= 3); }, 5000);
+  check("this week: rejected prompts and skipped or stopped email trackers are counted; confirmations never exceed rejections",
+    Boolean(week) && week.consent_rejected >= 1 && week.consent_confirmed <= week.consent_rejected && week.email_direct >= 2 && week.email_stopped >= 3, JSON.stringify(week));
+
+  if (shots) {
+    // The Learning tab, as the popup shows it after the learning, consent and email checks (360 px wide, light and dark).
+    const pop = (await cdp("Target.attachToTarget", {targetId: (await cdp("Target.createTarget", {url: "about:blank"})).targetId, flatten: true})).sessionId;
+    await cdp("Page.enable", {}, pop);
+    for (const scheme of ["light", "dark"]) {
+      await cdp("Emulation.setEmulatedMedia", {features: [{name: "prefers-color-scheme", value: scheme}]}, pop);
+      await cdp("Emulation.setDeviceMetricsOverride", {width: 360, height: 600, deviceScaleFactor: 2, mobile: false}, pop);
+      await navigate(pop, `chrome-extension://${id}/popup.html`);
+      await evaluate(pop, "document.getElementById('tab-learning').click()");
+      await until(pop, "!document.getElementById('learning-group').hidden && !document.getElementById('week-group').hidden", "popup learning tab rendered");
+      await sleep(300);
+      const {data} = await cdp("Page.captureScreenshot", {format: "png"}, pop);
+      fs.writeFileSync(path.join(shots, `learning-${scheme}.png`), Buffer.from(data, "base64"));
+      console.log(`screenshot ${path.join(shots, `learning-${scheme}.png`)}`);
+    }
+    await cdp("Target.closeTarget", {targetId: (await cdp("Target.getTargets")).targetInfos.find((t) => t.url.includes("popup.html")).targetId});
+  }
 
   // Fingerprinting: a web page cannot read the warning page at the fixed id (use_dynamic_url).
   await navigate(page, PAGE);

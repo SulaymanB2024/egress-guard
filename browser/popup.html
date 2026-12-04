@@ -13,9 +13,9 @@
   <p id="status" class="status" data-state="neutral"><span class="dot hollow" id="status-dot" aria-hidden="true"></span><span class="word" id="status-word">Checking…</span></p>
 </header>
 <div id="tabs" class="tabs" role="tablist" aria-label="Popup sections">
-  <button type="button" role="tab" id="tab-page" aria-controls="panel-page" aria-selected="true">This page</button>
+  <button type="button" role="tab" id="tab-page" aria-controls="panel-page" aria-selected="true">This site</button>
   <button type="button" role="tab" id="tab-blocked" aria-controls="panel-blocked" aria-selected="false" tabindex="-1">Blocked <span class="count" id="blocked-tab-count"></span></button>
-  <button type="button" role="tab" id="tab-rules" aria-controls="panel-rules" aria-selected="false" tabindex="-1">Rules <span class="count" id="rules-tab-count"></span></button>
+  <button type="button" role="tab" id="tab-learning" aria-controls="panel-learning" aria-selected="false" tabindex="-1">Learning</button>
   <button type="button" role="tab" id="tab-settings" aria-controls="panel-settings" aria-selected="false" tabindex="-1">Settings</button>
 </div>
 
@@ -23,6 +23,7 @@
 <p id="error" class="inline-error" role="alert" hidden></p>
 
 <section id="panel-page" class="panel" role="tabpanel" aria-labelledby="tab-page">
+  <p id="cause" class="cause t-caption" role="status" data-state="reduced" hidden><span id="cause-text"></span> <button type="button" class="link" id="cause-more">Details</button></p>
   <div id="strict-preparation" class="callout" data-state="reduced" role="status" hidden>
     <p id="preparation-note"></p>
     <button type="button" class="btn" id="prepare-site" hidden>Prepare this site</button>
@@ -30,22 +31,18 @@
   <div id="page-view">
     <p class="metric focal" id="focal">
       <span class="value t-display" id="blocked-count">0</span>
-      <span class="label" id="blocked-unit">requests blocked on this page</span>
+      <span class="label" id="blocked-unit">blocked on this page</span>
     </p>
-    <p id="learned-line" class="learned-line t-caption muted" hidden></p>
-    <p id="threat-line" class="status threat-line" data-state="threat" hidden><span class="dot" aria-hidden="true"></span><span class="word" id="threat-count"></span></p>
-    <div class="metric-row facts" id="facts">
-      <p class="metric" id="fact-links"><span class="value" id="links-cleaned">0</span><span class="label" id="links-unit">links cleaned</span></p>
-      <p class="metric" id="fact-cookies"><span class="value" id="cookies-removed">0</span><span class="label" id="cookies-unit">cookies removed</span></p>
-      <p class="metric" id="fact-hidden"><span class="value" id="hidden-count">0</span><span class="label" id="hidden-unit">elements hidden</span></p>
-    </div>
+    <p id="who" class="who t-caption muted" hidden></p>
+    <ul id="stopped" class="list stopped" aria-label="What was stopped"></ul>
+    <p id="stopped-more" class="t-caption muted" hidden><button type="button" class="link" id="stopped-all"></button></p>
     <p id="consent-line" class="status consent-line t-caption" role="status" data-state="neutral" hidden></p>
     <div id="rebuilt" class="callout" data-state="reduced" role="status" hidden>
       <p><strong class="state-text">Newer lists have been built.</strong> Reload Egress Guard in chrome://extensions to use them.</p>
     </div>
     <div id="policy-issue" class="callout" data-state="reduced" role="status" hidden>
       <p id="policy-note"></p>
-      <button type="button" class="btn" id="policy-retry">Retry policy update</button>
+      <button type="button" class="btn" id="policy-retry">Retry</button>
     </div>
     <div id="paused" class="callout" data-state="reduced" hidden>
       <p id="paused-text">Paused on this site</p>
@@ -70,44 +67,36 @@
 </section>
 
 <section id="panel-blocked" class="panel" role="tabpanel" aria-labelledby="tab-blocked" hidden>
+  <section class="group" id="exceptions-group" hidden>
+    <h2>Allowed for now</h2>
+    <ul id="exceptions" class="list"></ul>
+  </section>
   <section class="group" id="breakdown-group" hidden>
-    <h2>By reason <span class="num">Requests</span></h2>
+    <h2>By reason <span class="num">Blocked</span></h2>
     <ul id="breakdown" class="list"></ul>
   </section>
   <div id="blocked"></div>
   <div id="blocked-empty" class="empty" hidden>
     <p class="t-title" id="blocked-empty-title">Nothing blocked on this page</p>
-    <p class="muted" id="blocked-empty-text">Requests appear here as the page makes them.</p>
+    <p class="muted" id="blocked-empty-text">Trackers and ads appear here as the page loads them.</p>
   </div>
   <p id="hero-note" class="note t-caption muted" hidden></p>
-</section>
-
-<section id="panel-rules" class="panel" role="tabpanel" aria-labelledby="tab-rules" hidden>
   <section class="group" id="rules-group">
-    <h2><span id="rules-h">Rules for this site</span> <button type="button" class="btn quiet" id="rule-add" aria-expanded="false" aria-controls="add-rule">Add…</button></h2>
+    <h2><span id="rules-h">Your rules for this site</span> <button type="button" class="btn quiet" id="rule-add" aria-expanded="false" aria-controls="add-rule">Add…</button></h2>
     <form id="add-rule" class="rule-form" aria-labelledby="rule-form-h" hidden>
-      <p class="t-caption muted" id="rule-form-h">Block an endpoint on this site</p>
+      <p class="t-caption muted" id="rule-form-h">Block an address on this site</p>
       <label class="field-row"><span>Host</span><input class="field host" id="rule-host" name="host" required autocomplete="off" spellcheck="false" placeholder="Host"></label>
       <label class="field-row"><span>Path</span><input class="field host" id="rule-path" name="path" required autocomplete="off" spellcheck="false" placeholder="Path"></label>
       <fieldset id="rule-types" class="types">
-        <legend>Request types</legend>
+        <legend>Types</legend>
       </fieldset>
       <div class="form-actions">
-        <button type="submit" class="btn">Block endpoint</button>
+        <button type="submit" class="btn">Block address</button>
         <button type="button" class="btn quiet" id="rule-cancel">Cancel</button>
       </div>
     </form>
     <ul id="rules" class="list"></ul>
   </section>
-  <section class="group" id="exceptions-group">
-    <h2>Allowed for now</h2>
-    <ul id="exceptions" class="list"></ul>
-  </section>
-  <div id="rules-empty" class="empty" hidden>
-    <p class="t-title">No rules for this site</p>
-    <p class="muted">Block a host here, or allow one for 15 minutes from Blocked.</p>
-    <button type="button" class="btn" id="rule-add-empty" aria-controls="add-rule">Add a rule…</button>
-  </div>
   <section class="group" id="tools-group">
     <h2>On this page</h2>
     <ul class="list tools">
@@ -116,21 +105,29 @@
       <li id="generic-item" hidden><button type="button" class="row tool" id="generic" aria-describedby="generic-note"><span class="main"><span class="line1" id="generic-label">Show hidden ad slots</span><span class="line2" id="generic-note"></span></span><span class="trail" aria-hidden="true">›</span></button></li>
       <li><button type="button" class="row tool" id="restore" aria-describedby="hidden"><span class="main"><span class="line1" id="restore-label">Restore everything hidden here</span><span class="line2" id="hidden"></span></span><span class="trail" aria-hidden="true">›</span></button></li>
       <li id="clean-item" hidden><button type="button" class="row tool" id="clean-toggle" aria-pressed="false" aria-describedby="clean-note"><span class="main"><span class="line1" id="clean-label">Stop cleaning on this site</span><span class="line2" id="clean-note"></span></span><span class="trail" aria-hidden="true">›</span></button></li>
+      <li id="isolate-item" hidden><button type="button" class="row tool" id="isolate" aria-pressed="false" aria-describedby="isolate-note"><span class="main"><span class="line1" id="isolate-label">Isolate this site</span><span class="line2" id="isolate-note">Blocks everything from other sites. Sign-in may stop working.</span></span><span class="trail" aria-hidden="true">›</span></button></li>
     </ul>
   </section>
 </section>
 
-<section id="panel-settings" class="panel" role="tabpanel" aria-labelledby="tab-settings" hidden>
+<section id="panel-learning" class="panel" role="tabpanel" aria-labelledby="tab-learning" hidden>
+  <p id="learning-tiers" class="status learning-status" data-state="neutral" hidden></p>
+  <section class="group" id="week-group" hidden>
+    <h2>This week</h2>
+    <ul id="week" class="list"></ul>
+  </section>
   <section class="group" id="learning-group" hidden>
-    <h2><span>Getting better</span> <span class="num" id="learning-count"></span></h2>
-    <p id="learning-tiers" class="status learning-status" data-state="neutral" hidden></p>
+    <h2><span>Learned trackers</span> <span class="num" id="learning-count"></span></h2>
+    <ul id="learned" class="list"></ul>
     <label class="setting"><span>Learn trackers from what sites send</span><input class="switch" type="checkbox" id="learning-on" aria-describedby="learning-desc"></label>
     <details class="disclosure">
-      <summary>How a learned rule earns its place</summary>
-      <p id="learning-desc" class="note t-caption muted">Learns from what sites send: third parties that receive an identifier on three sites, link parameters that carry your id from site to site, and site cookies whose values go to trackers. Each one is on trial for a week before it acts, first by removing cookies or parameters, a week later by blocking; anything that breaks a page rolls it back. Sign-in, payments, fraud checks and consent tools are never learned. Allow undoes one for good.</p>
+      <summary>How a learned tracker earns its place</summary>
+      <p id="learning-desc" class="note t-caption muted">Egress Guard watches what sites send: companies that receive the same identifier on three sites, link parameters that carry your id from site to site, and site cookies whose values go to trackers. Each one is on trial for a week before it does anything, first by removing cookies or parameters, a week later by blocking. Anything that breaks a page is rolled back. Sign-in, payments, fraud checks and consent tools are never learned. Allow undoes one for good.</p>
     </details>
-    <ul id="learned" class="list"></ul>
   </section>
+</section>
+
+<section id="panel-settings" class="panel" role="tabpanel" aria-labelledby="tab-settings" hidden>
   <section class="group" id="defaults-group">
     <h2 id="default-h">Default for other sites</h2>
     <div id="default-modes" class="seg" role="group" aria-labelledby="default-h"></div>
@@ -138,11 +135,11 @@
     <p id="scanned-desc" hidden>Off, the default: a Safe Links, Proofpoint, Mimecast, Barracuda or Trend Micro link first shows where it leads, and Continue goes through your mail's scanner. On: every scanned link whose address is readable opens straight away, skipping the scanner's click-time check. Malware and phishing blocking applies either way.</p>
   </section>
   <section class="group" id="consent-group" hidden>
-    <h2>Cookie consent</h2>
+    <h2>Cookie prompts</h2>
     <label class="setting"><span>Reject every cookie prompt</span><input class="switch" type="checkbox" id="consent-on" aria-describedby="consent-desc"></label>
-    <p id="consent-desc" class="note t-caption muted">Answers consent prompts with Reject or necessary-only, never Accept, then checks what the site saved. A saved acceptance, including an old one or a site's default, is changed to necessary-only or cleared so the prompt is rejected next time. Paused sites are left alone.</p>
+    <p id="consent-desc" class="note t-caption muted">Answers with Reject or necessary-only, never Accept, then checks what the site saved. A saved acceptance, including an old one or a site's default, is changed to necessary-only. Paused sites are left alone.</p>
   </section>
-  <section class="group provenance">
+  <section class="group provenance" id="lists-group">
     <h2>Block lists <span class="num">Updated</span></h2>
     <p id="coverage-note" class="note t-caption muted" hidden></p>
     <ul id="lists" class="list"></ul>
@@ -153,7 +150,7 @@
   </section>
   <section class="group" id="privacy-group" hidden>
     <h2>Browser privacy</h2>
-    <p class="note t-caption muted">Manage speculative loading, WebRTC UDP, third-party cookies and browser tracking settings for this profile.</p>
+    <p class="note t-caption muted">Speculative loading, WebRTC, third-party cookies and Chrome's own tracking settings for this profile.</p>
     <button type="button" class="btn" id="privacy-open">Review browser privacy</button>
   </section>
   <section class="group" id="native-group" hidden>
