@@ -61,8 +61,11 @@
         fpCookies: fpApi ? fpApi.validState(saved.fpCookies) : null};
       if (tiersApi) {
         tiersApi.prune(learning.tiers);
-        // A party that can no longer be learned (added to NEVER_LEARN after it was) stops watching and acting at once.
-        for (const [key, d] of Object.entries(learning.tiers.decisions)) if (d.kind === "party" && !learnerApi.learnable(d.subject)) delete learning.tiers.decisions[key];
+        // A party that can no longer be learned (added to NEVER_LEARN after it was, or now one of the user's own sites) stops
+        // watching and acting at once.
+        for (const [key, d] of Object.entries(learning.tiers.decisions)) {
+          if (d.kind === "party" && (!learnerApi.learnable(d.subject) || learnerApi.ownSite(learnerState, d.subject))) delete learning.tiers.decisions[key];
+        }
         // Parties learned before tiers existed start in shadow; their clock started when they were learned.
         for (const {party, action, learnedAt} of learnerApi.learned(learnerState)) {
           const key = tiersApi.keyOf("party", party);
@@ -360,6 +363,7 @@
       // that tab until it goes somewhere else; a reload the worker started itself says nothing.
       if (C.webNavigation.onCommitted) C.webNavigation.onCommitted.addListener((d) => {
         if (d.frameId !== 0) return;
+        if (learnerApi && d.documentLifecycle !== "prerender") learnerLoaded.then(() => visited(d.url, Date.now())).catch(() => {});
         suspects.delete(d.tabId);
         if (d.transitionType !== "reload") return;
         const page = pages.get(d.tabId), prev = page && page.prev;
@@ -377,6 +381,21 @@
       C.alarms.get(LEARN_ALARM).then((existing) => {
         if (!existing) C.alarms.create(LEARN_ALARM, {delayInMinutes: LEARN_MINUTES, periodInMinutes: LEARN_MINUTES});
       }).catch(() => {});
+    }
+    /**
+     * The user opened a page of `url`'s site (a committed top-level navigation, not a prerender). On the second day of
+     * such visits the site counts as the user's own (core/learner.js ownSite): its learned decision is dropped, and the
+     * policy recompiled if that decision was acting.
+     */
+    function visited(url, now) {
+      if (!learnerState) return;
+      let site;
+      try { site = siteOfHost(new URL(url).hostname); } catch { return; }
+      if (!site || !learnerApi.visit(learnerState, site, now)) { if (site) saveLearner(); return; }
+      const key = tiersApi ? tiersApi.keyOf("party", site) : null, d = key && learning && learning.tiers.decisions[key];
+      if (d) delete learning.tiers.decisions[key];
+      saveLearner(true);
+      if (d && !d.undone && !d.demoted && d.tier !== "T0") sync().catch(() => {});
     }
     /** What the popup says when this tab's page may have broken: the hosts blocked just before the reload, on `site`. */
     function suspectOf(tabId, site) {

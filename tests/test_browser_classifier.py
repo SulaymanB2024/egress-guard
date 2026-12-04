@@ -130,6 +130,26 @@ class DatasetTest(unittest.TestCase):
         # Two negatives tied at the last positive cannot be cut out of the set.
         self.assertGreater(bc.choose_threshold([0.99] * 22, [1] * 20 + [0] * 2, 0.95)[0], 1.0)
 
+    def test_same_company_sites_and_the_owners_own_sites_never_make_a_candidate(self):
+        """csp.withgoogle.com on Google's own pages is first party (learner.js ENTITIES); chatgpt.com is the owner's own
+        site (opened on two days), so its session in a side panel on other sites is not a tracker (Dec 4 2026)."""
+        def row(site, party, path, day=None):
+            r = obs(site, party, paths={path: 3}, types={"ping": 3}, hosts={f"x.{party}": 3}, beacon=3)
+            return {"site": r["actor"], "party": r["host"], "count": r["count"], "blocked": 0, "features": r["features"], **({"day": day} if day else {})}
+        rows = [row(site, "withgoogle.com", "/csp/gws/cdt1") for site in ("google.com", "youtube.com", "gmail.com")]
+        rows += [row(site, "chatgpt.com", "/ces/v1/rgstr", "2026-12-03") for site in ("github.com", "coinbase.com", "youtube.com")]
+        rows += [row("chatgpt.com", "oaistatic.com", "/assets/app.js", day) for day in ("2026-12-02", "2026-12-03")]
+        rows += [row(site, "newtracker.example", "/v1/e", "2026-12-03") for site in ("a.example", "b.example")]
+        samples = bc.build_dataset(rows)
+        by = {s["party"]: s for s in samples}
+        self.assertEqual(by["withgoogle.com"]["third_party_sites"], 0, "Google's pages are Google's company")
+        self.assertEqual(by["chatgpt.com"]["third_party_sites"], 3)
+        own = bc.own_sites(rows)
+        self.assertEqual(own, {"chatgpt.com"}, "a top site on two days; a crawl row without a day never counts")
+        picked = {p["party"] for p in bc.candidates(samples, [0.99] * len(samples), 0.9, own=own)}
+        self.assertEqual(picked, {"newtracker.example"})
+        self.assertIn("chatgpt.com", {p["party"] for p in bc.candidates(samples, [0.99] * len(samples), 0.9)}, "without own sites it would be proposed")
+
     def test_never_learned_parties_come_from_the_companion(self):
         exempt = bc.never_learn()
         for party in ("stripe.com", "okta.com", "hcaptcha.com", "onetrust.com"):

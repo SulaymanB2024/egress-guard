@@ -15,7 +15,9 @@
  * gstatic.com) are never treated as third party.
  *
  * Never learned: sign-in, payments, bot and fraud checks, consent managers (the consent module needs them to store a
- * rejection), and any party the user undid. Lists, user rules and Relaxed sites keep their authority: learned rules sit
+ * rejection), any party the user undid, and the user's own sites: a site the user opened as the page itself on OWN_DAYS
+ * different days in the last VISIT_DAYS. Its cookies in other sites' pages are the user's own session (an assistant
+ * side panel, an embedded account, a sign-in), not a tracker following them; the lists still block its tracking paths. Lists, user rules and Relaxed sites keep their authority: learned rules sit
  * below user allows and Relaxed mode (core/dnr.js PRIORITY.learned).
  *
  * Stored per party: totals, up to MAX_SITES sites where an identifier was seen (to explain the decision) and 32-bit
@@ -26,6 +28,7 @@
   const THRESHOLD = 3;
   const MAX_PARTIES = 1500, MAX_SITES = 12, MAX_IDS = 48, MAX_ID_SITES = 4, MAX_VALUES = 8;
   const STALE_DAYS = 30;
+  const OWN_DAYS = 2, VISIT_DAYS = 30, MAX_VISITS = 400;   // the user's own sites (visit, ownSite)
   const DAY = 86400000;
   const CONTENT_TYPES = new Set(["script", "stylesheet", "font", "media", "sub_frame", "object", "webbundle"]);
   const SUBRESOURCE_TYPES = Object.freeze(["sub_frame", "stylesheet", "script", "image", "font", "object", "xmlhttprequest",
@@ -179,10 +182,47 @@
     return (h >>> 0).toString(36);
   }
 
-  function createState() { return {schema: 1, parties: {}}; }
+  function createState() { return {schema: 1, parties: {}, visits: {}}; }
 
   function validState(state) {
-    return state && typeof state === "object" && state.schema === 1 && state.parties && typeof state.parties === "object" ? state : createState();
+    if (!(state && typeof state === "object" && state.schema === 1 && state.parties && typeof state.parties === "object")) return createState();
+    if (!state.visits || typeof state.visits !== "object" || Array.isArray(state.visits)) state.visits = {};
+    return state;
+  }
+
+  // Local calendar day number of `now`: "two different days" means two of the user's days, not two UTC dates.
+  const dayOf = (now) => Math.floor((now - new Date(now).getTimezoneOffset() * 60000) / DAY);
+
+  /** True when `site` is one of the user's own sites: opened as the page itself on OWN_DAYS days within VISIT_DAYS. */
+  function ownSite(state, site, now = Date.now()) {
+    const days = state && state.visits && state.visits[site];
+    if (!Array.isArray(days)) return false;
+    const since = dayOf(now) - VISIT_DAYS;
+    return days.filter((d) => Number.isInteger(d) && d > since).length >= OWN_DAYS;
+  }
+
+  /**
+   * The user opened `site` as the page itself (a committed top-level navigation). Keeps the last OWN_DAYS distinct days
+   * per site, for at most MAX_VISITS sites. Returns true when this visit makes it one of the user's own sites: its learned
+   * evidence is dropped then (an undone party keeps its record) and the caller drops its tier decision.
+   */
+  function visit(state, site, now = Date.now()) {
+    if (!state || typeof site !== "string" || !site.includes(".")) return false;
+    if (!state.visits || typeof state.visits !== "object") state.visits = {};
+    const before = ownSite(state, site, now), day = dayOf(now);
+    let days = state.visits[site];
+    if (!Array.isArray(days)) {
+      if (Object.keys(state.visits).length >= MAX_VISITS) {
+        const oldest = Object.entries(state.visits).sort((a, b) => Math.max(...a[1]) - Math.max(...b[1])).slice(0, Math.max(1, Math.floor(MAX_VISITS / 10)));
+        for (const [name] of oldest) delete state.visits[name];
+      }
+      days = state.visits[site] = [];
+    }
+    if (!days.includes(day)) { days.push(day); days.sort((a, b) => b - a); days.length = Math.min(days.length, OWN_DAYS); }
+    if (before || !ownSite(state, site, now)) return false;
+    const p = state.parties[site];
+    if (p && !p.undone) delete state.parties[site];
+    return true;
   }
 
   function actionFor(party) {
@@ -195,7 +235,7 @@
    * Returns the party name when this request makes it cross the threshold, else null. Mutates state.
    */
   function observe(state, {site, party, type, cookie = false, ids = [], now = Date.now()} = {}) {
-    if (!site || !party || related(site, party) || !learnable(party)) return null;
+    if (!site || !party || related(site, party) || !learnable(party) || ownSite(state, party, now)) return null;
     let p = state.parties[party];
     if (!p) {
       if (Object.keys(state.parties).length >= MAX_PARTIES) evict(state);
@@ -252,7 +292,14 @@
     let removed = 0;
     for (const [name, p] of Object.entries(state.parties)) {
       // A party added to NEVER_LEARN after it was learned is forgotten too, learned or not.
-      if (!learnable(name) || (!p.learnedAt && !p.undone && now - p.seen > STALE_DAYS * DAY)) { delete state.parties[name]; removed++; }
+      if (!learnable(name) || (!p.undone && ownSite(state, name, now)) || (!p.learnedAt && !p.undone && now - p.seen > STALE_DAYS * DAY)) {
+        delete state.parties[name]; removed++;
+      }
+    }
+    const since = dayOf(now) - VISIT_DAYS;
+    for (const [site, days] of Object.entries(state.visits || {})) {
+      const kept = Array.isArray(days) ? days.filter((d) => Number.isInteger(d) && d > since) : [];
+      if (kept.length) state.visits[site] = kept; else delete state.visits[site];
     }
     return removed;
   }
@@ -265,8 +312,8 @@
     return true;
   }
 
-  function learned(state) {
-    return Object.entries(state.parties).filter(([party, p]) => p.learnedAt && !p.undone && (p.action === "block" || p.action === "strip") && learnable(party))
+  function learned(state, now = Date.now()) {
+    return Object.entries(state.parties).filter(([party, p]) => p.learnedAt && !p.undone && (p.action === "block" || p.action === "strip") && learnable(party) && !ownSite(state, party, now))
       .map(([party, p]) => ({party, action: p.action, learnedAt: p.learnedAt,
         sites: Object.keys(p.sites).sort(), why: [...new Set(Object.values(p.sites).flatMap((s) => s.why))].sort()}))
       .sort((a, b) => a.party.localeCompare(b.party));
@@ -279,12 +326,12 @@
    * (only a party whose own action is block), and `off` lists sites where it was lifted after breakage. Without it every
    * learned party acts at its own action.
    */
-  function compile(state, {firstId, priority, enforced = null}) {
+  function compile(state, {firstId, priority, enforced = null, now = Date.now()}) {
     if (!Number.isSafeInteger(firstId) || !Number.isSafeInteger(priority)) throw new Error("learner rules need an id and a priority");
     const acting = enforced
-      ? enforced.filter((e) => { const p = state.parties[e.subject]; return p && p.learnedAt && !p.undone && learnable(e.subject); })
+      ? enforced.filter((e) => { const p = state.parties[e.subject]; return p && p.learnedAt && !p.undone && learnable(e.subject) && !ownSite(state, e.subject, now); })
         .map((e) => ({party: e.subject, action: e.tier === "T2" && state.parties[e.subject].action === "block" ? "block" : "strip", off: e.off || []}))
-      : learned(state).map(({party, action}) => ({party, action, off: []}));
+      : learned(state, now).map(({party, action}) => ({party, action, off: []}));
     const groups = new Map();
     for (const {party, action, off} of acting) {
       const entity = entityOf(party);
@@ -307,8 +354,8 @@
     return rules;
   }
 
-  const api = {THRESHOLD, NEVER_LEARN, ENTITIES, SUBRESOURCE_TYPES, createState, validState, identifierLike, queryIdentifiers, cookieIdentifies, cookiesIdentify, hash,
-    related, learnable, observe, prune, undo, learned, compile};
+  const api = {THRESHOLD, OWN_DAYS, VISIT_DAYS, NEVER_LEARN, ENTITIES, SUBRESOURCE_TYPES, createState, validState, identifierLike, queryIdentifiers, cookieIdentifies,
+    cookiesIdentify, hash, related, learnable, ownSite, visit, observe, prune, undo, learned, compile};
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.EGLearner = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
