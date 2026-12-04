@@ -7,7 +7,7 @@
 //   node lab/run.mjs --extension DIR --out r.json   as the privacy evaluation runner's "tracking" profile
 //   node lab/run.mjs --cost-study [--max-rounds N]   page-load cost of Standard against Chrome, to a 5% interval
 //   node lab/run.mjs --real-sites [--sites N]   the real sites in lab/data/real-sites.json, in Chrome and Standard
-//   node lab/run.mjs --adversaries [--profiles N]   public fingerprinting pages (CreepJS): same ID in fresh profiles?
+//   node lab/run.mjs --adversaries [--adversary fppro,browserscan] [--profiles N]   public tracker pages: same ID? bot gate
 //   node lab/run.mjs --behavior        input timing a page can measure, raw and through the macOS input shaper
 //
 // Everything is local: one loopback server plays every website and tracker (real tracker hostnames, so block
@@ -19,7 +19,7 @@ import {startServer} from "./lib/server.mjs";
 import {handleSite, handleFallback, lastHeaders, PUBLISHERS} from "./lib/site.mjs";
 import {openBrowser} from "./lib/browser.mjs";
 import {buildCompanion} from "./lib/companion.mjs";
-import {ADVERSARIES, meetAdversary, reidentified, sectionShifts} from "./lib/adversary.mjs";
+import {ADVERSARIES, botGate, meetAdversary, reidentified, sectionShifts} from "./lib/adversary.mjs";
 import {dnsBlocked} from "./lib/dns.mjs";
 import {fingerprintScore, scorecard} from "./lib/score.mjs";
 import {saveRun, previousSummary, diff, saveStudy, latestStudy, saveReal, latestReal, DEFAULT_DIR} from "./lib/results.mjs";
@@ -59,7 +59,7 @@ const COST_PAGE_HOSTS = ["www.googletagmanager.com", "www.google-analytics.com",
 
 function parseArgs(argv) {
   const o = {configs: Object.keys(CONFIGS), ref: "HEAD", worktree: false, chrome: DEFAULT_CHROME, loads: 20, profiles: 3, maxRounds: 300, runs: DEFAULT_DIR, out: null, configsGiven: false, costStudy: false,
-    report: path.join(CACHE, "report.html"), only: null, extension: null, rerender: false, realSites: false, sites: 0, settle: 6000, adversaries: false, behavior: false};
+    report: path.join(CACHE, "report.html"), only: null, extension: null, rerender: false, realSites: false, sites: 0, settle: 6000, adversaries: false, adversaryNames: null, behavior: false};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], next = () => { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); return argv[++i]; };
     if (a === "--configs") { o.configs = next().split(","); o.configsGiven = true; }
@@ -78,6 +78,7 @@ function parseArgs(argv) {
     else if (a === "--cost-study") o.costStudy = true;
     else if (a === "--real-sites") o.realSites = true;
     else if (a === "--adversaries") o.adversaries = true;
+    else if (a === "--adversary") { o.adversaries = true; o.adversaryNames = next().split(","); }
     else if (a === "--behavior") o.behavior = true;
     else if (a === "--sites") o.sites = Number(next());
     else if (a === "--settle") o.settle = Number(next());
@@ -88,6 +89,7 @@ function parseArgs(argv) {
   if ((o.costStudy || o.realSites) && !o.configsGiven) o.configs = ["chrome", "standard"];
   if (o.adversaries && !o.configsGiven) o.configs = ["chrome", "standard", "shield"];
   for (const c of o.configs) if (!CONFIGS[c]) throw new Error(`unknown configuration ${c}; choose from ${Object.keys(CONFIGS).join(", ")}`);
+  for (const n of o.adversaryNames || []) if (!ADVERSARIES[n]) throw new Error(`unknown adversary ${n}; choose from ${Object.keys(ADVERSARIES).join(", ")}`);
   return o;
 }
 
@@ -243,21 +245,27 @@ async function runRealSites(options, extension, source, log) {
 }
 
 /**
- * Each public fingerprinting page, in fresh profiles of each configuration: whether it gave every profile the same ID
- * (clearing everything did not make the visitor new) and what it caught. Records go to the private runs folder.
+ * Each public tracker page, in fresh profiles of each configuration: whether it gave every profile the same ID (clearing
+ * everything did not make the visitor new), what it caught, and the anonymity gate (botGate): no configuration may look
+ * less like an honest browser than plain Chrome. Pages run side by side, each one's profiles in turn. Records go to the
+ * private runs folder; the run exits 2 when the gate fails.
  */
 async function runAdversaries(options, extension, log) {
+  const names = options.adversaryNames || Object.keys(ADVERSARIES);
+  const configs = options.configs.includes("chrome") ? options.configs : ["chrome", ...options.configs];
   const record = {schema: 1, started: new Date().toISOString(), profiles: options.profiles, results: {}};
-  for (const name of Object.keys(ADVERSARIES)) {
+  await Promise.all(names.map(async (name) => {
     record.results[name] = {};
-    for (const config of options.configs) {
+    for (const config of configs) {
       const cfg = CONFIGS[config], loads = [];
       for (let i = 0; i < options.profiles; i++) {
         loads.push(await meetAdversary({chrome: options.chrome, cacheDir: CACHE, name, extension: cfg.level ? extension : null, level: cfg.level, shield: Boolean(cfg.shield), blend: Boolean(cfg.blend)}));
       }
       const verdict = reidentified(loads);
       record.results[name][config] = {...verdict, each: loads};
-      log(`${name} ${config}: ${verdict.same ? "same ID in every fresh profile" : `${verdict.ids} IDs in ${verdict.loads} fresh profiles`}; lies ${loads.map((l) => l.lies ?? "?").join("/")}; headless ${loads.map((l) => l.headless ?? "?").join("/")}`);
+      const said = loads.map((l) => l.error ? "error" : JSON.stringify(ADVERSARIES[name].signals(l))).join(" / ");
+      const ids = verdict.ids ? (verdict.same ? "same ID in every fresh profile" : `${verdict.ids} IDs in ${verdict.profiles} fresh profiles`) : "no ID";
+      log(`${name} ${config}: ${ids}; ${said}`);
     }
     const byConfig = Object.fromEntries(Object.entries(record.results[name]).map(([config, r]) => [config, r.each]));
     const shifts = sectionShifts(byConfig);
@@ -268,12 +276,15 @@ async function runAdversaries(options, extension, log) {
             `${r.changed.length ? ` (${r.changed.length} not Chrome's: ${r.changed.join(", ")})` : ""}; ${r.varies.length} vary${r.varies.length ? `: ${r.varies.join(", ")}` : ""}`);
       }
     }
-  }
+  }));
+  record.gate = botGate(record.results);
+  log(record.gate.passed ? "gate: no configuration looks less honest than Chrome" : `gate FAILED: ${JSON.stringify(record.gate.failures)}`);
+  if (record.gate.skipped.length) log(`gate: no Chrome baseline from ${record.gate.skipped.join(", ")}`);
   const file = path.join(options.runs, "runs", `${record.started.replace(/[:.]/g, "-")}.adversary.json`);
   fs.mkdirSync(path.dirname(file), {recursive: true});
   fs.writeFileSync(file, JSON.stringify(record, null, 1), {mode: 0o600});
   log(`saved ${file}`);
-  return 0;
+  return record.gate.passed ? 0 : 2;
 }
 
 async function main() {
