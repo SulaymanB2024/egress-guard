@@ -515,7 +515,7 @@ test("the referrer baseline is built once and shared by the privacy rules and ca
 
 test("Standard strips cookies from every third party's images, pings, scripts and XHR, never frames or functional hosts", () => {
   const {cookies} = dnr.compilePrivacy({trackerDomains: ["tracker.example"]});
-  const wide = cookies.filter((rule) => !rule.condition.requestDomains);
+  const wide = cookies.filter((rule) => !rule.condition.requestDomains && rule.action.requestHeaders);
   assert.equal(wide.length, 1, "one rule covers unlisted third parties");
   const [rule] = wide;
   assert.equal(rule.condition.domainType, "thirdParty");
@@ -526,4 +526,15 @@ test("Standard strips cookies from every third party's images, pings, scripts an
   assert.ok(rule.action.responseHeaders.some((h) => h.header === "set-cookie" && h.operation === "remove"));
   assert.ok(rule.priority < dnr.PRIORITY.relax, "Relaxed lifts it");
   assert.equal(new Set(cookies.map((r) => r.id)).size, cookies.length);
+});
+
+test("third-party responses lose Strict-Transport-Security; a site's own HSTS stays", () => {
+  const {cookies} = dnr.compilePrivacy();
+  const hsts = cookies.filter((rule) => rule.action.responseHeaders?.some((h) => h.header === "strict-transport-security"));
+  assert.equal(hsts.length, 1);
+  assert.deepEqual(hsts[0].action.responseHeaders, [{header: "strict-transport-security", operation: "remove"}]);
+  assert.equal(hsts[0].condition.domainType, "thirdParty");
+  assert.ok(!hsts[0].condition.resourceTypes.includes("main_frame"), "top-level HSTS is the site's own");
+  assert.ok(hsts[0].condition.resourceTypes.includes("image") && hsts[0].condition.resourceTypes.includes("sub_frame"));
+  assert.ok(dnr.FUNCTIONAL_HOSTS.every((h) => hsts[0].condition.excludedRequestDomains.includes(h)));
 });
