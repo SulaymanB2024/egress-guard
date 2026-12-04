@@ -5,7 +5,8 @@
   // A dated, included benchmark, not an estimate of this profile's traffic.
   // lab/lib/report.mjs realLead(latestReal(DEFAULT_DIR)): 2026-12-04T20:00:46.286Z-609ee90.
   // Only the aggregate from the paired real-site run is included; no hosts, paths or identifiers.
-  const LAB_SNAPSHOT = Object.freeze({date: "Dec 4, 2026", loaded: 34, attempted: 60, standard: 25, chrome: 28, source: "609ee90"});
+  const LAB_SNAPSHOT = Object.freeze({date: "Dec 4, 2026", loaded: 34, attempted: 60, standard: 25, chrome: 28,
+    previousStandard: 29, source: "609ee90"});
   // Read existing, bounded worker stores. No report-side measurement, new browsing records or worker messages.
   const REPORT_KEYS = ["egressGuardWeek", "egressGuardLearner", "egressGuardLearning"];
   const CONTEXT_KEY = "egressGuardReportContext";
@@ -98,6 +99,8 @@
     $("lab-scope").textContent = `Real-site lab test · ${lab.date}`;
     $("lab-receivers").textContent = `${fmt(lab.standard)} vs ${fmt(lab.chrome)} third parties`;
     $("lab-note").textContent = `Received an identifier in Standard vs plain Chrome. ${lab.loaded} of ${lab.attempted} test sites loaded in both modes. Includes allowed functional services.`;
+    $("lab-change").hidden = false;
+    $("lab-change").textContent = `Previous Standard build: ${fmt(lab.previousStandard)} → ${fmt(lab.standard)} on those same sites.`;
     $("lab-source").hidden = false;
     $("lab-source").textContent = `Included lab run · ${lab.source} · not this profile`;
     putCount("learned-active", learning && learning.active);
