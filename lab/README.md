@@ -19,6 +19,7 @@ configuration in disposable headless Chrome profiles, saves the run, compares it
 | `--extension DIR` | Use an unpacked build you already have |
 | `--only hsts` | Run only the tracking cases whose id starts with this |
 | `--loads 20` | Page loads for the score card's cost column (default 20) |
+| `--real-sites` | The real-site sample in Chrome and Standard; `--sites N` takes the first N, `--settle MS` the wait after load (6000) |
 | `--profiles 3` | Fresh profiles per configuration for the linkability grid (default 3, at least 2) |
 | `--cost-study` | Instead of a run: Standard's page-load cost against Chrome as an interleaved study to a 5% interval, with a main-thread trace |
 | `--max-rounds 300` | Round limit for the cost study |
@@ -69,6 +70,16 @@ unlisted one, or both. The tracker itself is the judge: a case is tracked when t
 first visit comes back on a later one, or when the data it wanted arrives. A visit ends only once every request the
 page sent has had its response (at most 5 s), so a beacon or keepalive fetch the tracker hears after the page is done
 still counts.
+
+**Real sites.** `--real-sites` loads each home page in `data/real-sites.json` (a fixed sample, dated) once in plain
+Chrome and once in Standard, each in a fresh headless profile deleted as soon as the site is done, and records every
+request the page, its frames and its workers attempt over CDP: host, type, whether the extension blocked it, whether
+this Mac's DNS filter or proxy stopped it (counted apart, never as the extension's work) and whether it carried an
+identifier (the extension's own tests). Chrome runs as itself; sites that refuse headless browsers are listed, not
+worked around. The report counts third-party hosts reached and those receiving identifiers, hosts on an independent
+reference list (HaGeZi Pro++ and Threat Intelligence Feeds as cached by this Mac), unlisted parties still receiving
+identifiers in Standard (learner candidates) and retry loops. The run stops if free disk falls under 3 GB. Records
+keep host names and counts only, in the private runs folder.
 
 **Cost.** Median load time, requests sent and requests blocked on a page with ten common trackers. `--cost-study`
 measures it properly: Chrome and Standard open side by side, loads alternate order every round, and sampling stops

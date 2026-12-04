@@ -175,7 +175,7 @@ export function mainThreadWork(events, url) {
   return Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, Math.round(v * 10) / 10]).sort((a, b) => b[1] - a[1]));
 }
 
-async function setUpCompanion(browser, extension, level, sites) {
+export async function setUpCompanion(browser, extension, level, sites) {
   const {cdp, evaluate} = browser;
   const loaded = await cdp("Extensions.loadUnpacked", {path: extension});
   let worker = await attachWorker(cdp, loaded.id, {tries: 150});
