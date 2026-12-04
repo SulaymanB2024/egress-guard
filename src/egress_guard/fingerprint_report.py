@@ -109,6 +109,7 @@ def summarize_fingerprint(native):
                 or set(item["unchanged_from_baseline_contexts"]) - set(descriptor["contexts"])
                 or item["samples"] != item["status_counts"].get("MEASURED", 0)
                 or (not item["lattice_complete"] and item["persistence"] == "STABLE")
+                or (item["status"] == "PARTIAL" and (item["persistence"] == "STABLE" or item["cross_profile"] == "STABLE"))
                 or (conf["profiles_per_arm"] < 2 and item["cross_profile"] == "STABLE")):
             raise ValueError("Inconsistent fingerprint assessment")
         timing = probe.get("timing_ms", {})
