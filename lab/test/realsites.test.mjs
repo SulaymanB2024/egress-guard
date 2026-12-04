@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {outcome, byHost, realSummary, referenceLists, queryNames, cookieNames, redactPath, SAMPLE} from "../lib/realsites.mjs";
+import {outcome, byHost, realSummary, referenceLists, queryNames, cookieNames, redactPath, refusal, SAMPLE} from "../lib/realsites.mjs";
 import {realSection, realLead} from "../lib/report.mjs";
 
 test("the sample is dated, about sixty sites, each a home page with a category", () => {
@@ -127,4 +127,14 @@ test("the report's real-sites section shows the record, and says how to make one
   assert.match(html, /Each of 3 home pages/);
   assert.match(realSection({...record, sample: {date: "2026-12-04", sites: 60}, stopped: "free disk space fell to 2.4 GB"}), /The first 3 of 60 home pages .* \(the run stopped there: free disk space fell to 2\.4 GB\); 2 loaded in both/);
   assert.match(realSection(null), /node lab\/run\.mjs --real-sites/);
+});
+
+test("a page that never arrived is refused, not counted as a page with no third parties", () => {
+  assert.equal(refusal({status: null, responded: false, error: "net::ERR_TIMED_OUT"}, "www.shop.example"), "the page did not load (net::ERR_TIMED_OUT)");
+  assert.equal(refusal({status: null, responded: false, error: "net::ERR_BLOCKED_BY_CLIENT"}, ""), "the page did not load (net::ERR_BLOCKED_BY_CLIENT)");
+  assert.equal(refusal(undefined, ""), "the page did not load");
+  assert.equal(refusal({status: 403, responded: true, error: null}, "Shop"), "HTTP 403");
+  assert.equal(refusal({status: 200, responded: true, error: null}, "Just a moment..."), "a bot challenge");
+  // A page that answered and later lost a connection still loaded.
+  assert.equal(refusal({status: 200, responded: true, error: "net::ERR_ABORTED"}, "Shop"), null);
 });
