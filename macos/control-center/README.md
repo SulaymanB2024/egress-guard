@@ -33,6 +33,9 @@ counts stay null; DNS totals do not identify apps or prove a proxy decision was
 stopped. Rule changes use the existing authenticated, CSRF-scoped action endpoint
 after explicit UI confirmation.
 
+`input_shaper.py` backs Diagnostics → Input shaping: it turns the opt-in [input shaper](../input-shaper/README.md)
+on (control file plus a per-user LaunchAgent) and off (agent unloaded and removed), and reads its status line.
+
 Next consolidation boundary: extract the loopback admission, challenge/session
 and bounded request decoding into one shared transport module, with separate
 route adapters for the wheel and this runtime. Keep runtime-specific policy,

@@ -26,6 +26,7 @@ configuration in disposable headless Chrome profiles, saves the run, compares it
 | `--max-rounds 300` | Round limit for the cost study |
 | `--rerender` | Rebuild the report from the latest saved run |
 | `--runs DIR` | Where runs are kept (default below) |
+| `--behavior` | Input timing a page can measure (pointer rate, wheel steps, key dwell and flight), raw and through the macOS input shaper |
 | `--out FILE` | Also write the run as a native report for the privacy evaluation runner (a new file) |
 
 `LAB_TRACE=1` prints every request the local server answers.
@@ -85,6 +86,17 @@ section (Navigator, Screen, Canvas 2d, Fonts and 19 more); the run sorts them pe
 between fresh profiles and sections that stay stable, and names the stable ones that are not stock Chrome's. With one
 person behind the browser a stable section links visits whether or not it matches stock Chrome, so the count to drive
 down is the stable one.
+
+**Behaviour.** `--behavior` replays one fixed session (a 1000 Hz mouse reaching and clicking a target, two trackpad
+swipes with inertia and sideways drift, a typed phrase) into `behavior/page.html`, through the DevTools Input domain
+with each event's own timestamp, so the page sees the recorded spacing. The shaped arm first runs the same session
+through the input shaper's schedule (`macos/input-shaper`, `egress-input-shaper simulate`) and replays what it would
+post. The page reports the effective pointer rate and tick jitter, wheel-step entropy and drift, key dwell and
+flight, and checks that must hold with the shaper on: every event trusted, no `input` before its `keydown`, no
+`keyup` before its `keydown`, clicks inside the target, and `scrollY` moving by the summed wheel deltas. Headless
+Chrome gets no real HID input, so the event tap itself is checked by hand with the same page (see
+`macos/input-shaper/README.md`). The shaper adds no page code, so CreepJS's headless and stealth scores cannot move
+in the lab; the manual check confirms them in the owner's own Chrome.
 
 **Real sites.** `--real-sites` loads each home page in `data/real-sites.json` (a fixed sample, dated) once in plain
 Chrome and once in Standard, each in a fresh headless profile deleted as soon as the site is done, and records every
