@@ -50,6 +50,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         for day, m in bc.rollup(db).items():
             print(f"browser rollup {day}: " + ", ".join(f"{k.split('.', 1)[1]} {v:g}" for k, v in sorted(m.items()) if v), flush=True)
+        if argv == ["--rollup-only"]:
+            # Preserve aggregate readback, and never change the installed feeds
+            # while ML work is frozen by the deterministic-stack gate.
+            print("browser model: frozen (rollups only)", flush=True)
+            return 0
         trained = train()
         result = bc.publish(db)
         print(f"browser feeds: T1 {result['T1']}, T2 {result['T2']} published; {result['held']} held in shadow, "

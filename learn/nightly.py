@@ -11,13 +11,14 @@ import sys
 import time
 import traceback
 
-from learn.health import RunHealth
+from learn.health import RunHealth, UNAVAILABLE, PARTIAL
 
 STEPS = (
+    "learn.retention",       # expire private evidence before any report reads it
     "learn.record_labels",   # label history (required)
     "learn.metrics",         # weekly numbers and the report (labels-and-evaluation workstream)
-    "learn.domain_nightly",  # domain risk scoring and feed publication (domain-risk workstream)
-    "learn.browser_nightly", # browser telemetry rollups and compiled rules (browser workstream)
+    "learn.domain_nightly",  # frozen: no training, no predicted-feed publication
+    "learn.browser_nightly", # rollups only while the model pipeline is frozen
     "learn.exposure",        # what trackers got from this Mac yesterday (exposure lane)
     "learn.id_nightly",      # differential crawl of a rotating site slice, scored against the identifier model (learning lane)
 )
@@ -30,20 +31,30 @@ def main(argv: list[str] | None = None) -> int:
         started = time.monotonic()
         health.start(name)
         error_type = None
+        status = None
         try:
-            module = importlib.import_module(name)
-            code = module.main([])
+            if name == "learn.domain_nightly":
+                code, status = 0, "frozen"
+            else:
+                module = importlib.import_module(name)
+                code = module.main(["--rollup-only"] if name == "learn.browser_nightly" else [])
+                if name == "learn.browser_nightly" and code == 0:
+                    status = "frozen"
+                if name in {"learn.id_nightly", "learn.retention"}:
+                    status = {UNAVAILABLE: "unavailable", PARTIAL: "partial"}.get(code)
             if type(code) is not int:
                 raise TypeError("Nightly steps must return an integer exit code")
         except Exception as exc:  # one step's failure is reported, the rest still run
             error_type = type(exc).__name__
-            traceback.print_exc()
+            # Exception details can contain owner browsing addresses or request
+            # payloads. They must not escape the private evidence boundary.
+            print(f"learning step error ({error_type})", flush=True)
             code = 1
         except SystemExit as exc:
             code = exc.code if type(exc.code) is int else 1
             error_type = "SystemExit" if code else None
-        health.finish(name, code, error_type)
-        print(f"-- {name}: {'ok' if not code else f'failed ({code})'} in {time.monotonic() - started:.1f}s", flush=True)
+        health.finish(name, code, error_type, status=status)
+        print(f"-- {name}: {status or ('ok' if not code else f'failed ({code})')} in {time.monotonic() - started:.1f}s", flush=True)
     return int(health.complete())
 
 
