@@ -30,6 +30,8 @@
     "irclickid", "irgwc", "ndclid", "tblci", "dicbo", "obOrigUrl", "rb_clickid", "wickedid", "_branch_match_id", "_branch_referrer",
     "mibextid", "fb_action_ids", "fb_action_types", "fb_ref", "fb_source", "action_object_map", "action_type_map", "action_ref_map",
     "__tn__", "__cft__[0]", "__xts__[0]",
+    // OpenAI Ads landing attribution: https://developers.openai.com/ads/measurement-pixel
+    "oppref",
     // Email platforms' subscriber and campaign ids (they identify the reader on the landing page). Not the ones that
     // double as the recipient's credential on preference and unsubscribe pages (ConvertKit ck_subscriber_id, MailerLite
     // ml_subscriber(_hash), Eloqua elq / elqTrackId): those are in KEPT.
@@ -188,11 +190,14 @@
     try { url = new URL(href); } catch { return {url: href, removed: []}; }
     if (url.protocol !== "http:" && url.protocol !== "https:") return {url: href, removed: []};
     if (excluded(url.hostname) || preservedUrl(url)) return {url: href, removed: []};
+    // A URL with no possible removal does not need the imported-policy index.
+    if (url.search.length <= 1 && !PATH_RULES.some(rule =>
+      covers(lower(url.hostname), rule.domains) && rule.pattern.test(url.pathname))) return {url: href, removed: []};
     if (data && (data.generated === true ? !policy || !policy.prepare(data) || data.disabled :
       data.schema !== 1 || data.generated !== false || data.available !== false)) return {url: href, removed: []};
-    const names = namesFor(url.hostname, data);
     const removed = [];
     if (url.search.length > 1) {
+      const names = namesFor(url.hostname, data);
       const kept = [];
       for (const part of url.search.slice(1).split("&")) {
         if (!part) { kept.push(part); continue; }
