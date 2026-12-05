@@ -872,7 +872,7 @@
     $("learning-count").textContent = fmt(parties.length + decorations.length + cookies.length + urls.length + collectors.length);
     const c = learning.counts || {shadow: 0, active: 0, demoted: 0};
     const parts = [c.active ? `${fmt(c.active)} in effect` : null, c.shadow ? `${fmt(c.shadow)} on trial` : null,
-      c.demoted ? `${fmt(c.demoted)} rolled back after a page broke` : null, c.undone ? `${fmt(c.undone)} allowed by you` : null].filter(Boolean);
+      c.demoted ? `${fmt(c.demoted)} rolled back` : null, c.undone ? `${fmt(c.undone)} allowed by you` : null].filter(Boolean);
     const tiers = $("learning-tiers");
     const [word, kind] = learning.on !== true ? ["Off", "neutral"] : c.active ? ["Learning", "protected"] : ["Watching", "neutral"];
     tiers.dataset.state = kind;
@@ -896,9 +896,12 @@
         [["Allow", () => act({type: "learned-undo", kind: "cookie", subject: x.name}), `Keep the ${x.name} cookie and never learn it again`]])),
       ...urls.map((x) => row({host: x.subject, line2: `${status(x, x.tier === "T2" ? "Blocked" : "Cookies removed")} · address flagged by the offline classifier`},
         [["Allow", () => act({type: "learned-undo", kind: "url", subject: x.subject}), `Stop acting on ${x.subject}`]])),
-      ...collectors.map((x) => row({host: x.host, path: x.path,
-        line2: `${status(x, x.kind === "collector-body" ? "Report blocked" : "Identifier removed")} · on ${x.site}`},
-        [["Allow", () => act({type: "learned-undo", kind: x.kind, subject: x.subject}), `Allow reporting at ${x.host}${x.path} on ${x.site}`]])),
+      ...collectors.map((x) => {
+        const label = x.state === "allowed" ? "Allowed by you" : x.mixed ? "Stopped after mixed use" : x.off ? "Lifted after site repair" :
+          status(x, x.kind === "collector-body" ? "Report blocked" : "Identifier removed");
+        return row({host: x.host, path: x.path, line2: `${label} · ${x.site}`},
+          [["Allow", () => act({type: "learned-undo", kind: x.kind, subject: x.subject}), `Allow reporting at ${x.host}${x.path} on ${x.site}`]]);
+      }),
     ];
     $("learned").replaceChildren(...rows);
   }

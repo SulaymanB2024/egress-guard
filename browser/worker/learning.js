@@ -7,7 +7,7 @@
   "use strict";
 
   /** @param {object} deps chrome; hosts (core/hosts.js); sync(), recompiles the browser policy (only called later, never during create). */
-  function create({chrome: C, hosts, sync}) {
+  function create({chrome: C, hosts, sync, cleanCookie = null}) {
     // ---- learning layer (docs/learning-system.md) -----------------------------------------------------------------
     // webRequest is read-only in MV3: the worker watches what Chrome actually sends and learns from it in the background.
     // Observed with onSendHeaders and onErrorOccurred and no extra info, so Chrome hands the worker only the URL, type and
@@ -187,6 +187,12 @@
       C.cookies.getAll({domain: site}).then((jar) => {
         for (const c of jar.slice(0, 200)) {
           if (c.partitionKey || siteOfHost(c.domain.replace(/^\./, "")) !== site) continue;
+          // Known tracking cookies can predate the current companion session.
+          // Reuse the already-scoped jar read and the existing cookie-cleaning
+          // policy (including site repair). No additional per-request reads.
+          if (cleanCookie && !c.httpOnly && root.EGCookies?.classify(c.name, c.domain)) {
+            cleanCookie(c).catch(() => {});
+          }
           fpApi.noteCookie(fpMemory, {site, name: c.name, value: c.value, domain: c.domain, httpOnly: c.httpOnly});
         }
       }, () => {});

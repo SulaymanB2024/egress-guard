@@ -442,6 +442,17 @@ test("popup: Learning shows decisions on trial and in effect, and this week's pr
   assert.match(empty.text("learning-tiers"), /on trial for a week/);
 });
 
+test("popup labels mixed-use vetoes and site-local repairs accurately", async () => {
+  const base = {kind:"collector", subject:"https://report.example/collect get image ?vid @site.example", host:"report.example", path:"/collect", site:"site.example", state:"acting", tier:"T1", off:0};
+  const p = await popupWith({...STATE, learning:{on:true, counts:{shadow:0,active:1,demoted:1,undone:0}, collectors:[
+    {...base, state:"stopped", tier:"T0", mixed:true},
+    {...base, host:"other.example", off:1},
+  ]}},undefined,{chrome:true});
+  assert.match(p.text("learned"), /Stopped after mixed use · site\.example/);
+  assert.match(p.text("learned"), /Lifted after site repair · site\.example/);
+  assert.doesNotMatch(p.text("learned"), /after a page broke/);
+});
+
 test("popup reports failed or pending built-in CSS instead of calling the page protected", async () => {
   for (const generic of [{available: true, on: false, error: "scripting unavailable"}, {available: true, on: false, pending: true}]) {
     const p = await popupWith({...STATE, generic: true}, {site: STATE.site, paused: false, hidden: 0, shown: 0, protectedRules: [], overbroadRules: [], generic});
