@@ -74,7 +74,7 @@ export function pickDetail(links, home, category) {
 }
 
 function args(argv) {
-  const opt = {phase: "before", chrome: DEFAULT_CHROME, out: null, extension: null, candidate: null, first: 1, last: sample.sites.length, settle: 4500, jobs: 1, retry: false, priority: []};
+  const opt = {phase: "before", chrome: DEFAULT_CHROME, out: null, extension: null, candidate: null, first: 1, last: sample.sites.length, settle: 4500, jobs: 1, retry: false, priority: [], onlySites: null};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--retry") { opt.retry = true; continue; }
@@ -82,10 +82,12 @@ function args(argv) {
     if (["--out", "--extension", "--candidate", "--chrome", "--phase"].includes(a)) opt[a.slice(2)] = v;
     else if (["--first", "--last", "--settle", "--jobs"].includes(a)) opt[a.slice(2)] = Number(v);
     else if (a === "--priority") opt.priority = v.split(",").map(Number);
+    else if (a === "--only-sites") opt.onlySites = v.split(",").map(Number);
     else throw new Error(`unknown option ${a}`);
   }
   if (!opt.out || !opt.extension || !["before", "after"].includes(opt.phase) || !Number.isInteger(opt.first) || !Number.isInteger(opt.last) || opt.first < 1 || opt.last > sample.sites.length || opt.first > opt.last || !(opt.settle >= 1000 && opt.settle <= 15000) || ![1,2].includes(opt.jobs)) throw new Error("need --out DIR --extension DIR/chrome [--phase before|after] [--first N --last N] [--jobs 1|2] [--retry]");
   if (opt.priority.some(i => !Number.isInteger(i) || i < opt.first || i > opt.last)) throw new Error("priority site numbers must be in the selected range");
+  if (opt.onlySites && opt.onlySites.some(i => !Number.isInteger(i) || i < opt.first || i > opt.last)) throw new Error("only-site numbers must be in the selected range");
   opt.out = path.resolve(opt.out); opt.extension = path.resolve(opt.extension);
   if (!fs.existsSync(path.join(opt.extension, "manifest.json"))) throw new Error("extension needs an unpacked Chrome build");
   if (opt.candidate) {
@@ -102,7 +104,7 @@ export function writeTable(out, record) {
   const rows = [];
   const fields = ["status", "ads", "placeholders", "overlays", "text", "composed_text", "main_text", "nav", "search", "sign_in", "cart", "bottom"];
   const safe = v => String(v ?? "").replace(/[\t\r\n]/g, " ");
-  rows.push(["site", "page", "url", "control_basis", ...arms.flatMap(a => fields.map(f => `${a}_${f}`)), "content_check", "visual_review"].join("\t"));
+  rows.push(["site", "page", "url", "control_basis", "after_artifact", ...arms.flatMap(a => fields.map(f => `${a}_${f}`)), "content_check", "visual_review"].join("\t"));
   for (const s of record.sites) for (const type of ["home", "detail"]) {
     const p = s[type];
     const {basis, metrics} = comparison(p.configs);
@@ -116,7 +118,7 @@ export function writeTable(out, record) {
       return [c.visualIssue || (policyPending ? "cosmetic policy pending" : d.bottomReached ? "ok" : "scroll incomplete"), d.ad, d.placeholder, d.overlay, t.text, t.composedText, t.mainText, t.nav, t.search, t.signIn, t.cart, d.bottomReached ? "yes" : "no"];
     });
     const review = arms.flatMap(a => (p.configs[a]?.reviewNotes || []).map(n => `${a}: ${n}`)).join("; ");
-    rows.push([new URL(s.home.url).hostname, type, p.url || "", basis, ...data, contentCheck(p.configs), review].map(safe).join("\t"));
+    rows.push([new URL(s.home.url).hostname, type, p.url || "", basis, p.configs["standard-after"] ? p.configs["standard-after"].buildId || record.builds.after?.buildId : "", ...data, contentCheck(p.configs), review].map(safe).join("\t"));
   }
   fs.writeFileSync(path.join(out, "per-page.tsv"), rows.join("\n") + "\n", {mode: 0o600});
   const report = path.join(out, "audit.json"), tmp = `${report}.tmp`;
@@ -277,7 +279,8 @@ async function run() {
     if (opt.candidate && !await visit(i, s, "detail", "standard-after")) return false;
     return true;
   };
-  const order = [...new Set([...opt.priority, ...Array.from({length: opt.last - opt.first + 1}, (_,i) => opt.first + i)])].map(i=>i-1);
+  const order = [...new Set([...opt.priority, ...(opt.onlySites || Array.from({length: opt.last - opt.first + 1}, (_,i) => opt.first + i))])]
+    .filter(i => !opt.onlySites || opt.onlySites.includes(i)).map(i=>i-1);
   let next = 0;
   // Site configurations remain sequential to keep their conditions similar.
   // Async-local inspection state keeps optional independent sites isolated.
