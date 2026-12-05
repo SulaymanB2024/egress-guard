@@ -110,7 +110,7 @@ function contentCheck(configs) {
 }
 export function writeTable(out, record) {
   const rows = [];
-  const fields = ["status", "ads", "placeholders", "overlays", "placement_ads", "placement_gaps", "placement_overlays", "text", "composed_text", "main_text", "nav", "search", "sign_in", "cart", "bottom"];
+  const fields = ["status", "ads", "placeholders", "overlays", "placement_ads", "placement_gaps", "placement_overlays", "text", "composed_text", "main_text", "nav", "search", "sign_in", "cart", "bottom", "dismissed_prompt"];
   const safe = v => String(v ?? "").replace(/[\t\r\n]/g, " ");
   rows.push(["site", "page", "url", "control_basis", "after_artifact", "round1_comparable", "round1_status", "matched_sample", ...arms.flatMap(a => fields.map(f => `${a}_${f}`)), "content_check", "visual_review"].join("\t"));
   for (const s of record.sites) for (const type of ["home", "detail"]) {
@@ -123,7 +123,7 @@ export function writeTable(out, record) {
       if (bad) return [bad, ...Array(fields.length - 1).fill("")];
       const d = c.audit, t = metrics[i];
       const policyPending = d.settledPolicy?.observed && (!d.settledPolicy.ready || d.settledPolicy.pending);
-      return [c.visualIssue || (policyPending ? "cosmetic policy pending" : d.bottomReached ? "ok" : d.sampleComplete ? `sampled ${d.screenLimit} screens` : "scroll incomplete"), d.ad, d.placeholder, d.overlay, d.placements?.ad, d.placements?.placeholder, d.placements?.overlay, t.text, t.composedText, t.mainText, t.nav, t.search, t.signIn, t.cart, d.bottomReached ? "yes" : "no"];
+      return [c.visualIssue || (policyPending ? "cosmetic policy pending" : d.bottomReached ? "ok" : d.sampleComplete ? `sampled ${d.screenLimit} screens` : "scroll incomplete"), d.ad, d.placeholder, d.overlay, d.placements?.ad, d.placements?.placeholder, d.placements?.overlay, t.text, t.composedText, t.mainText, t.nav, t.search, t.signIn, t.cart, d.bottomReached ? "yes" : "no", d.consent || ""];
     });
     const review = arms.flatMap(a => (p.configs[a]?.reviewNotes || []).map(n => `${a}: ${n}`)).join("; ");
     rows.push([new URL(s.home.url).hostname, type, p.url || "", basis, p.configs["standard-after"] && !p.configs["standard-after"].excluded ? p.configs["standard-after"].buildId || record.builds.after?.buildId : "", p.priorComparable == null ? "" : p.priorComparable ? "yes" : "no", p.priorStatus?.join(" / ") || "", matchedSample(p.configs) ? "yes" : "no", ...data, contentCheck(p.configs), review].map(safe).join("\t"));
@@ -227,7 +227,7 @@ export async function inspectPage(browser, page, failures, ref, shotBase, discov
       } else cosmeticOff = {unavailable: "Cosmetic switch did not settle"};
     } catch { cosmeticOff = {unavailable: "Cosmetic switch diagnostic unavailable"}; }
   }
-  return {...summary, top, bottom, settledTop, bottomReached, sampleComplete, screenLimit: screens, scrolls, detail, initialPolicy, settledPolicy, cosmeticOff, consent: consentActions.map(c => c.label).join(", ") || null};
+  return {...summary, top, bottom, settledTop, bottomReached, sampleComplete, screenLimit: screens, scrolls, detail, initialPolicy, settledPolicy, cosmeticOff, consent: consentActions.map(c => `${c.kind}: ${c.label}`).join(", ") || null};
 }
 
 async function run() {
@@ -280,7 +280,7 @@ async function run() {
     else if (prior.priorComparable === true) p.priorStatus = arms.map(()=>"ok");
     else if (prior.priorComparable === false) p.priorStatus = ["Round-one comparison incomplete; original artifact archived"];
   }
-  record.measurementNote = `Normal headless Chrome, ${opt.warmArms ? "separate warm disposable profiles per arm, with a single active page" : "fresh test profile per site/arm, reused for home/detail"}. Up to ${opt.screens} viewport positions scanned; retained page candidates and independently marked placements. Only visible, explicit reject/necessary-only cookie controls and already-applied GPC acknowledgements can be clicked. ${opt.skipRefused ? "All-arm prior HTTP/access refusals retained as excluded rows." : "All listed URLs attempted."}`;
+  record.measurementNote = `Normal headless Chrome, ${opt.warmArms ? "separate warm disposable profiles per arm, with a single active page" : "fresh test profile per site/arm, reused for home/detail"}. Up to ${opt.screens} viewport positions scanned; retained page candidates and independently marked placements. Visible reject/necessary-only cookie controls, already-applied GPC acknowledgements and the optional Rotten Tomatoes app promotion can be dismissed through their explicit controls; initial screenshots retain these prompts. ${opt.skipRefused ? "All-arm prior HTTP/access refusals retained as excluded rows." : "All listed URLs attempted."}`;
   delete record.stopped;
   const registerBuild = (arm, dir) => {
     const buildId = JSON.parse(fs.readFileSync(path.join(dir, "rules", "build.json"), "utf8")).build;

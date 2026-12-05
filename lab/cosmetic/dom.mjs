@@ -21,7 +21,8 @@ export function detailLinks() {
 }
 
 // The same privacy choice as Standard, through the site's visible consent UI.
-// Only an explicit reject/necessary-only button in a cookie dialog qualifies.
+// Explicit rejection, an applied GPC acknowledgement, or the measured
+// optional publisher app promotion qualify only through visible controls.
 // Never accept optional cookies, change stored consent directly, or act on an
 // account, payment, verification, or subscription prompt.
 export function rejectConsent() {
@@ -30,27 +31,29 @@ export function rejectConsent() {
   const panels = new Set(document.querySelectorAll(dialog));
   const gpcApplied = message => /\b(?:GPC|Global Privacy Control) (?:detected|signal)\b/i.test(message) && /(?:automatically applied|already applied|preference has been honored)/i.test(message) && /opt(?:ed)?[- ]out/i.test(message);
   const close = /^(?:close|dismiss|[×✕x])$/i;
+  const rtApp = message => /(?:^|\.)rottentomatoes\.com$/i.test(document.location?.hostname || "") &&
+    /Bring Rotten Tomatoes with You\s*&\s*Discover Something Fresh/i.test(message) && /Use the RT app on your phone to read reviews, see scores, and build watchlists anywhere\./i.test(message);
   // This acknowledgement is sometimes a publisher div without dialog ARIA.
   // Find only a short visible panel containing the explicit applied notice.
   for (const button of document.querySelectorAll('button,[role="button"]')) if (close.test((button.innerText || button.getAttribute("aria-label") || "").trim())) {
     for (let p = button.parentElement, depth = 0; p && depth < 5; p = p.parentElement, depth++) {
       const message = p.innerText || "";
       if (p === document.body || p === document.documentElement || message.length > 2600) break;
-      if (gpcApplied(message)) { panels.add(p); break; }
+      if (gpcApplied(message) || rtApp(message)) { panels.add(p); break; }
     }
   }
   for (const panel of panels) {
     const message = (panel.innerText || "").slice(0, 4000);
     // The Conde Nast GPC notice acknowledges an already applied opt-out.
     // Its explicit Close control is an acknowledgement, with no consent grant.
-    const acknowledged = gpcApplied(message);
-    if (!panel.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}) || (!acknowledged && !/\b(?:cookie|cookies)\b/i.test(message))) continue;
+    const acknowledged = gpcApplied(message), appPrompt = rtApp(message);
+    if (!panel.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}) || (!acknowledged && !appPrompt && !/\b(?:cookie|cookies)\b/i.test(message))) continue;
     if (/\b(?:verify (?:your|you are)|subscribe to continue|sign in to continue|payment required)\b/i.test(message)) continue;
     for (const e of panel.querySelectorAll('button,[role="button"],input[type="button"]')) {
       const label = (e.innerText || e.value || e.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ");
-      if (!(reject.test(label) || (acknowledged && close.test(label))) || e.disabled || !e.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) continue;
+      if (!(reject.test(label) || ((acknowledged || appPrompt) && close.test(label))) || e.disabled || !e.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) continue;
       const r = e.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
-      if (x >= 0 && y >= 0 && x < innerWidth && y < innerHeight && e.contains(document.elementFromPoint(x, y))) return {x, y, label};
+      if (x >= 0 && y >= 0 && x < innerWidth && y < innerHeight && e.contains(document.elementFromPoint(x, y))) return {x, y, label, kind: appPrompt ? "publisher app prompt" : acknowledged ? "GPC acknowledgement" : "cookie choice"};
     }
   }
   return null;
@@ -323,6 +326,7 @@ export function installProbe({selectors, programs = [], hosts, party, failures, 
       const r=rect(p), modal=/^(fixed|sticky)$/.test(getComputedStyle(p).position)||/^(dialog|alertdialog)$/.test(p.getAttribute("role")||"")||p.getAttribute("aria-modal")==="true";
       const t = (p.innerText || "").slice(0, 2000);
       if (modal && /\b(?:GPC|Global Privacy Control) (?:detected|signal)\b/i.test(t) && /opt(?:ed)?[- ]out/i.test(t)) obstruction = "GPC confirmation prompt";
+      if (modal && /Bring Rotten Tomatoes with You\s*&\s*Discover Something Fresh/i.test(t)) obstruction = "Publisher app prompt";
       if(modal&&r.width*r.height>=.12*innerWidth*innerHeight) {
         if (botPrompt.test(t)) challenge=true;
         else if (anti.test(t)) obstruction = "Anti-adblock prompt";
