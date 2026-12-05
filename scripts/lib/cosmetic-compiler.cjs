@@ -1,11 +1,17 @@
 "use strict";
-/* Constrained build-time cosmetics: indexed tokens and scoped native CSS only.
+/* Constrained build-time cosmetics: indexed tokens, scoped native CSS and bounded
+ * site-only procedural programs. No scriptlets or executable payloads.
  * Input licenses and provenance are carried by the build NOTICE/manifest. */
 const cosmetic = require("../../browser/core/cosmetic.js");
 const selectors = require("../../browser/core/cosmetic-selectors.js");
 const MAX_RULES = 30000;
 const MAX_DOMAINS = 128;
 function canonicalSelector(raw) {
+  // Brackets inside a text/regex predicate are data, not CSS attributes. The
+  // imported extended grammar requires quoted CSS values; today's extended
+  // feed rows already use them. Refuse ambiguous rows instead of changing the
+  // predicate (or making a selector exception refer to a different program).
+  if (/:(?:has-text|contains|matches-css)\(/.test(raw)) return raw.trim();
   return raw.trim().replace(/\[([a-z][a-z0-9_:-]*)([~^$*|]?=)([-a-zA-Z0-9_]+)\]/g,
     (_, name, op, value) => "[" + name + op + '"' + value + '"]');
 }
@@ -27,7 +33,7 @@ function scopes(raw, exception = false) {
 function compileCosmetics(inputs, {maxRules = MAX_RULES} = {}) {
   const rules = [], genericRules = [], exceptions = [], hideExceptions = [], seen = new Set();
   const fallback = {generic: false, scoped: false, selectors: []};
-  const stats = {lines: 0, accepted: 0, generic: 0, relational: 0, entityScoped: 0, exceptions: 0, hideExceptions: 0, duplicate: 0, dropped: {}, fallbacks: {}};
+  const stats = {lines: 0, accepted: 0, generic: 0, relational: 0, procedural: 0, entityScoped: 0, exceptions: 0, hideExceptions: 0, duplicate: 0, dropped: {}, fallbacks: {}};
   const drop = reason => { stats.dropped[reason] = (stats.dropped[reason] || 0) + 1; };
   const fallbackFor = (kind, reason) => {
     if (kind === "generic" || kind === "all") fallback.generic = true;
@@ -51,12 +57,12 @@ function compileCosmetics(inputs, {maxRules = MAX_RULES} = {}) {
       }
       if (!/#[@?$%]{0,2}#|#\+js|\$\$|\$@\$/u.test(line)) continue;
       stats.lines++;
-      const match = /^([^#]*?)(#@#|##)(.+)$/.exec(line);
+      const match = /^([^#]*?)(#@\?#|#\?#|#@#|##)(.+)$/.exec(line);
       if (!match) { drop("procedural-or-scriptlet"); continue; }
-      const exception = match[2] === "#@#";
+      const exception = match[2].includes("@");
       const selector = canonicalSelector(match[3]);
       if (/^\+js\(/.test(selector)) { drop("procedural-or-scriptlet"); continue; }
-      const validation = selectors.validateSelector(selector);
+      const validation = selectors.compileSelector(selector);
       if (!validation.ok) { drop("unsupported-selector"); continue; }
       const scope = scopes(match[1], exception);
       if (!scope) {
@@ -71,8 +77,9 @@ function compileCosmetics(inputs, {maxRules = MAX_RULES} = {}) {
         continue;
       }
       const generic = !exception && !scope.include.length;
+      if (generic && validation.program) { drop("unscoped-procedural"); continue; }
       if (generic && !selectors.simpleToken(selector)) { drop("unsupported-generic-selector"); continue; }
-      const entry = {...scope, selector};
+      const entry = {...scope, selector, ...(!exception && validation.program ? {program: validation.program} : {})};
       const key = JSON.stringify([exception, entry]);
       if (seen.has(key)) { stats.duplicate++; continue; }
       reserve();
@@ -80,7 +87,7 @@ function compileCosmetics(inputs, {maxRules = MAX_RULES} = {}) {
       (exception ? exceptions : generic ? genericRules : rules).push(entry);
       if (exception) stats.exceptions++;
       else if (generic) stats.generic++;
-      else { stats.accepted++; if (validation.relational) stats.relational++; }
+      else { stats.accepted++; if (validation.relational) stats.relational++; if (validation.program) stats.procedural++; }
       if ([...scope.include, ...scope.exclude].some((s) => s.endsWith(".*"))) stats.entityScoped++;
     }
   }
@@ -99,4 +106,4 @@ function splitForPage(data) {
     worker: {...shared, rules, genericRules: []},
   };
 }
-module.exports = {compileCosmetics, splitForPage, canonicalSelector, MAX_RULES};
+module.exports = {compileCosmetics, splitForPage, canonicalSelector, MAX_RULES, reviewedSiteRules: cosmetic.reviewedSiteRules};
