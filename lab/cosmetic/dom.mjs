@@ -20,7 +20,27 @@ export function detailLinks() {
   return out;
 }
 
-export function installProbe({selectors, programs = [], hosts, party, failures}) {
+// The same privacy choice as Standard, through the site's visible consent UI.
+// Only an explicit reject/necessary-only button in a cookie dialog qualifies.
+// Never accept optional cookies, change stored consent directly, or act on an
+// account, payment, verification, or subscription prompt.
+export function rejectConsent() {
+  const reject = /^(?:reject all(?: cookies)?|reject optional cookies|reject non[- ]essential cookies|decline all(?: cookies)?|only necessary(?: cookies)?|necessary cookies only|use (?:only )?necessary cookies|accept only (?:necessary|essential)(?: cookies)?)$/i;
+  const dialog = '[role="dialog"],[aria-modal="true"],dialog,#onetrust-banner-sdk,[id*="cookie" i][role="region"]';
+  for (const panel of document.querySelectorAll(dialog)) {
+    if (!panel.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}) || !/\b(?:cookie|cookies)\b/i.test(panel.innerText.slice(0, 4000))) continue;
+    if (/\b(?:verify (?:your|you are)|subscribe to continue|sign in to continue|payment required)\b/i.test(panel.innerText.slice(0, 4000))) continue;
+    for (const e of panel.querySelectorAll('button,[role="button"],input[type="button"]')) {
+      const label = (e.innerText || e.value || e.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ");
+      if (!reject.test(label) || e.disabled || !e.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) continue;
+      const r = e.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+      if (x >= 0 && y >= 0 && x < innerWidth && y < innerHeight && e.contains(document.elementFromPoint(x, y))) return {x, y, label};
+    }
+  }
+  return null;
+}
+
+export function installProbe({selectors, programs = [], hosts, party, failures, viewportOnly = false, reviewed = []}) {
   const MAX_NODES = 90000, MAX_SAMPLES = 24;
   const simple = new Map(), native = [], unsupported = [];
   for (const s of selectors) {
@@ -33,6 +53,7 @@ export function installProbe({selectors, programs = [], hosts, party, failures})
   const adHosts = new Set(hosts), failed = new Set(failures);
   const seen = new Map(), identities = new WeakMap();
   let lastBlank = new Map();
+  const observedGaps = new Map();
   let next = 0, steps = 0, nodeLimit = false;
   const programOverflow = new Set();
   const adLabel = /^(?:advertisements?|advertising|sponsored(?: content| links?| by)?|paid (?:advertisement|promotion|placement)|promoted)(?:\s*[·:–-])?$/i;
@@ -40,6 +61,7 @@ export function installProbe({selectors, programs = [], hosts, party, failures})
   const known = /(?:^|[\s_-])(?:adsbygoogle|div-gpt-ad|google_ads_iframe|outbrain|taboola|trc_related_container)(?:$|[\s_-]|\d)/i;
   const anti = /(?:disable|turn off|whitelist|allowlist|detect(?:ed)?)[\s\S]{0,90}(?:ad[ -]?block(?:er|ing)?)|ad[ -]?block(?:er|ing)?[\s\S]{0,90}(?:detect(?:ed)?|disable|turn off|whitelist|allowlist)/i;
   const rect = e => e.getBoundingClientRect();
+  const disclosureOnly = e => e.matches('a.ad-choices,a.adchoices');
   function shown(e, inView = false) {
     if (!e.isConnected || !e.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) return false;
     const r = rect(e);
@@ -78,7 +100,8 @@ export function installProbe({selectors, programs = [], hosts, party, failures})
     }
     return e;
   }
-  function visibleContent(e) {
+  function visibleContent(e, budget = {nodes: 160}) {
+    if (--budget.nodes < 0) return true;
     const tag = e.tagName;
     if (tag === "IMG") return e.naturalWidth > 1;
     if (/^(IFRAME|EMBED|OBJECT)$/.test(tag)) return !failed.has(resource(e).key);
@@ -87,18 +110,27 @@ export function installProbe({selectors, programs = [], hosts, party, failures})
     if (text.length) return true;
     const media = e.querySelectorAll("img,iframe,video,canvas,svg,embed,object,button,input,select,textarea,a[href]");
     for (const m of media) {
+      if (--budget.nodes < 0) return true;
       if (!shown(m)) continue;
       if (m.tagName === "IMG" && m.naturalWidth <= 1) continue;
       if (/^(IFRAME|EMBED|OBJECT)$/.test(m.tagName) && failed.has(resource(m).key)) continue;
-      if (m.tagName === "A" && !(m.innerText || "").trim() && !m.querySelector("img,svg")) continue;
+      if (disclosureOnly(m)) continue;
+      if (m.tagName === "A" && !(m.innerText || "").trim() && ![...m.querySelectorAll("img,svg")].some(image => shown(image) && (image.tagName !== "IMG" || image.naturalWidth > 1))) continue;
       return true;
+    }
+    // A real creative in an open component is not an empty outer card.
+    // Only candidate placements pay for this composed-tree check.
+    if (e.shadowRoot) for (const child of e.shadowRoot.children) {
+      if (child.matches('style,script,link,template,noscript') || !shown(child)) continue;
+      if (visibleContent(child, budget)) return true;
     }
     return /url\(/.test(getComputedStyle(e).backgroundImage);
   }
   const overlayAncestor = e => {
     for (let p = e, i = 0; p && i < 7 && p !== document.body && p !== document.documentElement; p = p.parentElement, i++) {
       const r = rect(p), s = getComputedStyle(p);
-      if (/^(fixed|sticky)$/.test(s.position) && r.height >= 35 && r.width >= 80 && !/^(HEADER|NAV)$/.test(p.tagName) && !p.querySelector("nav,form,input")) return p;
+      if (/^(fixed|sticky)$/.test(s.position) && r.height >= 35 && r.width >= 80 && !/^(HEADER|NAV)$/.test(p.tagName) && !p.querySelector("nav,form,input") &&
+          (p === e || isMarker(p) || reviewed.some(selector => p.matches(selector)))) return p;
     }
     return null;
   };
@@ -110,11 +142,17 @@ export function installProbe({selectors, programs = [], hosts, party, failures})
   function remember(e, type, sources) {
     let key = identities.get(e);
     if (key == null) { key = ++next; identities.set(e, key); }
-    const r = rect(e), item = {type, selector: signature(e), width: Math.round(r.width), height: Math.round(r.height), y: Math.round(scrollY + r.top),
+    const r = rect(e);
+    const placement = !disclosureOnly(e) && ([...sources].some(s => /^(?:reviewed placement |ad host resource|ad-slot marker|empty ad ancestor|anti-adblock overlay|fixed\/sticky ad)/.test(s)) ||
+      (sources.has("paid-placement label") && r.width >= 80 && r.height >= 50 && !/^(?:A|SPAN|SMALL|LABEL|BUTTON)$/.test(e.tagName)));
+    const item = {type, placement, selector: signature(e), width: Math.round(r.width), height: Math.round(r.height), y: Math.round(scrollY + r.top),
       shadowHost: e.getRootNode()?.host ? signature(e.getRootNode().host) : null, evidence: [...sources].slice(0, 5)};
     // Gaps are the reservations left in the final layout, not transient skeletons
     // that fill in while the page hydrates. Ads/overlays are things seen on the visit.
-    if (type === "placeholder") lastBlank.set(key, item);
+    if (type === "placeholder") {
+      lastBlank.set(key, item);
+      if (viewportOnly) observedGaps.set(key, item);
+    }
     else if (!seen.has(key) || type === "overlay") seen.set(key, item);
   }
   function scan(failedNow = []) {
@@ -132,12 +170,17 @@ export function installProbe({selectors, programs = [], hosts, party, failures})
         nodes.push(e);
         if (e.shadowRoot) { openRoots.push(e.shadowRoot); walk(e.shadowRoot); }
       }
-      for (const batch of complex) {
+      // Imported document selectors are diagnostic candidates. Native
+      // shadow placements below use their own reviewed markers/label data;
+      // running thousands of unrelated document selectors in every open
+      // component adds substantial cost and produces editorial matches.
+      for (const batch of scope === document ? complex : []) {
         try { for (const e of scope.querySelectorAll(batch.join(","))) {
           let n = 0; for (const s of batch) if (e.matches(s)) { add(e, `EasyList CSS ${s.slice(0, 200)}`); if (++n >= 2) break; }
         }} catch { for (const s of batch) try { for (const e of scope.querySelectorAll(s)) add(e, `EasyList CSS ${s.slice(0, 200)}`); } catch {} }
       }
-      if (globalThis.EGCosmeticSelectors) for (let i = 0; i < programs.length; i++) {
+      for (const s of reviewed) try { for (const e of scope.querySelectorAll(s)) add(e, `reviewed placement ${s}`); } catch {}
+      if (globalThis.EGCosmeticSelectors && (scope === document || /^(?:me-stripe-tile|cs-responsive-feed-layout|views-native-ad|above-river-block)$/.test(scope.host?.localName || ""))) for (let i = 0; i < programs.length; i++) {
         const r = globalThis.EGCosmeticSelectors.queryProgram(scope, programs[i], 25);
         if (r.overflow) programOverflow.add(i);
         else for (const {node} of r.matches) add(node, "EasyList procedural");
@@ -149,7 +192,11 @@ export function installProbe({selectors, programs = [], hosts, party, failures})
       for (const c of e.classList) if (simple.has(`.${c}`)) add(e, `EasyList .${c.slice(0, 70)}`);
       if (isMarker(e)) add(e, "ad-slot marker");
       if (/^(IFRAME|IMG|OBJECT|EMBED|VIDEO|SOURCE)$/.test(e.tagName) && adHost(e)) add(e, "ad host resource");
-      if (ownLabel(e) && shown(e)) add(labelTarget(e), "paid-placement label");
+      if (ownLabel(e) && shown(e)) {
+        const target = labelTarget(e), r = rect(target);
+        // Tiny carousel dots/disclosure text are not a separate visible ad.
+        if (!disclosureOnly(target) && r.width >= 80 && r.height >= 50) add(target, "paid-placement label");
+      }
     }
     // A hidden/failed ad frame may leave a visible, unlabelled outer reservation.
     for (const [e, why] of [...entries]) {
@@ -172,8 +219,9 @@ export function installProbe({selectors, programs = [], hosts, party, failures})
     }
     const classified = new Map();
     for (const [e, why] of entries) {
-      if (!shown(e)) continue;
+      if (!shown(e, viewportOnly) || disclosureOnly(e)) continue;
       const r = rect(e), content = visibleContent(e);
+      if (viewportOnly && content) observedGaps.delete(identities.get(e));
       const overlay = why.has("fixed/sticky ad") || why.has("anti-adblock overlay") || !!overlayAncestor(e);
       if (!content && r.height > 50) classified.set(e, {type: overlay ? "overlay" : "placeholder", why});
       else if (content || why.has("paid-placement label") || overlay) classified.set(e, {type: overlay ? "overlay" : "ad", why});
@@ -181,7 +229,7 @@ export function installProbe({selectors, programs = [], hosts, party, failures})
     for (const [e, {type, why}] of classified) {
       // Count one slot, not its label, child creative, and wrapper three times.
       let ancestor = false;
-      for (let p = e.parentElement, i = 0; p && i < 8; p = p.parentElement, i++) {
+      for (let p = e.parentElement || e.getRootNode()?.host, i = 0; p && i < 8; p = p.parentElement || p.getRootNode()?.host, i++) {
         if (classified.has(p)) { ancestor = true; break; }
       }
       if (!ancestor) remember(e, type, why);
@@ -219,19 +267,26 @@ export function installProbe({selectors, programs = [], hosts, party, failures})
       width: Math.round(rect(mid).width), height: Math.round(rect(mid).height), covers: rect(mid).width >= .8*innerWidth && rect(mid).height >= .8*innerHeight
     } : null;
     const botPrompt = /quick verification|press\s*&\s*hold to confirm|verify (?:that )?you(?:'re| are) (?:a )?human|confirm you(?:'re| are) (?:a )?human|checking your browser/i;
-    let challenge = text < 1500 && botPrompt.test(body?.innerText || "");
+    let challenge = text < 1500 && botPrompt.test(body?.innerText || ""), obstruction = null;
     for(let p=mid,i=0;!challenge&&p&&i<7&&p!==body;p=p.parentElement||p.getRootNode()?.host,i++) {
       const r=rect(p), modal=/^(fixed|sticky)$/.test(getComputedStyle(p).position)||/^(dialog|alertdialog)$/.test(p.getAttribute("role")||"")||p.getAttribute("aria-modal")==="true";
-      if(modal&&r.width*r.height>=.12*innerWidth*innerHeight && botPrompt.test((p.innerText||"").slice(0,1200))) challenge=true;
+      if(modal&&r.width*r.height>=.12*innerWidth*innerHeight) {
+        const t = (p.innerText || "").slice(0, 2000);
+        if (botPrompt.test(t)) challenge=true;
+        else if (anti.test(t)) obstruction = "Anti-adblock prompt";
+        else if (/\b(?:cookie|cookies)\b/i.test(t) && /\b(?:consent|privacy|accept|reject|preferences)\b/i.test(t)) obstruction = "Consent prompt";
+        else if (/\b(?:sign in|log in|sign up|subscribe|donate)\b/i.test(t)) obstruction = "Account or subscription prompt";
+      }
     }
     return {text, composedText: text + shadowText, shadowText, mainText: main?.innerText.length || 0, ...controls,
-      lightControls: {...lightControls, mainText: lightMain?.innerText.length || 0}, localNav, centerFrame, challenge, y: Math.round(scrollY), height: document.scrollingElement?.scrollHeight || 0, viewport: innerHeight, scrollLocked: [body, document.documentElement].some(e => e && /^(hidden|clip)$/.test(getComputedStyle(e).overflowY))};
+      lightControls: {...lightControls, mainText: lightMain?.innerText.length || 0}, localNav, centerFrame, challenge, obstruction, y: Math.round(scrollY), height: document.scrollingElement?.scrollHeight || 0, viewport: innerHeight, scrollLocked: [body, document.documentElement].some(e => e && /^(hidden|clip)$/.test(getComputedStyle(e).overflowY))};
   }
   function summary() {
     const buckets = {ad: 0, placeholder: 0, overlay: 0};
-    const results = [...seen.values(), ...lastBlank.values()];
-    for (const r of results) buckets[r.type]++;
-    return {...buckets, samples: results.slice(0, MAX_SAMPLES), sampleTotal: results.length, scans: steps, unsupportedSelectors: unsupported.length,
+    const placements = {ad: 0, placeholder: 0, overlay: 0};
+    const results = [...seen.values(), ...(viewportOnly ? observedGaps : lastBlank).values()];
+    for (const r of results) { buckets[r.type]++; if (r.placement) placements[r.type]++; }
+    return {...buckets, placements, samples: results.slice(0, MAX_SAMPLES), sampleTotal: results.length, scans: steps, unsupportedSelectors: unsupported.length,
       proceduralPrograms: programs.length, proceduralOverflow: programOverflow.size, nodeLimit};
   }
   globalThis.__egCosmeticAudit = {scan, summary};

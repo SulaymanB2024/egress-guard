@@ -28,3 +28,14 @@ test('unavailable, obstructed and unscrolled pages do not qualify as measured ze
   assert.equal(qualified({audit:{...good.audit,bottomReached:false}}), false);
   assert.equal(qualified({audit:{...good.audit,settledPolicy:{observed:true,ready:false}}}), false);
 });
+
+test('matched bounded samples require the same screen count and ready companion in both Standard arms', async () => {
+  const {matchedSample, qualified} = await import('../../lab/cosmetic/metrics.mjs');
+  const a = {audit:{screenLimit:8, sampleComplete:true, bottomReached:false, settledPolicy:{observed:true, ready:true}}};
+  const configs = {chrome:a, 'standard-before':a, 'standard-after':a};
+  assert.equal(matchedSample(configs), true);
+  assert.equal(qualified(a), false);
+  assert.equal(matchedSample({...configs, 'standard-after':{audit:{...a.audit, screenLimit:5}}}), false);
+  assert.equal(matchedSample({...configs, 'standard-after':{...a, visualIssue:'Consent prompt'}}), false);
+  assert.equal(matchedSample({...configs, 'standard-after':{audit:{...a.audit, settledPolicy:{observed:false}}}}), false);
+});

@@ -9,10 +9,10 @@ import os from "node:os";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
 import {registerHooks, createRequire} from "node:module";
-import {DEFAULT_CHROME, sleep, removeProfile, withInspection} from "./cosmetic/cdp.mjs";
+import {DEFAULT_CHROME, sleep, removeProfile, openAuditSession} from "./cosmetic/cdp.mjs";
 import {reference} from "./cosmetic/reference.mjs";
-import {detailLinks, installProbe} from "./cosmetic/dom.mjs";
-import {arms, comparison, lossFlags} from "./cosmetic/metrics.mjs";
+import {detailLinks, installProbe, rejectConsent} from "./cosmetic/dom.mjs";
+import {arms, comparison, lossFlags, matchedSample} from "./cosmetic/metrics.mjs";
 import {FILTER_LISTS, readCachedFilter} from "../scripts/build-browser.mjs";
 const require = createRequire(import.meta.url);
 const {siteOf} = require("../browser/core/hosts.js");
@@ -29,7 +29,7 @@ const hooks = registerHooks({resolve(specifier, context, next) {
 const {loadRealSite, SAMPLE, freeGB} = await import(real);
 hooks.deregister();
 export {loadRealSite as loadAuditSite};
-const sample = JSON.parse(fs.readFileSync(SAMPLE, "utf8"));
+const defaultSample = JSON.parse(fs.readFileSync(SAMPLE, "utf8"));
 
 export function pickDetail(links, home, category) {
   const origin = new URL(home), party = siteOf(origin.hostname);
@@ -74,18 +74,24 @@ export function pickDetail(links, home, category) {
 }
 
 function args(argv) {
-  const opt = {phase: "before", chrome: DEFAULT_CHROME, out: null, extension: null, candidate: null, first: 1, last: sample.sites.length, settle: 4500, jobs: 1, retry: false, priority: [], onlySites: null};
+  const opt = {phase: "before", chrome: DEFAULT_CHROME, out: null, extension: null, candidate: null, first: 1, last: null, settle: 6500, screens: 8, jobs: 1, retry: false, priority: [], onlySites: null, seedAudit: null, skipRefused: false};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--retry") { opt.retry = true; continue; }
+    if (a === "--skip-refused") { opt.skipRefused = true; continue; }
     const v = argv[++i]; if (v == null) throw new Error(`${a} needs a value`);
     if (["--out", "--extension", "--candidate", "--chrome", "--phase"].includes(a)) opt[a.slice(2)] = v;
-    else if (["--first", "--last", "--settle", "--jobs"].includes(a)) opt[a.slice(2)] = Number(v);
+    else if (["--first", "--last", "--settle", "--jobs", "--screens"].includes(a)) opt[a.slice(2)] = Number(v);
+    else if (a === "--seed-audit") opt.seedAudit = path.resolve(v);
     else if (a === "--priority") opt.priority = v.split(",").map(Number);
     else if (a === "--only-sites") opt.onlySites = v.split(",").map(Number);
     else throw new Error(`unknown option ${a}`);
   }
-  if (!opt.out || !opt.extension || !["before", "after"].includes(opt.phase) || !Number.isInteger(opt.first) || !Number.isInteger(opt.last) || opt.first < 1 || opt.last > sample.sites.length || opt.first > opt.last || !(opt.settle >= 1000 && opt.settle <= 15000) || ![1,2].includes(opt.jobs)) throw new Error("need --out DIR --extension DIR/chrome [--phase before|after] [--first N --last N] [--jobs 1|2] [--retry]");
+  const seed = opt.seedAudit ? JSON.parse(fs.readFileSync(path.join(opt.seedAudit, "audit.json"), "utf8")) : null;
+  const sample = seed ? {date: seed.sampleDate, sites: seed.sites.map(s => ({url: s.home.url, category: s.category}))} : defaultSample;
+  opt.last ??= sample.sites.length;
+  if (!opt.out || !opt.extension || !["before", "after"].includes(opt.phase) || !Number.isInteger(opt.first) || !Number.isInteger(opt.last) || opt.first < 1 || opt.last > sample.sites.length || opt.first > opt.last || !(opt.settle >= 1000 && opt.settle <= 15000) || !Number.isInteger(opt.screens) || opt.screens < 1 || opt.screens > 40 || opt.jobs !== 1) throw new Error("need --out DIR --extension DIR/chrome [--phase before|after] [--first N --last N] [--screens 1..40] [--seed-audit DIR] [--retry]");
+  if (opt.skipRefused && !seed) throw new Error("--skip-refused requires a frozen prior audit");
   if (opt.priority.some(i => !Number.isInteger(i) || i < opt.first || i > opt.last)) throw new Error("priority site numbers must be in the selected range");
   if (opt.onlySites && opt.onlySites.some(i => !Number.isInteger(i) || i < opt.first || i > opt.last)) throw new Error("only-site numbers must be in the selected range");
   opt.out = path.resolve(opt.out); opt.extension = path.resolve(opt.extension);
@@ -94,7 +100,7 @@ function args(argv) {
     opt.candidate = path.resolve(opt.candidate);
     if (opt.phase !== "before" || !fs.existsSync(path.join(opt.candidate, "manifest.json"))) throw new Error("--candidate must name an unpacked after build beside the before phase");
   }
-  return opt;
+  return {...opt, sample, seed};
 }
 
 function contentCheck(configs) {
@@ -102,9 +108,9 @@ function contentCheck(configs) {
 }
 export function writeTable(out, record) {
   const rows = [];
-  const fields = ["status", "ads", "placeholders", "overlays", "text", "composed_text", "main_text", "nav", "search", "sign_in", "cart", "bottom"];
+  const fields = ["status", "ads", "placeholders", "overlays", "placement_ads", "placement_gaps", "placement_overlays", "text", "composed_text", "main_text", "nav", "search", "sign_in", "cart", "bottom"];
   const safe = v => String(v ?? "").replace(/[\t\r\n]/g, " ");
-  rows.push(["site", "page", "url", "control_basis", "after_artifact", ...arms.flatMap(a => fields.map(f => `${a}_${f}`)), "content_check", "visual_review"].join("\t"));
+  rows.push(["site", "page", "url", "control_basis", "after_artifact", "matched_sample", ...arms.flatMap(a => fields.map(f => `${a}_${f}`)), "content_check", "visual_review"].join("\t"));
   for (const s of record.sites) for (const type of ["home", "detail"]) {
     const p = s[type];
     const {basis, metrics} = comparison(p.configs);
@@ -115,17 +121,17 @@ export function writeTable(out, record) {
       if (bad) return [bad, ...Array(fields.length - 1).fill("")];
       const d = c.audit, t = metrics[i];
       const policyPending = d.settledPolicy?.observed && (!d.settledPolicy.ready || d.settledPolicy.pending);
-      return [c.visualIssue || (policyPending ? "cosmetic policy pending" : d.bottomReached ? "ok" : "scroll incomplete"), d.ad, d.placeholder, d.overlay, t.text, t.composedText, t.mainText, t.nav, t.search, t.signIn, t.cart, d.bottomReached ? "yes" : "no"];
+      return [c.visualIssue || (policyPending ? "cosmetic policy pending" : d.bottomReached ? "ok" : d.sampleComplete ? `sampled ${d.screenLimit} screens` : "scroll incomplete"), d.ad, d.placeholder, d.overlay, d.placements?.ad, d.placements?.placeholder, d.placements?.overlay, t.text, t.composedText, t.mainText, t.nav, t.search, t.signIn, t.cart, d.bottomReached ? "yes" : "no"];
     });
     const review = arms.flatMap(a => (p.configs[a]?.reviewNotes || []).map(n => `${a}: ${n}`)).join("; ");
-    rows.push([new URL(s.home.url).hostname, type, p.url || "", basis, p.configs["standard-after"] ? p.configs["standard-after"].buildId || record.builds.after?.buildId : "", ...data, contentCheck(p.configs), review].map(safe).join("\t"));
+    rows.push([new URL(s.home.url).hostname, type, p.url || "", basis, p.configs["standard-after"] && !p.configs["standard-after"].excluded ? p.configs["standard-after"].buildId || record.builds.after?.buildId : "", matchedSample(p.configs) ? "yes" : "no", ...data, contentCheck(p.configs), review].map(safe).join("\t"));
   }
   fs.writeFileSync(path.join(out, "per-page.tsv"), rows.join("\n") + "\n", {mode: 0o600});
   const report = path.join(out, "audit.json"), tmp = `${report}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(record, null, 2) + "\n", {mode: 0o600}); fs.renameSync(tmp, report);
 }
 
-async function inspectPage(browser, page, failures, ref, shotBase, discover, contentContexts, standard, checkRestore) {
+async function inspectPage(browser, page, failures, ref, shotBase, discover, contentContexts, standard, checkRestore, screens) {
   const {frameTree} = await browser.cdp("Page.getFrameTree", {}, page);
   const {executionContextId} = await browser.cdp("Page.createIsolatedWorld", {frameId: frameTree.frame.id, worldName: "egress-cosmetic-audit"}, page);
   const evalPage = async expression => {
@@ -145,41 +151,54 @@ async function inspectPage(browser, page, failures, ref, shotBase, discover, con
     } catch {}
     return {observed: false};
   };
-  const initialPolicy = await policyState();
+  let initialPolicy = await policyState();
+  if (standard) for (let i = 0; i < 8 && (!initialPolicy.observed || !initialPolicy.ready || initialPolicy.pending); i++) {
+    await sleep(500); initialPolicy = await policyState();
+  }
   const photo = async key => {
     const r = await browser.cdp("Page.captureScreenshot", {format: "jpeg", quality: 65, captureBeyondViewport: false}, page);
     if (r.data) fs.writeFileSync(`${shotBase}-${key}.jpg`, Buffer.from(r.data, "base64"), {mode: 0o600});
   };
-  await photo("initial").catch(() => {});
   if (!/^https?:/.test(href)) throw new Error("Page did not render a public HTTP(S) document");
   const props = ref.forPage(href);
+  await photo("initial").catch(() => {});
+  const consent = await evalPage(`(${rejectConsent.toString()})()`);
+  if (consent) {
+    await browser.cdp("Input.dispatchMouseEvent", {type: "mousePressed", x: consent.x, y: consent.y, button: "left", clickCount: 1}, page);
+    await browser.cdp("Input.dispatchMouseEvent", {type: "mouseReleased", x: consent.x, y: consent.y, button: "left", clickCount: 1}, page);
+    await sleep(1800);
+  }
   if (props.programs.length) {
     // Isolated, read-only measurement; evaluate the same frozen list program
     // even in plain Chrome or the pre-procedural Standard build.
     for (const name of ["selectors.js", "cosmetic-selectors.js"]) await evalPage(fs.readFileSync(new URL(`../browser/core/${name}`, import.meta.url), "utf8"));
   }
-  await evalPage(`(${installProbe.toString()})(${JSON.stringify({...props, hosts: ref.hosts, failures: [...failures]})})`);
+  await evalPage(`(${installProbe.toString()})(${JSON.stringify({...props, hosts: ref.hosts, failures: [...failures], viewportOnly: true})})`);
   const scan = () => evalPage(`__egCosmeticAudit.scan(${JSON.stringify([...failures])})`);
   const top = await scan();
   let detail = discover ? pickDetail(await evalPage(`(${detailLinks.toString()})()`), href, discover) : null;
-  // Visit progressively so lazy ads have a chance to appear; scan all laid-out boxes at
-  // intervals (including content below the fold). Infinite feeds are marked incomplete.
-  let prior = top, bottomReached = false, stable = 0, scrolls = 0;
-  for (; scrolls < 40; scrolls++) {
-    const next = await evalPage(`(() => { scrollBy(0, Math.max(200, Math.floor(innerHeight * .88))); return true; })()`);
-    if (!next) break;
-    await sleep(180);
-    const state = await evalPage("({y: Math.round(scrollY), height: document.scrollingElement?.scrollHeight || 0, viewport: innerHeight})");
-    if ((scrolls + 1) % 6 === 0) await scan();
-    if (state.y + state.viewport >= state.height - 3 && state.height === prior.height) stable++; else stable = 0;
+  // All arms visit the same number of viewport steps. Infinite feeds and
+  // virtual catalogs have meaningful bounded comparisons without pretending
+  // to have a bottom. Never scroll a verification or access/consent wall.
+  let prior = top, bottomReached = false, scrolls = 0;
+  const obstructed = v => v.challenge || v.obstruction || (v.centerFrame?.covers && v.centerFrame.failed);
+  for (; scrolls < screens - 1 && !obstructed(prior); scrolls++) {
+    if (!prior.scrollLocked && prior.y + prior.viewport >= prior.height - 3) {
+      await sleep(600);
+      const state = await scan();
+      if (state.height === prior.height && state.y + state.viewport >= state.height - 3) { bottomReached = true; prior = state; break; }
+    }
+    await evalPage(`scrollBy(0, Math.max(200, Math.floor(innerHeight * .88)))`);
+    await sleep(550);
+    const state = await scan();
+    if (scrolls === Math.floor((screens - 1) / 2)) await photo("middle").catch(() => {});
+    if (state.y === prior.y && state.height === prior.height && state.y + state.viewport < state.height - 3) { prior = state; break; }
     prior = state;
-    if (stable >= 2) { bottomReached = true; break; }
   }
-  if (!bottomReached) { await evalPage("scrollTo(0, document.scrollingElement?.scrollHeight || 0)"); await sleep(500); }
-  await sleep(650);
-  const bottom = await scan();
+  const bottom = prior;
   if (discover && !detail) detail = pickDetail(await evalPage(`(${detailLinks.toString()})()`), href, discover);
-  bottomReached = !bottom.scrollLocked && (bottomReached || (bottom.y + bottom.viewport >= bottom.height - 3 && bottom.height === prior.height));
+  bottomReached = !bottom.scrollLocked && bottomReached && !obstructed(bottom);
+  const sampleComplete = !obstructed(top) && !obstructed(bottom) && !bottom.scrollLocked && (bottomReached || scrolls === screens - 1);
   await photo("bottom").catch(() => {});
   // Return to the top for comparison after lazy hydration has had its chance.
   await evalPage("scrollTo(0, 0)"); await sleep(450);
@@ -203,26 +222,32 @@ async function inspectPage(browser, page, failures, ref, shotBase, discover, con
       } else cosmeticOff = {unavailable: "Cosmetic switch did not settle"};
     } catch { cosmeticOff = {unavailable: "Cosmetic switch diagnostic unavailable"}; }
   }
-  return {...summary, top, bottom, settledTop, bottomReached, scrolls, detail, initialPolicy, settledPolicy, cosmeticOff};
+  return {...summary, top, bottom, settledTop, bottomReached, sampleComplete, screenLimit: screens, scrolls, detail, initialPolicy, settledPolicy, cosmeticOff, consent: consent?.label || null};
 }
 
 async function run() {
   const opt = args(process.argv.slice(2));
+  const {sample, seed} = opt;
   fs.mkdirSync(opt.out, {recursive: true, mode: 0o700});
   const profileDir = path.join(opt.out, "profiles"), shots = path.join(opt.out, "shots");
   for (const dir of [profileDir, shots]) fs.mkdirSync(dir, {recursive: true, mode: 0o700});
   const frozen = path.join(opt.out, "easylist.txt"), file = path.join(opt.out, "audit.json");
   if (!fs.existsSync(frozen)) {
     if (opt.phase === "after") throw new Error("run baseline first");
-    const filters = path.join(process.env.EGRESS_GUARD_DATA || path.join(os.homedir(), "Library/Application Support/Egress Guard/data"), "browser-filters");
-    const entry = readCachedFilter(filters, FILTER_LISTS.find(f => f.id === "easylist"));
-    fs.writeFileSync(frozen, entry.body, {mode: 0o600});
+    if (seed) fs.copyFileSync(path.join(opt.seedAudit, "easylist.txt"), frozen);
+    else {
+      const filters = path.join(process.env.EGRESS_GUARD_DATA || path.join(os.homedir(), "Library/Application Support/Egress Guard/data"), "browser-filters");
+      const entry = readCachedFilter(filters, FILTER_LISTS.find(f => f.id === "easylist"));
+      fs.writeFileSync(frozen, entry.body, {mode: 0o600});
+    }
   }
   const ref = reference(fs.readFileSync(frozen, "utf8"));
   const build = path.resolve(opt.extension), afterBuild = opt.candidate || (opt.phase === "after" ? build : null);
   const record = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {
-    schema: 1, sampleDate: sample.date, started: new Date().toISOString(), builds: {}, sites: sample.sites.map(s => ({category: s.category, home: {url: s.url, configs: {}}, detail: {url: null, configs: {}}}))};
+    schema: 3, screenLimit: opt.screens, sampleDate: sample.date, started: new Date().toISOString(), builds: {}, sites: sample.sites.map((s, i) => ({category: s.category, home: {url: s.url, configs: {}}, detail: {url: seed?.sites[i].detail.url || null, configs: {}}}))};
+  if (record.schema !== 3 || record.screenLimit !== opt.screens) throw new Error("Resume with the same bounded audit method and screen count");
   if (record.sampleDate !== sample.date || JSON.stringify(record.sites.map(s => s.home.url)) !== JSON.stringify(sample.sites.map(s => s.url))) throw new Error("baseline used another real-sites sample");
+  record.measurementNote = `Normal headless Chrome, fresh test profile per site/arm and reused for home/detail. Up to ${opt.screens} viewport positions scanned; retained page candidates and independently marked placements. Only visible, explicit reject/necessary-only cookie controls can be clicked. ${opt.skipRefused ? "All-arm prior HTTP/access refusals retained as excluded rows." : "All listed URLs attempted."}`;
   const registerBuild = (arm, dir) => {
     const buildId = JSON.parse(fs.readFileSync(path.join(dir, "rules", "build.json"), "utf8")).build;
     const old = record.builds[arm];
@@ -233,32 +258,39 @@ async function run() {
   };
   registerBuild(opt.phase, build);
   if (afterBuild) registerBuild("after", afterBuild);
-  const failed = c => !c || c.error || c.auditError || c.refused || !c.audit?.bottomReached;
+  const accessRefusal = c => /^(?:HTTP (?:401|402|403|404|429)|Visible bot-verification|a bot challenge)/i.test(c?.refused || c?.visualIssue || "");
+  if (seed && opt.skipRefused) for (let i = 0; i < record.sites.length; i++) for (const type of ["home", "detail"]) {
+    const previous = seed.sites[i][type].configs, p = record.sites[i][type];
+    if (arms.every(arm => accessRefusal(previous[arm]))) for (const arm of arms) {
+      if (!p.configs[arm]) p.configs[arm] = {refused: `Prior access refusal: ${previous[arm].refused || previous[arm].visualIssue}`, excluded: true};
+    }
+  }
+  const failed = c => !c || c.error || c.auditError || (!c.refused && !c.audit?.sampleComplete);
   let failures = 0, stopping = false;
   for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => { stopping = true; });
-  const visit = async (i, s, type, arm) => {
+  const needsVisit = (p, arm) => p.url && (!p.configs[arm] || (opt.retry && failed(p.configs[arm])));
+  const visit = async (session, i, s, type, arm) => {
     const p = s[type];
     if (stopping) return false;
-    if (!p.url || (p.configs[arm] && !(opt.retry && failed(p.configs[arm])))) return true;
+    if (!needsVisit(p, arm)) return true;
     if (freeGB(opt.out) < 5) { console.log("Stopping: under 5 GB free"); return false; }
-    const profile = fs.mkdtempSync(path.join(profileDir, "site-"));
     const shot = path.join(shots, `${String(i + 1).padStart(2, "0")}-${new URL(s.home.url).hostname.replace(/^www\./, "")}-${type}-${arm}`);
     let c;
     try {
-      const {result, audit, auditError} = await withInspection(loadRealSite, {chrome: opt.chrome, profile, url: p.url, extension: arm === "chrome" ? null : arm === "standard-after" ? afterBuild : build, level: arm === "chrome" ? null : "standard", settleMs: opt.settle},
-        (browser, page, failedRequests, contentContexts) => inspectPage(browser, page, failedRequests, ref, shot, type === "home" ? s.category : null, contentContexts, arm !== "chrome", arm === "standard-after" ? settled => {
+      c = await session.visit(p.url,
+        (browser, page, failedRequests, contentContexts) => inspectPage(browser, page, failedRequests, ref, shot, type === "home" ? s.category : null, contentContexts, arm !== "chrome", arm !== "chrome" ? settled => {
           const plain = p.configs.chrome?.audit?.settledTop;
           const before = p.configs["standard-before"]?.audit?.settledTop;
           // Prior screenshot concerns plus any large drop in comparable light
           // text or a visibly counted control. Flagged pages get an extra shot.
-          return /(?:^|\.)(?:foxnews|weather|msn|yahoo|amazon)\.com$/.test(new URL(p.url).hostname) || !!plain &&
+          return /(?:^|\.)(?:foxnews|weather|msn|yahoo|amazon|wunderground|epicurious|bonappetit|rottentomatoes)\.com$/.test(new URL(p.url).hostname) || !!plain &&
             ((plain.text > 500 && settled.text < .8 * plain.text) || ["nav", "search", "signIn", "cart", "forms"].some(k=>Math.max(plain[k] || 0, before?.[k] || 0) > settled[k]));
-        } : null));
-      c = {status: result.status, finalHost: result.finalHost, refused: result.refused, loadMs: result.loadMs, view: result.view, audit, auditError};
+        } : null, opt.screens));
+      const {audit} = c;
       if (!c.refused && audit?.settledTop?.challenge) c.refused = "Visible bot-verification prompt";
+      if (audit?.settledTop?.obstruction || audit?.top?.obstruction) c.visualIssue = audit.settledTop.obstruction || audit.top.obstruction;
       if (audit?.settledTop?.centerFrame?.covers && audit.settledTop.centerFrame.failed) c.visualIssue = "Failed frame covers the viewport";
     } catch (error) { c = {error: String(error.message || error).slice(0, 200)}; }
-    finally { if (!await removeProfile(profile)) console.log("A closed audit profile could not yet be removed"); }
     p.configs[arm] = c;
     failures = c.error ? failures + 1 : 0;
     writeTable(opt.out, record);
@@ -267,16 +299,34 @@ async function run() {
     return true;
   };
   const oneSite = async i => {
-    const s = record.sites[i], arms = opt.phase === "before" ? (i % 2 ? ["standard-before", "chrome"] : ["chrome", "standard-before"]) : ["standard-after"];
-    for (const arm of arms) if (!await visit(i, s, "home", arm)) return false;
-    if (opt.phase === "before" && !s.detail.url) {
-      const candidates = [s.home.configs.chrome, s.home.configs["standard-before"]];
-      s.detail.url = candidates.find(c => c && !c.refused && !c.error && !c.auditError && c.audit?.detail)?.audit.detail || null;
-      writeTable(opt.out, record);
-    }
-    if (opt.candidate && !await visit(i, s, "home", "standard-after")) return false;
-    for (const arm of arms) if (!await visit(i, s, "detail", arm)) return false;
-    if (opt.candidate && !await visit(i, s, "detail", "standard-after")) return false;
+    const s = record.sites[i], activeArms = opt.phase === "before" ? (i % 2 ? ["standard-before", "chrome"] : ["chrome", "standard-before"]) : ["standard-after"];
+    if (opt.candidate) activeArms.push("standard-after");
+    // Pinned round-one URLs need only one warm session per arm.
+    const deferred = [];
+    const runArm = async (arm, detailOnly = false) => {
+      if ((detailOnly || !needsVisit(s.home, arm)) && !needsVisit(s.detail, arm)) return true;
+      if (stopping || freeGB(opt.out) < 5) return false;
+      const profile = fs.mkdtempSync(path.join(profileDir, "site-"));
+      let session;
+      try {
+        session = await openAuditSession({chrome: opt.chrome, profile, extension: arm === "chrome" ? null : arm === "standard-after" ? afterBuild : build,
+          level: arm === "chrome" ? null : "standard", settleMs: opt.settle});
+        if (!detailOnly && !await visit(session, i, s, "home", arm)) return false;
+        if (!detailOnly && !s.detail.url && opt.phase === "before") s.detail.url = s.home.configs[arm]?.audit?.detail || null;
+        if (!detailOnly && !s.detail.url) deferred.push(arm);
+        if (!await visit(session, i, s, "detail", arm)) return false;
+      } catch (error) {
+        for (const type of ["home", "detail"]) if (needsVisit(s[type], arm)) s[type].configs[arm] = {error: String(error.message || error).slice(0, 200)};
+        writeTable(opt.out, record);
+        if (++failures >= 3) return false;
+      } finally {
+        if (session) await session.close();
+        if (!await removeProfile(profile)) console.log("A closed audit profile could not yet be removed");
+      }
+      return true;
+    };
+    for (const arm of activeArms) if (!await runArm(arm)) return false;
+    for (const arm of deferred) if (s.detail.url && !s.detail.configs[arm] && !await runArm(arm, true)) return false;
     return true;
   };
   const order = [...new Set([...opt.priority, ...(opt.onlySites || Array.from({length: opt.last - opt.first + 1}, (_,i) => opt.first + i))])]

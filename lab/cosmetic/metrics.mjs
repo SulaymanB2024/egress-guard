@@ -3,8 +3,17 @@
 export const arms = ["chrome", "standard-before", "standard-after"];
 export const usable = c => !!(c && !c.error && !c.refused && !c.auditError && c.audit);
 export const view = c => c.audit.settledTop || c.audit.bottom || c.audit.top;
-export const qualified = c => usable(c) && !c.visualIssue && c.audit.bottomReached && !c.audit.nodeLimit && !c.audit.proceduralOverflow &&
+const renderQualified = c => usable(c) && !c.visualIssue && !c.audit.nodeLimit && !c.audit.proceduralOverflow &&
   !(c.audit.settledPolicy?.observed && (!c.audit.settledPolicy.ready || c.audit.settledPolicy.pending));
+export const qualified = c => renderQualified(c) && c.audit.bottomReached;
+export function matchedSample(configs) {
+  const measured = arms.map(a => configs[a]);
+  if (!measured.every(renderQualified)) return false;
+  if (measured.every(c => c.audit.screenLimit == null)) return measured.every(qualified);
+  const screenLimit = measured[0].audit.screenLimit;
+  return Number.isInteger(screenLimit) && measured.every(c => c.audit.screenLimit === screenLimit && c.audit.sampleComplete) &&
+    measured.slice(1).every(c => c.audit.settledPolicy?.observed && c.audit.settledPolicy.ready);
+}
 const controlKeys = ["mainText", "nav", "search", "signIn", "cart", "headings", "forms", "articles"];
 
 export function comparison(configs) {
@@ -36,6 +45,9 @@ export function lossFlags(configs) {
   if (controlKeys.some(k => metrics.some(v => v[k] == null))) flags.push("control metric method differs");
   if (navigationMethodDiffers) flags.push("navigation ancestor method differs");
   if (arms.some(a => configs[a].visualIssue)) flags.push("visual comparison incomplete");
-  if (arms.some(a => !configs[a].audit.bottomReached)) flags.push("scroll incomplete");
+  if (arms.some(a => !configs[a].audit.bottomReached && !configs[a].audit.sampleComplete)) flags.push("scroll incomplete");
+  const restored = configs["standard-after"].audit.cosmeticOff?.view;
+  const enabled = view(configs["standard-after"]);
+  if (restored && controlKeys.some(k => ["nav", "search", "signIn", "cart", "forms"].includes(k) && restored[k] > 0 && enabled[k] === 0)) flags.push("control returns when cosmetics are off");
   return flags;
 }
