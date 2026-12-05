@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import fcntl
 import hashlib
 import json
 import re
 from collections import defaultdict
 from pathlib import Path
-from train import atomic_json, fit, load_reviews, read_rows, score
+from train import atomic_json, require_local_output, fit, load_reviews, read_rows, score
 
 TOKEN = r"[A-Za-z][A-Za-z0-9_-]{2,63}"
 SELECTOR = re.compile(r'^(?:div|section|aside|li|figure|td)(?:[.#](' + TOKEN + r')|\[(?:data-ad-slot|data-ad-unit|data-testid|data-component|data-type)="(' + TOKEN + r')"\])$')
@@ -151,9 +152,10 @@ def update(state, model, report, observations, reviews, today, off=False, consum
         ready = bool(report["qualified"] and consumer_ready and time_ready and not off and not entry["permanent"])
         shadow["rules"].append({"id": key, "host": entry["host"], "selector": entry["selector"], "tier": "T1" if ready else "T0", "verifiedDays": len(streak), "held": "feedback" if entry["permanent"] else "OFF" if off else "holdout" if not report["qualified"] else "no-qualified-consumer" if not consumer_ready else "shadow-evidence" if not time_ready else None})
         if ready:
-            host_rules = active.setdefault(entry["host"], [])
-            if len(active) > MAX_SITES or len(host_rules) >= MAX_RULES:
+            if (entry["host"] not in active and len(active) >= MAX_SITES) or len(active.get(entry["host"], [])) >= MAX_RULES:
+                shadow["rules"][-1].update(tier="T0", held="feed-cap")
                 continue
+            host_rules = active.setdefault(entry["host"], [])
             host_rules.append({"id": key, "selector": entry["selector"], "tier": "T1", "guard": "paid-shell-v1", "evidence": {"reviewed": True, "first": streak[0].isoformat(), "last": streak[-1].isoformat(), "days": len(streak), "matches": sum(entry["days"][d.isoformat()]["matches"] for d in streak)}})
     feed = {"schema": 1, "model": mid, "generatedAt": today.isoformat(), "qualification": qualification(report), "sites": {h: r for h,r in active.items() if r}}
     return state, shadow, feed
@@ -212,7 +214,13 @@ def main():
     scope.add_argument("--id")
     scope.add_argument("--host")
     args = p.parse_args()
-    (publish if args.command == "publish" else add_feedback)(args)
+    require_local_output(args.out)
+    args.out.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # The feedback writer and publication cannot race an undo out of the ledger.
+    lock = args.out / "adlearn.lock"
+    with lock.open("a", encoding="utf8") as fd:
+        fcntl.flock(fd.fileno(), fcntl.LOCK_EX)
+        (publish if args.command == "publish" else add_feedback)(args)
 
 
 if __name__ == "__main__":

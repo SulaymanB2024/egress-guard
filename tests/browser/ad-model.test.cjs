@@ -80,7 +80,7 @@ test('exact host and explicitly qualified T1 only, never default-on or training 
   for(const host of ['sub.public.example','public.example.evil.test','PUBLIC.EXAMPLE','example','127.0.0.1'])assert.deepEqual(F.forHost(feed,host,enabled),[]);
   for(const opts of [{learning:false},{cosmetic:false},{paused:true},{off:true},{allowedIds:[rule.id]},{now:Date.parse('2026-12-10T00:00:00Z')}]) assert.deepEqual(F.forHost(feed,'public.example',{...enabled,...opts}),[]);
   for(const q of [{positives:58},{sites:2},{falsePositives:1},{unknown:1},{provenance:'weak-label'}])assert.deepEqual(F.forHost({...feed,qualification:{...qualification,...q}},'public.example',enabled),[]);
-  for(const r of [{tier:'T0'},{guard:'arbitrary'},{selector:'main'},{selector:'div.foo,main'},{selector:'div:has(a)'},{id:'x'},{evidence:{...rule.evidence,days:6}}])assert.deepEqual(F.forHost({...feed,sites:{'public.example':[{...rule,...r}]}},'public.example',enabled),[]);
+  for(const r of [{tier:'T0'},{guard:'arbitrary'},{selector:'main'},{selector:'div.foo,main'},{selector:'div:has(a)'},{id:'x'},{evidence:{...rule.evidence,days:7}},{evidence:{...rule.evidence,matches:7}}])assert.deepEqual(F.forHost({...feed,sites:{'public.example':[{...rule,...r}]}},'public.example',enabled),[]);
 });
 
 test('selector grammar excludes dynamic IDs, broad and unsupported syntax', () => {

@@ -28,7 +28,7 @@ export function installAdProbe({selectors = [], adHosts = [], failures = [], max
     return null;
   }
   function peer(e) {
-    const p = e.parentElement;
+    const p = e.parentElement || (e.parentNode?.host ? e.parentNode : null);
     if (!p || p.children.length < 2 || p.children.length > 200) return false;
     let n = 0;
     for (const sib of p.children) { if (sib === e) continue; if (++n > 24) break; if (sib.localName === e.localName && Boolean(sib.querySelector("a[href]")) && Boolean(sib.querySelector("img,picture,svg")) && Boolean(e.querySelector("a[href]"))) return true; }

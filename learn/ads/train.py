@@ -243,7 +243,7 @@ def fit(rows, reviews=None):
     # This metadata stays local. Model qualification is recomputed by the policy
     # from a complete, separate human-review corpus rather than supplied claims.
     report = {"schema": 1, "kind": next(iter(kinds)), "splits": splits, "sizes": {k: len(v) for k, v in grouped.items()},
-              "comparison": [{"kind": c["model"]["kind"], "regularization": c["model"].get("regularization"), "threshold": c["threshold"], "dev": c["dev"], "meetsWeakTarget": c["meetsWeakTarget"]} for c in comparison],
+              "comparison": [{"model": c["model"], "kind": c["model"]["kind"], "regularization": c["model"].get("regularization"), "threshold": c["threshold"], "dev": c["dev"], "meetsWeakTarget": c["meetsWeakTarget"]} for c in comparison],
               "chosen": model, "testWeak": metrics(grouped["test"], model, model["threshold"]),
               "testGuardedWeak": metrics(grouped["test"], model, model["threshold"], guarded=True), "testHuman": human, "testHumanAllGuarded": human_all,
               "humanReviewCount": len(reviews or {}), "qualified": qualified, "provenance": "weak labels for fit/dev; independent human holdout for qualification"}

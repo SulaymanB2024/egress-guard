@@ -44,7 +44,7 @@
     return corroborated(f) ? 0.99 : hasDisclosure(f) && f?.slotMarker && f?.link && f?.media ? 0.90 : hasDisclosure(f) && f?.peerCard && f?.link ? 0.82 : f?.slotMarker && (f.iabSize || f.adResource) ? 0.8 : supply(f) && f?.iabSize ? 0.72 : 0.1;
   }
   function validModel(m) {
-    return m?.schema === 1 && m.features?.length === FEATURES.length && FEATURES.every((k, i) => m.features[i] === k) &&
+    return m?.schema === 1 && Array.isArray(m.features) && m.features.length === FEATURES.length && FEATURES.every((k, i) => m.features[i] === k) &&
       ((m.kind === "heuristic") || (m.kind === "logistic" && Array.isArray(m.weights) && m.weights.length === FEATURES.length && m.weights.every(v => Number.isFinite(v) && Math.abs(v) <= 100) && Number.isFinite(m.intercept) && Math.abs(m.intercept) <= 100)) &&
       Number.isFinite(m.threshold) && m.threshold >= 0.5 && m.threshold <= 1;
   }

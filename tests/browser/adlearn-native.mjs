@@ -46,7 +46,7 @@ try{
  const truth=await run(`Object.fromEntries(['.x493','.r238','.g442','.u118','.ad-slot'].map(sel=>{const n=document.querySelector(sel), r=n.getBoundingClientRect();return [sel,{y:Math.round(r.y+scrollY),h:Math.round(r.height),guard:EGAdModelDOM.authorize(n)}]}))`);
  const ids=[];
  for(const sel of ['.x493','.r238','.u118','.ad-slot']){assert.equal(truth[sel].guard,true,sel);const match=before.rows.find(r=>r.b.y===truth[sel].y&&r.b.h===truth[sel].h&&r.guard);assert.ok(match,`candidate ${sel}`);ids.push(match.id);}
- assert.equal(truth['.g442'].guard,false);assert.ok(before.coverage.shadowRoots>=1);assert.equal(await run('EGAdModelDOM.authorize(document.querySelector("#shadow-root").shadowRoot.firstElementChild)'),false);
+ assert.equal(truth['.g442'].guard,false);assert.ok(before.coverage.shadowRoots>=1);assert.ok(before.rows.some(r=>r.shadow&&r.f.disclosureText&&!r.guard));assert.equal(await run('EGAdModelDOM.authorize(document.querySelector("#shadow-root").shadowRoot.firstElementChild)'),false);
  assert.ok(before.rows.some(r=>r.b.y===truth['.g442'].y&&r.f.disclosureGenerated&&!r.guard));
  const initial=await run('({nodes:document.querySelectorAll("*").length,feed:document.querySelector("#feed").getBoundingClientRect().height,tail:document.querySelector(".sentinel").getBoundingClientRect().top})');
  const applied=await run(`__adLearnLab.trial(${JSON.stringify(before.rows.filter(r=>r.guard).map(r=>r.id))})`);
@@ -57,5 +57,8 @@ try{
  assert.deepEqual(await run('__adLearnLab.undo()'),{visible:ids.length,total:ids.length});
  assert.equal(await run('document.querySelector("#feed").getBoundingClientRect().height'),initial.feed);
  assert.equal(await run('(()=>{const n=document.querySelector(".x493");n.append(document.createElement("button"));return EGAdModelDOM.authorize(n)})()'),false);
+ const guardTimes=await run(`(()=>{const n=document.querySelector(".r238"),times=[];for(let b=0;b<7;b++){const t=performance.now();for(let i=0;i<200;i++)if(!EGAdModelDOM.authorize(n))throw Error("guard veto");times.push((performance.now()-t)/200);}return times.sort((a,b)=>a-b)[3];})()`);
+ assert.ok(Number.isFinite(guardTimes));
+ console.log(`Guard fixture hot median per candidate: ${guardTimes.toFixed(4)} ms (lab only).`);
  console.log(`PASS native: ${ids.length} corroborated rotating-class/split/SVG/empty-root fixtures collapsed and restored; generated-only shadow, all ${controls.visible} content controls unchanged; mutation veto.`);
 }finally{await browser.close();await removeProfile(temp);await new Promise(resolve=>server.close(resolve));}

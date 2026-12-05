@@ -28,12 +28,13 @@
   }
   function validRule(r, now = Date.now()) {
     return r?.tier === "T1" && r.guard === "paid-shell-v1" && /^adlearn-[a-f0-9]{24}$/.test(r.id || "") && validSelector(r.selector) &&
-      r.evidence?.reviewed === true && validCount(r.evidence.days, 7) && validCount(r.evidence.matches, 7) && date(r.evidence.first) && date(r.evidence.last) &&
+      r.evidence?.reviewed === true && validCount(r.evidence.days, 8) && validCount(r.evidence.matches, r.evidence.days) && date(r.evidence.first) && date(r.evidence.last) &&
       Date.parse(r.evidence.last) - Date.parse(r.evidence.first) >= 7 * 86400000 &&
+      r.evidence.days === 1 + (Date.parse(r.evidence.last) - Date.parse(r.evidence.first))/86400000 &&
       now - Date.parse(r.evidence.last) <= 4 * 86400000 && Date.parse(r.evidence.last) <= now + 86400000;
   }
   function forHost(feed, hostname, {learning = false, cosmetic = false, paused = false, off = true, allowedIds = [], now = Date.now()} = {}) {
-    if (!learning || !cosmetic || paused || off || !host(hostname) || feed?.schema !== 1 || !validQualification(feed.qualification) || !feed.sites || Object.keys(feed.sites).length > MAX_SITES ||
+    if (learning !== true || cosmetic !== true || paused !== false || off !== false || !Array.isArray(allowedIds) || !host(hostname) || feed?.schema !== 1 || !validQualification(feed.qualification) || !feed.sites || typeof feed.sites !== "object" || Array.isArray(feed.sites) || Object.keys(feed.sites).length > MAX_SITES ||
         !Object.hasOwn(feed.sites, hostname)) return [];
     const list = feed.sites[hostname];
     if (!Array.isArray(list) || list.length > MAX_PER_SITE || !list.every(r => validRule(r, now)) || new Set(list.map(r => r.id)).size !== list.length) return [];

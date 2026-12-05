@@ -43,11 +43,12 @@
     return result;
   }
   function inspect(n, {maxNodes = 72, base = n?.ownerDocument?.location?.href || ""} = {}) {
+    maxNodes = Math.max(1, Math.min(72, Number.isInteger(maxNodes) ? maxNodes : 72));
     const f = {disclosureText: false, disclosureAsset: false, slotMarker: false, adFrame: false, adClick: false, adResource: false, externalFrame: false, media: false, link: false};
     let protectedReason = "", nodes = 0, textLength = 0, paragraphLength = 0, links = 0, dedicatedMarker = false;
-    if (!n || n.nodeType !== 1 || !n.isConnected || !n.parentElement || sensitivePage(base)) return {f, safe: false, reason: "context", nodes};
+    const tree = n?.getRootNode?.();
+    if (!n || n.nodeType !== 1 || !n.isConnected || (!n.parentElement && !tree?.host) || sensitivePage(base)) return {f, safe: false, reason: "context", nodes};
     if (!safeTag.test(n.localName)) protectedReason = "target";
-    const tree = n.getRootNode?.();
     if (tree && tree !== n.ownerDocument) protectedReason ||= "shadow-context";
     const focus = n.ownerDocument.activeElement;
     if (focus && focus !== n.ownerDocument.body && n.contains(focus)) protectedReason ||= "focus";
