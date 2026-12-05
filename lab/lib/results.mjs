@@ -44,7 +44,9 @@ export function saveRun(run, dir = DEFAULT_DIR) {
 /** Save a page-load cost study (timings only, nothing identifying); returns the file. */
 export function saveStudy(record, dir = DEFAULT_DIR) {
   privateDir(dir);
-  const file = path.join(dir, "runs", `${record.started.replace(/[:.]/g, "-")}-${record.source.commit.slice(0, 7)}${record.source.dirty ? "-dirty" : ""}.cost.json`);
+  // Per-change decisions must not replace the card's Chrome-vs-companion baseline.
+  const suffix = record.study.pairedBuilds ? "cost-gate" : "cost";
+  const file = path.join(dir, "runs", `${record.started.replace(/[:.]/g, "-")}-${record.source.commit.slice(0, 7)}${record.source.dirty ? "-dirty" : ""}.${suffix}.json`);
   fs.writeFileSync(file, JSON.stringify(record, null, 1), {mode: 0o600});
   return file;
 }
