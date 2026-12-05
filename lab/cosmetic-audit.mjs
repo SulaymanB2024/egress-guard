@@ -325,7 +325,7 @@ async function run() {
       const {audit} = c;
       if (!c.refused && audit?.settledTop?.challenge) c.refused = "Visible bot-verification prompt";
       if (audit?.settledTop?.obstruction || audit?.top?.obstruction) c.visualIssue = audit.settledTop.obstruction || audit.top.obstruction;
-      if (c.sameRoute === false) c.visualIssue ||= "Public URL redirected to another route";
+      if (c.sameRoute === false || (c.finalHost && siteOf(c.finalHost) !== siteOf(new URL(p.url).hostname))) c.visualIssue ||= "Public URL redirected to another route";
       if (audit?.settledTop?.centerFrame?.covers && (audit.settledTop.centerFrame.failed || audit.settledTop.composedText < 200)) c.visualIssue = "Opaque or failed frame covers the viewport";
       if (audit?.settledTop && audit.settledTop.composedText === 0 && !audit.settledTop.nav && !audit.settledTop.headings && !audit.settledTop.articles) c.visualIssue ||= "No rendered page content";
     } catch (error) { c = {error: String(error.message || error).slice(0, 200)}; }
