@@ -32,9 +32,10 @@ function cell(p, arm) {
     const f = `shots/${prefix}-${pos}.jpg`;
     return fs.existsSync(path.join(dir,f)) ? `<a href="${esc(f)}"><img loading="lazy" src="${esc(f)}" alt="${pos} screenshot"></a>` : "";
   }).join("");
-  if(!usable(c)) return `<td class="unknown">${esc(c?.error||c?.refused||c?.auditError||(p.url?"Not measured":"No public detail found"))}<div class="shots">${images}</div></td>`;
+  const review = c?.reviewNotes?.length ? `<div><small>${esc(c.reviewNotes.join(" · "))}</small></div>` : "";
+  if(!usable(c)) return `<td class="unknown">${esc(c?.error||c?.refused||c?.auditError||(p.url?"Not measured":"No public detail found"))}${review}<div class="shots">${images}</div></td>`;
   const a = c.audit, v = view(c);
-  return `<td><b>${a.ad} / ${a.placeholder} / ${a.overlay}</b><br><small>${v.composedText ?? v.text} text · ${v.mainText} main · nav ${v.nav} · search ${v.search} · sign-in ${v.signIn} · cart ${v.cart}</small>${qualified(c)?"":'<br><small class="unknown">'+esc(c.visualIssue||"Scroll or selector coverage incomplete")+'</small>'}<div class="shots">${images}</div></td>`;
+  return `<td><b>${a.ad} / ${a.placeholder} / ${a.overlay}</b><br><small>${v.composedText ?? v.text} text · ${v.mainText} main · nav ${v.nav} · search ${v.search} · sign-in ${v.signIn} · cart ${v.cart}</small>${qualified(c)?"":'<br><small class="unknown">'+esc(c.visualIssue||"Scroll or selector coverage incomplete")+'</small>'}${review}<div class="shots">${images}</div></td>`;
 }
 const html = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Egress cosmetic audit</title>
 <style>body{font:14px/1.5 system-ui,sans-serif;color:#172121;margin:24px;background:#fff}h1,h2{line-height:1.15}table{border-collapse:collapse;width:100%;table-layout:fixed}th,td{padding:8px;border:1px solid #ddd;vertical-align:top;overflow-wrap:anywhere}th{background:#e9eeee;text-align:left;position:sticky;top:0}th:first-child{width:16%}th:last-child{width:12%}.shots{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:5px}.shots img{width:100%;height:auto;border:1px solid #eee}.unknown{color:#965b18}small{color:#555}</style>
