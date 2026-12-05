@@ -14,7 +14,7 @@
   function create({chrome: C, hosts, dnr, lists: LISTS, ownUrl: OWN, hardeningApi, store, learn, shared,
     ALARM, CONTINUE_MINUTES, CONTINUE_BASE, EMBED_BASE, PASS_BASE, PASS_MS,
     loadGenericOff, loadModes, saveModes, loadPauses, savePauses, effectiveModes, crossesIsolation, retireNoise, isThreat, broadcastSite, easing = null}) {
-    const {learnerApi, tiersApi, decoApi, LEARNED_URLS, LEARNED_BASE, DECORATION_BASE, URL_OVERRIDE_BASE, urlIndex, learnerLoaded} = learn;
+    const {learnerApi, tiersApi, decoApi, collectorApi, LEARNED_URLS, LEARNED_BASE, DECORATION_BASE, URL_OVERRIDE_BASE, COLLECTOR_BASE, urlIndex, learnerLoaded} = learn;
     // What the last reconcile compiled, for naming the rule behind a block (the blocked log reads these).
     let sources = {};                 // dynamic rule id -> store id
     let allowIds = new Set();         // dynamic rule ids whose action is allow
@@ -349,6 +349,14 @@
       if (!tiersApi || !learn.learning) return learnerApi.compile(state, {firstId: LEARNED_BASE, priority: dnr.PRIORITY.learned});
       const rules = learnerApi.compile(state, {firstId: LEARNED_BASE, priority: dnr.PRIORITY.learned, enforced: tiersApi.enforced(learn.learning.tiers, "party")});
       if (decoApi) rules.push(...decoApi.compile(tiersApi.enforced(learn.learning.tiers, "param"), {firstId: DECORATION_BASE, priority: dnr.PRIORITY.params}));
+      if (collectorApi && learn.learning.collectors) {
+        const modes = effectiveModes();
+        rules.push(...collectorApi.compile(learn.learning.collectors,
+          collectorApi.KINDS.flatMap((kind) => tiersApi.enforced(learn.learning.tiers, kind)),
+          {firstId: COLLECTOR_BASE, priority: dnr.PRIORITY.easylist,
+            excludedSites: [...modes.cleanOff, ...Object.keys(modes.sites).filter((site) => modes.sites[site] === "relaxed")],
+            ownParty: (party) => learnerApi.ownSite(state, party)}));
+      }
       // A classifier address lifted on some site cannot keep its static rule (static rules have no per-site exceptions):
       // that rule is switched off and replaced by a dynamic one that skips those sites.
       let id = URL_OVERRIDE_BASE;
@@ -503,7 +511,8 @@
       policy.dynamicRevision = revision; policy.appliedRevision = null;
       policy.topPartyCoverage = siteModes.preparationHold ? "closed-until-prepared" : "explicit-top-sites";
       sources = compiled.sources; modeKinds = {...siteModes.kinds, ...Object.fromEntries(hardeningRules.map(rule => [rule.id, "client-hints"])),
-        ...Object.fromEntries(learnedRules.map((rule) => [rule.id, rule.action.type !== "block" ? null : rule.id >= URL_OVERRIDE_BASE ? "learned-browser-T2" : "learned"])),
+        ...Object.fromEntries(learnedRules.map((rule) => [rule.id, rule.action.type !== "block" ? null :
+          rule.id >= COLLECTOR_BASE ? "learned-collector" : rule.id >= URL_OVERRIDE_BASE ? "learned-browser-T2" : "learned"])),
         ...Object.fromEntries(easedRules.map((rule) => [rule.id, null]))};
       decorationIds = new Set(learnedRules.filter((rule) => rule.id >= DECORATION_BASE && rule.id < URL_OVERRIDE_BASE).map((rule) => rule.id));
       allowIds = new Set(compiled.rules.filter((r) => r.action.type !== "block").map((r) => r.id));

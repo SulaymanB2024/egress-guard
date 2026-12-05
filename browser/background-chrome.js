@@ -19,6 +19,7 @@
   // per-session URL, so sites cannot detect the extension) getURL returns that dynamic origin, while our own pages
   // (popup, warning page after the DNR redirect) still run at the fixed-id origin.
   const OWN = `chrome-extension://${C.runtime.id}/`;
+  const siteReset = root.EGWorkerSiteReset ? root.EGWorkerSiteReset.create({chrome: C, hosts, ownUrl: OWN}) : null;
   const EXCEPTION_MINUTES_MAX = rulesApi.MAX_EXCEPTION_MINUTES;
   // Optional profile controls have their own saved-intent/readback controller.
   // They must remain recoverable when the unrelated DNR queue is stalled.
@@ -247,6 +248,10 @@
     const c = change.cookie;
     let action = cookieRules.classify(c.name, c.domain);
     const site = hosts.siteOf(c.domain.replace(/^\./, ""));
+    if (action === "remove" && learn.collector && site && [...tabTop.values()].includes(site)) {
+      if (!learn.learning) await learnerLoaded;
+      learn.collector.noteKnownCookie(c, site);
+    }
     if (!action && fpApi && site && !c.partitionKey) {
       // CookieGraph-lite: index a script-readable first-party cookie; delete a learned tracking cookie once it acts.
       if (!learn.learning) await learnerLoaded;
@@ -508,11 +513,11 @@
     preparationFor, weekTotals, rulesApi, isolationFor, savedModeFor, countsReady, counts, MAX_MODE_SITES, saveModes, copyClean, isolationSelected,
     requestedPausedUntil, endPauses, MAX_PAUSES, PAUSE_MINUTES, savePauses, clearWorkers, MAX_ALLOWED_HOSTS, tiersApi, saveLearner, decoApi, fpApi,
     MAX_GENERIC_OFF, GENERIC_KEY, EXCEPTION_MINUTES_MAX, dropEndpointsNow, serial, hardeningStatus, setHardeningNow, retryHardeningNow,
-    browserPrivacy, recentBlocks, breakageSignal, decisionState, urlIndex, suspectOf, expectReload, easing});
+    browserPrivacy, recentBlocks, breakageSignal, decisionState, urlIndex, suspectOf, expectReload, easing, siteReset});
   const {handle, broadcast, broadcastSite} = msg;
   // learning: for the real-Chrome check, which runs a tick at a chosen time (a week on) and sends telemetry at once.
   const learningHooks = Object.freeze({tick: (now) => learningTick(now), flush: () => flushTelemetry(), loaded: () => learnerLoaded.then(() => true),
-    state: () => JSON.parse(JSON.stringify({tiers: learn.learning && learn.learning.tiers, decorations: learn.learning && learn.learning.decorations, fpCookies: learn.learning && learn.learning.fpCookies})),
+    state: () => JSON.parse(JSON.stringify({tiers: learn.learning && learn.learning.tiers, decorations: learn.learning && learn.learning.decorations, fpCookies: learn.learning && learn.learning.fpCookies, collectors: learn.learning && learn.learning.collectors})),
     age: (days) => learnerLoaded.then(() => { if (tiersApi && learn.learning) tiersApi.age(learn.learning.tiers, days * 86400000); return true; })});
   root.__EGBackground = Object.freeze({store, ready, handle, sync, onMatched, tabLog: (tabId) => blocked.log(tabId), learning: learningHooks, continues, reloadIfRebuilt, onCookie, copyClean, cleanLink, counts, get sources() { return pol.sources; }, get pauses() { return {...pauses}; }, get policy() { return {...policy}; }, get grants() { return pol.grants.map(clone); }});
 })(globalThis);
