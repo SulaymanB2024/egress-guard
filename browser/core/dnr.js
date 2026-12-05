@@ -720,9 +720,10 @@
       {urlFilter: "||youtube.com/youtubei/v1/log_event", excludedTopDomains: ["youtube.com"], resourceTypes: X},
       {urlFilter: "||youtube.com/api/stats/qoe", excludedTopDomains: ["youtube.com"], resourceTypes: [...X, "image"]},
       {urlFilter: "||youtube.com/api/stats/atr", excludedTopDomains: ["youtube.com"], resourceTypes: [...X, "image"]},
-      // Signed out (the frame goes without cookies), an embed's playback reports only measure
+      // Signed out (the frame goes without cookies), an embed's playback reports only measure. The lists' own exception
+      // for s.youtube.com stands.
       ...["youtube.com", "youtube-nocookie.com"].flatMap((player) => ["api/stats/playback", "api/stats/watchtime", "youtubei/v1/video_stats"]
-        .map((path) => ({urlFilter: `||${player}/${path}`, excludedTopDomains: ["youtube.com", "youtubekids.com", "google.com"], resourceTypes: [...X, "image"]}))),
+        .map((path) => ({urlFilter: `||${player}/${path}`, excludedTopDomains: ["youtube.com", "youtubekids.com", "google.com"], excludedRequestDomains: ["s.youtube.com"], resourceTypes: [...X, "image"]}))),
       // The report behind Microsoft's sign-in prompt on other sites; the prompt itself stays
       {urlFilter: "||edge-auth.microsoft.com/metric", domainType: "thirdParty", resourceTypes: X},
       {urlFilter: "||spotify.com/gabo-receiver-service/", excludedTopDomains: ["spotify.com"], resourceTypes: X},
@@ -736,7 +737,8 @@
       {urlFilter: "||surveysparrow.com/api/internal/spotcheck/", domainType: "thirdParty", resourceTypes: X},
       // Statsig's neutrally named domains: experiment assignment and event logs keyed by a stored visitor id. Its
       // clients fall back to their defaults without an answer.
-      {urlFilter: "||featureassets.org/v1/initialize", domainType: "thirdParty", resourceTypes: X},
+      // (the lists unbreak it on bloomberg.com, and that stands)
+      {urlFilter: "||featureassets.org/v1/initialize", domainType: "thirdParty", excludedInitiatorDomains: ["bloomberg.com"], resourceTypes: X},
       {urlFilter: "||prodregistryv2.org/v1/rgstr", domainType: "thirdParty", resourceTypes: X},
       // Event pipelines on bare cloud addresses: Slickdeals' queue, and browser writes straight into AWS streams
       {urlFilter: "||l7ox5un97g.execute-api.us-west-2.amazonaws.com/sqs/send", domainType: "thirdParty", resourceTypes: X},
