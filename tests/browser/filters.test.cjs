@@ -339,6 +339,7 @@ test("embedded players on other sites: their frames' own requests go without coo
   const hand = dnr.compileHand("measurement");
   const hit = (url, top) => outcome(hand, {url, initiator: "youtube.com", top, type: "xmlhttprequest"}) === "block";
   for (const path of ["api/stats/playback?cpn=x", "api/stats/watchtime?cpn=x", "youtubei/v1/video_stats"]) {
+    assert.ok(hit(`https://www.youtube-nocookie.com/${path}`, "news.example"), path);
     assert.ok(hit(`https://www.youtube.com/${path}`, "news.example"), path);
     assert.ok(!hit(`https://www.youtube.com/${path}`, "youtube.com"), `${path} on YouTube keeps the watch history`);
   }

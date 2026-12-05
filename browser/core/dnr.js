@@ -712,9 +712,8 @@
       {urlFilter: "||youtube.com/api/stats/qoe", excludedTopDomains: ["youtube.com"], resourceTypes: [...X, "image"]},
       {urlFilter: "||youtube.com/api/stats/atr", excludedTopDomains: ["youtube.com"], resourceTypes: [...X, "image"]},
       // Signed out (the frame goes without cookies), an embed's playback reports only measure
-      {urlFilter: "||youtube.com/api/stats/playback", excludedTopDomains: ["youtube.com", "youtubekids.com", "google.com"], resourceTypes: [...X, "image"]},
-      {urlFilter: "||youtube.com/api/stats/watchtime", excludedTopDomains: ["youtube.com", "youtubekids.com", "google.com"], resourceTypes: [...X, "image"]},
-      {urlFilter: "||youtube.com/youtubei/v1/video_stats", excludedTopDomains: ["youtube.com", "youtubekids.com", "google.com"], resourceTypes: X},
+      ...["youtube.com", "youtube-nocookie.com"].flatMap((player) => ["api/stats/playback", "api/stats/watchtime", "youtubei/v1/video_stats"]
+        .map((path) => ({urlFilter: `||${player}/${path}`, excludedTopDomains: ["youtube.com", "youtubekids.com", "google.com"], resourceTypes: [...X, "image"]}))),
       // The report behind Microsoft's sign-in prompt on other sites; the prompt itself stays
       {urlFilter: "||edge-auth.microsoft.com/metric", domainType: "thirdParty", resourceTypes: X},
       {urlFilter: "||spotify.com/gabo-receiver-service/", excludedTopDomains: ["spotify.com"], resourceTypes: X},
