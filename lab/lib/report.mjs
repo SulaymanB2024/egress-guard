@@ -1,6 +1,7 @@
 // The readable report: one self-contained HTML page built from a run summary (sealed values only, never raw ones).
 // Pure: summary + changes + ranked findings in, HTML out.
 import {realSummary, loadReviews} from "./realsites.mjs";
+import {TIME_BUDGET} from "./cost.mjs";
 import {entropyOf, entropySources, UNIQUE_BITS} from "./score.mjs";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"})[c]);
@@ -12,6 +13,7 @@ const mark = (s, title = "") => `<i class="m ${s}" title="${esc(title || WORD[s]
 const yesNo = (v) => v === null || v === undefined ? "–" : v ? "yes" : "no";
 const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const ms = (v) => v === null || v === undefined ? "–" : String(Math.round(v * 10) / 10);
+const signed = (v) => `${v > 0 ? "+" : ""}${ms(v)}`;
 
 function headline(C, base, main) {
   if (base === main) return {title: `${C[main].label}: ${C[main].card.tracking.tracked} of ${C[main].card.tracking.testable} tracking techniques work`, lede: ""};
@@ -83,17 +85,22 @@ function evidence(C, main) {
   return `<details><summary>What each technique does, and the evidence in ${esc(C[main].label)}</summary><dl class="how">${how}</dl><div class="scroll"><table class="ev"><tbody>${rows}</tbody></table></div></details>`;
 }
 
-function findingRows(findings, C, main, cost = null) {
+export function findingRows(findings, C, main, cost = null) {
   if (!findings.length) return "";
   const at = new Map(C[main].tests.map((t) => [t.id, t]));
   const where = short(main, C[main]);
   // A finding is shown open or fixed from this run's own data: the suite cases it names, or one score-card fact.
   const status = (f) => {
-    // Page-load cost comes from the cost study: open while the lower end of the overhead's interval is above `above`.
+    // Page-load cost comes from the cost study. Only elapsed time from a quiet, converged and narrow enough study can
+    // call a finding fixed or open; anything else leaves it unsettled.
     if (f.study) {
-      const d = cost?.study?.overhead?.[main]?.[f.study];
+      const study = cost?.study, d = study?.overhead?.[main]?.[f.study];
       if (!d || d.low == null) return {open: true, text: "No cost study yet: run node lab/run.mjs --cost-study"};
-      return {open: d.low > (f.above ?? 0), text: `${d.low > (f.above ?? 0) ? "Open" : "Fixed"} in ${where}: ${f.cardLabel} +${ms(d.difference)} ms (95% interval ${ms(d.low)} to ${ms(d.high)})`};
+      const why = !study.confidence ? "an old study" : study.mode !== "wall-clock" ? "not an elapsed-time study"
+        : !(study.hostLoad?.max <= study.hostLoad?.limit) ? "the machine was busy" : !study.converged || !(Number.isFinite(d.high) && d.high - d.low <= TIME_BUDGET.width) ? "the interval is too wide" : null;
+      const above = f.above ?? 0, verdict = why ? null : d.high <= above ? "Fixed" : d.low > above ? "Open" : null;
+      const figure = `${f.cardLabel} ${signed(d.difference)} ms (${study.confidence ? "at least " : ""}95% interval ${ms(d.low)} to ${ms(d.high)})`;
+      return {open: verdict !== "Fixed", text: `${verdict || "Not settled"} in ${where}: ${figure}${verdict ? "" : `; ${why || "the interval straddles the line"}`}`};
     }
     if (f.card) {
       const value = f.card.split(".").reduce((o, k) => o?.[k], C[main].card);
@@ -164,14 +171,20 @@ export function realSection(record, reviews = {}) {
     + group("Third parties that received an identifier")
     + row("Trackers", "idTrackers", "registrable domains, each counted once", true)
     + row("Functional services", "idFunctional", "named below with what each does")
+    + (r.compared ? group(`Proven by a second browser, ${r.compared} ${pages}`)
+      + row("Trackers that received a value that follows this browser", "provenTrackers", "repeated across pages, different in a second browser", true)
+      + row("Functional services that received one", "provenFunctional")
+      + row("Parties with repeated values the second browser never sent", "unjudged", "neither proven nor cleared") : "")
     + group("Third-party requests")
     + row("Attempted by the browser", "attempted")
-    + row("Blocked by the extension", "extension")
+    + row("Prevented: blocked by the extension before sending", "extension")
+    + row("Neutralised only: sent, then blocked at the response", "late", "the server already had it; not prevention")
     + row("Stopped by this Mac's DNS or proxy filter", "network", "not the extension")
     + row("Reached a server", "reached", "", true)
     + group("Requests carrying an identifier")
     + row("Attempted by the browser", "id", "an ID-like value in the address or body, or an identifying cookie")
-    + row("Blocked by the extension", "idExtension")
+    + row("Prevented: blocked by the extension before sending", "idExtension")
+    + row("Neutralised only: sent, then blocked at the response", "idLate", "counted as reached")
     + row("Stopped only by this Mac's DNS or proxy filter", "idNetwork", "the extension let these go")
     + row("Reached a server", "idReached", "", true)
     + row("Hosts that received one, summed over sites", "idHosts")
@@ -215,9 +228,11 @@ export function realSection(record, reviews = {}) {
     ? `${r.of < r.sample ? `The first ${r.of} of ${r.sample} sites` : `Each of ${r.of} sites`} from a sample dated ${esc(r.date)} ${r.of < r.sample ? "were" : "was"} visited on ${esc(r.started.slice(0, 10))} once in plain Chrome and once in Standard, each in a fresh headless profile${r.stopped ? ` (the run stopped there: ${esc(r.stopped)})` : ""}: the home page scrolled to the bottom, two inner pages scrolled the same way, then the home page again. ${r.sites} loaded in both.`
     : `${r.of < r.sample ? `The first ${r.of} of ${r.sample} home pages` : `Each of ${r.of} home pages`} from a fixed sample dated ${esc(r.date)} ${r.of < r.sample ? "were" : "was"} loaded on ${esc(r.started.slice(0, 10))} once in plain Chrome and once in Standard, each in a fresh headless profile${r.stopped ? ` (the run stopped there: ${esc(r.stopped)})` : ""}; ${r.sites} loaded in both.`;
   const waited = r.journey ? "each page waited until the network went quiet, at most 12 s" : `from navigation until ${Math.round(r.settleMs / 1000)} s after the load event, with no scrolls`;
+  const proven = r.compared ? `<h3>Trackers a second browser proves</h3>${r.proven.length ? `<div class="scroll"><table class="real who"><thead><tr><th>Party</th><th class="n">Sites</th><th>Request and the values that followed this browser</th></tr></thead><tbody>${r.proven.map((p) => `<tr>${who({...p, listed: false})}<td class="n">${p.sites.length}</td><td class="req">${p.requests.map((q) => `<code>${esc(q)}</code>`).join("<br>")}</td></tr>`).join("")}</tbody></table></div>` : `<p><b>None.</b></p>`}<p class="quiet">Each site is visited a second time in another fresh profile. A value counts only if the first profile repeats it on two pages of its visit and the second sends something else under the same key. A value computed from the machine itself, such as a fingerprint, looks the same in both and is not caught this way, and a value sent on only one page cannot be repeated.</p>` : "";
+  const layered = `<p class="quiet">Network layers during the loads: ${esc(r.layers.map((l) => `${l.state} (${num(l.loads)})`).join("; ") || "not recorded")}.</p>`;
   return `<h2>On real sites: what reaches third parties, Chrome against Standard</h2>
-<p>${loaded} This Mac's own DNS filter and proxy stay in front of Chrome in both, so what they stop is counted on its own lines, never as the extension's work: a party only they stopped still counts as receiving what the extension let go.</p>${summary}
-<h3>Trackers that still receive an identifier with Standard on</h3><p class="quiet">Every third party the extension let an identifier go to that is not one of the functional services below. The request type, its path (variable parts starred) and the names of the query parameters, cookies and body keys that carried the identifier; never their values.</p>${tracking}${cannot}
+${layered}<p>${loaded} Whatever network layers this Mac has stay in front of Chrome in both, so what they stop is counted on its own lines, never as the extension's work: a party only they stopped still counts as receiving what the extension let go.</p>${summary}
+${proven}<h3>Trackers that still receive an identifier with Standard on</h3><p class="quiet">Every third party the extension let an identifier go to that is not one of the functional services below. The request type, its path (variable parts starred) and the names of the query parameters, cookies and body keys that carried the identifier; never their values.</p>${tracking}${cannot}
 <h3>Functional services that still receive an identifier</h3><p class="quiet">Without these a visitor loses something: the check that they are not a bot, signing in, paying, the consent choice, the paywall, the site's own company, a signed video, a map. Review: <code>lab/data/real-sites-id-hosts.json</code>.</p>${functional}
 <h3>Per site, most trackers first</h3><p class="quiet">Chrome → Standard. Trackers that received an identifier, requests carrying one that reached a server, third-party requests that reached a server, and reference ad and tracker hosts reached.</p>
 <div class="scroll"><table class="real sites"><thead><tr><th>Site</th><th class="n">Trackers</th><th class="n">With an ID</th><th class="n">Requests</th><th class="n">Ad hosts</th></tr></thead><tbody>${sites}</tbody></table></div>
@@ -232,6 +247,10 @@ export function realLead(record, reviews = {}) {
   const r = realSummary(record, {reviews}), c = r.totals.chrome, s = r.totals.standard;
   if (!r.sites) return null;
   const fig = (label, k, key = false) => `<div class="fig-n${key ? " key" : ""}"><b>${num(s[k])}</b><span>${esc(label)}</span><small>Chrome: ${num(c[k])}</small></div>`;
+  // With a second browser to compare against, the headline is what it proves; the detector's count stands beside it.
+  if (r.compared) return {title: `On ${r.compared} real sites, Standard lets ${plural(s.provenTrackers, "tracker")} receive a value that follows this browser; plain Chrome, ${num(c.provenTrackers)}`,
+    figures: fig("trackers proven to receive an identifier", "provenTrackers", true) + fig("flagged by the detector alone", "idTrackers")
+      + fig("requests with an identifier prevented before sending", "idExtension") + fig("sent, then only neutralised at the response", "idLate")};
   return {title: `On ${r.sites} real sites, Standard lets ${plural(s.idTrackers, "tracker")} receive an identifier; plain Chrome, ${num(c.idTrackers)}`,
     figures: fig("trackers that received an identifier", "idTrackers", true) + fig("functional services that received one (sign-in, bot checks, payment and the like)", "idFunctional")
       + fig("third-party requests that reached a server", "reached") + fig("listed ad and tracker hosts reached", "listedReached")};
@@ -242,14 +261,14 @@ const plainLabel = (label) => String(label).replace(/^Egress Guard · /, "");
 // Trace items in plain words; the file stays, since it is what the fix touches.
 const workLabel = (key) => key.replace(/^script \(extension (.+)\)$/, "extension script $1").replace(/^script \(page\)$/, "the page's own script")
   .replace(/^other \((.+)\)$/, "$1");
-function costSection(cost) {
+export function costSection(cost) {
   const s = cost?.study;
   if (!s) return `<p class="quiet">No cost study yet: run <code>node lab/run.mjs --cost-study</code>.</p>`;
   const label = (arm) => plainLabel(s.labels?.[arm] || arm);
   const arms = Object.keys(s.arms), others = arms.filter((a) => a !== s.base), pages = Object.keys(PAGES).filter((p) => s.arms[arms[0]]?.[p]);
   const ci = (low, high) => `<small class="ci">${ms(low)} to ${ms(high)}</small>`;
   const rows = pages.map((page) => `<tr><th>${esc(PAGES[page])}</th>${arms.map((arm) => { const i = s.arms[arm][page]; return `<td>${ms(i.median)} ms${ci(i.low, i.high)}</td>`; }).join("")}`
-    + `${others.map((arm) => { const d = s.overhead[arm][page]; return `<td><b>+${ms(d.difference)} ms</b>${ci(d.low, d.high)}</td>`; }).join("")}</tr>`).join("");
+    + `${others.map((arm) => { const d = s.overhead[arm][page]; return `<td><b>${signed(d.difference)} ms</b>${ci(d.low, d.high)}</td>`; }).join("")}</tr>`).join("");
   const head = `<tr><th>Page</th>${arms.map((a) => `<th>${esc(label(a))}</th>`).join("")}${others.map((a) => `<th>${esc(label(a))} adds</th>`).join("")}</tr>`;
   // Shares, not milliseconds: tracing slows a load, so its times run above the untraced medians.
   const work = s.work ? others.map((arm) => {
@@ -258,7 +277,10 @@ function costSection(cost) {
     return `<h3>Where ${esc(label(arm))}'s time goes on the page with no third parties</h3><p class="quiet">Share of the page's main-thread time in five traced loads.</p><div class="scroll"><table class="lies work"><tbody>${top}</tbody></table></div>`;
   }).join("") : "";
   const stamp = cost.started ? cost.started.slice(0, 16).replace("T", " ") : "";
-  return `<p>${s.rounds} rounds of interleaved loads: the configurations alternate order every round, so drift on the machine falls on all of them alike. Sampling stopped once every median's 95% interval was within ${Math.round(s.target * 100)}% of it${s.converged ? "" : " (it reached the round limit first)"}. Every load is uncached; small figures are 95% intervals.</p>`
+  const how = s.confidence
+    ? `Added time is the paired Hodges–Lehmann difference with a signed-rank interval of at least 95%; the speed gate asks for an upper end of at most +${TIME_BUDGET.upper} ms and an interval at most ${TIME_BUDGET.width} ms wide on both pages, and this study ${s.gate?.passed ? "passed it" : "did not pass it"}. The 1-minute load reached ${ms(s.hostLoad?.max)} against a quiet limit of ${ms(s.hostLoad?.limit)}${s.hostLoad?.max <= s.hostLoad?.limit ? "" : ", so its elapsed times settle nothing"}.`
+    : `Sampling stopped once every median's 95% interval was within ${Math.round(s.target * 100)}% of it${s.converged ? "" : " (it reached the round limit first)"}.`;
+  return `<p>${s.rounds} rounds of interleaved loads: the configurations alternate order every round, so drift on the machine falls on all of them alike. ${how} Every load is uncached; small figures are intervals.</p>`
     + `<div class="scroll"><table class="lies cost"><thead>${head}</thead><tbody>${rows}</tbody></table></div>${work}`
     + `<p class="quiet">Study of ${esc(stamp)} UTC, companion ${esc(cost.source?.commit?.slice(0, 7) || "")}, ${esc(s.chrome || "Chrome")} headless.</p>`;
 }
