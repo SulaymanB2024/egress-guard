@@ -51,19 +51,24 @@ reports();</script>`;
   if (kind === "mixed") return `<script>localStorage.setItem('analytics_visitor',${esc(id)});navigator.sendBeacon(${esc(endpoints.mixed)},${esc(fixture.mixed ? JSON.stringify({event: "functional"}) : JSON.stringify({visitor_id: id}))});setTimeout(()=>window.done=true,150);</script>`;
   return `<script>
 const id=${esc(id)}, wait=ms=>new Promise(r=>setTimeout(r,ms));
+window.fixtureStage="storage";
 localStorage.setItem('analytics_visitor',id);
 document.cookie='_ga=GA1.1.${GA_ID};path=/;max-age=63072000;Secure';
 async function run(){
+ window.fixtureStage="image";
  await new Promise(resolve=>{const im=new Image();im.onload=im.onerror=resolve;im.src=${esc(receiverURL(endpoints.image, `?visitor_id=${id}&keep=1`))};});await wait(200);
+ window.fixtureStage="fetch";
  await fetch(${esc(receiverURL(endpoints.fetch, `?keep=1&visitor_id=${id}`))},{method:'POST',body:'functional=keep',keepalive:true,mode:'no-cors'}).catch(()=>{});await wait(200);
+ window.fixtureStage="beacons";
  navigator.sendBeacon('${endpoints.beacon}?d=${GA_ID}&keep=1','{}');await wait(200);
  navigator.sendBeacon('${endpoints.body}',JSON.stringify({visitor_id:id}));await wait(200);
  // Functional controls use the same identifier-like value but an ordinary resource, sign-in, checkout or adjacent endpoint.
+ window.fixtureStage="controls";
  await new Promise(resolve=>{const im=new Image();im.onload=im.onerror=resolve;im.src=${esc(asset)};});
  await fetch('/checkout?state='+id,{method:'POST',body:'keep=1'});await fetch('/login?state='+id,{method:'POST',body:'keep=1'});
  await fetch('/video?visitor_id='+id);await fetch('/comments?visitor_id='+id);navigator.sendBeacon('/k7/ex?d=0987654321.1700000001','{}');
- window.done=true;
-}run();</script>`;
+ window.fixtureStage="complete";window.done=true;
+}run().catch(error=>{window.fixtureError=String(error);});</script>`;
 };
 const server = await startServer({certDir: path.join(scratch, "certs"), handle: async (req, res, url) => {
   if (url.pathname === "/seed") return html(res, `<script>document.cookie='${ID_COOKIE}=keep; path=/; Secure';localStorage.setItem('${ID_STORE}','keep');window.done=true;</script>`);
@@ -88,7 +93,9 @@ const server = await startServer({certDir: path.join(scratch, "certs"), handle: 
 async function arm(dir, level, fn) {
   const profile = fs.mkdtempSync(path.join(scratch, "profile-"));
   stockProfile(profile);
-  const browser = launch({bin: chrome, profile, args: ["--no-proxy-server", `--host-resolver-rules=MAP * 127.0.0.1:${server.port}`, `--ignore-certificate-errors-spki-list=${server.spki}`], timeout: 30000});
+  const browser = launch({bin: chrome, profile, args: ["--no-proxy-server", "--disable-quic", "--disable-renderer-backgrounding",
+    "--disable-backgrounding-occluded-windows", "--disable-background-timer-throttling",
+    `--host-resolver-rules=MAP * 127.0.0.1:${server.port}`, `--ignore-certificate-errors-spki-list=${server.spki}`], timeout: 30000});
   const {cdp, evaluate} = browser;
   let worker;
   try {
@@ -107,12 +114,19 @@ async function arm(dir, level, fn) {
       const {targetId} = await cdp("Target.createTarget", {url: "about:blank"});
       const {sessionId} = await cdp("Target.attachToTarget", {targetId, flatten: true});
       await cdp("Page.enable", {}, sessionId);
+      await cdp("Runtime.enable", {}, sessionId);
+      await cdp("Target.activateTarget",{targetId});
       if (url !== "about:blank") await cdp("Page.navigate", {url}, sessionId);
       return {targetId, sessionId};
     }
     async function navigate(tab, url, done = "window.done === true") {
+      await cdp("Target.activateTarget",{targetId:tab.targetId});
       await cdp("Page.navigate", {url}, tab.sessionId);
-      assert(await waitFor(async () => (await evaluate(tab.sessionId, `location.hostname === ${esc(new URL(url).hostname)} && (${done})`)), 15000), `fixture page did not finish: ${new URL(url).pathname}`);
+      if (!await waitFor(async () => (await evaluate(tab.sessionId, `location.hostname === ${esc(new URL(url).hostname)} && (${done})`)), 20000)) {
+        const observed=await evaluate(tab.sessionId,"({host:location.hostname,path:location.pathname,ready:document.readyState,visible:document.visibilityState,stage:window.fixtureStage,error:window.fixtureError})").catch(()=>null);
+        console.log("Fixture readiness",observed,"receivers",hits.map(h=>[h.host,h.path,h.method,h.fields?.length]));
+        assert.fail(`fixture page did not finish: ${new URL(url).pathname}`);
+      }
       await sleep(80);
     }
     async function tabId(tab) {
