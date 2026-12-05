@@ -8,7 +8,7 @@ import {createRequire} from "node:module";
 const require = createRequire(import.meta.url);
 const {siteOf, normalizeHost} = require("../../browser/core/hosts.js");
 const {related} = require("../../browser/core/learner.js");
-export const ARMS = ["A1", "A2", "B1"];
+export const ARMS = Object.freeze(["A1", "A2", "B1"]);
 export const BODY_LIMIT = 65536, MAX_FIELDS = 120, MAX_PUBLISHERS = 120, MIN_UNRELATED = 5;
 const WORDS = new Set("api assets auth beacon cart collect content data event events health image images index login logout page pages pixel public query register search session settings status telemetry track tracker user users verify".split(" "));
 const TYPES = new Set(["{num}", "{hex}", "{uuid}", "{word}", "{other}"]);
@@ -100,6 +100,7 @@ const safeType = (t) => typeof t === "string" && /^[a-z]{1,24}$/i.test(t) ? t : 
 
 export function createDifferentialRun({describe = null, sameEntity = related} = {}) {
   const secret = crypto.randomBytes(32);
+  const sealed = Symbol("this-run-only");
   let closed = false;
   const hmac = (scope, value) => {
     if (closed) throw new Error("differential run is closed");
@@ -121,7 +122,7 @@ export function createDifferentialRun({describe = null, sameEntity = related} = 
     const host = normalizeHost(u.hostname), shape = structuralPath(u.pathname);
     if (!host || !shape) return null;
     const type = safeType(request.type), method = safeMethod(request.method || "GET");
-    return {host, party: siteOf(host) || host, path: shape, method, type,
+    return {[sealed]: true, host, party: siteOf(host) || host, path: shape, method, type,
       // Different exact paths of the same structural shape cannot supply each
       // other's A/B evidence. This identity is never exported.
       endpoint: hmac("endpoint", JSON.stringify([u.origin, u.pathname, method, type])),
@@ -140,7 +141,7 @@ export function createDifferentialRun({describe = null, sameEntity = related} = 
     if (cells.has(pk)) throw new Error("duplicate differential page");
     const observed = new Map();
     for (const request of requests) {
-      const r = request?.endpoint ? request : request && sealRequest(request);
+      const r = request?.[sealed] ? request : request && sealRequest(request);
       if (!r || refusedResponse(r)) continue;
       for (const t of r.fields) {
         const k = fieldKey(r, t);
@@ -171,7 +172,10 @@ export function createDifferentialRun({describe = null, sameEntity = related} = 
           if (a2 && b1?.values.size) kind = !sameA ? "ephemeral" : sameB ? "constant" : "persistent";
           // Response observation isn't proof of actual receipt on public sites.
           const delivered = Boolean(receipt && sameA?.receipt && b1 && [...b1.values.values()].some((v) => v.receipt));
-          const {digest: _value, keyId: _key, receiptEligible: _receipt, name, ...safe} = t;
+          const name = t.name;
+          const safe = {surface: t.surface, len: t.len};
+          if (Array.isArray(t.f) && t.f.length <= 128 && t.f.every(Number.isFinite)) safe.f = t.f;
+          if (typeof t.heur === "boolean") safe.heur = t.heur;
           tokens.push({...safe, site: a.publisher, page: a.page, host: r.host, party: r.party,
             path: r.path, method: r.method, type: r.type, third, key: name, kind, responseObserved: delivered});
           if (kind !== "persistent") continue;
