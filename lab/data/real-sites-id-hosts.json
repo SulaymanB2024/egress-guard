@@ -74,7 +74,7 @@
     {"party": "surveysparrow.com", "verdict": "block", "receives": false, "carried": "POST body: userDetails.uuid, traceId", "reason": "Pop-up surveys posting a visitor id and the page. Rule: measurement."},
     {"party": "featureassets.org", "verdict": "block", "receives": false, "carried": "query sid", "reason": "Statsig experiment assignment. Rule: measurement."},
     {"party": "prodregistryv2.org", "verdict": "block", "receives": false, "carried": "query sid", "reason": "Statsig event logs. Rule: measurement."},
-    {"party": "buzzfeed.com", "verdict": "block", "receives": false, "carried": "query user_id", "reason": "Experiment assignment keyed by a visitor id, asked by HuffPost. Rule: measurement."},
+    {"party": "buzzfeed.com", "verdict": "block", "receives": false, "carried": "query user_id", "reason": "Experiment assignment asked by HuffPost of its parent company. Rule: embed-params sends one id for everyone; blocked or without an id, articles lose related stories."},
     {"party": "l7ox5un97g.execute-api.us-west-2.amazonaws.com", "verdict": "block", "receives": false, "carried": "POST body: anonymous, client and session ids", "reason": "Slickdeals' event queue. Rule: measurement."},
     {"party": "kinesis.us-east-1.amazonaws.com", "verdict": "block", "receives": false, "carried": "POST body", "reason": "247Sports writing events into an AWS stream. Rule: measurement."},
     {"party": "cognito-identity.us-east-1.amazonaws.com", "verdict": "block", "receives": false, "carried": "POST body: IdentityId", "reason": "The identity 247Sports mints to write those events. Rule: measurement, on 247sports.com only."},
