@@ -80,6 +80,15 @@ test("extension source has no HTML injection, eval or unapproved browser network
     // The consent rules shipped in the package (vendor/autoconsent/compact-rules.json), read from the extension itself.
     if (path.relative(path.join(root, "browser"), file) === path.join("worker", "consent.js")) code = code.replace('fetch(ownUrl + "vendor/autoconsent/compact-rules.json")', "OWN_CONSENT_RULES");
     if (path.relative(path.join(root, "browser"), file) === path.join("worker", "imported-cosmetic.js")) code = code.replace("fetch(C.runtime.getURL(FILE))", "OWN_COSMETIC_RULES");
+    // The guaranteed list bank reads exactly one packaged JSON artifact.
+    if (path.relative(path.join(root, "browser"), file) === path.join("worker", "dynamic-bank.js")) code = code.replace(
+      'fetch(ownUrl + "rules/dynamic-bank.json", {cache: "no-store", credentials: "omit"})', "OWN_DYNAMIC_BANK");
+    // The page-world scriptlet observes only page-owned XHR/fetch calls:
+    // accessing the native prototype for response hooks is not initiating
+    // a request. Allow precisely those references and the denied-name
+    // token; any constructor/call or other network API is still rejected.
+    if (path.basename(file) === "page-scriptlets.js") code = code.replace("|XMLHttpRequest|fetch|", "|PAGE_XHR_NAME|fetch|")
+      .replace("env.XMLHttpRequest?.prototype", "PAGE_XHR_PROTOTYPE").replace("env.XMLHttpRequest.prototype", "PAGE_XHR_PROTOTYPE");
     // Ban the network API identifier, not a local option such as includeWebSockets.
     for (const banned of [/innerHTML/, /outerHTML/, /insertAdjacentHTML/, /document\.write/, /\beval\s*\(/, /new Function/, /\bfetch\s*\(/, /XMLHttpRequest/, /\bWebSocket\b/, /sendBeacon/, /importScripts/, /setTimeout\(\s*["'`]/, /\bon[a-z]+\s*=\s*["']/]) {
       assert.doesNotMatch(code, banned, `${path.relative(root, file)} contains ${banned}`);
