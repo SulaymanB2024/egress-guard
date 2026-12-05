@@ -36,8 +36,11 @@ identical rule files, 51 directly affected units passed. The first 300-round
 paired navigation study (061f72f) was **not converged** (5.3% widest): clean
 27.60 → 27.10 ms, difference −0.50 [−2.05,+1.15]; trackers 53.85 → 51.30,
 −2.55 [−5.40,+2.30]. Same-round medians +0.10 [−0.70,+1.05] and
-−1.35 [−3.15,−0.30]. A current-parent retry was stopped under competing
-Chrome jobs; the final matched pair awaits a quiet slot. No resolved
-navigation slowdown or new real-site/visible-ad outcome claimed. Revert
-the two modules to roll back; rule files, permissions and policy schema
-stay unchanged.
+−1.35 [−3.15,−0.30]. The final aa1e743 pair (300 rounds, separate
+real-site job active) also **did not converge** (6.2% widest): clean
+44.20 → 45.75 ms, difference +1.55 [−1.70,+5.40]; trackers 91.25 →
+95.30 ms, +4.05 [−4.60,+11.50]. Same-round differences +1.70
+[−0.50,+4.05] and +2.80 [−2.95,+6.60]. The latest medians are slower;
+intervals do not resolve an effect. Cost/no-regression gate stays open.
+No new real-site/visible-ad outcome claimed. Rollback: revert the two
+modules; rule files, permissions and policy schema stay unchanged.
