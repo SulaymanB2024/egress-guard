@@ -17,6 +17,12 @@ const totalText = (rows, placements = false) => arms.map((arm,i)=>`${names[i]}: 
 const coverageText = arms.map((arm,i)=>`${names[i]}: ${pages.filter(p=>p.configs[arm] && !p.configs[arm].excluded).length} attempted, ${pages.filter(p=>p.configs[arm]?.excluded).length} prior refusals retained, ${pages.filter(p=>usable(p.configs[arm])).length} loaded, ${pages.filter(p=>qualified(p.configs[arm])).length} full scroll`).join(" · ");
 const zeroText = arms.map((arm,i)=>`${names[i]} ${complete.filter(p=>["ad","placeholder","overlay"].every(k=>p.configs[arm].audit[k]===0)).length}/${complete.length}`).join(" · ");
 const controls = p => `${comparison(p.configs).basis}: ${lossFlags(p.configs).join(", ") || "No automatic loss flag"}`;
+const priorReasons = new Map();
+for (const p of pages.filter(p=>p.priorComparable===false)) {
+  const statuses = p.priorStatus || [], reasons = statuses.filter(s=>s!=="ok");
+  const reason = reasons.every(s=>s===reasons[0]) ? reasons[0] : reasons.join(" / ");
+  priorReasons.set(reason,(priorReasons.get(reason)||0)+1);
+}
 function cell(p, arm) {
   const c = p.configs[arm], hostname = new URL(p.site.home.url).hostname.replace(/^www\./,"");
   const prefix = `${String(p.i+1).padStart(2,"0")}-${hostname}-${p.type}-${arm}`;
@@ -39,6 +45,7 @@ ${record.measurementNote ? `<p>${esc(record.measurementNote)}</p>` : ""}
 <p><b>Comparable on the same measurement:</b> ${comparable.length}/${pages.length} pages across all three arms, including ${complete.length} with full scroll. Candidates: ${esc(totalText(comparable))}.</p>
 <p><b>Standard before/after pairs:</b> ${standardPairs.length}/${pages.length}; ${esc(names[1])} ${sums(standardPairs,"standard-before").join(" / ")} · ${esc(names[2])} ${sums(standardPairs,"standard-after").join(" / ")}. Pairs with an unavailable Chrome control retain their content-check warning.</p>
 ${pages.some(p=>p.priorComparable != null)?`<p><b>Previously incomplete pages recovered:</b> ${comparable.filter(p=>p.priorComparable===false).length}/${pages.filter(p=>p.priorComparable===false).length}. Prior fully comparable pages retained in this sample: ${comparable.filter(p=>p.priorComparable===true).length}/${pages.filter(p=>p.priorComparable===true).length}.</p>`:""}
+${priorReasons.size?`<details><summary>Round-one comparison failures by observed reason</summary><ul>${[...priorReasons].sort((a,b)=>b[1]-a[1]).map(([reason,count])=>`<li>${count} · ${esc(reason)}</li>`).join("")}</ul></details>`:""}
 ${record.schema >= 2 ? `<p><b>Placement evidence on the comparable pages:</b> ${esc(totalText(comparable, true))}.</p>` : ""}
 <p><b>Fully scrolled and qualified:</b> ${complete.length}/${pages.length} pages. ${esc(totalText(complete))}.</p>
 <p><b>Loaded in all three, including incomplete scrolls:</b> ${loaded.length}/${pages.length}. ${esc(totalText(loaded))}.</p>
