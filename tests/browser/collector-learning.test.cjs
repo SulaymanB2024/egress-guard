@@ -115,5 +115,9 @@ test("storage-proven decorations qualify across distinct destinations with diffe
     assert.deepEqual(D.observeStoredNavigation(state, {from: "source.example", to, found: found(i === 1 ? ID2 : ID), now: EPOCH}), i < 2 ? [] : ["ref_uid"]);
   }
   assert.deepEqual(D.learned(state).map(x => [x.name, x.why]), [["ref_uid", ["stored-id"]]]);
+  const rules = D.compile([{subject:"ref_uid",off:[]},{subject:"other_uid",off:[]}], {firstId:1,priority:9,state,globalNames:[],excludedHosts:[]});
+  assert.deepEqual(rules[0].condition.initiatorDomains,["source.example"]);
+  assert.equal(rules[0].condition.domainType,"thirdParty");
+  assert.ok(!rules[2].action.redirect.transform.queryTransform.removeParams.includes("ref_uid"),"other learned rules must not strip it outside its source scope");
   assert.ok(!JSON.stringify(state).includes(ID));
 });
