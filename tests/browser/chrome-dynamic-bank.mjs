@@ -152,7 +152,7 @@ try {
     // not a second loadUnpacked against an already attached/stale worker.
     const oldWorker = worker.targetId;
     makeFixture(true); expected = metadata();
-    await sw("chrome.runtime.reload()").catch(() => {}); // fixture profile only; target can disappear before the reply
+    await sw("setTimeout(() => chrome.runtime.reload(), 50); true"); // fixture profile only; return before target unload
     assert.ok(await waitFor(async () => !(await cdp("Target.getTargets")).targetInfos.some(t => t.targetId === oldWorker), 15000), "old extension worker did not unload");
     popupTarget = (await cdp("Target.createTarget", {url: `chrome-extension://${loaded.id}/popup.html`, background: true})).targetId;
     await attach(); await proof("same-ID extension update", 1);
