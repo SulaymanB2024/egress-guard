@@ -252,13 +252,22 @@ async function run() {
     schema: 3, screenLimit: opt.screens, warmArms: opt.warmArms, sampleDate: sample.date, started: new Date().toISOString(), builds: {}, sites: sample.sites.map((s, i) => ({category: s.category, home: {url: s.url, configs: {}}, detail: {url: seed?.sites[i].detail.url || null, configs: {}}}))};
   if (record.schema !== 3 || record.screenLimit !== opt.screens || Boolean(record.warmArms) !== opt.warmArms) throw new Error("Resume with the same bounded audit method, profile reuse and screen count");
   if (record.sampleDate !== sample.date || JSON.stringify(record.sites.map(s => s.home.url)) !== JSON.stringify(sample.sites.map(s => s.url))) throw new Error("baseline used another real-sites sample");
-  if (seed?.schema === 1) for (let i = 0; i < record.sites.length; i++) for (const type of ["home", "detail"]) {
-    const p = record.sites[i][type], configs = seed.sites[i][type].configs;
-    p.priorComparable = matchedSample(configs);
-    p.priorStatus = arms.map(a => {
-      const c = configs[a];
-      return c?.refused || c?.error || c?.auditError || c?.visualIssue || (c?.audit?.bottomReached ? "ok" : "scroll or rendering incomplete");
-    });
+  if (seed?.schema === 1) {
+    const prior = seed.sites.flatMap(s => [s.home, s.detail]).filter(p => matchedSample(p.configs));
+    const counts = arm => ["ad", "placeholder", "overlay"].map(key => prior.reduce((n,p) => n + p.configs[arm].audit[key], 0));
+    record.priorComparison = {pages: prior.length, before: counts("standard-before"), after: counts("standard-after"),
+      gapIncreases: prior.flatMap(p => {
+        const before = p.configs["standard-before"].audit.placeholder, after = p.configs["standard-after"].audit.placeholder;
+        return after > before ? [{url: p.url, before, after}] : [];
+      })};
+    for (let i = 0; i < record.sites.length; i++) for (const type of ["home", "detail"]) {
+      const p = record.sites[i][type], configs = seed.sites[i][type].configs;
+      p.priorComparable = matchedSample(configs);
+      p.priorStatus = arms.map(a => {
+        const c = configs[a];
+        return c?.refused || c?.error || c?.auditError || c?.visualIssue || (c?.audit?.bottomReached ? "ok" : "scroll or rendering incomplete");
+      });
+    }
   }
   else if (seed) for (let i = 0; i < record.sites.length; i++) for (const type of ["home", "detail"]) {
     // A previous round-two pilot can carry the pinned round-one sample when
