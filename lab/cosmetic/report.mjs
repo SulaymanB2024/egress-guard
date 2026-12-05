@@ -8,8 +8,8 @@ const record = JSON.parse(fs.readFileSync(path.join(dir, "audit.json"), "utf8"))
 const names = ["Plain Chrome", "Standard before", "Standard after"];
 const esc = s => String(s ?? "").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
 const pages = record.sites.flatMap((s,i) => ["home","detail"].map(type => ({site:s, i, type, ...s[type]})));
-const complete = pages.filter(p => arms.every(a => qualified(p.configs[a])));
 const comparable = pages.filter(p => matchedSample(p.configs));
+const complete = comparable.filter(p => arms.every(a => qualified(p.configs[a])));
 const standardPairs = pages.filter(p => matchedSample(p.configs, ["standard-before", "standard-after"]));
 const loaded = pages.filter(p => arms.every(a => usable(p.configs[a])));
 const sums = (rows, arm, placements = false) => ["ad","placeholder","overlay"].map(k => rows.reduce((n,p)=>n+(placements ? p.configs[arm].audit.placements?.[k] ?? 0 : p.configs[arm].audit[k]),0));
@@ -36,7 +36,7 @@ const html = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Egress
 <h1>Visible ads and reserved space — paired real pages</h1>
 <p>Sample ${esc(record.sampleDate)} · Counts are ad candidates / observed &gt;50 px ad gaps / ad-related or list-matched overlays. Plain Chrome uses the same Mac DNS/proxy with no companion. Placement evidence requires a reviewed structure, an ad-slot marker, a dedicated ad host, or a substantial explicitly labelled placement. List-only candidates may include editorial content. No login or checkout action was taken.</p>
 ${record.measurementNote ? `<p>${esc(record.measurementNote)}</p>` : ""}
-<p><b>Comparable on the same measurement:</b> ${comparable.length}/${pages.length} pages across all three arms, including ${comparable.filter(p=>arms.every(a=>qualified(p.configs[a]))).length} with full scroll. Candidates: ${esc(totalText(comparable))}.</p>
+<p><b>Comparable on the same measurement:</b> ${comparable.length}/${pages.length} pages across all three arms, including ${complete.length} with full scroll. Candidates: ${esc(totalText(comparable))}.</p>
 <p><b>Standard before/after pairs:</b> ${standardPairs.length}/${pages.length}; ${esc(names[1])} ${sums(standardPairs,"standard-before").join(" / ")} · ${esc(names[2])} ${sums(standardPairs,"standard-after").join(" / ")}. Pairs with an unavailable Chrome control retain their content-check warning.</p>
 ${pages.some(p=>p.priorComparable != null)?`<p><b>Previously incomplete pages recovered:</b> ${comparable.filter(p=>p.priorComparable===false).length}/${pages.filter(p=>p.priorComparable===false).length}. Prior fully comparable pages retained in this sample: ${comparable.filter(p=>p.priorComparable===true).length}/${pages.filter(p=>p.priorComparable===true).length}.</p>`:""}
 ${record.schema >= 2 ? `<p><b>Placement evidence on the comparable pages:</b> ${esc(totalText(comparable, true))}.</p>` : ""}
