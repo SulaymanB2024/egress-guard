@@ -74,9 +74,15 @@ export const SAMPLE = new URL("../data/real-sites.json", import.meta.url);
 const NETWORK_FILTER = /NAME_NOT_RESOLVED|TUNNEL_CONNECTION_FAILED|PROXY|ADDRESS_INVALID|ADDRESS_UNREACHABLE|CONNECTION_REFUSED/;
 const REFUSAL = /just a moment|access denied|attention required|are you a robot|captcha|verify you are (a )?human|request blocked|pardon our interruption|unusual traffic/i;
 
-/** How a request ended: reached (a response came back), extension, network (DNS or proxy filter), cancelled, failed, pending. */
+/** True for a request the extension blocked only after it was sent: a rule that waits for the response's headers. Chrome
+ *  reports the same error as for a request never sent, but only a sent one has the network layer's send event
+ *  (`sent`). Its receiver got the address, the cookies and the body. */
+export const lateBlock = (r) => Boolean(r.sent && !r.responded && /BLOCKED_BY_CLIENT/.test(r.error || ""));
+
+/** How a request ended: reached (a response came back, or it was sent before the extension blocked the response),
+ *  extension, network (DNS or proxy filter), cancelled, failed, pending. */
 export function outcome(r) {
-  if (r.responded) return "reached";
+  if (r.responded || lateBlock(r)) return "reached";
   if (!r.error) return "pending";
   if (/BLOCKED_BY_CLIENT/.test(r.error)) return "extension";
   if (NETWORK_FILTER.test(r.error)) return "network";
@@ -103,7 +109,7 @@ export function byHost(requests, pageParty) {
     if (!/^https?:/.test(r.url)) continue;
     const party = siteOf(host) || host;
     const h = out[host] || (out[host] = {party, third: !own.has(party), attempted: 0, reached: 0, extension: 0, network: 0, cancelled: 0, failed: 0, pending: 0,
-      id: 0, idReached: 0, idExtension: 0, idNetwork: 0, idNames: {}, idRequests: {}, types: {}});
+      id: 0, idReached: 0, idExtension: 0, idNetwork: 0, idLate: 0, idNames: {}, idRequests: {}, types: {}});
     // r.cookie is the identifying cookies' names (older records and tests may give true).
     const cookies = Array.isArray(r.cookie) ? r.cookie.map((n) => `cookie ${n}`) : r.cookie ? ["cookie"] : [];
     let address = null;
@@ -113,7 +119,7 @@ export function byHost(requests, pageParty) {
     h.attempted++;
     h[end]++;
     h.types[r.type] = (h.types[r.type] || 0) + 1;
-    if (id) { h.id++; if (end === "reached") h.idReached++; if (end === "extension") h.idExtension++; if (end === "network") h.idNetwork++; }
+    if (id) { h.id++; if (end === "reached") h.idReached++; if (end === "extension") h.idExtension++; if (end === "network") h.idNetwork++; if (lateBlock(r)) h.idLate++; }
     if ((end !== "reached" && end !== "network") || !id) continue;
     if (r.stage) (h.idStages ||= {})[r.stage] = (h.idStages[r.stage] || 0) + 1;
     for (const n of names) if (n in h.idNames || Object.keys(h.idNames).length < MAX_NAMES) h.idNames[n] = (h.idNames[n] || 0) + 1;
@@ -238,17 +244,20 @@ export async function loadRealSite({chrome, profile, url, extension = null, leve
         const internal = p.redirectResponse.statusText === "Internal Redirect" || Object.keys(headers).some((h) => h.toLowerCase() === "non-authoritative-reason");
         if (!internal) hops.push({...prior, responded: true, status: p.redirectResponse.status});
       }
+      // The send event of this hop may have come first: on its own, or while the hop before was still the latest.
+      const early = prior?.pendingCookie ? prior : prior?.next;
       requests.set(k, {url: p.request.url, type: p.type || "Other", main: session === page && p.type === "Document" && p.frameId === targetId,
-        cookie: prior?.pendingCookie ? prior.cookie : null, responded: false, error: null, status: null,
+        cookie: early ? early.cookie : null, sent: Boolean(early?.sent), responded: false, error: null, status: null,
         method: p.request.method, body: p.request.postData ?? null, stage: journey ? stage : undefined});
     });
+    // Fired only for a request the network layer is sending, with the headers as sent.
     on("Network.requestWillBeSentExtraInfo", (p, session) => {
-      const r = requests.get(key(session, p.requestId));
       const header = Object.entries(p.headers || {}).find(([name]) => name.toLowerCase() === "cookie")?.[1];
-      const names = cookieNames(header);
-      if (!names.length) return;
-      if (r) r.cookie = names;
-      else requests.set(key(session, p.requestId), {pendingCookie: true, cookie: names});
+      const names = cookieNames(header), seen = {sent: true, cookie: names.length ? names : null};
+      const r = requests.get(key(session, p.requestId));
+      if (!r) requests.set(key(session, p.requestId), {pendingCookie: true, ...seen});
+      else if (r.pendingCookie || !r.sent) Object.assign(r, {sent: true, cookie: seen.cookie ?? r.cookie});
+      else r.next = seen; // a second send under one id: the next hop of a redirect
     });
     on("Network.responseReceived", (p, session) => {
       const r = requests.get(key(session, p.requestId));
@@ -387,7 +396,7 @@ export function servesOn(review, siteUrl, samples = []) {
 // Per configuration, over third parties. Requests: attempted by the browser, blocked by the extension, stopped by this
 // Mac's DNS or proxy filter, reached a server, and the same four for requests carrying an identifier. Hosts: distinct
 // hosts, since a page that re-requests a blocked address thousands of times would swamp request counts.
-const ZERO = () => ({attempted: 0, extension: 0, network: 0, reached: 0, id: 0, idExtension: 0, idNetwork: 0, idReached: 0,
+const ZERO = () => ({attempted: 0, extension: 0, network: 0, reached: 0, id: 0, idExtension: 0, idNetwork: 0, idReached: 0, idLate: 0,
   hosts: 0, hostsReached: 0, extHosts: 0, netHosts: 0, idHosts: 0, idParties: 0, idTrackers: 0, idFunctional: 0,
   listedHosts: 0, listedExt: 0, listedNet: 0, listedReached: 0, malwareHosts: 0, malwareReached: 0});
 // A host attempted this many times in one load is a retry loop, reported on its own.
@@ -421,7 +430,7 @@ export function realSummary(record, {base = "chrome", product = "standard", top 
       for (const [host, h] of Object.entries(site.configs[n].hosts)) {
         if (!h.third) continue;
         t.hosts++;
-        for (const k of ["attempted", "extension", "network", "reached", "id", "idExtension", "idNetwork", "idReached"]) t[k] += h[k] || 0;
+        for (const k of ["attempted", "extension", "network", "reached", "id", "idExtension", "idNetwork", "idReached", "idLate"]) t[k] += h[k] || 0;
         if (h.reached) t.hostsReached++;
         if (h.extension) t.extHosts++;
         if (h.network) t.netHosts++;
@@ -440,8 +449,8 @@ export function realSummary(record, {base = "chrome", product = "standard", top 
         if (malware.has(host)) { t.malwareHosts++; if (h.reached) t.malwareReached++; }
         if (h.attempted >= LOOP) loops.push({url: site.url, config: n, host, attempts: h.attempted, blockedBy: h.extension ? "companion" : h.network ? "network filter" : null});
         if (n !== product) continue;
-        const p = parties.get(h.party) || {party: h.party, sites: new Set(), trackerSites: new Set(), serves: new Set(), hosts: new Set(), idReached: 0, idSent: 0, extension: 0, listed: false, names: {}, requests: {}};
-        p.idReached += h.idReached || 0; p.idSent += sent; p.extension += h.extension; p.listed ||= ads.has(host);
+        const p = parties.get(h.party) || {party: h.party, sites: new Set(), trackerSites: new Set(), serves: new Set(), hosts: new Set(), idReached: 0, idSent: 0, idLate: 0, extension: 0, listed: false, names: {}, requests: {}};
+        p.idReached += h.idReached || 0; p.idSent += sent; p.idLate += h.idLate || 0; p.extension += h.extension; p.listed ||= ads.has(host);
         add(p.names, h.idNames); add(p.requests, h.idRequests);
         if (sent) { p.sites.add(site.url); p.hosts.add(host); }
         parties.set(h.party, p);
@@ -472,7 +481,7 @@ export function realSummary(record, {base = "chrome", product = "standard", top 
   const most = (map, n) => Object.entries(map).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, n).map(([k]) => k);
   const receivers = [...parties.values()].filter((p) => p.idSent).map((p) => {
     const review = reviews[p.party] || {};
-    return {party: p.party, sites: [...p.sites].sort(), hosts: [...p.hosts].sort(), idReached: p.idReached, idSent: p.idSent, listed: p.listed,
+    return {party: p.party, sites: [...p.sites].sort(), hosts: [...p.hosts].sort(), idReached: p.idReached, idSent: p.idSent, idLate: p.idLate, listed: p.listed,
       names: most(p.names, 4), requests: most(p.requests, 4), tracker: p.trackerSites.size > 0, trackerSites: [...p.trackerSites].sort(),
       serves: p.trackerSites.size ? null : [...p.serves].sort().join(", "), verdict: review.verdict || null, reason: review.reason || null};
   }).sort((a, b) => b.tracker - a.tracker || b.sites.length - a.sites.length || b.idSent - a.idSent || a.party.localeCompare(b.party));

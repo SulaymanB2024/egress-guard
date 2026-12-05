@@ -130,6 +130,7 @@ async function qualifyArm({arm, extension, profile, chrome, server, receivers, s
     await sleep(300);
     const ran = await evaluate(page, "window.ran");
     const native = worker ? await evaluate(worker.sessionId, "__fixtureStages") : null;
+    for (const [requestId, record] of requests) record.sent = requestExtra.has(requestId);
     const baselineAccounting = byHost([...requests.values()], "guard-lab.test");
     const rows = {};
     for (const [label, host] of Object.entries(destinations)) {
@@ -188,6 +189,7 @@ async function main() {
       const actual = labels.map((label) => outcomes[arm][label]);
       assert.deepEqual(actual.map((row) => row.groundTruth), expected, `${arm} receiver control`);
       assert.deepEqual(actual.map((row) => row.qualifiedByStage), expected, `${arm} native stage qualification`);
+      assert.deepEqual(actual.map((row) => row.currentIdReached), expected, `${arm} study scorer counts what the receiver got`);
     }
     assert.deepEqual(labels.map((label) => outcomes.standard[label].scriptRan), [true, false, false]);
     console.log("Receiver ground truth 3/3 to 2/3; native stage-aware count agrees. Executed scripts 3/3 to 1/3.");
