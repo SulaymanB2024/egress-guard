@@ -74,11 +74,18 @@ try {
   const evalPage = expression => evaluate(page, expression);
   const userRule = {kind: "request", action: "block", site: PUBLISHER, host: PUBLISHER, path: "/eg-bank-user", types: ["xmlhttprequest"]};
   async function proof(label, wantUser) {
-    const current = await sw(`(async()=>{await __EGBackground.ready;const D=chrome.declarativeNetRequest, all=await D.getDynamicRules(),bank=all.filter(r=>r.id>=${BASE}&&r.id<${LIMIT}).sort((a,b)=>a.id-b.id);
+    // Native-bridge degraded-state reconciliation can start immediately
+    // after initial ready; wait for the independently applied policy instead
+    // of sampling its normal transient pending state.
+    let current;
+    assert.ok(await waitFor(async () => {
+      current = await sw(`(async()=>{await __EGBackground.ready;const D=chrome.declarativeNetRequest, all=await D.getDynamicRules(),bank=all.filter(r=>r.id>=${BASE}&&r.id<${LIMIT}).sort((a,b)=>a.id-b.id);
       const canon=${canonical.toString()};const bytes=new TextEncoder().encode(canon(bank)),digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(x=>x.toString(16).padStart(2,'0')).join('');
       return {state:__EGBackground.policy.state,error:__EGBackground.policy.error,status:__EGBackground.policy.bank,version:EGLists.dynamicBank.version,
         rules:bank.length,regex:bank.filter(r=>r.condition.regexFilter).length,digest,policy:all.length-bank.length,enabled:await D.getEnabledRulesets(),available:await D.getAvailableStaticRuleCount(),
         receipt:(await chrome.storage.session.get('egressGuardDynamicBank')).egressGuardDynamicBank?.phase,user:__EGBackground.store.rules.length};})()`);
+      return current.state === "applied";
+    }, 20000), JSON.stringify(current));
     assert.equal(current.state, "applied", JSON.stringify(current));
     assert.equal(current.version, hash(expected.body));
     assert.equal(current.rules, expected.bank.length);
@@ -141,10 +148,13 @@ try {
   popupTarget = (await cdp("Target.createTarget", {url: `chrome-extension://${loaded.id}/popup.html`, background: true})).targetId;
   await attach(); await proof("worker restart exact native readback", 1);
   if (update) {
-    // Same extension ID and disposable profile. Extension installation API supplies the update event; never touch the owner's extension.
-    await cdp("Target.closeTarget", {targetId: popupTarget}); popupTarget = null;
+    // Update the disposable unpacked package exactly as a normal reload,
+    // not a second loadUnpacked against an already attached/stale worker.
+    const oldWorker = worker.targetId;
     makeFixture(true); expected = metadata();
-    const replacement = await cdp("Extensions.loadUnpacked", {path: ext}); assert.equal(replacement.id, loaded.id);
+    await sw("chrome.runtime.reload()").catch(() => {}); // fixture profile only; target can disappear before the reply
+    assert.ok(await waitFor(async () => !(await cdp("Target.getTargets")).targetInfos.some(t => t.targetId === oldWorker), 15000), "old extension worker did not unload");
+    popupTarget = (await cdp("Target.createTarget", {url: `chrome-extension://${loaded.id}/popup.html`, background: true})).targetId;
     await attach(); await proof("same-ID extension update", 1);
     assert.equal(await evalPage(`fetch('http://${ADS}/eg-bank-ad/allowed',{cache:'no-store'}).then(r=>r.text()).catch(()=> 'blocked')`), "blocked", "obsolete allow no longer applies");
     pass("generation update removes obsolete allow; previous user rule remains");
