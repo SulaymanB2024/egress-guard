@@ -92,12 +92,16 @@
   const MAX_DEPTH = 4;
   const MAX_LENGTH = 8192;
 
-  const compiled = WRAPPERS.map((w) => ({w, re: new RegExp(w.dnr, "i"), shape: new RegExp(w.prefix, "i")}));
+  // The same catalog drives the build, worker and page click cleaner. A clean
+  // page need not instantiate all the regular expressions at document_start.
+  // Compile the families synchronously on first use (including the first click).
+  let compiled = null;
+  const wrapperIndex = () => compiled || (compiled = WRAPPERS.map((w) => ({w, re: new RegExp(w.dnr, "i"), shape: new RegExp(w.prefix, "i")})));
 
   /** The wrapper `href` belongs to, or null. */
   function wrapperOf(href) {
     if (typeof href !== "string" || href.length > MAX_LENGTH) return null;
-    const hit = compiled.find((c) => c.re.test(href));
+    const hit = wrapperIndex().find((c) => c.re.test(href));
     return hit ? hit.w : null;
   }
 
@@ -198,7 +202,7 @@
       const w = wrapperOf(current);
       if (!w) {
         // A redirector address whose destination is not a web address fails as a whole: never a partial unwrap.
-        const shaped = typeof current === "string" && current.length <= MAX_LENGTH ? compiled.find((c) => c.shape.test(current)) : null;
+        const shaped = typeof current === "string" && current.length <= MAX_LENGTH ? wrapperIndex().find((c) => c.shape.test(current)) : null;
         if (shaped) return {error: `the ${shaped.w.name} link has no web address to open`};
         if (!via.length) return {error: "not a known link tracker"};
         return {url: current, via};
@@ -219,19 +223,21 @@
     return {error: "too many nested link trackers"};
   }
 
-  const scanners = [...SCANNERS, ...EMAIL_TRACKERS].map((w) => ({w, re: new RegExp(w.dnr, "i")}));
+  let scanners = null;
+  const scannerIndex = () => scanners || (scanners = [...SCANNERS, ...EMAIL_TRACKERS].map((w) => ({w, re: new RegExp(w.dnr, "i")})));
   /** The mail security scanner `href` belongs to, or null. */
   function scannerOf(href) {
     if (typeof href !== "string" || href.length > MAX_LENGTH) return null;
-    const hit = scanners.find((c) => c.re.test(href));
+    const hit = scannerIndex().find((c) => c.re.test(href));
     return hit ? hit.w : null;
   }
 
-  const emailCandidates = EMAIL_TRACKERS.filter(w => w.candidateDnr).map(w => ({w, re: new RegExp(w.candidateDnr, "i")}));
+  let emailCandidates = null;
+  const emailIndex = () => emailCandidates || (emailCandidates = EMAIL_TRACKERS.filter(w => w.candidateDnr).map(w => ({w, re: new RegExp(w.candidateDnr, "i")})));
   /** A small DNR candidate is not proof that a link is tracking. */
   function emailCandidateOf(href) {
     if (typeof href !== "string" || href.length > MAX_LENGTH) return null;
-    const hit = emailCandidates.find(candidate => candidate.re.test(href));
+    const hit = emailIndex().find(candidate => candidate.re.test(href));
     return hit ? hit.w : null;
   }
 
