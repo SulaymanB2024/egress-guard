@@ -257,6 +257,17 @@ async function run() {
       return c?.refused || c?.error || c?.auditError || c?.visualIssue || (c?.audit?.bottomReached ? "ok" : "scroll or rendering incomplete");
     });
   }
+  else if (seed) for (let i = 0; i < record.sites.length; i++) for (const type of ["home", "detail"]) {
+    // A previous round-two pilot can carry the pinned round-one sample when
+    // its original artifact has been archived. Preserve only the prior
+    // statuses actually carried by that pilot.
+    const prior = seed.sites[i][type], p = record.sites[i][type];
+    if (prior.priorComparable != null) p.priorComparable = prior.priorComparable;
+    if (prior.priorStatus) p.priorStatus = prior.priorStatus;
+    else if (arms.every(a=>prior.configs[a]?.excluded)) p.priorStatus = arms.map(a=>prior.configs[a].refused.replace(/^Prior access refusal: /,""));
+    else if (prior.priorComparable === true) p.priorStatus = arms.map(()=>"ok");
+    else if (prior.priorComparable === false) p.priorStatus = ["Round-one comparison incomplete; original artifact archived"];
+  }
   record.measurementNote = `Normal headless Chrome, ${opt.warmArms ? "separate warm disposable profiles per arm, with a single active page" : "fresh test profile per site/arm, reused for home/detail"}. Up to ${opt.screens} viewport positions scanned; retained page candidates and independently marked placements. Only visible, explicit reject/necessary-only cookie controls and already-applied GPC acknowledgements can be clicked. ${opt.skipRefused ? "All-arm prior HTTP/access refusals retained as excluded rows." : "All listed URLs attempted."}`;
   const registerBuild = (arm, dir) => {
     const buildId = JSON.parse(fs.readFileSync(path.join(dir, "rules", "build.json"), "utf8")).build;
@@ -268,11 +279,11 @@ async function run() {
   };
   registerBuild(opt.phase, build);
   if (afterBuild) registerBuild("after", afterBuild);
-  const accessRefusal = c => /^(?:HTTP (?:401|402|403|404|429)|Visible bot-verification|a bot challenge)/i.test(c?.refused || c?.visualIssue || "");
+  const accessRefusal = c => c?.excluded === true || /^(?:HTTP (?:401|402|403|404|429)|Visible bot-verification|a bot challenge)/i.test(c?.refused || c?.visualIssue || "");
   if (seed && opt.skipRefused) for (let i = 0; i < record.sites.length; i++) for (const type of ["home", "detail"]) {
     const previous = seed.sites[i][type].configs, p = record.sites[i][type];
     if (arms.every(arm => accessRefusal(previous[arm]))) for (const arm of arms) {
-      if (!p.configs[arm]) p.configs[arm] = {refused: `Prior access refusal: ${previous[arm].refused || previous[arm].visualIssue}`, excluded: true};
+      if (!p.configs[arm]) p.configs[arm] = previous[arm].excluded ? {...previous[arm]} : {refused: `Prior access refusal: ${previous[arm].refused || previous[arm].visualIssue}`, excluded: true};
     }
   }
   const failed = c => !c || (!c.excluded && !accessRefusal(c) && (c.error || c.auditError ||
@@ -322,7 +333,10 @@ async function run() {
     const s = record.sites[i], activeArms = opt.phase === "before" ? (i % 2 ? ["standard-before", "chrome"] : ["chrome", "standard-before"]) : ["standard-after"];
     // A site that previously failed hydration uses a longer, preselected
     // settle in every arm. The comparison conditions stay matched per site.
-    const needsHydration = seed && ["home", "detail"].some(type => Object.values(seed.sites[i][type].configs).some(c => /hydration|rendering incomplete|virtual catalog|policy pending|failed-frame/i.test(c?.visualIssue || c?.refused || "")));
+    const needsHydration = seed && ["home", "detail"].some(type => {
+      const p = seed.sites[i][type];
+      return (p.priorComparable === false && !arms.every(a=>accessRefusal(p.configs[a]))) || Object.values(p.configs).some(c => /hydration|rendering incomplete|virtual catalog|policy pending|failed-frame/i.test(c?.visualIssue || c?.refused || ""));
+    });
     const settleMs = needsHydration ? Math.max(opt.settle, 12000) : opt.settle;
     if (s.settleMs != null && s.settleMs !== settleMs) throw new Error("Resume each site with its original settle time");
     s.settleMs = settleMs;
