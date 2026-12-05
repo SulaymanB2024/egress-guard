@@ -85,6 +85,7 @@
     ["wunderground.com", "ad-slot.ad-empty", "weather-slot"],
     ["wunderground.com", "ad-slot.leaderboard.page-top", "weather-slot"],
     ["rottentomatoes.com", "div#header_and_leaderboard", "rt-leaderboard"],
+    ["rottentomatoes.com", "#top_leaderboard_wrapper.leaderboard_wrapper", "rt-unit-wrapper"],
     ["rottentomatoes.com", "aside.adColumn", "rt-column"],
     ["msn.com", ".consumption-page-banner-wrapper", "msn-banner"],
   ]);

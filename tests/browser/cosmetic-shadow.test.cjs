@@ -112,7 +112,7 @@ test("weather house-ad slots collapse without accepting a mixed forecast or navi
 test("Rotten Tomatoes collapses only ad-unit reservations and observes their open roots", async () => {
   const p = await fixture({host: "www.rottentomatoes.com"}), d = p.doc;
   const slot = el(d, "div", {id: "header_and_leaderboard"}), wrap = el(d, "div", {id: "top_leaderboard_wrapper", cls: "leaderboard_wrapper"}), unit = attach(d, "ad-unit");
-  unit.root.append(el(d, "style"), el(d, "div", {text: "Advertisement"})); wrap.append(unit.host); slot.append(wrap);
+  unit.root.append(el(d, "style"), el(d, "div", {text: "Advertisement"}), el(d, "a", {cls:"hide", href:"javascript:void(0)", text:"Hide Ad"})); wrap.append(unit.host); slot.append(wrap);
   const rail = el(d, "aside", {cls: "adColumn"}), inner = el(d, "div", {cls: "adColumn__content"}), railUnit = attach(d, "ad-unit");
   inner.append(railUnit.host); rail.append(inner, el(d, "div", {text: "Featured movies"}));
   add(p, slot, rail); assert.equal(hidden(slot), true); assert.equal(hidden(rail), false);
@@ -225,6 +225,16 @@ test("a reviewed feed can make room after a long series of organic reviewed tile
   feed.root.append(native); add(p, feed.host);
   assert.equal(hidden(native), true); assert.ok(organic.every(t => !hidden(t.host)));
   assert.equal(p.api.status().imported.shadowRoots, 128);
+});
+
+test("discovery can reach a reviewed feed behind an unretained ordinary component", async () => {
+  const p = await fixture(), d = p.doc;
+  const ordinary = Array.from({length: 128}, () => attach(d, "unrelated-component"));
+  add(p, ...ordinary.map(x => x.host));
+  const outer = attach(d, "unrelated-component"), feed = attach(d, "cs-feed-layout"), native = card(d, "nativead-river-8", "open", "");
+  feed.root.append(native); outer.root.append(feed.host); add(p, outer.host);
+  assert.equal(hidden(native), true);
+  assert.equal(p.api.status().imported.shadowRoots, 128, "only admitted dependencies are observed");
 });
 
 test("the exact sponsored river wrapper collapses only with its verified single paid branch", async () => {

@@ -270,7 +270,9 @@ async function run() {
       if (!p.configs[arm]) p.configs[arm] = {refused: `Prior access refusal: ${previous[arm].refused || previous[arm].visualIssue}`, excluded: true};
     }
   }
-  const failed = c => !c || c.error || c.auditError || (!c.refused && !c.audit?.sampleComplete);
+  const failed = c => !c || (!c.excluded && !accessRefusal(c) && (c.error || c.auditError ||
+    /^(?:net::ERR_|Document did not become interactive)/.test(c.refused || "") ||
+    /^(?:Opaque or failed frame|No rendered page content)/.test(c.visualIssue || "") || (!c.refused && !c.visualIssue && !c.audit?.sampleComplete)));
   let failures = 0, stopping = false;
   for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => { stopping = true; });
   const needsVisit = (p, arm) => p.url && (!p.configs[arm] || (opt.retry && failed(p.configs[arm])));

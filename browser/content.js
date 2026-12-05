@@ -72,8 +72,8 @@
   let genericVisited = 0;
   const shadowRules = new Map(), composedSlots = new Map(), shadowOnlyRules = new Set(), shadowRoots = new Map(), shadowDirty = new Set(), shadowPins = new Map();
   const shadowQueued = new Map(), shadowReviewQueued = new Map(), shadowScheduled = new Set(), shadowCounts = new Map();
-  let shadowVisited = 0;
-  let layoutTimer = null;
+  let shadowVisited = 0, transientScheduled = 0;
+  let layoutTimer = null, layoutNotifications = 0;
   let pick = null, toast = null;
   const documentId = root.crypto && typeof root.crypto.randomUUID === "function" ? root.crypto.randomUUID() : `doc-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   let domGeneration = 0, nextCandidate = 0, semanticMuted = false;
@@ -266,8 +266,8 @@
   // layout at load/resize time. One coalesced normal resize notification
   // after their verified reservation changes allows those widgets to refit.
   function noticeLayout(record) {
-    if (!record.layoutResize || layoutTimer !== null || typeof root.dispatchEvent !== "function" || typeof root.Event !== "function") return;
-    layoutTimer = setTimeout(() => { layoutTimer = null; root.dispatchEvent(new root.Event("resize")); }, 100);
+    if (!record.layoutResize || layoutTimer !== null || layoutNotifications >= 8 || typeof root.dispatchEvent !== "function" || typeof root.Event !== "function") return;
+    layoutTimer = setTimeout(() => { layoutTimer = null; layoutNotifications++; root.dispatchEvent(new root.Event("resize")); }, 100);
   }
 
   function release(record) {
@@ -401,7 +401,7 @@
     }
     return false;
   }
-  function clearShadowQueues() { shadowQueued.clear(); shadowReviewQueued.clear(); shadowScheduled.clear(); }
+  function clearShadowQueues() { shadowQueued.clear(); shadowReviewQueued.clear(); shadowScheduled.clear(); transientScheduled = 0; }
   function clearShadowDiscovery() { shadowRoots.clear(); shadowDirty.clear(); clearShadowQueues(); shadowPins.clear(); }
   function removeShadowScope(scope) {
     shadowRoots.delete(scope); shadowDirty.delete(scope); shadowQueued.delete(scope); shadowReviewQueued.delete(scope); shadowScheduled.delete(scope);
@@ -418,12 +418,14 @@
     for (; scope?.host; scope = treeRoot(scope.host)) if (++depth > MAX_SHADOW_DEPTH || !liveShadow(scope)) return 0;
     return depth;
   }
-  function enqueueShadow(scope, depth) {
+  function enqueueShadow(scope, depth, transient = false) {
     if (!shadowRules.size) return; // document slots only watch verified dependencies
     if (shadowScheduled.has(scope)) return;
+    if (transient && transientScheduled >= MAX_SHADOW_ROOTS) return;
+    if (transient) transientScheduled++;
     shadowScheduled.add(scope);
     const queue = shadowRules.has(scope.host.localName) ? shadowReviewQueued : shadowQueued;
-    queue.set(scope, {kind: "shadow", scope, depth, stack: [{node: scope, at: 0}], visited: 0, ruleAt: 0, matches: null, at: 0});
+    queue.set(scope, {kind: "shadow", scope, depth, transient, stack: [{node: scope, at: 0}], visited: 0, ruleAt: 0, matches: null, at: 0});
   }
   const discoveryOnly = scope => !shadowPins.has(scope) && !shadowRules.has(scope.host.localName);
   function reserveShadowCapacity(missing, required) {
@@ -456,7 +458,15 @@
     if (fresh) {
       if (shadowRoots.size >= MAX_SHADOW_ROOTS) {
         genericLimits.add("shadow-roots");
-        if (!shadowRules.has(host.localName) || !reserveShadowCapacity(1, new Set([scope]))) return false;
+        if (!shadowRules.has(host.localName)) {
+          // The observation cap must not cut off discovery of a later feed
+          // behind an ordinary component. Walk it transiently within the
+          // same node/task budgets. A hide still requires all dependencies
+          // to be admitted and observed before it can take effect.
+          enqueueShadow(scope, depth, true);
+          return false;
+        }
+        if (!reserveShadowCapacity(1, new Set([scope]))) return false;
       }
       shadowRoots.set(scope, depth);
     }
@@ -562,9 +572,14 @@
       // RT's open ad-unit template has an internal, non-navigating Hide
       // link. It is part of the verified empty ad shell, not a page control.
       if (empty && reviewedComponent && c.localName === "a" && treeRoot(c)?.host?.localName === "ad-unit" &&
-          !c.hasAttribute("form") && !c.hasAttribute("role") && !c.hasAttribute("contenteditable") &&
-          (!c.hasAttribute("href") || c.getAttribute("href") === "#") && /^(?:hide(?: ad)?|close(?: ad)?)?$/i.test((smallText(c, 40, 8) ?? "invalid").trim()) &&
-          !c.children.length && !essentialLink(c)) continue;
+          !c.hasAttribute("form") && !c.hasAttribute("contenteditable") && !c.children.length && !essentialLink(c)) {
+        const href = (c.getAttribute("href") || "").trim(), rawLabel = c.getAttribute("aria-label") || c.getAttribute("title") || smallText(c, 40, 8);
+        const label = typeof rawLabel === "string" && rawLabel.length <= 40 ? rawLabel.trim() : null;
+        const closeLabel = label != null && /^(?:hide|close)(?: (?:this )?ad)?$/i.test(label);
+        if (/^(?:|#|javascript:void\(0\);?|javascript:;)$/i.test(href) &&
+            (!c.hasAttribute("role") || c.getAttribute("role") === "button" && / ad$/i.test(label || "")) &&
+            (closeLabel || label === "" && c.classList.contains("hide"))) continue;
+      }
       if (PROTECTED_TAGS.has(c.localName) || PROTECTED_INSIDE.has(c.localName) || protectedRole(c) || editable(c) ||
           c.localName === "frame" || (empty && (SLOT_NON_AD_CONTENT.has(c.localName) || materialBackground(c.style?.getPropertyValue("background-image")))) ||
           (reviewedComponent && node.localName === "ad-slot" && /^(?:article|h[1-6])$/.test(c.localName)) ||
@@ -584,7 +599,7 @@
     }
     return links.every(shadowLinkSafe) && (!empty || !label.trim() || generic.slotLabel(label));
   }
-  function shadowBranches(parent) {
+  function shadowBranches(parent, adLabels = false) {
     // Do not depend on computed visibility: an inactive or lazy-loaded
     // sibling is not proof that it is an ad. Allow only inert/blank nodes.
     const list = parent.childNodes || [], branches = [];
@@ -594,7 +609,7 @@
       else if (child.nodeType === 3) {
         if (child.length > 2048) return null;
         const value = String(child.data ?? child.textContent ?? "");
-        if (value.length > 2048 || value.trim()) return null;
+        if (value.length > 2048 || value.trim() && !(adLabels && generic.slotLabel(value))) return null;
       } else if (child.nodeType !== 8) return null;
     }
     return branches;
@@ -628,7 +643,7 @@
     return Boolean(cards && cards.length && cards.every(c => c.localName === "responsive-views-ad-card" && openRoot(c)));
   }
   function composedSlotShape(node, structure) {
-    const parts = shadowBranches(node);
+    const parts = shadowBranches(node, true);
     if (!parts?.length) return false;
     if (structure === "weather-slot") {
       // Weather Underground's empty slot can retain an explicitly marked
@@ -640,10 +655,10 @@
           c.matches("div.house-ad-fallback") && children.every(n => n.matches("a.house-ad")));
       });
     }
-    if (structure === "rt-leaderboard" || structure === "rt-column") {
+    if (structure === "rt-leaderboard" || structure === "rt-column" || structure === "rt-unit-wrapper") {
       const selector = structure === "rt-leaderboard" ? "#top_leaderboard_wrapper.leaderboard_wrapper" : "div.adColumn__content";
-      if (parts.length !== 1 || !parts[0].matches(selector)) return false;
-      const units = shadowBranches(parts[0]);
+      if (structure !== "rt-unit-wrapper" && (parts.length !== 1 || !parts[0].matches(selector))) return false;
+      const units = structure === "rt-unit-wrapper" ? parts : shadowBranches(parts[0], true);
       return Boolean(units?.length && units.every(c => c.localName === "ad-unit" && openRoot(c)));
     }
     return false;
@@ -738,7 +753,7 @@
 
   function shadowTask(task) {
     const {scope} = task;
-    if (!shadowOn() || !liveShadow(scope) || !shadowRoots.has(scope) || shadowDirty.has(scope)) return true;
+    if (!shadowOn() || !liveShadow(scope) || (!task.transient && !shadowRoots.has(scope)) || shadowDirty.has(scope)) return true;
     let consumed = 0;
     while (task.stack.length && consumed < GENERIC_NODES_PER_TASK) {
       const frame = task.stack[task.stack.length - 1], children = frame.node.childNodes || [];
@@ -810,7 +825,7 @@
   }
   function noticeLocation() {
     if (lastHref === currentHref()) return false;
-    lastHref = currentHref(); invalidateCandidates(); refreshImported();
+    lastHref = currentHref(); layoutNotifications = 0; invalidateCandidates(); refreshImported();
     for (const record of [...records.values()]) if (record.source === "native" || record.source === "model") release(record);
     tasks = []; taskAt = 0; fullScan = true; dirtyRoots.clear(); shadowDirty.clear(); clearShadowQueues();
     enqueue(document, true);
