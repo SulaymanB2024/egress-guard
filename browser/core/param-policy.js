@@ -22,20 +22,25 @@
       // the original cell budget (even for reused arrays), the field-specific
       // validator and a contents check so a changed input is never trusted.
       const validated = new WeakMap();
+      const empty = Object.freeze([]);
       const list = (xs, re, max) => {
-        if (!Array.isArray(xs) || xs.length > max) throw Error("policy-array");
-        cells += xs.length;
+        if (!Array.isArray(xs)) throw Error("policy-array");
+        const length = xs.length;
+        if (length > max) throw Error("policy-array");
+        cells += length;
         if (cells > 200000) throw Error("policy-value");
-        const prior = xs.length >= 8 ? validated.get(xs)?.get(re) : null;
-        if (prior && prior.raw.length === xs.length && prior.raw.every((v, i) => xs[i] === v)) return prior.value;
+        if (!length) return empty;
+        const prior = length >= 8 ? validated.get(xs)?.get(re) : null;
+        if (prior && prior.raw.length === length && prior.raw.every((v, i) => xs[i] === v) && xs.length === length) return prior.value;
         const checked = [];
-        for (let i = 0; i < xs.length; i++) {
+        for (let i = 0; i < length; i++) {
           const v = xs[i];
           if (typeof v !== "string" || !re.test(v)) throw Error("policy-value");
           checked.push(v);
         }
+        if (xs.length !== length) throw Error("policy-array");
         const value = Object.freeze([...new Set(checked)]);
-        if (xs.length >= 8) {
+        if (length >= 8) {
           if (!validated.has(xs)) validated.set(xs, new Map());
           validated.get(xs).set(re, {raw: checked, value});
         }

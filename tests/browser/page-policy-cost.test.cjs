@@ -83,6 +83,13 @@ test("reuse does not skip the field validator, mutation check, or logical cell b
   const sparse = exceptions();
   delete sparse[2];
   assert.equal(policy.prepare(data([group(["tracking"], {exclude: sparse})])), null);
+  const growing = exceptions();
+  Object.defineProperty(growing, 0, {get() {
+    growing.push("extra.example");
+    return "kept0.example";
+  }});
+  assert.equal(policy.prepare(data([group(["tracking"], {exclude: growing})])), null,
+    "a changed array length cannot escape the logical cell count");
   const long = Array.from({length: 3000}, (_, i) => "host" + i + ".example");
   assert.equal(policy.prepare(data(Array.from({length: 70}, (_, i) =>
     group(["tracking" + i], {exclude: long})))), null, "logical, not unique, cells are bounded");
