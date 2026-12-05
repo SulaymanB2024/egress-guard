@@ -130,6 +130,15 @@ test("a simple MSN banner keeps its prior empty-shell collapse and restores on c
   assert.equal(hidden(banner), false);
 });
 
+test("the measured MSN ad banner role permits only its own empty shimmer and display container", async () => {
+  const p = await fixture(), d = p.doc, entry = attach(d, "entry-point"), banner = el(d,"div",{cls:"ad-banner-wrapper"});
+  banner.setAttribute("role","banner");
+  banner.append(el(d,"div",{cls:"display-ads-container"}),el(d,"div",{cls:"ad-banner-placeholder shimmer"}));
+  entry.root.append(banner); add(p,entry.host); assert.equal(hidden(banner),true);
+  const control=el(d,"a",{href:"/signin",text:"Sign in"}); banner.append(control); mutation(p,banner,"childList",{addedNodes:[control]});
+  assert.equal(hidden(banner),false);
+});
+
 test("pinned empty shadow ad records observe style-only changes", async () => {
   const p = await fixture(), d = p.doc, feed = attach(d, "cs-feed-layout"), blank = card(d, "nativead-river-9", "open", ""), child = el(d, "div");
   const options = new Map(), observe = p.t.MutationObserver.prototype.observe;

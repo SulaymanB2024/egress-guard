@@ -348,10 +348,11 @@
     const reviewed = Boolean(rule && generic.reviewedSlot?.(root.location?.hostname || site, rule.selector));
     if (!(reviewed || generic.slotMarker(anchor)) || revealed.has(anchor)) return false;
     let target = adOnlyShell(anchor, anchor, reviewed) && safe(anchor, true, true, reviewed) && shellAppearance(anchor).clear ? anchor : null;
-    // An imported rule stays bound to its validated target; following a known
-    // ad frame into a reservation is discovery, not an expansion of that rule.
-    if (!rule) for (let p = anchor.parentElement, i = 0; p && i < MAX_SLOT_ANCESTORS; p = p.parentElement, i++) {
-      if (!adOnlyShell(p, anchor) || !safe(p, true, true) || revealed.has(p)) break;
+    // Only a known marker or a manually reviewed empty slot may establish
+    // a surrounding reservation. Imported arbitrary selectors stay bound
+    // to their own matches. Every ancestor must pass the same ad-only walk.
+    if (!rule || reviewed) for (let p = anchor.parentElement, i = 0; p && i < MAX_SLOT_ANCESTORS; p = p.parentElement, i++) {
+      if (!adOnlyShell(p, anchor, reviewed) || !safe(p, true, true, reviewed) || revealed.has(p)) break;
       const appearance = shellAppearance(p, true);
       if (!appearance.clear) break;
       if (appearance.reserved) target = p;
@@ -377,6 +378,13 @@
     const scope = host?.shadowRoot;
     return scope?.mode === "open" && scope.host === host ? scope : null;
   };
+  function lightWeatherSlot(node) {
+    if (node.localName !== "ad-slot" || openRoot(node) || root.customElements?.get?.("ad-slot")) return false;
+    // The isolated Chrome world's customElements registry can be absent.
+    // Native :defined still distinguishes a registered/possibly closed
+    // component from this publisher's ordinary light-DOM template element.
+    try { return !node.matches(":defined"); } catch { return true; }
+  }
   const liveShadow = scope => Boolean(scope?.host?.isConnected && openRoot(scope.host) === scope && !inUi(scope.host));
   const shadowParents = node => {
     const parent = node.parentElement || node.parentNode?.host || null;
@@ -536,7 +544,7 @@
     }
     return !essentialText.test(text.trim().replace(/\s+/g, " "));
   }
-  function shadowSafe(node, empty, dependencies, reviewedComponent = false) {
+  function shadowSafe(node, empty, dependencies, reviewedComponent = false, allowBannerRole = false) {
     if (!node?.isConnected || !node.parentNode || inUi(node) || shadowFocused(node)) return false;
     const depend = c => { const scope = treeRoot(c); if (scope?.host) dependencies.add(scope); };
     depend(node);
@@ -580,13 +588,14 @@
             (!c.hasAttribute("role") || c.getAttribute("role") === "button" && / ad$/i.test(label || "")) &&
             (closeLabel || label === "" && c.classList.contains("hide"))) continue;
       }
-      if (PROTECTED_TAGS.has(c.localName) || PROTECTED_INSIDE.has(c.localName) || protectedRole(c) || editable(c) ||
+      const adBannerRole = allowBannerRole && c === node && roleTokens(c).every(r => r === "banner");
+      if (PROTECTED_TAGS.has(c.localName) || PROTECTED_INSIDE.has(c.localName) || protectedRole(c) && !adBannerRole || editable(c) ||
           c.localName === "frame" || (empty && (SLOT_NON_AD_CONTENT.has(c.localName) || materialBackground(c.style?.getPropertyValue("background-image")))) ||
           (reviewedComponent && node.localName === "ad-slot" && /^(?:article|h[1-6])$/.test(c.localName)) ||
           /\b(?:sign[ -]?in|log[ -]?in|checkout|cart|search|navigation|menu)\b/i.test(c.getAttribute("aria-label") || "")) return false;
       if (linkLike(c)) { if (empty || c.getAttribute("role") === "button") return false; links.push(c); }
       const scope = openRoot(c);
-      if (c.localName.includes("-") && !scope && !(reviewedComponent && c === node && c.localName === "ad-slot" && !root.customElements?.get?.("ad-slot"))) return false;
+      if (c.localName.includes("-") && !scope && !(reviewedComponent && c === node && lightWeatherSlot(c))) return false;
       depend(c);
       if (scope) dependencies.add(scope);
       const lists = [c.childNodes || []];
@@ -648,7 +657,7 @@
     if (structure === "weather-slot") {
       // Weather Underground's empty slot can retain an explicitly marked
       // house-ad fallback. Do not consume a forecast or location sibling.
-      if (node.localName !== "ad-slot" || openRoot(node) || root.customElements?.get?.("ad-slot") || !parts.some(c => c.matches("div.ad-slot-frame"))) return false;
+      if (!lightWeatherSlot(node) || !parts.some(c => c.matches("div.ad-slot-frame"))) return false;
       return parts.every(c => {
         const children = shadowBranches(c);
         return children && (c.matches("div.ad-slot-frame") ? children.every(n => generic.slotMarker(n)) && adOnlyShell(c, c, true) :
@@ -662,6 +671,15 @@
       return Boolean(units?.length && units.every(c => c.localName === "ad-unit" && openRoot(c)));
     }
     return false;
+  }
+  function adBannerOnly(node) {
+    const parts = shadowBranches(node, true);
+    if (!parts?.length) return false;
+    if (node.matches("div.ad-banner-wrapper")) return parts.some(c => c.matches("div.display-ads-container")) &&
+      parts.every(c => c.matches("div.display-ads-container,div.ad-banner-placeholder.shimmer"));
+    if (!node.matches("div.consumption-page-banner-wrapper") || parts.length !== 1 || !parts[0].matches("div.consumption-page-banner-ad")) return false;
+    const units = shadowBranches(parts[0], true);
+    return Boolean(units?.length && units.every(c => c.localName === "display-ads" && openRoot(c)));
   }
   function paidNativeCard(node) {
     // A native placement ID alone may also be reused by a feed. Require the
@@ -689,12 +707,12 @@
   }
   function shadowTarget(scope, inner, rule, info) {
     if (!inner?.isConnected || treeRoot(inner) !== scope || (scope !== document && !liveShadow(scope))) return null;
-    const accept = (node, empty, appearance = false, reviewedComponent = false) => {
+    const accept = (node, empty, appearance = false, reviewedComponent = false, allowBannerRole = false) => {
       const dependencies = new Set(scope === document ? [] : [scope]);
-      return shadowSafe(node, empty, dependencies, reviewedComponent) && (!appearance || shellAppearance(node).clear) && reserveShadowDependencies(dependencies) ? {node, dependencies} : null;
+      return shadowSafe(node, empty, dependencies, reviewedComponent, allowBannerRole) && (!appearance || shellAppearance(node).clear) && reserveShadowDependencies(dependencies) ? {node, dependencies} : null;
     };
+    if (info.structure === "msn-banner") return accept(inner, true, true) || (adBannerOnly(inner) ? accept(inner, true, true, true, true) : null);
     if (scope === document) {
-      if (info.structure === "msn-banner") return accept(inner, true, true);
       return composedSlotShape(inner, info.structure) ? accept(inner, info.structure !== "weather-slot", true, true) : null;
     }
     if (info.structure === "river") return soleRiverBranch(scope, inner) ? accept(scope.host, false) : null;
@@ -702,7 +720,6 @@
       if (inner.localName !== "cs-responsive-card" || !openRoot(inner)) return null;
       return accept(inner, true, true) || (paidNativeCard(inner) ? accept(inner, false, true, true) : null);
     }
-    if (info.structure === "msn-banner") return accept(inner, true, true);
     if (info.paid) {
       if (info.collapseHost && soleTileBranch(scope, inner)) { const target = accept(scope.host, false); if (target) return target; }
       return accept(inner, false);
@@ -952,7 +969,7 @@
         const stillMatches = () => {
           if (!rule) return false;
           if (rule.source === "scoped" && rule.program) return procedural && procedural.matchProgram(record.seed || record.node, rule.program) === record.node;
-          try { return record.node.matches(rule.selector); } catch { return false; }
+          try { return (record.reviewed ? record.anchor : record.node).matches(rule.selector); } catch { return false; }
         };
         if (!validShell || !safe(record.node, record.silent, record.source !== "user", record.reviewed) || (record.placeholder && record.placeholder.parentElement !== record.node.parentElement) ||
             (slotRecord ? !collapseOn() : semanticRecord ? record.stale || fingerprint(record.node) !== record.fingerprint : !stillMatches())) release(record);

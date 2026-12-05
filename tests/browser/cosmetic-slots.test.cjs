@@ -128,6 +128,13 @@ test("measured repeated reservations are scoped, bounded, empty-only and reversi
   await p.send({type: "restore-page"}); assert.equal(p.hidden("blank-31"), false);
 });
 
+test("a reviewed empty slot can collapse its exclusive reserved-height ancestor", async () => {
+  const data = compileCosmetics([C.reviewedSiteRules()]);
+  const p = await page({host:"www.epicurious.com", data, markup:'<div id="reserved" style="min-height:100px"><div id="ad" class="ad should-hold-space">Advertisement</div></div><div id="mixed" style="min-height:100px"><div class="ad should-hold-space">Advertisement</div><a href="/signin">Sign in</a></div>'});
+  assert.equal(p.hidden("reserved"),true); assert.equal(p.hidden("mixed"),false);
+  await p.send({type:"generic",on:false}); p.t.flush(); assert.equal(p.hidden("reserved"),false);
+});
+
 test("imported selectors cannot hide links in navigation/header or named account, search and purchase controls", async () => {
   const data = compileCosmetics(["##.ambiguous", "nbcnews.com##.ambiguous"]);
   const p = await page({host: "www.nbcnews.com", data, markup: '<header><div class="ambiguous" id="header-links"><a href="/section">News</a></div></header><div role="navigation"><span class="ambiguous" id="nav-links">Sports</span></div><div class="ambiguous" id="login"><a href="/account/signin">Continue</a></div><div class="ambiguous" id="cart"><a role="button" aria-label="Add to cart">Buy</a></div><div class="ambiguous" id="search"><a href="/search?q=">Find</a></div><div class="ambiguous" id="ad">Paid placement</div>'});
