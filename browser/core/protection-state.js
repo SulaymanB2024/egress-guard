@@ -40,7 +40,8 @@
 
   function receipt(value, now, changedAt) {
     if (!value || value.schema !== 1 || value.ok !== true || !Number.isFinite(value.observed_at) || !Number.isFinite(value.expires_at)) return unknown();
-    const next = {state: value.state, observedAt: value.observed_at * 1000, expiresAt: value.expires_at * 1000};
+    const observedAt = Math.floor(value.observed_at * 1000);
+    const next = {state: value.state, observedAt, expiresAt: Math.floor(value.expires_at * 1000)};
     return fresh(next, now, changedAt) ? next : unknown();
   }
 
@@ -80,12 +81,15 @@
       } catch { record.emergency = null; }
       // A red exclamation mark stays visible when there have been no blocks.
       const red = desired || record.emergency !== false;
-      try {
-        if (C.action?.setBadgeBackgroundColor) await C.action.setBadgeBackgroundColor({color: red ? "#b42318" : "#19382e"});
-        if (D.setExtensionActionOptions) await D.setExtensionActionOptions({displayActionCountAsBadgeText: !red});
-        if (C.action?.setBadgeText) await C.action.setBadgeText({text: red ? "!" : ""});
-        record.badgeRed = red;
-      } catch { record.badgeRed = null; }
+      if (record.badgeRed !== red) {
+        try {
+          if (C.action?.setBadgeBackgroundColor) await C.action.setBadgeBackgroundColor({color: red ? "#b42318" : "#19382e"});
+          if (!red && C.action?.setBadgeText) await C.action.setBadgeText({text: ""});
+          if (D.setExtensionActionOptions) await D.setExtensionActionOptions({displayActionCountAsBadgeText: !red});
+          if (red && C.action?.setBadgeText) await C.action.setBadgeText({text: "!"});
+          record.badgeRed = red;
+        } catch { record.badgeRed = null; }
+      }
       await save();
     }
 

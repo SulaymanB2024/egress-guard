@@ -89,6 +89,9 @@ test("a list too large for one Chrome ruleset file is split, and the manifest an
   try {
     const lists = loadLists(FEEDS, {allowSmall: true, allowMissing: true});
     lists.threats.names = Array.from({length: 30}, (_, i) => `bad${i}.example`);
+    lists.threats.emergencyNames = lists.threats.names.slice(0, 4);
+    lists.trackers.names.push("google-analytics.com");
+    lists.trackers.sources[0].entries++;
     lists.threats.sources = lists.threats.sources.map((source, i) => ({...source, entries: i === 0 ? lists.threats.names.length : 0, excludedAddresses: 0}));
     const summary = build({out, lists, chunk: 4, maxRulesetBytes: 600});
     assert.ok(summary.lists.threats.files > 1, JSON.stringify(summary.lists.threats));
@@ -101,12 +104,14 @@ test("a list too large for one Chrome ruleset file is split, and the manifest an
     assert.ok(rulesOf("easyprivacy").some((r) => r.condition.urlFilter === "||youtube.com/youtubei/v1/log_event"), "the hand-written measurement filters ship");
     assert.ok(ids.includes("embed-params") && rulesOf("embed-params").some((r) => r.condition.urlFilter === "/embed*?si="), "so does the embed share-id cut");
     const emergency = cm.declarative_net_request.rule_resources.find(r => r.id === "emergency");
-    if (emergency) {
-      assert.equal(emergency.enabled, false);
-      const rules = JSON.parse(fs.readFileSync(path.join(chrome, emergency.path), "utf8"));
-      assert.ok(rules.length <= 2 && rules.every(rule => !rule.condition.regexFilter));
-      assert.ok(rules.filter(rule => rule.id < 1000).every(rule => rule.condition.requestDomains.every(name => lists.threats.names.includes(name))));
-    }
+    assert.equal(emergency.enabled, false);
+    const emergencyRules = JSON.parse(fs.readFileSync(path.join(chrome, emergency.path), "utf8"));
+    assert.equal(emergencyRules.length, 2);
+    assert.ok(emergencyRules.every(rule => !rule.condition.regexFilter));
+    assert.deepEqual(emergencyRules[0].condition.requestDomains, lists.threats.emergencyNames);
+    assert.ok(emergencyRules[0].condition.resourceTypes.includes("main_frame"));
+    assert.ok(emergencyRules[1].condition.requestDomains.includes("google-analytics.com"));
+    assert.ok(!emergencyRules[1].condition.resourceTypes.includes("main_frame"));
     const names = ids.filter((id) => /^threats/.test(id)).flatMap((id) => JSON.parse(fs.readFileSync(path.join(chrome, `rules/${id}.json`), "utf8")))
       .filter((r) => r.action.type === "block").flatMap((r) => r.condition.requestDomains);
     assert.equal(new Set(names).size, 30, "every name lands in exactly one part");
