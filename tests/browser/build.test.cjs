@@ -7,6 +7,7 @@ const path = require("node:path");
 
 const root = path.join(__dirname, "../..");
 const FEEDS = path.join(__dirname, "fixtures/feeds");
+const {filterSource} = require("./fixtures/filter-source.cjs");
 const load = () => import(path.join(root, "scripts/build-browser.mjs"));
 const tmp = () => { fs.mkdirSync(path.join(root, ".cache"), {recursive: true}); return fs.mkdtempSync(path.join(root, ".cache", "build-test-")); };
 
@@ -88,6 +89,7 @@ test("a list too large for one Chrome ruleset file is split, and the manifest an
   try {
     const lists = loadLists(FEEDS, {allowSmall: true, allowMissing: true});
     lists.threats.names = Array.from({length: 30}, (_, i) => `bad${i}.example`);
+    lists.threats.sources = lists.threats.sources.map((source, i) => ({...source, entries: i === 0 ? lists.threats.names.length : 0, excludedAddresses: 0}));
     const summary = build({out, lists, chunk: 4, maxRulesetBytes: 600});
     assert.ok(summary.lists.threats.files > 1, JSON.stringify(summary.lists.threats));
     const chrome = path.join(out, "chrome");
@@ -201,8 +203,8 @@ test("URL filter lists: downloaded once a day into the build's own cache, verifi
   const body = (title) => `[Adblock Plus 2.0]\n! Version: 202611210000\n! Title: ${title}\n! Licence: https://easylist.to/pages/licence.html\n` +
     Array.from({length: 20001}, (_, i) => `||t${i}.example^`).join("\n") + "\n/g/collect?\n@@||ok.example/g/collect?\n||ads.example^\n";
   const domains = Array.from({length: 6000}, (_, i) => `c${i}.click.example`).concat(["mkt_vis.example"]).join("\n") + "\n";
-  const textFor = (url) => { const spec = FILTER_LISTS.find((f) => f.url === url); return spec.kind === "domains" ? domains : spec.kind === "parameters"
-    ? `! Title: ${spec.name}\n! License: ${spec.license.url}\n! Homepage: https://github.com/uBlockOrigin/uAssets\n! Last modified: %timestamp%\n` + "$removeparam=fixture_tracking\n".repeat(spec.minimum + 1) : body(spec.name); };
+  const textFor = (url) => { const spec = FILTER_LISTS.find((f) => f.url === url); return spec.kind === "domains" ? domains
+    : !spec.kind ? body(spec.name) : filterSource(spec); };
   const reply = (url, text) => { const result = new Response(text); Object.defineProperty(result, "url", {value: url}); return result; };
   let calls = 0;
   const fetchImpl = async (url) => { calls++; return reply(url, textFor(url)); };
@@ -242,10 +244,35 @@ test("URL filter lists: downloaded once a day into the build's own cache, verifi
     assert.match(notice, /EasyPrivacy[\s\S]*GPL-3\.0 or CC BY-SA 3\.0[\s\S]*sha256: [0-9a-f]{64}/);
     assert.match(notice, /AdGuard disguised click-throughs[\s\S]*MIT/);
     assert.ok(summary.staticRules <= 30000 && summary.regexRules <= 1000);
+    const workerMetadata = JSON.parse(/globalThis\.EGLists = Object\.freeze\((.*)\);\n/.exec(fs.readFileSync(path.join(out, "chrome/background.js"), "utf8"))[1]);
+    assert.equal(workerMetadata.coverage.complete, summary.coverage.complete);
+    assert.equal(workerMetadata.coverage.compilation.easyprivacy.coverage.sourceRows, summary.coverage.compilation.easyprivacy.coverage.sourceRows);
+    assert.equal(workerMetadata.coverage.compilation.easyprivacy.suspiciousLines, undefined, "raw compile diagnostics stay off the hot worker path");
     const bounce = JSON.parse(fs.readFileSync(path.join(out, "chrome/rules/bounce.json"), "utf8")).flatMap((r) => r.condition.requestDomains);
     assert.ok(bounce.includes("c1.click.example") && !bounce.includes("mkt_vis.example"), "invalid host names are left out");
     fs.rmSync(out, {recursive: true, force: true});
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+});
+
+test("publisher bundles and Peter Lowe require their own trusted identity, shape and minimum", async () => {
+  const {FILTER_LISTS, checkFilterBody} = await load();
+  for (const spec of FILTER_LISTS.filter(item => item.kind === "network")) {
+    const body = filterSource(spec);
+    assert.ok(checkFilterBody(spec, Buffer.from(body)).filters >= spec.minimum, spec.id);
+    assert.throws(() => checkFilterBody(spec, Buffer.from(filterSource(spec, {count: spec.minimum - 1}))), undefined, spec.id + " minimum");
+    if (spec.header === "publisher") {
+      assert.throws(() => checkFilterBody(spec, Buffer.from(body.replace(`! Title: ${spec.name}`, "! Title: Another list"))), /source identity/, spec.id);
+      assert.throws(() => checkFilterBody(spec, Buffer.from(body.replace(`! License: ${spec.license.url}`, "! License: unknown"))), /source identity/, spec.id);
+      if (spec.homepage) assert.throws(() => checkFilterBody(spec, Buffer.from(body.replace(`! Homepage: ${spec.homepage}`, "! Homepage: https://wrong.example"))), /source identity/, spec.id);
+      if (spec.conditional) assert.throws(() => checkFilterBody(spec, Buffer.from(body + "!#include not-resolved.txt\n")), /unexpanded include/, spec.id);
+    } else {
+      assert.equal(spec.header, "peter-lowe");
+      assert.throws(() => checkFilterBody(spec, Buffer.from(body.replace("!Credits: Peter Lowe", "!Credits: Another author"))), /source identity/);
+      assert.throws(() => checkFilterBody(spec, Buffer.from(body.replace(/!Entries: \d+/, "!Entries: 1"))), /domain-only content changed/);
+      assert.throws(() => checkFilterBody(spec, Buffer.from(filterSource(spec, {extraRows: ["@@||untrusted.example^"]}))), /domain-only content changed/);
+      assert.equal(spec.localOnly, true, "noncommercial publisher data must never be silently treated like GPL-licensed data");
+    }
+  }
 });
 
 test("unpinned lists: a fresh copy whose size, entries or exceptions moved by more than the cap fails the build until accepted", async () => {
@@ -255,8 +282,8 @@ test("unpinned lists: a fresh copy whose size, entries or exceptions moved by mo
     Array.from({length: 20001}, (_, i) => `||t${i}.example^`).join("\n") + "\n" + Array.from({length: exceptions}, (_, i) => `@@||ok${i}.example/x`).join("\n") + "\n";
   const domains = (n) => Array.from({length: n}, (_, i) => `c${i}.click.example`).join("\n") + "\n";
   let exceptions = 100, names = 6000;
-  const textFor = (url) => { const spec = FILTER_LISTS.find((f) => f.url === url); return spec.kind === "domains" ? domains(names) : spec.kind === "parameters"
-    ? `! Title: ${spec.name}\n! License: ${spec.license.url}\n! Homepage: https://github.com/uBlockOrigin/uAssets\n! Last modified: %timestamp%\n` + "$removeparam=fixture_tracking\n".repeat(spec.minimum + 1) : body(spec.name, spec.id === "easylist" ? exceptions : 100); };
+  const textFor = (url) => { const spec = FILTER_LISTS.find((f) => f.url === url); return spec.kind === "domains" ? domains(names)
+    : !spec.kind ? body(spec.name, spec.id === "easylist" ? exceptions : 100) : filterSource(spec); };
   const fetchImpl = async (url) => { const result = new Response(textFor(url)); Object.defineProperty(result, "url", {value: url}); return result; };
   const day = Date.now() / 1000 + 2 * 86400;
   try {

@@ -28,6 +28,7 @@ export function packageCompanion({from, out, allowReduced = false, allowParamete
   const build = JSON.parse(fs.readFileSync(path.join(from, "rules", "build.json"), "utf8"));
   if (!manifest.declarative_net_request || !manifest.declarative_net_request.rule_resources.length) throw new Error(`${from} has no block lists: build it with node scripts/build-browser.mjs first`);
   const coverage = build.coverage, parameters = coverage && coverage.parameters;
+  if (coverage?.localOnlySources?.length) throw Error("Build contains local-only filter data; rebuild with --redistributable before packaging");
   const approvedNames = new Set(allowParameterQuarantine);
   const reviewedParameterReduction = allowParameterQuarantine.length > 0 && coverage && coverage.schema === 1 &&
     coverage.complete === false && coverage.development === false &&

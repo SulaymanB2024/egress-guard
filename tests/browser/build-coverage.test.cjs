@@ -30,7 +30,8 @@ test("uncompilable required filters and disabled production size checks cannot r
   const compiled = compileFilterRulesets(filters);
   const receipt = buildCoverage(lists, filters, compiled.stats);
   assert.equal(receipt.complete, false);
-  assert.deepEqual(receipt.ineffective, ["easyprivacy", "easylist"]);
+  assert.deepEqual(receipt.ineffective, FILTER_LISTS.filter(spec => !spec.kind ||
+    spec.kind === "network").map(spec => spec.id));
   assert.equal(receipt.filterSyntax, "supported-subset");
   lists.trackers.development = true;
   assert.equal(buildCoverage(lists, filters).complete, false);
@@ -47,7 +48,9 @@ test("a complete build refuses missing coverage before replacing any last-good o
     assert.equal(fs.readFileSync(path.join(out, "chrome/last-good"), "utf8"), "unchanged");
     const receipt = buildCoverage(null, null);
     assert.equal(receipt.complete, false);
-    for (const name of ["urlhaus-filter", "phishing-army", "hagezi-threat-intel-full", "hagezi-pro.plus", "adguard-cname-ads", "adguard-cname-trackers", "easylist", "easyprivacy", "adguard-clickthroughs"]) assert.ok(receipt.missing.includes(name), name);
+    const {FILTER_LISTS} = await load();
+    for (const name of ["urlhaus-filter", "phishing-army", "hagezi-threat-intel-full", "hagezi-pro.plus", "adguard-cname-ads", "adguard-cname-trackers",
+      ...FILTER_LISTS.map(spec => spec.id)]) assert.ok(receipt.missing.includes(name), name);
     const reduced = build({out});
     const stamp = JSON.parse(fs.readFileSync(path.join(out, "chrome/rules/build.json")));
     assert.deepEqual(stamp.coverage, reduced.coverage);
@@ -101,11 +104,12 @@ test("second output publication failure restores both last-good folders", async 
 
 test("filter download without Content-Length is canceled at the byte bound and never cached", async () => {
   const {loadFilters, FILTER_LISTS} = await load();
-  const dir = temp(); const notes = []; let canceled = 0, chunks = 0;
+  const dir = temp(); const notes = []; let canceled = 0;
+  const chunks = new Map(), chunkBytes = 1024 * 1024;
   const fetchImpl = async (url, options) => {
     assert.equal(options.redirect, "error");
     const body = new ReadableStream({
-      pull(controller) { chunks++; controller.enqueue(new Uint8Array(1024 * 1024)); },
+      pull(controller) { chunks.set(url, (chunks.get(url) || 0) + 1); controller.enqueue(new Uint8Array(chunkBytes)); },
       cancel() { canceled++; },
     });
     const response = new Response(body);
@@ -116,7 +120,11 @@ test("filter download without Content-Length is canceled at the byte bound and n
     const result = await loadFilters(dir, {fetchImpl, allowMissing: true, log: note => notes.push(note)});
     assert.deepEqual(result, {});
     assert.equal(canceled, FILTER_LISTS.length);
-    assert.ok(chunks <= FILTER_LISTS.length * 19, "no unbounded buffering after rejection");
+    for (const spec of FILTER_LISTS) {
+      const limit = spec.maxBytes || 16 * 1024 * 1024;
+      assert.ok(chunks.get(spec.url) > limit / chunkBytes, spec.id + " stream reached its own bound");
+      assert.ok(chunks.get(spec.url) <= limit / chunkBytes + 3, spec.id + " no unbounded buffering after rejection");
+    }
     assert.ok(notes.some(note => /size limit|too large|exceeds/.test(note)), notes.join("\n"));
     for (const spec of FILTER_LISTS) assert.equal(fs.existsSync(path.join(dir, spec.id + ".txt")), false);
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }

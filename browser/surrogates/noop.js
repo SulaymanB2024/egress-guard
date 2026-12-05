@@ -1,0 +1,1 @@
+/* Intentionally inert local JavaScript response. */

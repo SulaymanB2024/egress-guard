@@ -188,14 +188,61 @@ function partition(groups) {
   return merged;
 }
 
-function rulesFor(data, priority) {
+function nativeName(name, labels) {
+  // A one-character-label complement is a single character-class branch,
+  // rather than the repeated prefix trie. Keep its larger literal-name bound
+  // small too; the artifact must still pass Chrome's native RE2 audit.
+  return NATIVE_NAME.test(name) && (!labels.length || name.length <= (labels.every((label) => label.length === 1) ? 24 : 12));
+}
+
+// The code-owned sensitive-key brakes share the same anchored query grammar,
+// priority, complete action and every non-pattern condition. A small union of
+// their literal atoms is exactly the disjunction of the original brakes.
+// Bound the more expensive path/auth unions to pairs with separately bounded
+// source length. These small batches free slots for supplemental names without
+// weakening a preserve rule.
+const QUERY_BRAKE_PREFIX = "^https?://[^/?#]+/[^?#]*\\?(?:[^&#]*&)*(?:";
+const QUERY_BRAKE_SUFFIX = ")(?:=|&|$)";
+const PATH_BRAKE_PREFIX = "^https?://[^/?#]+/(?:[^?#]*[/_.-])?(?:";
+const PATH_BRAKE_SUFFIX = ")(?:[/_.?#-]|$)";
+function compactPreserveRegexes() {
+  const keys = [], terms = [], other = [];
+  for (const re of params.PRESERVE_URL_REGEXES) {
+    const key = re.startsWith(QUERY_BRAKE_PREFIX) && re.endsWith(QUERY_BRAKE_SUFFIX) ?
+      re.slice(QUERY_BRAKE_PREFIX.length, -QUERY_BRAKE_SUFFIX.length) : "";
+    if (/^[a-z0-9_-]+$/.test(key)) keys.push(key);
+    else if (re.startsWith(PATH_BRAKE_PREFIX) && re.endsWith(PATH_BRAKE_SUFFIX)) {
+      const term = re.slice(PATH_BRAKE_PREFIX.length, -PATH_BRAKE_SUFFIX.length);
+      if (term.length <= 64 && !/\\[1-9]/.test(term) && !/\((?!\?:)/.test(term)) terms.push(term);
+      else other.push(re);
+    }
+    else other.push(re);
+  }
+  const packed = (atoms, prefix, suffix, maxAtoms, maxLength) => {
+    const result = [];
+    let batch = [], length = 0;
+    for (const atom of atoms) {
+      if (batch.length && (batch.length >= maxAtoms || length + atom.length + 1 > maxLength)) {
+        result.push(prefix + batch.join("|") + suffix);
+        batch = []; length = 0;
+      }
+      batch.push(atom); length += atom.length + 1;
+    }
+    if (batch.length) result.push(prefix + batch.join("|") + suffix);
+    return result;
+  };
+  return [...other, ...packed(keys, QUERY_BRAKE_PREFIX, QUERY_BRAKE_SUFFIX, 3, 42),
+    ...packed(terms, PATH_BRAKE_PREFIX, PATH_BRAKE_SUFFIX, 2, 52)];
+}
+
+function rulesFor(data, priority, {compactBrakes = false, maxRegex = MAX_REGEX_RULES} = {}) {
   if (data.disabled) return [];
   const rules = [], families = new Map();
   // Unconditional/global, conditional/global and scoped policies get separate
   // passes. Splitting by label exemptions avoids weakening another key's guard.
   const commonExclusions = JSON.stringify(data.pathExcludedHosts);
   for (const original of data.groups) {
-    const labels = original.excludeLabelPrefixes || [], names = original.names.filter((name) => NATIVE_NAME.test(name) && (!labels.length || name.length <= 12));
+    const labels = original.excludeLabelPrefixes || [], names = original.names.filter((name) => nativeName(name, labels));
     if (!names.length) continue;
     const group = {...original, names};
     const kind = group.include.length ? "scoped" : JSON.stringify(group.exclude) === commonExclusions ? "common" : "conditional";
@@ -226,14 +273,16 @@ function rulesFor(data, priority) {
   }
   // Fixed code-owned brakes alone can emit allow. Source exemptions above only
   // shrink redirect predicates. Higher-priority header sanitation still applies.
-  for (const regexFilter of params.PRESERVE_URL_REGEXES) rules.push({priority, action: {type: "allow"}, condition: {
+  const brakes = compactBrakes ? compactPreserveRegexes() : params.PRESERVE_URL_REGEXES;
+  for (const regexFilter of brakes) rules.push({priority, action: {type: "allow"}, condition: {
     regexFilter, isUrlFilterCaseSensitive: false, excludedRequestDomains: [...params.EXCLUDED_HOSTS],
     resourceTypes: ["main_frame"], requestMethods: ["get"]}});
-  if (rules.length > MAX_REGEX_RULES) throw Error("regex-rule-budget");
+  if (rules.length > maxRegex) throw Error("regex-rule-budget");
   return rules.map((rule, i) => ({id: i + 1, ...rule}));
 }
 
-function compileRemoveParams(textOrEmpty, {priority = 9, allowReduced = false} = {}) {
+function compileCore(textOrEmpty, {priority = 9, allowReduced = false, includeBaseline = true, emitRules = true,
+  extraExcludedHosts = [], extraExcludedLabelPrefixes = []} = {}) {
   if (typeof textOrEmpty !== "string") throw TypeError("Parameter source must be text");
   if (textOrEmpty.length > 4 * 1024 * 1024) throw RangeError("Parameter source exceeds the bounded compiler size");
   if (!Number.isSafeInteger(priority) || priority < 1) throw TypeError("Invalid parameter priority");
@@ -242,7 +291,9 @@ function compileRemoveParams(textOrEmpty, {priority = 9, allowReduced = false} =
     coarsenedExceptions: 0, compatibilityExclusions: 0, quarantined: 0, coarsenedEntityPrefixes: [], prefixGroupFallbacks: 0,
     explicitlyDisabledNames: [], nativeEffectiveNames: 0, reasons: {}};
   const reasons = (reason, count = 1) => { stats.reasons[reason] = (stats.reasons[reason] || 0) + count; };
-  const unsafe = [], quarantine = new Set(), rows = [], inactive = [], stack = [];
+  const unsafe = [], quarantine = new Set(), rows = [], inactive = [], stack = [], outcomes = new Map(), nonParameterDrops = {};
+  const mark = (row, kind, reason, extra = {}) => outcomes.set(row.number, {kind, reason, ...extra});
+  const omitNonParameter = (reason) => { nonParameterDrops[reason] = (nonParameterDrops[reason] || 0) + 1; };
   let active = true;
   for (const [index, raw] of textOrEmpty.split(/\r?\n/).entries()) {
     const line = raw.trim(); if (!line) continue;
@@ -261,24 +312,37 @@ function compileRemoveParams(textOrEmpty, {priority = 9, allowReduced = false} =
     }
     if (line.startsWith("!") || /^\[Adblock.*\]$/.test(line)) continue;
     stats.sourceRows++;
-    if (stats.sourceRows > MAX_ROWS || line.length > MAX_LINE) { unsafe.push({line: index + 1, reason: "source-budget"}); continue; }
+    if (stats.sourceRows > MAX_ROWS || line.length > MAX_LINE) {
+      unsafe.push({line: index + 1, reason: "source-budget"}); omitNonParameter("parameter-source-budget"); continue;
+    }
     const row = parseLine(line);
     if (!row) {
-      if (line.startsWith("@@") && /(?:\$|,)removeparam(?:=|,|$)/.test(line)) unsafe.push({line: index + 1, reason: "malformed-parameter-exception"});
-      else stats.ignoredNonRemoval++;
+      if (line.startsWith("@@") && /(?:\$|,)removeparam(?:=|,|$)/.test(line)) {
+        unsafe.push({line: index + 1, reason: "malformed-parameter-exception"}); omitNonParameter("malformed-parameter-exception");
+      } else {
+        stats.ignoredNonRemoval++;
+        omitNonParameter(/#@?#\+js\(|#@?%#/.test(line) ? "scriptlet injection (not DNR)" :
+          /#[@?$%]{0,2}#/.test(line) ? "cosmetic rule (not DNR)" :
+          /(?:\$|,)removeheader(?:=|,|$)/.test(line) ? "$removeheader outside parameter compiler" : "non-$removeparam rule outside parameter compiler");
+      }
       continue;
     }
     row.number = index + 1; stats.removeparamRows++;
-    if (!active) { stats.inactiveRows++; inactive.push(row); continue; }
+    if (!active) { stats.inactiveRows++; inactive.push(row); mark(row, "drop", "inactive-compatibility-branch"); continue; }
     rows.push(row);
   }
   if (stack.length) unsafe.push({reason: "unclosed-conditional"});
   const disabledKeys = new Set(rows.filter((r) => r.options.includes("badfilter")).map(badKey));
   const live = rows.filter((row) => {
-    if (row.options.includes("badfilter") || disabledKeys.has(badKey(row))) { stats.badfiltered++; return false; }
+    if (row.options.includes("badfilter") || disabledKeys.has(badKey(row))) {
+      stats.badfiltered++;
+      mark(row, row.options.includes("badfilter") ? "control" : "drop", row.options.includes("badfilter") ? "badfilter" : "disabled-by-badfilter");
+      return false;
+    }
     return true;
   });
-  const exceptions = new Map(), allHosts = new Set(params.EXCLUDED_HOSTS), allLabels = new Set(), explicitlyDisabledNames = new Set();
+  const exceptions = new Map(), allHosts = new Set([...params.EXCLUDED_HOSTS, ...extraExcludedHosts]),
+    allLabels = new Set(extraExcludedLabelPrefixes), explicitlyDisabledNames = new Set();
   function exempt(name, scope, reason) {
     if (!scope) {
       if (name) { quarantine.add(name); reasons(reason || "unrepresented-named-exception"); }
@@ -328,11 +392,14 @@ function compileRemoveParams(textOrEmpty, {priority = 9, allowReduced = false} =
   }
   for (const row of live.filter((r) => r.exception)) {
     stats.exceptionRows++;
-    if (!typeScope(row)) { reasons("exception-outside-main-frame"); continue; }
-    if (row.malformed || !row.all && !row.name) { unsafe.push({line: row.number, reason: "unbounded-parameter-exception"}); continue; }
+    if (!typeScope(row)) { reasons("exception-outside-main-frame"); mark(row, "drop", "exception-outside-main-frame"); continue; }
+    if (row.malformed || !row.all && !row.name) {
+      unsafe.push({line: row.number, reason: "unbounded-parameter-exception"}); mark(row, "drop", "unbounded-parameter-exception"); continue;
+    }
     const scope = exceptionScope(row);
     if (scope && (!scope.exact || row.options.some((o) => /^(domain|from|to)=|^(?:~?3p|~?third-party|1p|first-party)$/.test(o)))) stats.coarsenedExceptions++;
     exempt(row.name, scope);
+    mark(row, "control", !scope || quarantine.has(row.name) ? "conservative-exception-quarantine" : "source-exception");
   }
   // A compatibility branch explicitly omitted for MV3 must not be recreated by
   // a legacy name set. Its literal names become conservative scoped exemptions.
@@ -341,9 +408,12 @@ function compileRemoveParams(textOrEmpty, {priority = 9, allowReduced = false} =
   }
   const removers = [];
   for (const row of live.filter((r) => !r.exception)) {
-    if (!typeScope(row)) { reasons("remover-outside-main-frame"); continue; }
-    if (row.malformed || !row.name) { stats.unsupported++; reasons(row.all ? "remove-all-unsupported" : "nonliteral-name"); continue; }
-    if (KEPT.has(row.name)) { stats.keptRows++; continue; }
+    if (!typeScope(row)) { reasons("remover-outside-main-frame"); mark(row, "drop", "remover-outside-main-frame"); continue; }
+    if (row.malformed || !row.name) {
+      const reason = row.all ? "remove-all-unsupported" : "nonliteral-name";
+      stats.unsupported++; reasons(reason); mark(row, "drop", reason); continue;
+    }
+    if (KEPT.has(row.name)) { stats.keptRows++; mark(row, "drop", "functional-parameter-kept"); continue; }
     let scope = hostAnchor(row.pattern, false), unsupported = null;
     if (!scope) unsupported = "url-pattern-unsupported";
     for (const option of row.options) {
@@ -361,27 +431,46 @@ function compileRemoveParams(textOrEmpty, {priority = 9, allowReduced = false} =
         }
       } else unsupported = option.startsWith("domain=") || option.startsWith("from=") ? "initiator-scope-unsupported" : "modifier-unsupported";
     }
-    if (unsupported) { stats.unsupported++; reasons(unsupported); continue; }
-    removers.push({...scope, names: [row.name], imported: true});
+    if (unsupported) { stats.unsupported++; reasons(unsupported); mark(row, "drop", unsupported); continue; }
+    removers.push({...scope, names: [row.name], imported: true, sourceRow: row});
   }
-  const baseline = [{names: [...params.GLOBAL], include: [], exclude: [], excludeLabels: [], imported: false},
-    ...params.SCOPED.map((g) => ({names: g.params, include: g.domains, exclude: [], excludeLabels: [], imported: false}))];
+  const baseline = includeBaseline ? [{names: [...params.GLOBAL], include: [], exclude: [], excludeLabels: [], imported: false},
+    ...params.SCOPED.map((g) => ({names: g.params, include: g.domains, exclude: [], excludeLabels: [], imported: false}))] : [];
   const entityLabels = sorted([...allLabels, ...[...exceptions.values()].flatMap((x) => [...x.labels])]);
   stats.coarsenedEntityPrefixes = entityLabels.map((label) => ({label, prefix: label.slice(0, 3)}));
   const pathExcludedHosts = sorted(allHosts), pathExcludedLabelPrefixes = sorted([...allLabels].map((label) => label.slice(0, 3))), grouped = new Map();
   for (const row of [...baseline, ...removers]) for (const name of row.names) {
-    if (KEPT.has(name) || quarantine.has(name) || explicitlyDisabledNames.has(name)) continue;
+    if (KEPT.has(name) || quarantine.has(name) || explicitlyDisabledNames.has(name)) {
+      if (row.imported) mark(row.sourceRow, "drop", quarantine.has(name) ? "quarantined-parameter" : "disabled-parameter");
+      continue;
+    }
     const exception = exceptions.get(name), exclude = sorted([...pathExcludedHosts, ...row.exclude, ...(exception ? exception.hosts : [])]);
     let excludeLabelPrefixes = sorted([...pathExcludedLabelPrefixes, ...row.excludeLabels.map((label) => label.slice(0, 3)), ...(exception ? [...exception.labels].map((label) => label.slice(0, 3)) : [])]);
     // Several unrelated entity exemptions can make even a short complement too
     // large. First-character prefixes are a further conservative narrowing.
     if (excludeLabelPrefixes.length > 1) { excludeLabelPrefixes = sorted(excludeLabelPrefixes.map((prefix) => prefix[0])); stats.prefixGroupFallbacks++; }
+    // A new literal name that does not fit the original prefix trie can use
+    // the same conservative first-character narrowing. This never changes the
+    // primary policy and gives the new name one identical runtime/native guard.
+    if (!includeBaseline && excludeLabelPrefixes.length && name.length > 12 && name.length <= 24) {
+      const coarse = sorted(excludeLabelPrefixes.map((prefix) => prefix[0]));
+      if (nativeName(name, coarse)) { excludeLabelPrefixes = coarse; stats.prefixGroupFallbacks++; }
+    }
     const include = sorted(row.include).filter((host) => !covers(host, exclude) && !excludeLabelPrefixes.some((prefix) => host.split(".").some((label) => label.startsWith(prefix))));
-    if (row.include.length && !include.length) continue;
+    if (row.include.length && !include.length) {
+      if (row.imported) mark(row.sourceRow, "drop", "destination-fully-exempted");
+      continue;
+    }
     const key = JSON.stringify([include, exclude, excludeLabelPrefixes]);
     if (!grouped.has(key)) grouped.set(key, {names: new Set(), include, exclude, excludeLabelPrefixes});
+    const duplicate = grouped.get(key).names.has(name);
     grouped.get(key).names.add(name);
-    if (row.imported) stats.importedRules++;
+    if (row.imported) {
+      stats.importedRules++;
+      mark(row.sourceRow, nativeName(name, excludeLabelPrefixes) ? duplicate ? "duplicate" : "converted" : "drop",
+        nativeName(name, excludeLabelPrefixes) ? duplicate ? "same-parameter-predicate" : "query-transform" : "runtime-only-parameter-name",
+        {groupKey: key, name});
+    }
   }
   stats.quarantined = quarantine.size;
   stats.explicitlyDisabledNames = sorted(explicitlyDisabledNames);
@@ -394,7 +483,7 @@ function compileRemoveParams(textOrEmpty, {priority = 9, allowReduced = false} =
     pathExcludedHosts, pathExcludedLabelPrefixes, quarantined: coverage.quarantined, coverage};
   if (!policy.prepare(data)) throw Error("Generated parameter policy failed validation");
   let rules;
-  try { rules = rulesFor(data, priority); }
+  try { rules = emitRules ? rulesFor(data, priority) : []; }
   catch (error) {
     if (!allowReduced) throw error;
     coverage.reduced = true; coverage.disabled = true; coverage.unsafe.push({reason: error.message}); data.disabled = true; data.groups = []; rules = [];
@@ -402,9 +491,199 @@ function compileRemoveParams(textOrEmpty, {priority = 9, allowReduced = false} =
   stats.rules = rules.length;
   stats.effectiveNames = new Set(data.groups.flatMap((g) => g.names)).size;
   stats.nativeEffectiveNames = new Set(rules.flatMap((r) => r.action.redirect && r.action.redirect.transform ? r.action.redirect.transform.queryTransform.removeParams : [])).size;
-  coverage.nativeDeferredNames = sorted(data.groups.flatMap((g) => g.names.filter((name) => !NATIVE_NAME.test(name) || g.excludeLabelPrefixes.length && name.length > 12)));
-  if (data.disabled) stats.importedRules = 0;
-  return {data, rules, stats, coverage};
+  coverage.nativeDeferredNames = sorted(data.groups.flatMap((g) => g.names.filter((name) => !nativeName(name, g.excludeLabelPrefixes))));
+  if (data.disabled) {
+    stats.importedRules = 0;
+    for (const row of rows) if (["converted", "duplicate"].includes(outcomes.get(row.number)?.kind)) mark(row, "drop", "parameter-policy-disabled");
+  }
+  return {data, rules, stats, coverage, details: {rows: [...rows, ...inactive], outcomes, nonParameterDrops}};
 }
 
-module.exports = {compileRemoveParams, parseLine, optionsOf, presentRegex, labelPrefixComplement, partition, rulesFor, MAX_REGEX_RULES};
+function summarizeParameterRows(id, rows, outcomes, rules) {
+  const summary = {id, sourceRows: rows.length, enforcedRows: 0, duplicateRows: 0, controlRows: 0, partialRows: 0,
+    nativeRules: 0, dropped: {}, partialReasons: {}, actions: {}};
+  const names = new Set();
+  for (const row of rows) {
+    const outcome = outcomes.get(row.number) || {kind: "drop", reason: "parameter-row-not-represented"};
+    if (outcome.kind === "control") summary.controlRows++;
+    else if (outcome.kind === "converted" || outcome.kind === "duplicate") {
+      if (outcome.kind === "converted") summary.enforcedRows++;
+      else summary.duplicateRows++;
+      if (outcome.name) {
+        names.add(outcome.name);
+        summary.partialRows++;
+      }
+    } else {
+      summary.dropped[outcome.reason] = (summary.dropped[outcome.reason] || 0) + 1;
+    }
+  }
+  // Shared transforms can carry names from more than one source. This is a
+  // count of physical rules touching a source, not an additive slot total.
+  summary.nativeRules = rules.filter((rule) => rule.action.redirect?.transform?.queryTransform?.removeParams?.some((name) => names.has(name))).length;
+  if (summary.partialRows) summary.partialReasons["main-frame GET literal query removal with compatibility brakes"] = summary.partialRows;
+  if (summary.enforcedRows) summary.actions.redirect = summary.enforcedRows;
+  return summary;
+}
+
+/**
+ * Supplement the reviewed main-frame GET policy with maintained-source names
+ * that have never appeared in it. The primary source and first-party legacy
+ * names remain authoritative: a second list cannot restore a quarantined or
+ * scoped key, or silently alter the approved policy via a new exception.
+ *
+ * The supplement's literal destination removers share the same compiler,
+ * preserve every applicable supplemental exception (across all such lists),
+ * inherit the primary all-name brakes, and enter both DNR and runtime data.
+ * Exemptions with no native representation narrow/omit additions, never turn
+ * into general network allow rules. Inputs are active parameter rows selected
+ * by the list preprocessor; an unexpanded conditional/include fails closed
+ * for the affected supplement.
+ */
+function compileRemoveParams(textOrEmpty, {priority = 9, allowReduced = false, supplementalSources = [], maxRegex = MAX_REGEX_RULES} = {}) {
+  if (!Number.isInteger(maxRegex) || maxRegex < 1 || maxRegex > MAX_REGEX_RULES) throw RangeError("Invalid parameter regex budget");
+  if (!Array.isArray(supplementalSources) || supplementalSources.length > 32) throw TypeError("Invalid supplemental parameter sources");
+  const primary = compileCore(textOrEmpty, {priority, allowReduced});
+  const {stats, coverage, details} = primary;
+  const primaryRows = details.rows, primaryOutcomes = details.outcomes;
+  const previousNames = new Set([...params.GLOBAL, ...params.SCOPED.flatMap((g) => g.params), ...KEPT, ...primaryRows.map((row) => row.name).filter(Boolean)]);
+  const identity = (row) => badKey(row) + (row.options.includes("badfilter") ? "$badfilter" : "");
+  const primaryActive = new Set(primaryRows.filter((row) => ["converted", "duplicate"].includes(primaryOutcomes.get(row.number)?.kind)).map(identity));
+  const sources = new Map(), outcomes = new Map(), projectionRows = [];
+  let rowNumber = 0, incompleteSupplement = false;
+  for (const source of supplementalSources) {
+    if (!source || typeof source.id !== "string" || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(source.id) || sources.has(source.id) ||
+        typeof source.text !== "string" || source.text.length > 4 * 1024 * 1024) throw TypeError("Invalid supplemental parameter source");
+    const sourceRows = [];
+    const unexpanded = /^!#(?:if|else|endif|include)\b/m.test(source.text);
+    incompleteSupplement ||= unexpanded;
+    for (const raw of source.text.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line || /^[!\[]/.test(line)) continue;
+      let row = parseLine(line);
+      if (!row) {
+        if (!/(?:\$|,)removeparam(?:=|,|$)/.test(line)) continue;
+        // A malformed exception could conceal an arbitrary preservation
+        // predicate. Count the row, but do not risk other supplemental rows.
+        row = {line, options: [], exception: line.startsWith("@@"), name: null};
+        incompleteSupplement ||= row.exception;
+        row.number = ++rowNumber; sourceRows.push(row);
+        outcomes.set(row.number, {kind: "drop", reason: "malformed-removeparam"});
+        continue;
+      }
+      row.number = ++rowNumber; sourceRows.push(row);
+      if (unexpanded) outcomes.set(row.number, {kind: "drop", reason: "supplemental-source-needs-preprocessing"});
+    }
+    if (rowNumber > MAX_ROWS) throw RangeError("Supplemental parameter source-row budget exceeded");
+    sources.set(source.id, sourceRows);
+  }
+  const allRows = [...sources.values()].flat();
+  const disabled = new Set(allRows.filter((row) => row.options.includes("badfilter") && !outcomes.has(row.number)).map(badKey));
+  const duplicates = new Map(), seen = new Map();
+  for (const row of allRows) {
+    if (outcomes.has(row.number)) continue;
+    if (incompleteSupplement) { outcomes.set(row.number, {kind: "drop", reason: "supplemental-exceptions-incomplete"}); continue; }
+    if (primary.data.disabled) { outcomes.set(row.number, {kind: "drop", reason: "parameter-policy-disabled"}); continue; }
+    if (row.name && previousNames.has(row.name)) {
+      const exact = !row.exception && !disabled.has(badKey(row)) && primaryActive.has(identity(row));
+      outcomes.set(row.number, exact ? {kind: "duplicate", reason: "represented-by-primary-policy", name: row.name} : {
+        kind: "drop", reason: KEPT.has(row.name) ? "functional-parameter-kept" : "primary-parameter-policy-retained"
+      });
+      continue;
+    }
+    const key = identity(row);
+    if (seen.has(key)) { duplicates.set(row.number, seen.get(key)); continue; }
+    seen.set(key, row.number);
+    projectionRows.push(row);
+  }
+
+  let projection = null;
+  if (projectionRows.length) {
+    try {
+      projection = compileCore(projectionRows.map((row) => row.line).join("\n"), {priority, allowReduced: true, includeBaseline: false,
+        emitRules: false, extraExcludedHosts: primary.data.pathExcludedHosts, extraExcludedLabelPrefixes: primary.data.pathExcludedLabelPrefixes});
+    } catch (error) {
+      if (!(error instanceof RangeError) && error.message !== "Generated parameter policy failed validation") throw error;
+      // A malformed or over-budget supplement cannot disable the existing
+      // reviewed policy. Refuse every addition from this projection.
+    }
+  }
+  const groupIdentity = (group) => JSON.stringify([group.include, group.exclude, group.excludeLabelPrefixes]);
+  const groups = new Map((projection?.data.groups || []).map((group) => [groupIdentity(group), group]));
+  const entries = [], entrySet = new Set();
+  for (const [index, row] of projectionRows.entries()) {
+    const outcome = projection?.details.outcomes.get(index + 1);
+    if (!projection || projection.data.disabled) {
+      outcomes.set(row.number, {kind: "drop", reason: "supplemental-exception-or-policy-unrepresentable"});
+      continue;
+    }
+    outcomes.set(row.number, outcome || {kind: "drop", reason: "parameter-row-not-represented"});
+    if (!["converted", "duplicate"].includes(outcome?.kind)) continue;
+    const key = JSON.stringify([outcome.groupKey, outcome.name]);
+    if (entrySet.has(key)) continue;
+    entrySet.add(key);
+    entries.push({key, groupKey: outcome.groupKey, name: outcome.name});
+  }
+
+  const primaryRegex = primary.rules.length;
+  let data = primary.data, rules = primary.rules, count = 0;
+  if (!data.disabled && (entries.length || primaryRegex > maxRegex)) {
+    // A deterministic prefix of source-order predicates is admitted within the
+    // cap. All protecting exceptions have already been applied before any cut.
+    // If a future source grows, a cut cannot restore an excluded name or host.
+    function attempt(size) {
+      const added = new Map();
+      for (let i = 0; i < size; i++) {
+        const {groupKey, name} = entries[i];
+        if (!added.has(groupKey)) added.set(groupKey, []);
+        added.get(groupKey).push(name);
+      }
+      const candidate = {...primary.data, groups: [...primary.data.groups, ...[...added].map(([key, names]) => ({...groups.get(key), names: sorted(names)}))]};
+      if (!policy.prepare(candidate)) return null;
+      try { return {data: candidate, rules: rulesFor(candidate, priority, {compactBrakes: true, maxRegex})}; }
+      catch (error) {
+        if (!["regex-source-budget", "regex-rule-budget", "destination-boundary-budget"].includes(error.message)) throw error;
+        return null;
+      }
+    }
+    let admitted = attempt(entries.length);
+    if (admitted) count = entries.length;
+    else {
+      let lower = 0, upper = entries.length;
+      admitted = attempt(0);
+      if (!admitted) throw Error("primary-parameter-regex-budget");
+      while (upper - lower > 1) {
+        const middle = Math.floor((upper + lower) / 2), candidate = attempt(middle);
+        if (candidate) { lower = middle; admitted = candidate; } else upper = middle;
+      }
+      count = lower;
+    }
+    if (count > 0 || primaryRegex > maxRegex) ({data, rules} = admitted);
+  }
+  const selected = new Set(entries.slice(0, count).map((entry) => entry.key));
+  for (const row of projectionRows) {
+    const outcome = outcomes.get(row.number);
+    if (["converted", "duplicate"].includes(outcome?.kind) && !selected.has(JSON.stringify([outcome.groupKey, outcome.name])))
+      outcomes.set(row.number, {kind: "drop", reason: "parameter-regex-budget"});
+  }
+  for (const [number, first] of duplicates) {
+    const outcome = outcomes.get(first);
+    outcomes.set(number, outcome?.kind === "drop" || !outcome ? outcome || {kind: "drop", reason: "parameter-row-not-represented"} :
+      {kind: "duplicate", reason: "same-supplemental-predicate", name: outcome.name});
+  }
+  const supplemental = Object.fromEntries([...sources].map(([id, rows]) => [id, summarizeParameterRows(id, rows, outcomes, rules)]));
+  const primaryCoverage = summarizeParameterRows("url-tracking", primaryRows, primaryOutcomes, rules);
+  for (const [reason, n] of Object.entries(details.nonParameterDrops)) {
+    primaryCoverage.dropped[reason] = (primaryCoverage.dropped[reason] || 0) + n;
+    primaryCoverage.sourceRows += n;
+  }
+  stats.accounting = primaryCoverage;
+  stats.supplemental = supplemental;
+  stats.supplementalPolicy = {primaryRegex, finalRegex: rules.length, admittedPredicates: count, budgetCuts: entries.length - count,
+    fixedBrakesPacked: !!rules.length && rules.filter((r) => r.action.type === "allow").length < params.PRESERVE_URL_REGEXES.length};
+  stats.rules = rules.length;
+  stats.effectiveNames = new Set(data.groups.flatMap((g) => g.names)).size;
+  stats.nativeEffectiveNames = new Set(rules.flatMap((r) => r.action.redirect?.transform?.queryTransform?.removeParams || [])).size;
+  return {data, rules, stats, coverage, primaryCoverage, supplemental};
+}
+
+module.exports = {compileRemoveParams, parseLine, optionsOf, presentRegex, labelPrefixComplement, partition, rulesFor, compactPreserveRegexes, MAX_REGEX_RULES};

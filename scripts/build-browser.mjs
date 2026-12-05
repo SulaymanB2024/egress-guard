@@ -26,6 +26,7 @@ const trackingProtocols = require(path.join(SRC, "core/tracking-protocols.js"));
 const abp = require(path.join(ROOT, "scripts/lib/abp-dnr.cjs"));
 const cosmetics = require(path.join(ROOT, "scripts/lib/cosmetic-compiler.cjs"));
 const parameters = require(path.join(ROOT, "scripts/lib/removeparam-compiler.cjs"));
+const listCoverage = require(path.join(ROOT, "scripts/lib/list-coverage.cjs"));
 const regexProof = require(path.join(ROOT, "scripts/lib/regex-optimization-plan.cjs"));
 const REGEX_ENGINE = Object.freeze({name: "google-re2", packageVersion: "1.1.20251105", maxMem: 2048, encoding: "Latin1"});
 const MAX_OPTIMIZER_BYTES = 64 * 1024 * 1024;
@@ -127,6 +128,17 @@ export function feedSpecs(tier, threatTier = "full") {
 // The extension itself never fetches anything.
 const EASYLIST_LICENSE = {name: "GPL-3.0 or CC BY-SA 3.0 (dual licensed)", url: "https://easylist.to/pages/licence.html"};
 const UASSETS_LICENSE = {name: "GPL-3.0", url: "https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE"};
+const AG_FILTER_LICENSE = {name: "GPL-3.0", url: "https://github.com/AdguardTeam/AdguardFilters/blob/master/LICENSE"};
+const AG_FILTER_HOME = "https://github.com/AdguardTeam/AdGuardFilters";
+const UASSETS_CDN = "https://ublockorigin.github.io/uAssetsCDN/filters/";
+// The CDN's min.txt versions resolve the yearly !#include files, but retain
+// platform conditionals and the publisher's title/license. All new sources
+// are network-only here; the cosmetic lane owns selector/scriptlet imports.
+const ag = (id, name, number, minimum, family, extra = {}) => ({id, name, kind: "network", family,
+  url: `https://filters.adtidy.org/extension/chromium/filters/${number}.txt`, minimum,
+  license: AG_FILTER_LICENSE, header: "publisher", homepage: AG_FILTER_HOME, checksum: true, ...extra});
+const ub = (id, name, file, minimum, family) => ({id, name, kind: "network", family,
+  url: UASSETS_CDN + file + ".min.txt", minimum, license: UASSETS_LICENSE, header: "publisher", conditional: true});
 export const FILTER_LISTS = Object.freeze([
   {id: "easyprivacy", name: "EasyPrivacy", url: "https://easylist.to/easylist/easyprivacy.txt", minimum: 20000, license: EASYLIST_LICENSE},
   {id: "easylist", name: "EasyList", url: "https://easylist.to/easylist/easylist.txt", minimum: 20000, license: EASYLIST_LICENSE},
@@ -138,9 +150,23 @@ export const FILTER_LISTS = Object.freeze([
   {id: "url-tracking", kind: "parameters", name: "AdGuard/uBO – URL Tracking Protection", minimum: 1000,
     url: "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy-removeparam.txt",
     license: UASSETS_LICENSE},
+  {...ub("ublock-unbreak", "uBlock filters – Unbreak", "unbreak", 500, "unbreak"), suspiciousLimit: 48},
+  ub("ublock-privacy", "uBlock filters – Privacy", "privacy", 300, "privacy"),
+  {...ub("ublock-filters", "uBlock filters", "filters", 2000, "ads"), suspiciousLimit: 64},
+  ag("adguard-tracking", "AdGuard Tracking Protection filter", 3, 100000, "privacy", {maxBytes: 32 * 1024 * 1024}),
+  ag("adguard-base", "AdGuard Base filter", 2, 20000, "ads", {suspiciousLimit: 200}),
+  ag("adguard-url", "AdGuard URL Tracking filter", 17, 1000, "parameters"),
+  {id: "peter-lowe", name: "Peter Lowe's ad and tracking server list", kind: "network", family: "ads",
+    url: "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=1&mimetype=plaintext",
+    minimum: 1000, header: "peter-lowe", localOnly: true,
+    license: {name: "McRae General Public License (noncommercial; local use only here)", url: "https://pgl.yoyo.org/license/"}},
+  {id: "hagezi-pro", name: "HaGeZi's Multi PRO - extended protection (recommended)", kind: "network", family: "privacy",
+    url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt", minimum: 50000,
+    header: "publisher", homepage: "https://github.com/hagezi/dns-blocklists", license: HAGEZI_LICENSE},
 ]);
 const FILTER_MAX_AGE = 24 * 3600;
 const MAX_FILTER_BYTES = 16 * 1024 * 1024;
+const filterByteLimit = spec => spec.maxBytes || MAX_FILTER_BYTES;
 // An upstream list is unpinned: a fresh copy whose size, entry count or exception count moved by more than this factor
 // since the last accepted copy (recorded beside its hash in snapshot metadata) fails the build until someone has looked at it
 // (`--accept-list-change ID`).
@@ -176,7 +202,7 @@ export function defaultFiltersDir() { return path.join(defaultFeedsDir(), "brows
 
 /** Check one downloaded or cached list body. Returns its header; throws with a reason. */
 export function checkFilterBody(spec, body) {
-  if (body.length > MAX_FILTER_BYTES) throw new Error(`${spec.name} exceeds ${MAX_FILTER_BYTES} bytes`);
+  if (body.length > filterByteLimit(spec)) throw new Error(`${spec.name} exceeds ${filterByteLimit(spec)} bytes`);
   const text = body.toString("utf8");
   if (spec.kind === "domains") {
     const names = text.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#") && !l.startsWith("!"));
@@ -213,6 +239,42 @@ export function checkFilterBody(spec, body) {
     const lastModified = modified && modified[1].trim();
     return {title: spec.name, licence: spec.license.url, filters: counts.entries, version: null,
       last_modified: lastModified && lastModified !== "%timestamp%" && Number.isFinite(Date.parse(lastModified)) ? lastModified : null};
+  }
+  if (spec.header === "peter-lowe") {
+    const head = abp.header(text);
+    const entries = /^!\s*Entries:\s*(\d+)\s*$/m.exec(text);
+    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith("!") && !l.startsWith("["));
+    if (!/^\[Adblock Plus[^\]]*\]\r?\n/.test(text) ||
+        !/^!\s*Homepage:\s*https:\/\/pgl\.yoyo\.org\/adservers\/\s*$/m.test(text) ||
+        !/^!\s*Credits:\s*Peter Lowe\b/m.test(text) || !entries || Number(entries[1]) !== lines.length ||
+        lines.length < spec.minimum || !lines.every(l => /^\|\|[^|]+\^$/.test(l) && dnsName(l.slice(2, -1)))) {
+      throw new Error(`${spec.name}: source identity or domain-only content changed`);
+    }
+    return {...head, filters: lines.length, licence: spec.license.url};
+  }
+  if (spec.header === "publisher") {
+    const head = abp.header(text);
+    const lines = text.split(/\r?\n/);
+    const exactlyOne = (key, value) => lines.slice(0, 40).filter(l => l.startsWith("! " + key + ":")).length === 1 &&
+      lines.slice(0, 40).some(l => l.trim() === "! " + key + ": " + value);
+    if ((!spec.checksum && !text.endsWith("\n")) || !exactlyOne("Title", spec.name) || !exactlyOne("License", spec.license.url) ||
+        spec.homepage && !exactlyOne("Homepage", spec.homepage)) {
+      throw new Error(`${spec.name}: source identity or license changed; review it before building`);
+    }
+    if (spec.checksum) {
+      // AdGuard's published ABP checksum is over LF-normalized text with
+      // the checksum line omitted. Its bundles intentionally end without LF.
+      // This is a completeness check, not an authentication primitive: HTTPS
+      // origin checks and the local SHA-256 snapshot remain mandatory.
+      const match = /^! Checksum: ([A-Za-z0-9+/]{22})\r?\n/.exec(text);
+      const digest = match && crypto.createHash("md5").update(text.slice(match[0].length).replace(/\r\n/g, "\n")).digest("base64").replace(/=+$/, "");
+      if (!match || digest !== match[1]) throw Error(`${spec.name}: publisher checksum mismatch`);
+    }
+    const filters = lines.filter(l => l.trim() && !l.startsWith("!") && !l.startsWith("[")).length;
+    if (filters < spec.minimum) throw new Error(`${spec.name} has ${filters} filters, fewer than the minimum of ${spec.minimum}`);
+    if (spec.conditional && lines.some(l => /^!#include\b/.test(l))) throw new Error(`${spec.name}: unexpanded include in publisher bundle`);
+    const updated = /^! TimeUpdated: (.+)$/m.exec(text)?.[1]?.trim();
+    return {...head, filters, last_modified: head.last_modified || (updated && Number.isFinite(Date.parse(updated)) ? updated : null)};
   }
   if (!/^\[Adblock Plus[^\]]*\]\r?\n/.test(text)) throw new Error(`${spec.name} has no "[Adblock Plus …]" header`);
   const head = abp.header(text);
@@ -264,7 +326,7 @@ export function readCachedFilter(dir, spec) {
   let exists = true;
   try { fs.lstatSync(snapshot); } catch (error) { if (error.code === "ENOENT") exists = false; else throw error; }
   if (exists) {
-    const raw = readBoundedFile(snapshot, Buffer.byteLength(FILTER_CACHE_MAGIC) + MAX_FILTER_META_BYTES + 1 + MAX_FILTER_BYTES);
+    const raw = readBoundedFile(snapshot, Buffer.byteLength(FILTER_CACHE_MAGIC) + MAX_FILTER_META_BYTES + 1 + filterByteLimit(spec));
     const newline = raw.indexOf(0x0a), start = Buffer.byteLength(FILTER_CACHE_MAGIC);
     if (newline < start || newline - start > MAX_FILTER_META_BYTES || !raw.subarray(0, start).equals(Buffer.from(FILTER_CACHE_MAGIC))) {
       throw new Error(`${spec.id} snapshot has an invalid or oversized metadata header`);
@@ -274,7 +336,7 @@ export function readCachedFilter(dir, spec) {
   }
   // Read-only migration: the old pair is never overwritten or removed. The next
   // successful download publishes a single snapshot that takes precedence.
-  const body = readBoundedFile(path.join(dir, `${spec.id}.txt`), MAX_FILTER_BYTES);
+  const body = readBoundedFile(path.join(dir, `${spec.id}.txt`), filterByteLimit(spec));
   const meta = JSON.parse(readBoundedFile(path.join(dir, `${spec.id}.json`), MAX_FILTER_META_BYTES).toString("utf8"));
   return verifyCachedFilter(spec, body, meta);
 }
@@ -284,7 +346,7 @@ async function downloadFilter(spec, fetchImpl) {
   if (!response.ok) throw new Error(`${spec.url}: HTTP ${response.status}`);
   if (response.url && (new URL(response.url).origin !== new URL(spec.url).origin || !response.url.startsWith("https://"))) throw new Error(`${spec.url} changed its trusted source origin`);
   const declared = Number(response.headers.get("content-length"));
-  if (declared > MAX_FILTER_BYTES) throw new Error(`${spec.url} is larger than ${MAX_FILTER_BYTES} bytes`);
+  if (declared > filterByteLimit(spec)) throw new Error(`${spec.url} is larger than ${filterByteLimit(spec)} bytes`);
   if (!response.body || typeof response.body.getReader !== "function") throw new Error("Filter response has no bounded readable body.");
   const reader = response.body.getReader(), chunks = [];
   let received = 0;
@@ -293,7 +355,7 @@ async function downloadFilter(spec, fetchImpl) {
       const {value, done} = await reader.read();
       if (done) break;
       received += value.byteLength;
-      if (received > MAX_FILTER_BYTES) throw new Error("Filter download exceeded its size limit.");
+      if (received > filterByteLimit(spec)) throw new Error("Filter download exceeded its size limit.");
       chunks.push(Buffer.from(value));
     }
   } catch (error) { await reader.cancel().catch(() => {}); throw error; }
@@ -337,10 +399,11 @@ function writeCachedFilter(dir, spec, value) {
  * The URL filter lists for a build: cached copies younger than a day, otherwise a fresh download (verified, then
  * cached). A failed download falls back to the cache with a warning; with neither, that list is left out.
  */
-export async function loadFilters(dir, {offline = false, allowMissing = false, log = () => {}, fetchImpl = globalThis.fetch, now = Date.now() / 1000, acceptChange = []} = {}) {
+export async function loadFilters(dir, {offline = false, allowMissing = false, log = () => {}, fetchImpl = globalThis.fetch, now = Date.now() / 1000, acceptChange = [], redistributable = false} = {}) {
   fs.mkdirSync(dir, {recursive: true, mode: 0o700});
   const out = {};
   for (const spec of FILTER_LISTS) {
+    if (redistributable && spec.localOnly) continue;
     let cached = null;
     try { cached = readCachedFilter(dir, spec); } catch (error) { if (error.code !== "ENOENT") log(`${spec.id} cache unusable: ${error.message}`); }
     let use = cached;
@@ -376,7 +439,41 @@ export async function loadFilters(dir, {offline = false, allowMissing = false, l
  * pair of priorities (dnr.FILTER_PRIORITY), so EasyList's exceptions cannot lift EasyPrivacy's blocks, and no list
  * exception reaches the hand-written filters or any cleaning rule. Returns {rulesets: {id: rules}, stats}.
  */
-export function compileFilterRulesets(filters, {maxSuspicious = MAX_SUSPICIOUS} = {}) {
+function prepareFilterPolicy(filters) {
+  const context = abp.newContext(), supplementalSources = [];
+  for (const spec of FILTER_LISTS) {
+    const data = filters?.[spec.id];
+    if (!data || spec.kind && spec.kind !== "network") continue;
+    const {parameterRows} = abp.collectPolicy(data.text, context, {parameters: true});
+    if (parameterRows.length) supplementalSources.push({id: spec.id, text: parameterRows.join("\n") + "\n"});
+  }
+  return {context, supplementalSources};
+}
+function addCounts(a = {}, b = {}) {
+  const result = {...a};
+  for (const [key, n] of Object.entries(b)) result[key] = (result[key] || 0) + n;
+  return result;
+}
+function mergeCoverageRow(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  const result = {...a};
+  for (const key of ["sourceRows", "enforcedRows", "duplicateRows", "controlRows", "partialRows", "nativeRules"]) result[key] += b[key] || 0;
+  for (const key of ["dropped", "partialReasons", "actions"]) result[key] = addCounts(a[key], b[key]);
+  return result;
+}
+function mergeStats(a, b) {
+  if (!a) return b;
+  const result = {...a};
+  for (const key of ["network", "converted", "rules", "regex", "regexSplitFilters", "regexSplitRules", "regexLoweredFilters", "regexLoweredRules",
+    "regexLoweredSlots", "folded", "suspicious", "exceptions", "blockingRules"]) result[key] += b[key];
+  result.dropped = addCounts(a.dropped, b.dropped);
+  result.suspiciousLines = [...a.suspiciousLines, ...b.suspiciousLines];
+  result.coverage = mergeCoverageRow(a.coverage, b.coverage);
+  return result;
+}
+export function compileFilterRulesets(filters, {maxSuspicious = MAX_SUSPICIOUS, maxRegex = Infinity, maxRules = Infinity,
+    coveredHosts = null, prepared = null, deferParams = false, compilePrivacy = null, globalPoolRules = 0} = {}) {
   const P = dnr.PRIORITY;
   const sets = {"fp-trackers": dnr.compileHand("fp-trackers"), easyprivacy: [], easylist: [], "filter-allow": [], replay: dnr.compileHand("replay"),
     "ad-recovery": dnr.compileHand("ad-recovery")};
@@ -386,28 +483,106 @@ export function compileFilterRulesets(filters, {maxSuspicious = MAX_SUSPICIOUS} 
   const protocols = trackingProtocols.compile({firstId: sets["fp-trackers"].length + 1, priority: P.hand});
   sets["fp-trackers"].push(...protocols.rules);
   const stats = {};
+  const budgetRows = new Map(), overflowSets = {};
+  const {context} = prepared || prepareFilterPolicy(filters);
+  const initial = Object.values(sets).flat();
+  let used = initial.length, regex = initial.filter(r => r.condition.regexFilter).length;
   const generic = (r) => r.condition.urlFilter && !r.condition.urlFilter.startsWith("||") && !r.condition.urlFilter.startsWith("|") && !r.condition.requestDomains;
-  for (const spec of FILTER_LISTS) {
-    const data = filters && filters[spec.id];
-    if (!data || spec.kind) continue;
-    const compiled = abp.compileFilters(data.text);
-    stats[spec.id] = {...compiled.stats, blockingRules: compiled.block.length + compiled.important.length};
-    if (compiled.stats.suspicious > maxSuspicious) {
-      throw new Error(`${spec.name} has ${compiled.stats.suspicious} exceptions or $important filters not anchored to a host (at most ${maxSuspicious} allowed), e.g. ${JSON.stringify(compiled.stats.suspiciousLines[0])}. Review the list before building.`);
-    }
-    const pri = dnr.FILTER_PRIORITY[spec.id];
-    const place = (set, rule, priority) => sets[set].push({id: sets[set].length + 1, priority, ...rule});
-    for (const rule of compiled.block) place(spec.id === "easyprivacy" && generic(rule) ? "fp-trackers" : spec.id, rule, pri.block);
-    for (const rule of compiled.important) place(spec.id, rule, P.filterImportant);
-    for (const rule of compiled.allow) place("filter-allow", rule, pri.allow);
+  function placement(spec) {
+    const family = spec.family === "privacy" || spec.id === "easyprivacy" ? "easyprivacy" : "easylist";
+    const pri = dnr.FILTER_PRIORITY[family];
+    // Keep the existing distinct EasyList / EasyPrivacy tiers. Unbreak may
+    // lift either imported family, but no upstream exception may outrank
+    // hand signatures, cookie hygiene, DNS-derived blocks or malware.
+    const allowPriority = spec.family === "unbreak" ? P.easyprivacyAllow : pri.allow;
+    const priorityFor = (bucket, p) => bucket === "important" ? P.filterImportant : bucket === "allow" ? allowPriority
+      : p.action?.type === "redirect" ? pri.allow : pri.block;
+    return {family, pri, allowPriority, priorityFor};
   }
+  function compile(spec, phase = "all") {
+    const data = filters && filters[spec.id];
+    if (!data) return;
+    const {family, pri, allowPriority, priorityFor} = placement(spec);
+    const compiled = abp.compileFilters(data.text, {context, priorityFor, phase,
+      maxRegex: Math.max(0, maxRegex - regex), maxRules: Math.max(0, maxRules - used),
+      narrowMailHosts: spec.id === "adguard-tracking", coveredHosts: spec.kind === "network" ? coveredHosts : null,
+      deferParams, skipRegexExceptions: spec.kind === "network", legacyRedirectFallback: !spec.kind,
+      onStaticBudget: globalPoolRules > 0 ? line => {
+        if (!budgetRows.has(spec.id)) budgetRows.set(spec.id, []);
+        budgetRows.get(spec.id).push(line);
+      } : null});
+    const st = {...compiled.stats, blockingRules: compiled.block.length + compiled.important.length};
+    stats[spec.id] = mergeStats(stats[spec.id], st);
+    used += st.rules; regex += st.regex;
+    // Reviewed publisher-specific anomaly ceilings. Every such rule still
+    // fails closed; larger lists have more valid-but-unrepresentable entity
+    // and document exceptions. A caller's explicit cap remains authoritative.
+    const cap = maxSuspicious === MAX_SUSPICIOUS ? spec.suspiciousLimit || maxSuspicious : maxSuspicious;
+    if (stats[spec.id].suspicious > cap) {
+      throw new Error(`${spec.name} has ${stats[spec.id].suspicious} exceptions or $important filters not anchored to a host (at most ${cap} allowed), e.g. ${JSON.stringify(stats[spec.id].suspiciousLines[0])}. Review the list before building.`);
+    }
+    const place = (set, rule, priority) => sets[set].push({id: sets[set].length + 1, priority, ...rule});
+    for (const rule of compiled.block) place(family === "easyprivacy" && generic(rule) ? "fp-trackers" : family, rule,
+      rule.action.type === "redirect" ? pri.allow : pri.block);
+    for (const rule of compiled.important) place(family, rule, P.filterImportant);
+    for (const rule of compiled.allow) place("filter-allow", rule, allowPriority);
+  }
+  for (const spec of FILTER_LISTS.filter(f => !f.kind)) compile(spec);
   // Hosts the lists block wholesale (folded `||host^` filters): their third-party cookies are stripped whenever a
-  // request to them still goes out (an exception, a list's own @@).
+  // request to them still goes out. Don't silently expand that separate
+  // cookie policy to the new lists' typed mail pixels or unbreak destinations.
   const trackerDomains = [];
   for (const id of ["fp-trackers", "easyprivacy", "easylist"]) {
-    for (const r of sets[id]) if (r.condition.requestDomains && !r.condition.initiatorDomains && !r.condition.urlFilter && !r.condition.regexFilter) trackerDomains.push(...r.condition.requestDomains);
+    for (const r of sets[id]) if (r.action.type === "block" && r.condition.requestDomains && !r.condition.initiatorDomains && !r.condition.urlFilter && !r.condition.regexFilter) trackerDomains.push(...r.condition.requestDomains);
   }
-  return {rulesets: sets, stats, trackerDomains, protocols: {stats: protocols.stats, catalog: protocols.catalog}};
+  const privacy = compilePrivacy ? compilePrivacy(trackerDomains) : null;
+  if (privacy) maxRules -= Object.values(privacy).flat().length;
+  // Reserve all representable unbreak/allow rules before spending remaining
+  // static slots on new blocks. No opportunistic reliance on Chrome's shared
+  // pool: it can disappear when another extension is installed/enabled.
+  const additions = FILTER_LISTS.filter(f => f.kind === "network");
+  for (const spec of additions) compile(spec, "allow");
+  if (used > maxRules) throw Error("Protecting filter exceptions exceed reserved static rule capacity");
+  for (const spec of additions) compile(spec, "domains");
+  for (const spec of additions) compile(spec, "modifiers");
+  for (const spec of additions) compile(spec, "patterns");
+  // Only positive rules that missed the guaranteed budget are retried.
+  // Every exception, compatibility directive, legacy regex and compact host
+  // group has already been processed in the guaranteed bank. Chromium
+  // loads static sets in manifest order and skips excess later sets if its
+  // shared pool is full; these sets are appended AFTER the guaranteed bank.
+  let overflowUsed = 0;
+  for (const spec of FILTER_LISTS) {
+    const rows = budgetRows.get(spec.id);
+    if (!rows?.length) continue;
+    const {family, pri, priorityFor} = placement(spec);
+    const extension = abp.compileFilters(rows.join("\n"), {context, priorityFor,
+      maxRegex: 0, maxRules: Math.max(0, globalPoolRules - overflowUsed),
+      narrowMailHosts: spec.id === "adguard-tracking", coveredHosts: spec.kind === "network" ? coveredHosts : null,
+      deferParams, skipRegexExceptions: true, legacyRedirectFallback: !spec.kind});
+    if (extension.allow.length || extension.stats.regex) throw Error("Optional global-pool bank may only contain positive non-regex rules");
+    const stated = stats[spec.id].coverage, projected = extension.stats.coverage;
+    if (projected.sourceRows !== rows.length || projected.controlRows) throw Error("Global-pool row accounting does not reconcile");
+    stated.dropped["over the static rule budget"] -= rows.length;
+    stated.dropped = addCounts(stated.dropped, projected.dropped);
+    if (!stated.dropped["over the static rule budget"]) delete stated.dropped["over the static rule budget"];
+    stated.optionalRows = projected.enforcedRows + projected.duplicateRows;
+    stated.optionalPartialRows = projected.partialRows;
+    stated.optionalNativeRules = projected.nativeRules;
+    stats[spec.id].dropped["over the static rule budget"] -= rows.length;
+    stats[spec.id].dropped = addCounts(stats[spec.id].dropped, extension.stats.dropped);
+    if (!stats[spec.id].dropped["over the static rule budget"]) delete stats[spec.id].dropped["over the static rule budget"];
+    stats[spec.id].overflow = {rows: stated.optionalRows, nativeRules: stated.optionalNativeRules, dropped: projected.dropped};
+    const place = (rule, priority) => {
+      const rid = family + "-2";
+      const target = overflowSets[rid] ||= [];
+      target.push({id: target.length + 1, priority, ...rule});
+    };
+    for (const rule of extension.block) place(rule, rule.action.type === "redirect" ? pri.allow : pri.block);
+    for (const rule of extension.important) place(rule, P.filterImportant);
+    overflowUsed += extension.stats.rules;
+  }
+  return {rulesets: sets, overflowSets, stats, trackerDomains, privacy, protocols: {stats: protocols.stats, catalog: protocols.catalog}};
 }
 
 /** Host names from a "domains" list in the filter cache (already checked when cached). */
@@ -504,7 +679,7 @@ export function loadLists(feedsDir, {tier = "pro.plus", threatTier = "full", all
       const snap = readSnapshot(file, {minimum: allowSmall ? 0 : spec.minimum, ips: Boolean(spec.ips)});
       for (const name of snap.names) names.push(name);
       if (snap.addresses.length) log(`${spec.file}: ${snap.addresses.length} IP addresses not used (Chrome rules match host names)`);
-      sources.push({id: spec.id, name: spec.name, url: spec.url, license: spec.license, entries: snap.names.length,
+      sources.push({id: spec.id, name: spec.name, url: spec.url, license: spec.license, entries: snap.names.length, excludedAddresses: snap.addresses.length,
         sha256: snap.sha256, published_at: snap.published_at, updated_at: snap.updated_at});
     }
     out[kind] = {names, sources, required: specs.map(spec => spec.id), development: allowSmall};
@@ -518,7 +693,7 @@ function chromeExtensionId(manifest) {
 
 const SHARED = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/decide.js", "core/store.js", "core/picker.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/dnr.js", "core/cosmetic-data.js", "core/cosmetic-selectors.js", "core/cosmetic.js", "core/semantic.js",
   "vendor/PSL-NOTICE.md", "vendor/public_suffix_list.dat", "content.js", "popup.html", "popup.css", "popup.js", "popup-summary.js", "core/companies.js", "core/marks.js", "core/icons.js", "ui.css"];
-const SURROGATE_FILES = [...new Set(dnr.SURROGATES.map((s) => `surrogates/${s.file}`))];
+const SURROGATE_FILES = [...new Set([...dnr.SURROGATES.map(s => s.file), ...abp.surrogateFiles].map(file => `surrogates/${file}`))];
 // DuckDuckGo autoconsent (MPL-2.0), vendored unmodified: see vendor/autoconsent/NOTICE.md.
 const AUTOCONSENT_FILES = ["vendor/autoconsent/content.bundle.js", "vendor/autoconsent/compact-rules.json", "vendor/autoconsent/autoconsent.cjs.js",
   "vendor/autoconsent/LICENSE", "vendor/autoconsent/NOTICE.md"];
@@ -529,6 +704,8 @@ const CHROME_ONLY = ["welcome.html", "welcome.css", "welcome.js", "warning.html"
 const CHROME_WORKER = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/store.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/cookies.js", "core/privacy-hardening.js", "core/id-model.js", "core/learner.js", "core/tiers.js", "core/telemetry.js", "core/decorations.js", "core/fp-cookies.js", "core/learned-urls.js", "core/consent-verify.js", "core/weekly.js", "core/dnr.js", "core/cosmetic-selectors.js", "core/cosmetic.js", "core/browser-privacy.js", "worker/imported-cosmetic.js", "worker/consent.js", "worker/blocked-log.js", "worker/copy-link.js", "worker/bounce.js", "worker/learning.js", "worker/policy.js", "worker/messages.js", "worker/scriptlets.js", "worker/easing.js"];
 export const GUARANTEED_STATIC_RULES = 30000;   // Chrome's GUARANTEED_MINIMUM_STATIC_RULES
 export const MAX_STATIC_REGEX_RULES = 1000;     // Chrome's MAX_NUMBER_OF_REGEX_RULES
+export const FILTER_REGEX_CEILING = 938;       // measured pre-expansion total; don't consume the remaining headroom
+export const OPTIONAL_STATIC_RULES = 30000;    // bounded extra bank from Chrome's shared pool; never required for the base
 
 function copy(files, dest) {
   for (const file of files) {
@@ -622,7 +799,7 @@ export function publishBuild(stage, out, rename = fs.renameSync) {
 }
 
 /** Build both browsers. Returns a summary. `lists` null means "no built-in lists". */
-export function buildCoverage(lists, filters, compilation = null, cosmeticData = null, parameterData = null) {
+export function buildCoverage(lists, filters, compilation = null, cosmeticData = null, parameterData = null, {redistributable = false} = {}) {
   const missing = [], stale = [];
   for (const [kind, specs] of Object.entries(feedSpecs("pro.plus"))) {
     const sources = lists && lists[kind] && lists[kind].sources || [];
@@ -634,11 +811,13 @@ export function buildCoverage(lists, filters, compilation = null, cosmeticData =
     }
   }
   for (const spec of FILTER_LISTS) {
+    if (redistributable && spec.localOnly) continue;
     if (!filters || !filters[spec.id]) missing.push(spec.id);
     else if (filters[spec.id].source.stale) stale.push(spec.id);
   }
-  const ineffective = compilation ? FILTER_LISTS.filter(spec => !spec.kind && filters && filters[spec.id] &&
-    (!compilation[spec.id] || !compilation[spec.id].blockingRules)).map(spec => spec.id) : [];
+  const ineffective = compilation ? FILTER_LISTS.filter(spec => (!spec.kind || spec.kind === "network") && filters && filters[spec.id] &&
+    (!compilation[spec.id] || !(compilation[spec.id].coverage?.enforcedRows + compilation[spec.id].coverage?.duplicateRows > 0 ||
+      compilation[spec.id].blockingRules > 0))).map(spec => spec.id) : [];
   if (parameterData && filters && filters["url-tracking"] && !parameterData.stats.importedRules) ineffective.push("url-tracking");
   const development = Object.values(lists || {}).some(data => data.development === true);
   const cosmeticCoverage = cosmeticData ? {
@@ -652,6 +831,8 @@ export function buildCoverage(lists, filters, compilation = null, cosmeticData =
   if (cosmeticCoverage) cosmeticCoverage.reduced = cosmeticCoverage.disabledFamilies.length > 0 || cosmeticCoverage.quarantinedSelectors > 0;
   const parameterCoverage = parameterData ? {...parameterData.coverage, compilation: parameterData.stats} : null;
   return {schema: 1, complete: !missing.length && !ineffective.length && !development && !(cosmeticCoverage && cosmeticCoverage.reduced) && !(parameterCoverage && parameterCoverage.reduced), missing, stale: [...new Set(stale)],
+    localOnlySources: FILTER_LISTS.filter(f => f.localOnly && filters?.[f.id]).map(f => f.id),
+    omittedLocalOnly: redistributable ? FILTER_LISTS.filter(f => f.localOnly).map(f => f.id) : [],
     ineffective, development, filterSyntax: "supported-subset", compilation: compilation || {},
     cosmetics: cosmeticCoverage,
     parameters: parameterCoverage,
@@ -733,7 +914,8 @@ export function compileLearnedUrls(learned) {
 
 export function build({out = path.join(ROOT, "dist-browser"), lists = null, filters = null, requireComplete = false, learned = null,
   allowParameterQuarantine = [], chunk = dnr.DEFAULT_CHUNK, maxRulesetBytes = MAX_RULESET_BYTES,
-  optimizeRegex = false, re2Python = "python3"} = {}) {
+  optimizeRegex = false, re2Python = "python3", redistributable = false} = {}) {
+  if (redistributable && FILTER_LISTS.some(f => f.localOnly && filters?.[f.id])) throw Error("Redistributable builds must omit local-only filter sources");
   if (typeof optimizeRegex !== "boolean" || typeof re2Python !== "string" || !re2Python || re2Python.length > 4096 || re2Python.includes("\0")) {
     throw new Error("Regex optimization requires an explicit Boolean option and a bounded Python executable name");
   }
@@ -741,19 +923,43 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
       allowParameterQuarantine.some(name => typeof name !== "string" || !/^[A-Za-z0-9_.~!$'()*+\[\]:@-]{1,128}$/.test(name))) {
     throw new Error("Parameter-quarantine acknowledgments must be bounded literal parameter names");
   }
-  const compiledFilters = compileFilterRulesets(filters);
+  const prepared = prepareFilterPolicy(filters);
   const cosmeticData = cosmetics.compileCosmetics(FILTER_LISTS.filter(f => !f.kind && filters && filters[f.id]).map(f => filters[f.id].text));
   let compiledParams;
   try {
     compiledParams = parameters.compileRemoveParams(filters && filters["url-tracking"] ? filters["url-tracking"].text : "",
-      {priority: dnr.PRIORITY.params, allowReduced: !requireComplete || allowParameterQuarantine.length > 0});
+      {priority: dnr.PRIORITY.params, allowReduced: !requireComplete || allowParameterQuarantine.length > 0,
+        supplementalSources: prepared.supplementalSources, maxRegex: 801});
   } catch (error) {
     if (error.coverage && error.coverage.quarantined.length && !error.coverage.disabled && !error.coverage.unsafe.length) {
       error.message += ". Review each preserved name, then use --allow-parameter-quarantine NAME to acknowledge only that fallback; required source checks remain enforced.";
     }
     throw error;
   }
-  const coverage = buildCoverage(lists, filters, compiledFilters.stats, cosmeticData, compiledParams);
+  const chromeManifest = JSON.parse(fs.readFileSync(path.join(SRC, "manifest.chrome.json"), "utf8"));
+  const firefoxManifest = JSON.parse(fs.readFileSync(path.join(SRC, "manifest.json"), "utf8"));
+  const id = chromeExtensionId(chromeManifest);
+  const warningUrl = `chrome-extension://${id}/warning.html`;
+  const unwrapUrl = `chrome-extension://${id}/unwrap.html`;
+  const compiledHosts = Object.fromEntries(["threats", "trackers", "cname"].map(kind => [kind,
+    dnr.compileList(kind, lists?.[kind]?.names || [], {chunk, warningUrl})]));
+  const learnedUrls = compileLearnedUrls(learned);
+  const fixed = [...compiledParams.rules, ...dnr.compileLinks(unwrapUrl), ...dnr.compileSurrogates(),
+    ...Object.values(compiledHosts).flatMap(c => c.rules), ...Object.values(learnedUrls.rulesets).flat()];
+  const fixedRegex = fixed.filter(r => r.condition.regexFilter).length;
+  const coveredHosts = new Set([...compiledHosts.trackers.rules, ...compiledHosts.cname.rules].flatMap(r => r.condition.requestDomains));
+  const compiledFilters = compileFilterRulesets(filters, {prepared, deferParams: true, coveredHosts,
+    maxRegex: FILTER_REGEX_CEILING - fixedRegex, maxRules: GUARANTEED_STATIC_RULES - fixed.length,
+    globalPoolRules: OPTIONAL_STATIC_RULES,
+    compilePrivacy: trackerDomains => dnr.compilePrivacy({trackerDomains, bounceDomains: filterDomains(filters, "adguard-clickthroughs")})});
+  for (const [sourceId, row] of Object.entries(compiledParams.supplemental || {})) {
+    const st = compiledFilters.stats[sourceId];
+    if (!st) continue;
+    const normalized = row.enforcedRows === undefined ? {sourceRows: row.sourceRows, enforcedRows: row.converted, duplicateRows: row.duplicate,
+      controlRows: row.controls, nativeRules: row.nativeRules, partialRows: row.converted, dropped: row.reasons} : row;
+    st.coverage = mergeCoverageRow(st.coverage, normalized);
+  }
+  const coverage = buildCoverage(lists, filters, compiledFilters.stats, cosmeticData, compiledParams, {redistributable});
   const approvedNames = new Set(allowParameterQuarantine);
   coverage.parameters.reviewedQuarantined = coverage.parameters.quarantined.filter(name => approvedNames.has(name));
   // A reviewed one-name compatibility loss is not permission to omit a threat
@@ -767,13 +973,12 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
     [...coverage.missing, ...coverage.ineffective.map(id => id + " produced no effective rules"), ...(coverage.development ? ["development feed-size override"] : []),
       ...(coverage.cosmetics.reduced ? ["imported cosmetic coverage was reduced by an unsupported source exemption"] : []),
       ...(coverage.parameters.reduced ? ["parameter policy was reduced to preserve source exceptions"] : [])].join(", "));
-  const chromeManifest = JSON.parse(fs.readFileSync(path.join(SRC, "manifest.chrome.json"), "utf8"));
-  const firefoxManifest = JSON.parse(fs.readFileSync(path.join(SRC, "manifest.json"), "utf8"));
-  const id = chromeExtensionId(chromeManifest);
-  const warningUrl = `chrome-extension://${id}/warning.html`;
+  const localResources = chromeManifest.web_accessible_resources.find(item => item.resources.includes("surrogates/*.js"));
+  if (localResources) localResources.resources.push(...SURROGATE_FILES.filter(f => !f.endsWith(".js")));
   fs.mkdirSync(out, {recursive: true});
   const stage = fs.mkdtempSync(path.join(out, ".build-"));
   const summary = {extensionId: id, out, lists: {}, coverage};
+  const sourceCoverage = [];
   let preserveStage = false;
   try {
     // ---- Chrome ----
@@ -785,7 +990,6 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
     fs.writeFileSync(path.join(chrome, "core/cosmetic-scoped.json"), JSON.stringify(cosmeticSplit.worker));
     const parameterBody = dataModule("EGParamData", compiledParams.data, "/* Generated from verified filter data; see NOTICE.txt. */");
     fs.writeFileSync(path.join(chrome, "core/param-data.js"), parameterBody);
-    const learnedUrls = compileLearnedUrls(learned);
     fs.writeFileSync(path.join(chrome, "core/learned-urls.js"), learnedUrls.body);
     summary.cosmetics = cosmeticData.stats;
     summary.parameters = compiledParams.stats;
@@ -798,7 +1002,8 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
     const resources = [];
     for (const kind of ["threats", "trackers", "cname"]) {
       const data = lists && lists[kind] ? lists[kind] : {names: [], sources: []};
-      const compiled = dnr.compileList(kind, data.names, {chunk, warningUrl});
+      const compiled = compiledHosts[kind];
+      sourceCoverage.push(...listCoverage.hostCoverage(kind, data, compiled.rules));
       // Chrome documents no per-file size limit, and Chrome 157 indexed a 68 MB, 1.5 million-name threat file in our
       // headless test. Files are still capped at MAX_RULESET_BYTES so a growing list becomes more files (each tested
       // to load) rather than one ever larger file.
@@ -822,8 +1027,13 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
       summary.lists[kind] = {domains: compiled.domains, rules: compiled.rules.length, bytes, files: parts.length};
     }
     // Everything that is not a host list: small rulesets, one per popup category, each one file.
-    const unwrapUrl = `chrome-extension://${id}/unwrap.html`;
-    const privacy = dnr.compilePrivacy({trackerDomains: compiledFilters.trackerDomains, bounceDomains: filterDomains(filters, "adguard-clickthroughs")});
+    const privacy = compiledFilters.privacy;
+    if (filters?.["adguard-clickthroughs"]) sourceCoverage.push(listCoverage.clickthroughCoverage(filters["adguard-clickthroughs"].text, privacy.bounce));
+    for (const spec of FILTER_LISTS) {
+      if (!filters?.[spec.id]) continue;
+      const row = spec.id === "url-tracking" ? compiledParams.primaryCoverage : compiledFilters.stats[spec.id]?.coverage;
+      if (row) sourceCoverage.push(listCoverage.validateRow({...row, id: spec.id, name: spec.name}));
+    }
     let extra = {params: compiledParams.rules, links: dnr.compileLinks(unwrapUrl), gpc: privacy.gpc, referrer: privacy.referrer,
       beacons: privacy.beacons, cookies: privacy.cookies, bounce: privacy.bounce, surrogates: dnr.compileSurrogates(), ...compiledFilters.rulesets};
     const optimization = optimizeRegex ? optimizeRulesets(extra, re2Python) : null;
@@ -841,21 +1051,39 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
       resources.push({id: rid, enabled: false, path: `rules/${rid}.json`});
       summary.rulesets[rid] = rules.length;
     }
+    // Manifest order matters: the guaranteed bank is always ahead of
+    // opportunistic shared-pool sets. No safety or allow rule depends on them.
+    const optionalIds = Object.keys(compiledFilters.overflowSets);
+    for (const [rid, rules] of Object.entries(compiledFilters.overflowSets)) {
+      fs.writeFileSync(path.join(chrome, "rules", `${rid}.json`), JSON.stringify(rules));
+      resources.push({id: rid, enabled: true, path: `rules/${rid}.json`});
+      summary.rulesets[rid] = rules.length;
+    }
     summary.learned = {entries: (learned && learned.entries || []).length, sources: learned && learned.sources || [], off: Boolean(learned && learned.off)};
     if (resources.length > MAX_ENABLED_RULESETS) throw new Error(`${resources.length} rulesets exceed Chrome's limit of ${MAX_ENABLED_RULESETS} enabled rulesets`);
     chromeManifest.declarative_net_request.rule_resources = resources;
     fs.writeFileSync(path.join(chrome, "manifest.json"), JSON.stringify(chromeManifest, null, 2) + "\n");
     // Every static rule counts against the guaranteed minimum; a host list is a handful of rules however long it is.
-    let staticRules = 0, regexRules = 0;
+    let staticRules = 0, regexRules = 0, optionalStaticRules = 0;
     for (const r of resources) {
       const rules = JSON.parse(fs.readFileSync(path.join(chrome, r.path), "utf8"));
       staticRules += rules.length;
+      if (optionalIds.includes(r.id)) optionalStaticRules += rules.length;
       regexRules += rules.filter((x) => x.condition.regexFilter).length;
     }
-    if (staticRules > GUARANTEED_STATIC_RULES) throw new Error(`${staticRules} static rules exceed Chrome's guaranteed ${GUARANTEED_STATIC_RULES}`);
+    const guaranteedStaticRules = staticRules - optionalStaticRules;
+    if (guaranteedStaticRules > GUARANTEED_STATIC_RULES || optionalStaticRules > OPTIONAL_STATIC_RULES) throw new Error("Static rules exceed guaranteed or bounded optional capacity");
     if (regexRules > MAX_STATIC_REGEX_RULES) throw new Error(`${regexRules} regular-expression rules exceed Chrome's limit of ${MAX_STATIC_REGEX_RULES}`);
+    if (regexRules > FILTER_REGEX_CEILING) throw new Error(`${regexRules} regular-expression rules exceed the reviewed ${FILTER_REGEX_CEILING}-slot ceiling`);
     summary.staticRules = staticRules;
+    summary.guaranteedStaticRules = guaranteedStaticRules;
+    summary.optionalStaticRules = optionalStaticRules;
+    coverage.globalPool = {guaranteedStaticRules, optionalStaticRules, rulesets: optionalIds};
     summary.regexRules = regexRules;
+    summary.listCoverage = sourceCoverage;
+    const table = listCoverage.formatCoverage(sourceCoverage);
+    fs.writeFileSync(path.join(chrome, "rules", "list-coverage.md"), table + `\nBuild total: ${staticRules} static slots = ${guaranteedStaticRules} / ${GUARANTEED_STATIC_RULES} guaranteed + ${optionalStaticRules} conditional on the shared pool; ${regexRules} regex slots / ${MAX_STATIC_REGEX_RULES} (reviewed ceiling ${FILTER_REGEX_CEILING}).${optimizeRegex ? " Source-touched native slot counts are before optional regex packing." : ""}\n`);
+    fs.writeFileSync(path.join(chrome, "rules", "list-coverage.json"), JSON.stringify({schema: 1, sources: sourceCoverage, staticRules, guaranteedStaticRules, optionalStaticRules, optionalIds, regexRules}, null, 2) + "\n");
     let optimizationPlanBody = "", optimizationCertificateBody = "";
     summary.regexOptimization = {enabled: false, nativeChrome: false};
     if (optimization) {
@@ -871,17 +1099,33 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
     }
     const sourceOf = (fid) => filters && filters[fid] ? filters[fid].source : null;
     meta.filters = {label: "URL filters", name: joinNames(FILTER_LISTS.filter((f) => sourceOf(f.id) && f.kind !== "domains").map((f) => f.name)),
-      rules: Object.keys(compiledFilters.rulesets).reduce((n, rid) => n + extra[rid].length, extra.params.length), domains: 0,
+      rules: Object.keys(compiledFilters.rulesets).reduce((n, rid) => n + extra[rid].length, extra.params.length), optionalRules: optionalStaticRules, domains: 0,
       sources: FILTER_LISTS.filter((f) => sourceOf(f.id)).map((f) => ({name: f.name, url: f.url, license: f.license.name, version: sourceOf(f.id).version,
         sha256: sourceOf(f.id).sha256 || null, last_modified: sourceOf(f.id).last_modified || null})),
       published_at: null, updated_at: Math.min(...FILTER_LISTS.map((f) => (sourceOf(f.id) || {}).fetched_at || Infinity)) || null};
     if (!Number.isFinite(meta.filters.updated_at)) meta.filters.updated_at = null;
+    // Detailed diagnostics belong in the on-disk report, not the service
+    // worker's cold-start bundle or every popup state response. Preserve
+    // source counters and all readiness flags, but omit raw rejected filter
+    // examples and nested loss reasons from hot runtime metadata.
+    const runtimeCoverage = {...coverage, compilation: Object.fromEntries(Object.entries(coverage.compilation).map(([sourceId, stats]) => {
+      const {sourceRows, enforcedRows, duplicateRows, controlRows, partialRows, nativeRules, optionalRows, optionalNativeRules} = stats.coverage || {};
+      return [sourceId, {network: stats.network, converted: stats.converted, rules: stats.rules, regex: stats.regex, blockingRules: stats.blockingRules,
+        coverage: {sourceRows, enforcedRows, duplicateRows, controlRows, partialRows, nativeRules, optionalRows, optionalNativeRules}}];
+    }))};
+    if (runtimeCoverage.parameters?.compilation) {
+      const {compilation, ...parameterStatus} = runtimeCoverage.parameters;
+      const {importedRules, effectiveNames, nativeEffectiveNames, rules, supplementalPolicy} = compilation;
+      runtimeCoverage.parameters = {...parameterStatus, compilation: {importedRules, effectiveNames, nativeEffectiveNames, rules, supplementalPolicy}};
+    }
     // Build identity: a hash of every ruleset and of the list metadata. An unpacked extension reads its own folder
     // live, so the running worker compares this with rules/build.json on disk and reloads itself after a rebuild.
     const hash = crypto.createHash("sha256");
     for (const r of resources) hash.update(fs.readFileSync(path.join(chrome, r.path)));
     hash.update(JSON.stringify(meta));
     hash.update(JSON.stringify(coverage));
+    hash.update(JSON.stringify(runtimeCoverage));
+    hash.update(table);
     hash.update(cosmeticBody);
     hash.update(parameterBody);
     hash.update(protocolBody);
@@ -899,7 +1143,7 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
     summary.build = buildId;
     const worker = [...CHROME_WORKER.map((f) => `// ---- ${f}\n${f === "core/param-data.js" ? parameterBody : f === "core/learned-urls.js" ? learnedUrls.body : fs.readFileSync(path.join(SRC, f), "utf8")}`),
       `// ---- vendor/autoconsent/autoconsent.cjs.js (MPL-2.0, unmodified, wrapped)\n${autoconsentWorker()}`,
-      `// ---- lists (generated)\nglobalThis.EGLists = Object.freeze(${JSON.stringify({extensionId: id, build: buildId, lists: meta, coverage})});\n`,
+      `// ---- lists (generated)\nglobalThis.EGLists = Object.freeze(${JSON.stringify({extensionId: id, build: buildId, lists: meta, coverage: runtimeCoverage})});\n`,
       `// ---- background-chrome.js\n${fs.readFileSync(path.join(SRC, "background-chrome.js"), "utf8")}`].join("\n");
     fs.writeFileSync(path.join(chrome, "background.js"), worker);
     fs.writeFileSync(path.join(chrome, "manifest.json"), JSON.stringify(chromeManifest, null, 2) + "\n");
@@ -939,10 +1183,11 @@ function parseArgs(argv) {
     else if (a === "--filters") args.filtersDir = path.resolve(next());
     else if (a === "--offline") args.offline = true;
     else if (a === "--no-filters") args.noFilters = true;
+    else if (a === "--redistributable") args.redistributable = true;
     else if (a === "--learned-feeds") args.learnedFeeds = path.resolve(next());
     else if (a === "--no-learned") args.noLearned = true;
     else if (a === "--accept-list-change") (args.acceptChange = args.acceptChange || []).push(next());
-    else if (a === "-h" || a === "--help") { console.log("usage: node scripts/build-browser.mjs [--feeds DIR] [--tier pro|pro.plus|ultimate] [--threat-tier full|medium] [--out DIR] [--no-lists] [--allow-missing] [--allow-parameter-quarantine NAME] [--filters DIR] [--offline] [--no-filters] [--learned-feeds DIR | --no-learned] [--accept-list-change ID] [--optimize-regex [--re2-python PATH]]"); process.exit(0); }
+    else if (a === "-h" || a === "--help") { console.log("usage: node scripts/build-browser.mjs [--feeds DIR] [--tier pro|pro.plus|ultimate] [--threat-tier full|medium] [--out DIR] [--no-lists] [--allow-missing] [--allow-parameter-quarantine NAME] [--filters DIR] [--offline] [--no-filters] [--redistributable] [--learned-feeds DIR | --no-learned] [--accept-list-change ID] [--optimize-regex [--re2-python PATH]]"); process.exit(0); }
     else throw new Error(`unknown argument ${a}`);
   }
   if (args.re2Python && !args.optimizeRegex) throw new Error("--re2-python requires --optimize-regex");
@@ -968,11 +1213,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     let filters = null;
     if (!args.noFilters) {
       filters = await loadFilters(args.filtersDir || (args.feeds ? path.join(args.feeds, "browser-filters") : defaultFiltersDir()),
-        {offline: Boolean(args.offline), allowMissing: Boolean(args.allowMissing), acceptChange: args.acceptChange || [], log: (m) => console.warn(`warning: ${m}`)});
+        {offline: Boolean(args.offline), allowMissing: Boolean(args.allowMissing), redistributable: Boolean(args.redistributable), acceptChange: args.acceptChange || [], log: (m) => console.warn(`warning: ${m}`)});
     }
     const learned = args.noLearned ? null : loadLearnedFeeds(args.learnedFeeds || defaultLearnedFeedsDir(), {log: (m) => console.warn(`warning: ${m}`)});
     const summary = build({out: args.out, lists, filters, learned, chunk: args.chunk, allowParameterQuarantine: args.allowParameterQuarantine || [],
-      requireComplete: args.lists && !args.noFilters && !args.allowMissing, optimizeRegex: Boolean(args.optimizeRegex), re2Python: args.re2Python || "python3"});
+      requireComplete: args.lists && !args.noFilters && !args.allowMissing, optimizeRegex: Boolean(args.optimizeRegex), re2Python: args.re2Python || "python3",
+      redistributable: Boolean(args.redistributable)});
     const reductions = [...summary.coverage.missing.map(id => "missing " + id), ...summary.coverage.ineffective.map(id => "ineffective " + id),
       ...(summary.coverage.development ? ["development feed-size override"] : []),
       ...(summary.coverage.cosmetics.reduced ? ["cosmetic exception fallback"] : []),
@@ -989,7 +1235,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     }
     console.log(`  rulesets: ${Object.entries(summary.rulesets).map(([k, v]) => `${k} ${v}`).join(", ")}`);
     console.log(`  learned addresses: ${summary.learned.entries}${summary.learned.off ? " (learned feeds switched off)" : ""}, off until promoted`);
-    console.log(`  ${summary.staticRules} static rules of ${GUARANTEED_STATIC_RULES} guaranteed, ${summary.regexRules} regex rules of ${MAX_STATIC_REGEX_RULES}`);
+    console.log(`  ${summary.guaranteedStaticRules} guaranteed-bank static rules of ${GUARANTEED_STATIC_RULES}, ${summary.optionalStaticRules} optional shared-pool rules, ${summary.regexRules} regex rules of ${MAX_STATIC_REGEX_RULES}`);
     if (summary.regexOptimization.enabled) console.log(`  regex optimization: ${summary.regexOptimization.saved} slots saved; complete pinned RE2 audit; native Chrome NOT COVERED`);
     console.log(`Firefox: ${path.join(summary.out, "firefox")}`);
   } catch (error) {
