@@ -13,7 +13,7 @@
   const $ = (id) => document.getElementById(id);
   const FORM_TYPES = ["beacon", "ping", "xmlhttprequest", "image", "script", "sub_frame"];
   const EXCEPTION_MINUTES = 15;
-  const LIST_LABELS = {threats: "Malware and phishing", trackers: "Ads and trackers", cname: "Disguised trackers", user: "Your rules", learned: "Learned by Egress Guard", "learned-browser-T2": "Learned by Egress Guard (addresses)"};
+  const LIST_LABELS = {threats: "Malware and phishing", trackers: "Ads and trackers", cname: "Disguised trackers", user: "Your rules", learned: "Learned by Egress Guard", "learned-browser-T2": "Learned by Egress Guard (addresses)", "learned-collector": "Learned reporting endpoints"};
   // This site's "what was stopped": block-list categories folded into reasons a person recognises, each with why it
   // was stopped. Order is severity, then the lists; anything unknown keeps its own label.
   const GROUPS = [
@@ -21,7 +21,7 @@
     ["ads", ["trackers", "easyprivacy", "fp-trackers", "ad-recovery", "beacons", "surrogates", "easylist"], "Ads and trackers", "Follow you from site to site"],
     ["disguised", ["cname"], "Disguised trackers", "Trackers using this site’s own name"],
     ["recording", ["replay"], "Recording and fingerprinting", "Record what you do, or identify your device"],
-    ["learned", ["learned", "learned-browser-T2"], "Learned by Egress Guard", "Found on this computer, not from a list"],
+    ["learned", ["learned", "learned-browser-T2", "learned-collector"], "Learned by Egress Guard", "Found on this computer, not from a list"],
     ["links", ["links"], "Link trackers skipped", "Went straight to the real address"],
     ["strict", ["strict", "preparation"], "Held by Strict", "Other companies’ scripts, frames and fonts"],
     ["noscript", ["noscript"], "Scripts off", "Scripts are off on this site"],
@@ -33,7 +33,7 @@
   // Match counts are not the number of distinct ads, companies or visible ad units. The mixed host list has
   // no ad/tracker attribution; do not guess which kind a match on it was or count it in both columns.
   const TRACKER_LISTS = new Set(["cname", "fp-trackers", "easyprivacy", "replay", "ad-recovery", "beacons",
-    "surrogates", "learned", "learned-browser-T2"]);
+    "surrogates", "learned", "learned-browser-T2", "learned-collector"]);
   const STOPPED_REASONS = 4;
   const LIST_ORDER = ["threats", "trackers", "cname", "fp-trackers", "easyprivacy", "replay", "ad-recovery", "beacons", "easylist", "links", "surrogates", "preparation", "isolated", "strict", "noscript", "embeds", "user"];
   // Categories whose entries are a request you could let through for a while. Unwrapped links are navigations.
@@ -868,19 +868,19 @@
     $("learning-tiers").hidden = !learning;
     if (!learning) return;
     $("learning-on").checked = learning.on === true;
-    const parties = learning.learned || [], decorations = learning.decorations || [], cookies = learning.cookies || [], urls = learning.urls || [];
-    $("learning-count").textContent = fmt(parties.length + decorations.length + cookies.length + urls.length);
+    const parties = learning.learned || [], decorations = learning.decorations || [], cookies = learning.cookies || [], urls = learning.urls || [], collectors = learning.collectors || [];
+    $("learning-count").textContent = fmt(parties.length + decorations.length + cookies.length + urls.length + collectors.length);
     const c = learning.counts || {shadow: 0, active: 0, demoted: 0};
     const parts = [c.active ? `${fmt(c.active)} in effect` : null, c.shadow ? `${fmt(c.shadow)} on trial` : null,
-      c.demoted ? `${fmt(c.demoted)} rolled back after a page broke` : null, c.undone ? `${fmt(c.undone)} allowed by you` : null].filter(Boolean);
+      c.demoted ? `${fmt(c.demoted)} rolled back` : null, c.undone ? `${fmt(c.undone)} allowed by you` : null].filter(Boolean);
     const tiers = $("learning-tiers");
     const [word, kind] = learning.on !== true ? ["Off", "neutral"] : c.active ? ["Learning", "protected"] : ["Watching", "neutral"];
     tiers.dataset.state = kind;
     const dot = el("span", null, kind === "neutral" ? "dot hollow" : "dot");
     dot.setAttribute("aria-hidden", "true");
     tiers.replaceChildren(dot, el("span", word, "word"),
-      el("span", learning.on !== true ? "Nothing new is learned while this is off. What was learned keeps working."
-        : parts.length ? parts.join(" · ") : "Nothing learned yet. A new find is on trial for a week before it does anything.", "fact"));
+      el("span", learning.on !== true ? "Learned protections are paused."
+        : parts.length ? parts.join(" · ") : "Nothing learned yet. A new find is on trial for a week or longer before it acts.", "fact"));
     const status = (x, acting) => x.state === "allowed" ? "Allowed by you" : x.state === "stopped" ? "Rolled back after a page broke" : x.state === "watching" ? "On trial, not acting yet" :
       `${acting}${x.off ? ` (not on ${fmt(x.off)} site${x.off === 1 ? "" : "s"} where it broke)` : ""}`;
     const why = (w) => w.includes("shared-id") && w.includes("cookie") ? "a cookie and a shared identifier" : w.includes("shared-id") ? "a shared identifier" : "an identifying cookie";
@@ -896,6 +896,12 @@
         [["Allow", () => act({type: "learned-undo", kind: "cookie", subject: x.name}), `Keep the ${x.name} cookie and never learn it again`]])),
       ...urls.map((x) => row({host: x.subject, line2: `${status(x, x.tier === "T2" ? "Blocked" : "Cookies removed")} · address flagged by the offline classifier`},
         [["Allow", () => act({type: "learned-undo", kind: "url", subject: x.subject}), `Stop acting on ${x.subject}`]])),
+      ...collectors.map((x) => {
+        const label = x.state === "allowed" ? "Allowed by you" : x.mixed ? "Stopped after mixed use" : x.off ? "Lifted after site repair" :
+          status(x, x.kind === "collector-body" ? "Report blocked" : "Identifier removed");
+        return row({host: x.host, path: x.path, line2: `${label} · ${x.site}`},
+          [["Allow", () => act({type: "learned-undo", kind: x.kind, subject: x.subject}), `Allow reporting at ${x.host}${x.path} on ${x.site}`]]);
+      }),
     ];
     $("learned").replaceChildren(...rows);
   }
@@ -1031,6 +1037,11 @@
   async function init() {
     buildTypeBoxes();
     tab = await currentTabOf();
+    $("site-reset-item").hidden = IS_FIREFOX || !tab || !Number.isInteger(tab.id) || tab.id < 0 || tab.incognito || !/^https?:\/\//.test(tab.url || "");
+    $("site-reset").addEventListener("click", async () => {
+      await B.tabs.create({url: B.runtime.getURL(`site-reset.html?tab=${tab.id}`)});
+      root.close();
+    });
     for (const id of TABS) $(`tab-${id}`).addEventListener("click", () => selectTab(id));
     $("advanced-toggle").addEventListener("click", () => setAdvanced(!advanced, true));
     $("glance").addEventListener("click", () => selectTab("learning", true));

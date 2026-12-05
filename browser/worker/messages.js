@@ -17,7 +17,7 @@
     preparationFor, weekTotals, rulesApi, isolationFor, savedModeFor, countsReady, counts, MAX_MODE_SITES, saveModes, copyClean, isolationSelected,
     requestedPausedUntil, endPauses, MAX_PAUSES, PAUSE_MINUTES, savePauses, clearWorkers, MAX_ALLOWED_HOSTS, tiersApi, saveLearner, decoApi, fpApi,
     MAX_GENERIC_OFF, GENERIC_KEY, EXCEPTION_MINUTES_MAX, dropEndpointsNow, serial, hardeningStatus, setHardeningNow, retryHardeningNow,
-    browserPrivacy, recentBlocks, breakageSignal, decisionState, urlIndex, suspectOf, expectReload, easing = null}) {
+    browserPrivacy, recentBlocks, breakageSignal, decisionState, urlIndex, suspectOf, expectReload, easing = null, siteReset = null}) {
     // ---- messaging -------------------------------------------------------------------
     const extensionUrl = (sender, page) => typeof sender.url === "string" && sender.url.startsWith(OWN + page);
     // The popup normally has no tab; opened as popup.html?tab=<id> (development captures) it does.
@@ -382,12 +382,13 @@
         }
         case "learned-undo": {
           // A learned link decoration, first-party cookie or classifier address: never acts or is learned again.
-          if (!tiersApi || !["param", "cookie", "url"].includes(message.kind) || typeof message.subject !== "string") return {error: "Not a learned decision."};
+          if (!tiersApi || !["param", "cookie", "url", "collector", "collector-body"].includes(message.kind) || typeof message.subject !== "string") return {error: "Not a learned decision."};
           await learnerLoaded;
           const key = tiersApi.keyOf(message.kind, message.subject);
           if (!tiersApi.get(learn.learning.tiers, key)) return {error: "Not a learned decision."};
           // Feedback names a host: the address's host, the cookie's recipient, or (a link parameter) the site it was undone on.
-          const undoHost = message.kind === "url" ? message.subject.split("/")[0]
+          const collector = learn.collectorApi?.lookup(learn.learning.collectors, message.subject);
+          const undoHost = collector ? new URL(collector.entry.route.origin).hostname : message.kind === "url" ? message.subject.split("/")[0]
             : message.kind === "cookie" ? ((learn.learning.fpCookies.names[message.subject] || {}).party || null)
             : (typeof message.tabUrl === "string" ? siteOfUrl(message.tabUrl) : null);
           tiersApi.undo(learn.learning.tiers, key);
@@ -495,6 +496,9 @@
       // Separate authority and queue: DNR/storage recovery cannot block the exact
       // extension-owned privacy page's independent profile-control receipt.
       if (message && typeof message.type === "string" && message.type.startsWith("browser-privacy-")) return handlePrivacy(message, sender);
+      if (message && typeof message.type === "string" && message.type.startsWith("site-reset-")) {
+        return siteReset ? siteReset.handle(message, sender) : Promise.resolve({error: "Site reset is unavailable."});
+      }
       // Consent automation messages are frequent and need no policy queue.
       if (message && root.EGWorkerConsent.TYPES.has(message.type)) return consent.handle(message, sender);
       // One queue owns all intent mutations and reconciliation. An event cannot
@@ -531,12 +535,20 @@
       if (!learnerApi) return null;
       const state = (await learnerLoaded) || learnerApi.createState();
       const counts = tiersApi && learn.learning ? tiersApi.counts(learn.learning.tiers) : {shadow: 0, active: 0, demoted: 0, undone: 0};
+      const collectors = learn.collectorApi && learn.learning ? Object.values(learn.learning.tiers.decisions)
+        .filter((d) => learn.collectorApi.KINDS.includes(d.kind)).flatMap((d) => {
+          const match = learn.collectorApi.lookup(learn.learning.collectors, d.subject);
+          if (!match) return [];
+          const {route, name} = match.entry;
+          return [{kind: d.kind, subject: d.subject, site: match.site, host: new URL(route.origin).hostname, path: route.path,
+            name, mixed: Boolean(match.entry.sites[match.site].mixed), ...decisionState(d.kind, d.subject)}];
+        }).slice(0, 120) : [];
       return {on: !state.off, counts,
         learned: learnerApi.learned(state).map(({party, action, sites, why}) => ({party, action, sites: sites.length, why, ...decisionState("party", party)})),
         decorations: decoApi && learn.learning ? decoApi.learned(learn.learning.decorations).map(({name, sites, why}) => ({name, sites: sites.length, why, ...decisionState("param", name)})) : [],
         cookies: fpApi && learn.learning ? fpApi.learned(learn.learning.fpCookies).map(({name, party, sites}) => ({name, party, sites: sites.length, ...decisionState("cookie", name)})) : [],
         urls: [...urlIndex.keys()].map((subject) => ({subject, ...decisionState("url", subject)})).filter((u) => u.state === "acting" || u.state === "stopped").slice(0, 50),
-        urlCount: urlIndex.size};
+        urlCount: urlIndex.size, collectors};
     }
 
     // Chrome's onMessage needs sendResponse + `return true` for async replies.

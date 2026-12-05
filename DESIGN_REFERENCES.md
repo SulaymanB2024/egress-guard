@@ -100,3 +100,11 @@ The owner on 0.12.2: the palette felt "broodish" and the grey page background sh
 | 2026-12-04 | [Stripe Payments](https://stripe.com/payments) | [White page](docs/design/references/20261204-v5-stripe-payments-white.jpg), [icons](docs/design/references/20261204-v5-stripe-payments-icons.jpg) | A white page, one saturated accent used sparingly, small bright two-tone glyphs; bands are separated by a faint cool tint, not grey | The full-bleed gradient wedge; decoration that carries no fact | Ground, card tint option, accent | Claude |
 | 2026-12-04 | [Mercury Personal](https://mercury.com/personal-banking) | [Page](docs/design/references/20261204-v5-mercury-personal.jpg) | Indigo as the single brand accent on an otherwise neutral page; generous air around cards | Its dark, photographic sections: the sombre feel the owner is moving away from | Indigo option | Claude |
 | 2026-12-04 | [Linear Docs](https://linear.app/docs) | [Dark](docs/design/references/20261204-v5-linear-docs-dark.jpg) | Dark mode stays neutral: a near-black ground, cards one step lighter with a faint 1px edge, no coloured tint in the greys | Low-contrast grey-on-grey text | Dark mode in every option | Claude |
+
+## December 5 site reset and learned reports
+
+| Date | Reference | Screenshot | Take | Avoid | Used in | Added by |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-05 | [Brave Shields](https://support.brave.app/hc/en-us/articles/360022806212-How-do-I-use-Shields-while-browsing) | [Existing capture](docs/design/references/20261204-brave-shields-help.png) | Site-local lifetime controls under advanced settings | A silent automatic reset toggle | Reset entry, explicit confirmation | Codex tracing |
+| 2026-12-05 | [Firefox protection panel](https://support.mozilla.org/en-US/kb/enhanced-tracking-protection-firefox-desktop) | [Existing capture](docs/design/references/20261204-v2-firefox-blocked-allowed.png) | Explain allowed and blocked outcomes with a recovery action | Broad warnings above every control | Learned report rows, Allow | Codex tracing |
+| 2026-12-05 | [uBlock Origin logger](https://github.com/gorhill/uBlock/wiki/The-logger) | [Existing capture](docs/design/references/20261204-ublock-logger.png) | Show the exact endpoint and decision scope | Full raw URLs, dense request logs | Site-scoped report rows and origin disclosure | Codex tracing |
