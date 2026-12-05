@@ -89,3 +89,14 @@ The owner picked A (companies first) and liked B's cards, but said A still did n
 | 2026-12-04 | [Stripe](https://stripe.com/) | [Product cards](docs/design/references/20261204-v3-stripe-product-cards.jpg) | Each card is a statement followed by a small, crisp piece of real product with small value pills. | Gradient art behind the cards. | Report cards; verdict pills on the companies list | Claude |
 | 2026-12-04 | [Apple Safari](https://www.apple.com/safari/) | [Bento](docs/design/references/20261204-v3-apple-safari-bento.jpg), [comparison](docs/design/references/20261204-v3-apple-safari-compare.jpg) | Large-radius cards on a pale ground, one idea per card, and plain check-or-not comparison rows. | Purple gradient hero tiles. | Report 12-column card grid; the lab comparison bars | Claude |
 | 2026-12-04 | [Linear](https://linear.app/) | [Type](docs/design/references/20261204-v3-linear-type.jpg) | Tight negative tracking on large type and tabular numbers; one weight change carries the hierarchy. | Mono "FIG" eyebrows, all-dark ground. | Big numbers (-.045em), card headings | Claude |
+
+## Companion colour and surface pass — December 4
+
+The owner on 0.12.2: the palette felt "broodish" and the grey page background should go. This pass changes only colour and surfaces; structure, cards, marks and diagrams stay.
+
+| Date | Reference | Screenshot | Take | Avoid | Used in | Added by |
+|---|---|---|---|---|---|---|
+| 2026-12-04 | [Apple App Privacy Report](https://support.apple.com/en-us/102188) | [App Privacy Report](docs/design/references/20261204-v5-apple-app-privacy-report.jpg) | White cards, and the apps' own icons supply the colour; thin bright bars on a neutral track carry the numbers | iOS's grey grouped-table ground, which is the grey field we are removing | Popup rows and marks, report bars | Claude |
+| 2026-12-04 | [Stripe Payments](https://stripe.com/payments) | [White page](docs/design/references/20261204-v5-stripe-payments-white.jpg), [icons](docs/design/references/20261204-v5-stripe-payments-icons.jpg) | A white page, one saturated accent used sparingly, small bright two-tone glyphs; bands are separated by a faint cool tint, not grey | The full-bleed gradient wedge; decoration that carries no fact | Ground, card tint option, accent | Claude |
+| 2026-12-04 | [Mercury Personal](https://mercury.com/personal-banking) | [Page](docs/design/references/20261204-v5-mercury-personal.jpg) | Indigo as the single brand accent on an otherwise neutral page; generous air around cards | Its dark, photographic sections: the sombre feel the owner is moving away from | Indigo option | Claude |
+| 2026-12-04 | [Linear Docs](https://linear.app/docs) | [Dark](docs/design/references/20261204-v5-linear-docs-dark.jpg) | Dark mode stays neutral: a near-black ground, cards one step lighter with a faint 1px edge, no coloured tint in the greys | Low-contrast grey-on-grey text | Dark mode in every option | Claude |

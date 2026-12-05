@@ -1,6 +1,7 @@
 // Headless capture of the companion's popup, privacy report and welcome page, light and dark, with stubbed extension
 // APIs and the fixtures in ext-fixtures.mjs. For design reviews; files are named a-<page>-<width>-<scheme>.png.
 // node docs/design/review/capture-directions.mjs <out dir> [filter]
+// EG_OPT_CSS=<file> injects a stylesheet after the page's own (palette trials); EG_PREFIX names the files (default "a").
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -12,6 +13,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../../..");
 const out = path.resolve(process.argv[2] || path.join(here, "directions"));
 const filter = process.argv[3] || "";
+const OPT = process.env.EG_OPT_CSS ? fs.readFileSync(process.env.EG_OPT_CSS, "utf8") : "";
 fs.mkdirSync(out, {recursive: true});
 const page = (f) => pathToFileURL(path.join(repo, "browser", f)).href;
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), "eg-directions-"));
@@ -23,9 +25,10 @@ async function shoot(url, width, scheme, init, file, {height = 900, popup = fals
   await cdp("Page.enable", {}, sessionId);
   await cdp("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: width <= 400 ? 2 : 1, mobile: width < 600 && !popup}, sessionId);
   await cdp("Emulation.setEmulatedMedia", {features: [{name: "prefers-color-scheme", value: scheme}]}, sessionId);
+  if (OPT) init = (init || "") + `;document.addEventListener("DOMContentLoaded",()=>{const s=document.createElement("style");s.textContent=${JSON.stringify(OPT)};document.head.append(s);});`;
   if (init) await cdp("Page.addScriptToEvaluateOnNewDocument", {source: init}, sessionId);
   await cdp("Page.navigate", {url}, sessionId);
-  await sleep(1600);
+  await sleep(Number(process.env.EG_WAIT || 1600));
   const ev = async (expression) => (await cdp("Runtime.evaluate", {expression, returnByValue: true, awaitPromise: true}, sessionId)).result.value;
   if (setup) { await ev(setup); await sleep(300); }
   const h = await ev(popup ? "Math.ceil(document.body.getBoundingClientRect().height)" : "Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)");
@@ -39,7 +42,7 @@ async function shoot(url, width, scheme, init, file, {height = 900, popup = fals
 const popups = [["main", fx.REAL, fx.REAL_PAGE], ["threat", fx.REAL_THREAT, fx.REAL_PAGE], ["clean", fx.REAL_CLEAN, fx.REAL_PAGE]];
 const pages = [["privacy", "privacy.html", fx.privacyStub()], ["welcome", "welcome.html", fx.WELCOME_STUB]];
 try {
-  for (const d of ["a"]) for (const scheme of ["light", "dark"]) {
+  for (const d of [process.env.EG_PREFIX || "a"]) for (const scheme of ["light", "dark"]) {
     for (const [name, state, pg] of popups) {
       const file = `${d}-popup-${name}-${scheme}.png`;
       if (filter && !file.includes(filter)) continue;
