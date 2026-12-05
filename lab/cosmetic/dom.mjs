@@ -28,15 +28,32 @@ export function detailLinks() {
 export function rejectConsent() {
   const reject = /^(?:reject all(?: cookies)?|reject optional cookies|reject non[- ]essential cookies|decline all(?: cookies)?|only necessary(?: cookies)?|necessary cookies only|use (?:only )?necessary cookies|accept only (?:necessary|essential)(?: cookies)?)$/i;
   const dialog = '[role="dialog"],[aria-modal="true"],dialog,#onetrust-banner-sdk,[id*="cookie" i][role="region"]';
-  const panels = new Set(document.querySelectorAll(dialog));
+  const rtSite = /(?:^|\.)rottentomatoes\.com$/i.test(document.location?.hostname || "");
+  const roots = [document];
+  if (rtSite) {
+    let visited = 0;
+    for (let i = 0; i < roots.length && roots.length < 64 && visited < 20000; i++) for (const e of roots[i].querySelectorAll("*")) {
+      if (++visited > 20000 || roots.length >= 64) break;
+      if (e.shadowRoot?.mode === "open") roots.push(e.shadowRoot);
+    }
+  }
+  const matching = selector => roots.flatMap(scope => Array.from(scope.querySelectorAll(selector)));
+  const panels = new Set(matching(dialog));
+  const controls = 'button,[role="button"],input[type="button"]';
+  const buttons = matching(controls);
+  const parent = e => e?.parentElement || e?.getRootNode?.()?.host || null;
+  const within = (container, element) => {
+    for (let e = element, depth = 0; e && depth < 32; e = parent(e), depth++) if (e === container) return true;
+    return false;
+  };
   const gpcApplied = message => /\b(?:GPC|Global Privacy Control) (?:detected|signal)\b/i.test(message) && /(?:automatically applied|already applied|preference has been honored)/i.test(message) && /opt(?:ed)?[- ]out/i.test(message);
   const close = /^(?:close|dismiss|[×✕x])$/i;
-  const rtApp = message => /(?:^|\.)rottentomatoes\.com$/i.test(document.location?.hostname || "") &&
-    /Bring Rotten Tomatoes with You\s*&\s*Discover Something Fresh/i.test(message) && /Use the RT app on your phone to read reviews, see scores, and build watchlists anywhere\./i.test(message);
+  const rtApp = message => rtSite && /Bring Rotten Tomatoes with You\s*&\s*Discover Something Fresh/i.test(message.replace(/\s+/g," ")) &&
+    /Use the RT app on your phone to read reviews, see scores, and build watchlists anywhere\./i.test(message.replace(/\s+/g," "));
   // This acknowledgement is sometimes a publisher div without dialog ARIA.
   // Find only a short visible panel containing the explicit applied notice.
-  for (const button of document.querySelectorAll('button,[role="button"]')) if (close.test((button.innerText || button.getAttribute("aria-label") || "").trim())) {
-    for (let p = button.parentElement, depth = 0; p && depth < 5; p = p.parentElement, depth++) {
+  for (const button of buttons) if (close.test((button.innerText || button.getAttribute("aria-label") || button.getAttribute("title") || "").trim())) {
+    for (let p = parent(button), depth = 0; p && depth < 7; p = parent(p), depth++) {
       const message = p.innerText || "";
       if (p === document.body || p === document.documentElement || message.length > 2600) break;
       if (gpcApplied(message) || rtApp(message)) { panels.add(p); break; }
@@ -49,11 +66,16 @@ export function rejectConsent() {
     const acknowledged = gpcApplied(message), appPrompt = rtApp(message);
     if (!panel.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}) || (!acknowledged && !appPrompt && !/\b(?:cookie|cookies)\b/i.test(message))) continue;
     if (/\b(?:verify (?:your|you are)|subscribe to continue|sign in to continue|payment required)\b/i.test(message)) continue;
-    for (const e of panel.querySelectorAll('button,[role="button"],input[type="button"]')) {
-      const label = (e.innerText || e.value || e.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ");
+    for (const e of appPrompt ? buttons.filter(e=>within(panel,e)) : panel.querySelectorAll(controls)) {
+      const label = (e.innerText || e.value || e.getAttribute("aria-label") || e.getAttribute("title") || "").trim().replace(/\s+/g, " ");
       if (!(reject.test(label) || ((acknowledged || appPrompt) && close.test(label))) || e.disabled || !e.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) continue;
       const r = e.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
-      if (x >= 0 && y >= 0 && x < innerWidth && y < innerHeight && e.contains(document.elementFromPoint(x, y))) return {x, y, label, kind: appPrompt ? "publisher app prompt" : acknowledged ? "GPC acknowledgement" : "cookie choice"};
+      if (!(x >= 0 && y >= 0 && x < innerWidth && y < innerHeight)) continue;
+      let hit = document.elementFromPoint(x, y);
+      for (let depth = 0; depth < 8 && hit?.shadowRoot?.elementFromPoint; depth++) {
+        const next = hit.shadowRoot.elementFromPoint(x,y); if (!next || next === hit) break; hit = next;
+      }
+      if (within(e,hit)) return {x, y, label, kind: appPrompt ? "publisher app prompt" : acknowledged ? "GPC acknowledgement" : "cookie choice"};
     }
   }
   return null;

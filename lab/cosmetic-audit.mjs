@@ -186,6 +186,7 @@ export async function inspectPage(browser, page, failures, ref, shotBase, discov
   // virtual catalogs have meaningful bounded comparisons without pretending
   // to have a bottom. Never scroll a verification or access/consent wall.
   let prior = top, bottomReached = false, scrolls = 0;
+  const captureScrolls = /(?:^|\.)msn\.com$/i.test(new URL(href).hostname);
   const obstructed = v => v.challenge || v.obstruction || (v.centerFrame?.covers && v.centerFrame.failed);
   for (; scrolls < screens - 1 && !obstructed(prior); scrolls++) {
     if (!prior.scrollLocked && prior.y + prior.viewport >= prior.height - 3) {
@@ -196,6 +197,7 @@ export async function inspectPage(browser, page, failures, ref, shotBase, discov
     await evalPage(`scrollBy(0, Math.max(200, Math.floor(innerHeight * .88)))`);
     await sleep(550);
     const state = await scan();
+    if (captureScrolls) await photo(`scroll-${scrolls + 1}`).catch(() => {});
     if (scrolls === Math.floor((screens - 1) / 2)) await photo("middle").catch(() => {});
     if (state.y === prior.y && state.height === prior.height && state.y + state.viewport < state.height - 3) { prior = state; break; }
     prior = state;
