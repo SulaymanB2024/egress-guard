@@ -20,9 +20,12 @@ function controls(p) {
   if (!arms.every(a => usable(p.configs[a]))) return "Not comparable";
   const [a,b,c] = arms.map(k => view(p.configs[k])), flags = [];
   const textOf = v => v.composedText ?? v.text;
-  if(textOf(c) < .8*Math.min(textOf(a),textOf(b))) flags.push("text loss");
-  if(Math.min(a.mainText,b.mainText)>500 && c.mainText<.7*Math.min(a.mainText,b.mainText)) flags.push("main text loss");
-  for(const k of ["nav","search","signIn","cart"]) if(a[k]>0&&b[k]>0&&c[k]===0) flags.push(k+" absent");
+  if(textOf(a)>500 && textOf(c)<.8*textOf(a)) flags.push("text below Chrome");
+  if(a.mainText>500&&c.mainText<.7*a.mainText) flags.push("main text below Chrome");
+  if(a.nav>=5&&c.nav<.8*a.nav)flags.push("navigation count lower");
+  if(a.headings>=3&&c.headings<.6*a.headings)flags.push("headings count lower");
+  for(const k of ["nav","search","signIn","cart"]) if(Math.max(a[k],b[k])>0&&c[k]===0) flags.push(k+" absent");
+  if(arms.some(k=>p.configs[k].visualIssue))flags.push("visual comparison incomplete");
   return flags.length ? flags.join(", ") : "No automatic loss flag";
 }
 function cell(p, arm) {

@@ -100,9 +100,12 @@ function contentCheck(configs) {
   // News feeds and lazy-loaded cards change between visits. These are manual
   // review triggers, not assertions that cosmetics caused any difference.
   const textOf = v => v.composedText ?? v.text;
-  if (textOf(after) < .8 * Math.min(textOf(plain), textOf(before))) flags.push("text loss");
-  if (Math.min(plain.mainText, before.mainText) > 500 && after.mainText < .7 * Math.min(plain.mainText, before.mainText)) flags.push("main text loss");
-  for (const key of ["nav", "search", "signIn", "cart"]) if (plain[key] > 0 && before[key] > 0 && after[key] === 0) flags.push(`${key} absent`);
+  if (textOf(plain) > 500 && textOf(after) < .8 * textOf(plain)) flags.push("text below Chrome");
+  if (plain.mainText > 500 && after.mainText < .7 * plain.mainText) flags.push("main text below Chrome");
+  if (plain.nav >= 5 && after.nav < .8 * plain.nav) flags.push("navigation count lower");
+  if (plain.headings >= 3 && after.headings < .6 * plain.headings) flags.push("headings count lower");
+  for (const key of ["nav", "search", "signIn", "cart"]) if (Math.max(plain[key], before[key]) > 0 && after[key] === 0) flags.push(`${key} absent`);
+  if ([a,b,c].some(x => x.visualIssue)) flags.push("visual comparison incomplete");
   if (![a, b, c].every(x => x.audit.bottomReached)) flags.push("scroll incomplete");
   return flags.join(", ") || "no automatic loss flag";
 }
