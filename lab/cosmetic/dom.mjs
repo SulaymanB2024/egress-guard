@@ -67,6 +67,7 @@ export function installProbe({selectors, programs = [], hosts, party, failures, 
   for (let i = 0; i < native.length; i += 64) complex.push(native.slice(i, i + 64));
   const adHosts = new Set(hosts), failed = new Set(failures);
   const seen = new Map(), identities = new WeakMap();
+  const placementShapes = new Map();
   let lastBlank = new Map();
   const observedGaps = new Map();
   let next = 0, steps = 0, nodeLimit = false;
@@ -174,6 +175,20 @@ export function installProbe({selectors, programs = [], hosts, party, failures, 
     const placement = hasPlacementEvidence(e, sources);
     const item = {type, placement, selector: signature(e), width: Math.round(r.width), height: Math.round(r.height), y: Math.round(scrollY + r.top),
       shadowHost: e.getRootNode()?.host ? signature(e.getRootNode().host) : null, evidence: [...sources].slice(0, 5)};
+    if (placementShapes.size < 8 && !placementShapes.has(key) && [...sources].some(s=>s.startsWith("reviewed placement"))) {
+      let budget = 80;
+      const shape = (n, depth) => {
+        if (--budget < 0 || depth > 6) return null;
+        if (n.nodeType === 3) { const t = n.data.trim(); return t ? {textLength:t.length, label:adLabel.test(t) || /^(?:hide|close)(?: ad)?$/i.test(t) ? t : undefined} : null; }
+        if (n.nodeType !== 1 || /^(STYLE|SCRIPT|LINK|TEMPLATE|NOSCRIPT)$/.test(n.tagName)) return null;
+        const href = n.getAttribute("href"), box = rect(n);
+        return {node:signature(n), role:n.getAttribute("role"), size:[Math.round(box.width),Math.round(box.height)],
+          href:href == null ? null : href === "" ? "empty" : href === "#" ? "hash" : /^javascript:/i.test(href) ? "script" : "navigation",
+          defined:n.localName.includes("-") ? n.matches(":defined") : undefined, background:!!n.style?.getPropertyValue("background-image"),
+          children:[...n.childNodes,...(n.shadowRoot?.childNodes || [])].map(c=>shape(c,depth+1)).filter(Boolean)};
+      };
+      placementShapes.set(key, {selector:item.selector, shape:shape(e,0)});
+    }
     // Gaps are the reservations left in the final layout, not transient skeletons
     // that fill in while the page hydrates. Ads/overlays are things seen on the visit.
     if (type === "placeholder") {
@@ -319,7 +334,7 @@ export function installProbe({selectors, programs = [], hosts, party, failures, 
     const placements = {ad: 0, placeholder: 0, overlay: 0};
     const results = [...seen.values(), ...(viewportOnly ? observedGaps : lastBlank).values()];
     for (const r of results) { buckets[r.type]++; if (r.placement) placements[r.type]++; }
-    return {...buckets, placements, samples: results.slice(0, MAX_SAMPLES), sampleTotal: results.length, scans: steps, unsupportedSelectors: unsupported.length,
+    return {...buckets, placements, samples: results.slice(0, MAX_SAMPLES), placementShapes:[...placementShapes.values()], sampleTotal: results.length, scans: steps, unsupportedSelectors: unsupported.length,
       proceduralPrograms: programs.length, proceduralOverflow: programOverflow.size, nodeLimit};
   }
   globalThis.__egCosmeticAudit = {scan, summary};
