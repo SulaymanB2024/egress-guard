@@ -55,7 +55,7 @@ export function rejectConsent() {
   return null;
 }
 
-export function installProbe({selectors, programs = [], hosts, party, failures, viewportOnly = false, reviewed = []}) {
+export function installProbe({selectors, programs = [], hosts, party, failures, viewportOnly = false, reviewed = [], reviewedPrograms = []}) {
   const MAX_NODES = 90000, MAX_SAMPLES = 24;
   const simple = new Map(), native = [], unsupported = [];
   for (const s of selectors) {
@@ -210,7 +210,7 @@ export function installProbe({selectors, programs = [], hosts, party, failures, 
       if (globalThis.EGCosmeticSelectors && (scope === document || /^(?:me-stripe-tile|cs-responsive-feed-layout|views-native-ad|above-river-block)$/.test(scope.host?.localName || ""))) for (let i = 0; i < programs.length; i++) {
         const r = globalThis.EGCosmeticSelectors.queryProgram(scope, programs[i], 25);
         if (r.overflow) programOverflow.add(i);
-        else for (const {node} of r.matches) add(node, "EasyList procedural");
+        else for (const {node} of r.matches) add(node, reviewedPrograms.includes(i) ? "reviewed placement disclosure" : "EasyList procedural");
       }
     };
     walk(document);

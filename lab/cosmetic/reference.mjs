@@ -62,11 +62,13 @@ export function reference(text) {
       const proc = r.include.length && /:(?:has-text|contains|upward|remove|matches-css|min-text-length|if)\(/.test(r.selector) && compileSelector(canonicalSelector(r.selector));
       if (proc?.program) programs.push(proc.program); else selectors.push(r.selector);
     }
-    const party = siteOf(h);
+    const party = siteOf(h), reviewedPrograms = [];
     if (party === "msn.com") {
-      const paid = compileSelector('.me-stripe-tile-content:has(.me-stripe-title-subtitle:has-text(/^ad$/i))');
-      if (paid.program) programs.push(paid.program);
+      for (const selector of ['.me-stripe-tile-content:has(.me-stripe-title-subtitle:has-text(/^ad$/i))', 'h2.heading.c4:has-text(/^Sponsored Content$/):has(+ views-native-ad.fetched):upward(1)']) {
+        const paid = compileSelector(selector);
+        if (paid.program) { reviewedPrograms.push(programs.length); programs.push(paid.program); }
+      }
     }
-    return {host: h, party, selectors, programs, reviewed: REVIEWED[party] || []};
+    return {host: h, party, selectors, programs, reviewedPrograms, reviewed: REVIEWED[party] || []};
   }};
 }
