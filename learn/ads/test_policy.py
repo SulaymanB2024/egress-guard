@@ -50,6 +50,17 @@ class TrainingTests(unittest.TestCase):
         for actual, row in zip(got, rows[:6]):
             self.assertAlmostEqual(actual, score(model, row), places=12)
 
+    def test_external_holdout_never_uses_fit_or_dev_sites(self):
+        rows = fixtures()
+        split = split_sites(rows)
+        observations = [{**rows[0], "kind":"public", "id":"train-extra", "group":split["train"][0]},
+                        {**rows[0], "kind":"public", "id":"dev-extra", "group":split["dev"][0]},
+                        {**rows[0], "kind":"public", "id":"test-extra", "group":split["test"][0]}]
+        _, report = fit(rows, {}, observations)
+        self.assertEqual(report["externalHoldout"]["rows"], 1)
+        self.assertEqual(report["humanHoldout"], "fresh-observations")
+        self.assertFalse(report["qualified"])
+
     def test_unknown_is_not_negative_or_confirmed(self):
         rows = fixtures()
         model = {"kind": "heuristic"}

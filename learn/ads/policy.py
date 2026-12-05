@@ -168,7 +168,7 @@ def publish(args):
     if len({r["id"] for r in combined}) != len(combined):
         raise ValueError("observations and fit dataset must not duplicate candidate IDs")
     reviews = load_reviews(args.reviews, combined)
-    model, report = fit(rows, reviews)
+    model, report = fit(rows, reviews, more)
     state_path = args.out / "adlearn-state.json"
     state = load_state(state_path)
     # Until the cosmetic owner integrates and tests the guarded consumer, the

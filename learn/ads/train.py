@@ -221,7 +221,7 @@ def novel_review_metrics(rows, model, reviews):
             "precision": tp / (tp + fp) if tp + fp else None, "zeroErrorLower95": .05 ** (1 / tp) if tp and not fp else None}
 
 
-def fit(rows, reviews=None):
+def fit(rows, reviews=None, observations=None):
     if not rows:
         raise ValueError("no candidate rows")
     kinds = {r["kind"] for r in rows}
@@ -237,15 +237,24 @@ def fit(rows, reviews=None):
         comparison.append({"model": m, "threshold": t, "dev": dev, "meetsWeakTarget": meets})
     best = max(comparison, key=lambda c: (c["meetsWeakTarget"], c["dev"]["tp"], -(c["dev"]["fp"]), -c["dev"]["unknownPredictions"], c["dev"]["precision"] or 0))
     model = {**best["model"], "threshold": best["threshold"]}
-    human_all = metrics(grouped["test"], model, model["threshold"], reviews or {}, guarded=True)
-    human = novel_review_metrics(grouped["test"], model, reviews or {})
+    forbidden = set(splits["train"]) | set(splits["dev"])
+    external = [r for r in (observations or []) if r["kind"] == "public" and r["group"] not in forbidden]
+    # Model/threshold already sealed above. Future observations on reserved or
+    # completely unseen domains may supply independent review evidence; fit/dev
+    # rows can never become reviewed test positives by relabeling them.
+    if len({r["id"] for r in [*rows, *external]}) != len(rows) + len(external):
+        raise ValueError("external holdout must contain fresh observation IDs")
+    qualification_rows = external if external else grouped["test"]
+    human_all = metrics(qualification_rows, model, model["threshold"], reviews or {}, guarded=True)
+    human = novel_review_metrics(qualification_rows, model, reviews or {})
     qualified = (kinds == {"public"} and human["fp"] == 0 and human["unknownPredictions"] == 0 and human["tp"] >= MIN_POSITIVES and human["positiveSites"] >= MIN_SITES)
     # This metadata stays local. Model qualification is recomputed by the policy
     # from a complete, separate human-review corpus rather than supplied claims.
     report = {"schema": 1, "kind": next(iter(kinds)), "splits": splits, "sizes": {k: len(v) for k, v in grouped.items()},
               "comparison": [{"model": c["model"], "kind": c["model"]["kind"], "regularization": c["model"].get("regularization"), "threshold": c["threshold"], "dev": c["dev"], "meetsWeakTarget": c["meetsWeakTarget"]} for c in comparison],
               "chosen": model, "testWeak": metrics(grouped["test"], model, model["threshold"]),
-              "testGuardedWeak": metrics(grouped["test"], model, model["threshold"], guarded=True), "testHuman": human, "testHumanAllGuarded": human_all,
+              "testGuardedWeak": metrics(grouped["test"], model, model["threshold"], guarded=True), "testHuman": human, "testHumanAllGuarded": human_all, "humanHoldout": "fresh-observations" if external else "original-test",
+              "externalHoldout": {"rows":len(external), "sites":len({r["group"] for r in external}), "weak":metrics(external, model, model["threshold"]), "guardedWeak":metrics(external, model, model["threshold"],guarded=True)} if external else None,
               "humanReviewCount": len(reviews or {}), "qualified": qualified, "provenance": "weak labels for fit/dev; independent human holdout for qualification"}
     return model, report
 
@@ -254,10 +263,12 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--data", type=Path, action="append", required=True)
     p.add_argument("--reviews", type=Path, action="append", default=[])
+    p.add_argument("--observations", type=Path, action="append", default=[], help="Fresh shadow/trial data; unseen groups are evaluated only, not fit")
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     rows = read_rows(args.data)
-    model, report = fit(rows, load_reviews(args.reviews, rows))
+    extra = read_rows(args.observations) if args.observations else []
+    model, report = fit(rows, load_reviews(args.reviews, rows+extra), extra)
     atomic_json(args.out / "model.json", model)
     atomic_json(args.out / "evaluation.json", report)
     print(f"{report['kind']}: {len(rows)} candidates, sites={ {k:len(v) for k,v in report['splits'].items()} }, chosen={model['kind']} @ {model['threshold']:.2f}")
