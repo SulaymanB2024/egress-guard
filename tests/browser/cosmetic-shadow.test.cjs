@@ -114,6 +114,26 @@ test("Rotten Tomatoes collapses only ad-unit reservations and observes their ope
   add(p, slot, rail); assert.equal(hidden(slot), true); assert.equal(hidden(rail), false);
   const search = el(d, "input"); unit.root.append(search); mutation(p, unit.root, "childList", {addedNodes: [search]});
   assert.equal(hidden(slot), false, "an acquired control releases the parent reservation");
+  search.remove(); mutation(p, unit.root, "childList", {removedNodes: [search]}); assert.equal(hidden(slot), true);
+  const story = el(d, "h2", {text: "Featured movie review"}); unit.root.append(story);
+  mutation(p, unit.root, "childList", {addedNodes: [story]}); assert.equal(hidden(slot), false, "an editorial heading releases the reservation");
+});
+
+test("a simple MSN banner keeps its prior empty-shell collapse and restores on content", async () => {
+  const p = await fixture(), d = p.doc, banner = el(d, "div", {cls: "consumption-page-banner-wrapper", text: "Advertisement"});
+  add(p, banner); assert.equal(hidden(banner), true);
+  const story = el(d, "h2", {text: "Real article"}); banner.append(story); mutation(p, banner, "childList", {addedNodes: [story]});
+  assert.equal(hidden(banner), false);
+});
+
+test("pinned empty shadow ad records observe style-only changes", async () => {
+  const p = await fixture(), d = p.doc, feed = attach(d, "cs-feed-layout"), blank = card(d, "nativead-river-9", "open", ""), child = el(d, "div");
+  const options = new Map(), observe = p.t.MutationObserver.prototype.observe;
+  p.t.MutationObserver.prototype.observe = function (target, value) { options.set(target, value); return observe.call(this, target, value); };
+  blank.shadowRoot.append(child); feed.root.append(blank); add(p, feed.host);
+  assert.equal(hidden(blank), true); assert.ok(options.get(blank.shadowRoot).attributeFilter.includes("style"));
+  child.style.setProperty("background-image", "url(editorial.png)"); mutation(p, child, "attributes", {attributeName: "style"});
+  assert.equal(hidden(blank), false);
 });
 
 test("paid shortcuts project only an exclusive, label-proven component and revalidate the original seed", async () => {

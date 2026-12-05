@@ -545,12 +545,19 @@
       }
       if (c.nodeType !== 1 || SLOT_INERT.has(c.localName)) continue;
       if ((empty || reviewedComponent) && (generic.adFrame(c) || generic.adClose(c))) continue;
+      // RT's open ad-unit template has an internal, non-navigating Hide
+      // link. It is part of the verified empty ad shell, not a page control.
+      if (empty && reviewedComponent && c.localName === "a" && treeRoot(c)?.host?.localName === "ad-unit" &&
+          !c.hasAttribute("form") && !c.hasAttribute("role") && !c.hasAttribute("contenteditable") &&
+          (!c.hasAttribute("href") || c.getAttribute("href") === "#") && /^(?:hide(?: ad)?|close(?: ad)?)?$/i.test((smallText(c, 40, 8) ?? "invalid").trim()) &&
+          !c.children.length && !essentialLink(c)) continue;
       if (PROTECTED_TAGS.has(c.localName) || PROTECTED_INSIDE.has(c.localName) || protectedRole(c) || editable(c) ||
           c.localName === "frame" || (empty && (SLOT_NON_AD_CONTENT.has(c.localName) || materialBackground(c.style?.getPropertyValue("background-image")))) ||
+          (reviewedComponent && node.localName === "ad-slot" && /^(?:article|h[1-6])$/.test(c.localName)) ||
           /\b(?:sign[ -]?in|log[ -]?in|checkout|cart|search|navigation|menu)\b/i.test(c.getAttribute("aria-label") || "")) return false;
       if (linkLike(c)) { if (empty || c.getAttribute("role") === "button") return false; links.push(c); }
       const scope = openRoot(c);
-      if (c.localName.includes("-") && !scope && !(reviewedComponent && c === node && c.localName === "ad-slot")) return false;
+      if (c.localName.includes("-") && !scope && !(reviewedComponent && c === node && c.localName === "ad-slot" && !root.customElements?.get?.("ad-slot"))) return false;
       depend(c);
       if (scope) dependencies.add(scope);
       const lists = [c.childNodes || []];
@@ -612,10 +619,10 @@
     if (structure === "weather-slot") {
       // Weather Underground's empty slot can retain an explicitly marked
       // house-ad fallback. Do not consume a forecast or location sibling.
-      if (node.localName !== "ad-slot" || openRoot(node) || !parts.some(c => c.matches("div.ad-slot-frame"))) return false;
+      if (node.localName !== "ad-slot" || openRoot(node) || root.customElements?.get?.("ad-slot") || !parts.some(c => c.matches("div.ad-slot-frame"))) return false;
       return parts.every(c => {
         const children = shadowBranches(c);
-        return children && (c.matches("div.ad-slot-frame") ? children.every(n => generic.slotMarker(n)) :
+        return children && (c.matches("div.ad-slot-frame") ? children.every(n => generic.slotMarker(n)) && adOnlyShell(c, c, true) :
           c.matches("div.house-ad-fallback") && children.every(n => n.matches("a.house-ad")));
       });
     }
@@ -624,17 +631,6 @@
       if (parts.length !== 1 || !parts[0].matches(selector)) return false;
       const units = shadowBranches(parts[0]);
       return Boolean(units?.length && units.every(c => c.localName === "ad-unit" && openRoot(c)));
-    }
-    if (structure === "msn-banner") {
-      // A publisher's explicit display-ad component inside its own banner.
-      // An adjacent header, menu, article or unknown slot invalidates it.
-      let units = parts;
-      for (let depth = 0; depth < 3 && units?.length; depth++) {
-        if (units.every(c => c.localName === "display-ads" && openRoot(c))) return true;
-        if (units.length !== 1 || units[0].localName !== "div" || !(generic.slotMarker(units[0]) || units[0].matches(".consumption-page-banner-ad,.DisplayAdsWC,.display-ad-container,.display-ads-container"))) return false;
-        units = shadowBranches(units[0]);
-      }
-      return false;
     }
     return false;
   }
@@ -668,13 +664,16 @@
       const dependencies = new Set(scope === document ? [] : [scope]);
       return shadowSafe(node, empty, dependencies, reviewedComponent) && (!appearance || shellAppearance(node).clear) && reserveShadowDependencies(dependencies) ? {node, dependencies} : null;
     };
-    if (scope === document) return composedSlotShape(inner, info.structure) ? accept(inner, false, true, true) : null;
+    if (scope === document) {
+      if (info.structure === "msn-banner") return accept(inner, true, true);
+      return composedSlotShape(inner, info.structure) ? accept(inner, info.structure !== "weather-slot", true, true) : null;
+    }
     if (info.structure === "river") return soleRiverBranch(scope, inner) ? accept(scope.host, false) : null;
     if (info.structure === "native-card") {
       if (inner.localName !== "cs-responsive-card" || !openRoot(inner)) return null;
       return accept(inner, true, true) || (paidNativeCard(inner) ? accept(inner, false, true, true) : null);
     }
-    if (info.structure === "msn-banner") return accept(inner, true, true) || (composedSlotShape(inner, info.structure) ? accept(inner, false, true, true) : null);
+    if (info.structure === "msn-banner") return accept(inner, true, true);
     if (info.paid) {
       if (info.collapseHost && soleTileBranch(scope, inner)) { const target = accept(scope.host, false); if (target) return target; }
       return accept(inner, false);
@@ -809,10 +808,11 @@
       attributeFilter: [...new Set(["class", "id", "hidden", "role", "contenteditable", "aria-label", "title", "href", "type", "autocomplete"].concat(collapseOn() ? ["src", "data-src", "data-ad-slot", "data-ad-unit", "data-google-query-id"] : [], attrNames()))]};
     if (shadowOn()) options.attributeFilter = [...new Set([...options.attributeFilter, "slot", "name", "title", "src", "data-src"])];
     observer.observe(document.documentElement, options);
-    if (shadowOn()) for (const scope of shadowRoots.keys()) if (liveShadow(scope)) observer.observe(scope, options);
+    if (shadowOn()) for (const scope of shadowRoots.keys()) if (liveShadow(scope)) observer.observe(scope, shadowPins.has(scope) ?
+      {...options, attributeFilter: [...new Set([...options.attributeFilter, "style", "form"])]} : options);
     // Watch style-only changes on known collapsed shells, not every animated
     // element of an otherwise clean page.
-    for (const record of records.values()) if (record.silent && record.node.isConnected) observer.observe(record.node, {attributes: true, subtree: true, attributeFilter: ["style"]});
+    for (const record of records.values()) if (record.silent && record.node.isConnected) observer.observe(record.node, {attributes: true, subtree: true, attributeFilter: ["style", "form"]});
   }
   function enqueue(scope = document, complete = false) {
     if (complete || scope === document || dirtyRoots.size >= MAX_DIRTY_ROOTS) { fullScan = true; dirtyRoots.clear(); }
@@ -836,7 +836,7 @@
       // Unchanged composed reservations have pinned observation dependencies.
       // Rescanning every one on an unrelated feed update exhausts the bounded
       // shadow budget and can restore perfectly valid hidden slots.
-      if (record.shadow && !record.shadow.dirty && rule && record.node.isConnected && record.parent === record.node.parentNode && ownsDisplay(record)) continue;
+      if (record.shadow?.dependencies.size && !record.shadow.dirty && rule && record.node.isConnected && record.parent === record.node.parentNode && ownsDisplay(record)) continue;
       tasks.push({kind: "record", record, rule});
     }
     // :has() can change an ancestor outside the mutation's immediate subtree.
@@ -848,6 +848,7 @@
       if (indexedOn() || collapseOn() || shadowOn()) tasks.push({kind: "generic", scope, stack: [{node: scope === document ? document.documentElement : scope, child: -1}], visited: 0});
       if (semantic && genericWanted && !genericPaused && !semanticMuted) tasks.push({kind: "native", scope});
     }
+    if (!lightScan && shadowDirty.size) for (const {rule} of composedSlots.values()) tasks.push({kind: "rule", scope: document, rule});
     // Site-only procedural work follows CSS/token discovery, sharing the same
     // yielded queue instead of adding a load-time observer or polling loop.
     if (lightScan) for (const rule of live.values()) if (rule.source === "scoped" && rule.program && !shadowOnlyRules.has(rule.id)) tasks.push({kind: "rule", scope: document, rule});
@@ -1009,7 +1010,9 @@
       for (const c of candidates.values()) if (changes(c.node)) c.stale = true;
       for (const record of records.values()) if ((record.source === "native" || record.source === "model") && changes(record.node)) record.stale = true;
       if (watchedShadow || shadowOn()) for (const record of records.values()) if (record.shadow &&
-        (!record.node.isConnected || composedContains(record.node, target) || composedContains(target, record.node))) record.shadow.dirty = true;
+        (!record.node.isConnected || composedContains(record.node, target) ||
+          (m.type === "attributes" && composedContains(target, record.node)) ||
+          [...(m.addedNodes || []), ...(m.removedNodes || [])].some(n => composedContains(n, record.node)))) record.shadow.dirty = true;
       // Preserve scoped/sibling/nth selectors by scanning the changed node's parent subtree.
       enqueue(target.parentElement || target);
     }
