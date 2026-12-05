@@ -29,6 +29,70 @@ test("OneTrust: necessary-only is rejected; any optional group on is rewritten t
   assert.equal(V.verdict({OptanonConsent: OT("1:1,2:1")}).fixes[0].value.includes("groups=1%3A1%2C2%3A0"), true, "legacy numeric groups");
 });
 
+// IAB's pinned section/model fixtures, independent of any actual user's cookie:
+// https://github.com/IABTechLab/iabgpp-es/blob/fd0546e7b28e7e186bc27aac6375e6c10a80e47e/modules/cmpapi/test/GppModel.test.ts
+// https://github.com/IABTechLab/iabgpp-es/blob/fd0546e7b28e7e186bc27aac6375e6c10a80e47e/modules/cmpapi/test/encoder/section/UsNat.test.ts
+const GPP_NO_OPT_OUT_V1 = "DBABLA~BVQqAAAAAgA.QA";
+const GPP_OPTED_OUT_V2 = "DBABLA~CVVVkkkkkpFY.YA";
+const GPP_UNSPECIFIED_V2 = "DBABLA~CAAAAAAAAABA.QA";
+const OT_NECESSARY_ONLY = OT("C0001:1,C0002:0,C0004:0");
+
+test("OneTrust GPP: an explicit legacy opt-out contradiction prevents a false rejection confirmation", () => {
+  const contradicts = [
+    GPP_NO_OPT_OUT_V1,
+    "DBABLA~BVQqAAAAAg",      // legacy unpadded core, GPC segment omitted
+    "DBABLA~BVQqAAAAAgA.YA",  // GPC signal itself does not prove compliance
+    "DBABLA~CVVlkkkkkpFY.YA", // sale still active (2, 1, 1)
+    "DBABLA~CVVZkkkkkpFY.YA", // sharing still active (1, 2, 1)
+    "DBABLA~CVVWkkkkkpFY.YA", // targeted advertising still active (1, 1, 2)
+  ];
+  for (const value of contradicts) {
+    const result = V.verdict({OptanonConsent: OT_NECESSARY_ONLY, OTGPPConsent: value});
+    assert.equal(result.state, "unknown", value);
+    assert.deepEqual(result.tools, [
+      {tool: "OneTrust", state: "rejected", record: "OptanonConsent", where: "cookie"},
+      {tool: "OneTrust GPP", state: "unknown", record: "OTGPPConsent", where: "cookie"},
+    ]);
+    assert.deepEqual(result.fixes, []);
+    assert.equal(V.verdict({OTGPPConsent: value}).state, "unknown", value);
+  }
+});
+
+test("OneTrust GPP: compatible or unspecified choices do not establish rejection by themselves", () => {
+  for (const value of [GPP_OPTED_OUT_V2, GPP_UNSPECIFIED_V2, "DBABLA~BAAAVVVVUQA.QA"]) {
+    assert.deepEqual(V.verdict({OTGPPConsent: value}), {state: "unknown", tools: [], fixes: []});
+    assert.equal(V.verdict({OptanonConsent: OT_NECESSARY_ONLY, OTGPPConsent: value}).state, "rejected");
+  }
+  const accepted = OT("C0001:1,C0002:1,C0004:0");
+  const before = V.verdict({OptanonConsent: accepted});
+  const after = V.verdict({OptanonConsent: accepted, OTGPPConsent: GPP_NO_OPT_OUT_V1});
+  assert.equal(after.state, "accepted");
+  assert.deepEqual(after.fixes, before.fixes, "only the existing OneTrust group record gets a fix");
+});
+
+test("OneTrust GPP: the verifier ignores unsupported sections, versions and malformed fields", () => {
+  const unsupported = [
+    "DBABMA~BVQqAAAAAgA.QA",         // another header
+    "DBABLA~BVQqAAAAAgA.QA~AAAA",    // another section
+    "DBABLA~DVQqAAAAAgA.QA",         // version 3 has a different layout
+    "DBABLA~CVQqAAAAAgA.QA",         // v2 version with a v1 layout
+    "DBABLA~BVQqAAAAAgA!.QA",        // invalid alphabet
+    "DBABLA~BVQqAAAAAgB.QA",         // nonzero padding
+    "DBABLA~B_QqAAAAAgA.QA",         // reserved core values
+    "DBABLA~BVQqAAAAAAAA.QA",        // absent MSPA covered-transaction choice
+    "DBABLA~BVQqAAAAAgA.QB",         // invalid GPC padding
+    "DBABLA~BVQqAAAAAgA.AA",         // wrong GPC segment type
+    "DBABLA~BVQqAAAAAgA.QA.YA",      // duplicate GPC segment
+    GPP_NO_OPT_OUT_V1 + "\n",
+  ];
+  const expected = V.verdict({OptanonConsent: OT_NECESSARY_ONLY});
+  for (const value of unsupported) {
+    assert.deepEqual(V.verdict({OptanonConsent: OT_NECESSARY_ONLY, OTGPPConsent: value}), expected, value);
+    assert.deepEqual(V.verdict({OTGPPConsent: value}), {state: "unknown", tools: [], fixes: []}, value);
+  }
+  assert.deepEqual(V.verdict({OptanonConsent: OT_NECESSARY_ONLY, OtherGPPConsent: GPP_NO_OPT_OUT_V1}), expected);
+});
+
 test("Cookiebot, CookieYes, Didomi, TrustArc, Complianz and Iubenda records", () => {
   const cb = (m) => encodeURIComponent(`{stamp:'x',necessary:true,preferences:false,statistics:false,marketing:${m},method:'explicit',ver:1}`);
   assert.equal(V.verdict({CookieConsent: cb(false)}).state, "rejected");

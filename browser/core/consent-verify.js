@@ -11,7 +11,8 @@
  *   {op: "set-cookie", name, value}    rewrite the tool's own record to necessary-only (OneTrust groups, US Privacy)
  *   {op: "remove-cookie", name}        delete a record that cannot be rewritten safely, so the prompt returns and is rejected
  *   {op: "remove-storage", key}        the same for a localStorage record
- * "accepted" wins over "rejected" when several tools disagree: any stored acceptance needs fixing. */
+ * "accepted" wins when several tools disagree: any stored acceptance needs fixing.
+ * An explicit opt-out contradiction leaves other rejection evidence unconfirmed. */
 (function (root) {
   "use strict";
 
@@ -37,6 +38,33 @@
     if (!accepted) return {state: "rejected"};
     const groupsValue = encodeURIComponent(groups.map(([id]) => `${id}:${necessary(id) ? 1 : 0}`).join(","));
     return {state: "accepted", fix: {op: "set-cookie", value: value.replace(match[0], `${match[0].startsWith("&") ? "&" : ""}groups=${groupsValue}`)}};
+  }
+
+  // OneTrust's GPP cookie: US National section 7, versions 1 and 2 only.
+  // https://github.com/IABTechLab/iabgpp-es/blob/fd0546e7b28e7e186bc27aac6375e6c10a80e47e/modules/cmpapi/src/encoder/segment/UsNatCoreSegment.ts
+  // A persisted "did not opt out" contradicts necessary-only confirmation. Even
+  // all three opt-outs cannot establish rejection of every optional category.
+  // The CMP owns this record, so this check never proposes a rewrite or removal.
+  function oneTrustGpp(value) {
+    const match = /^DBABLA~([BC][A-Za-z0-9_-]{9,11})(?:\.(?:QA|YA))?$/.exec(value);
+    if (!match || match[0] !== value) return null;
+    const core = match[1];
+    const v1 = core[0] === "B";
+    // Legacy v1 uses 60 data bits, padded to 66 by the current encoder.
+    // v2 uses 70 data bits, padded to 72. Reject unknown versions and layouts.
+    if (v1 ? core.length !== 10 && core.length !== 11 : core.length !== 12) return null;
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const bits = Array.from(core, (c) => alphabet.indexOf(c).toString(2).padStart(6, "0")).join("");
+    const dataBits = v1 ? 60 : 70;
+    if (bits.slice(dataBits).includes("1")) return null;
+    // All core fields after the version are two-bit values. 3 is reserved,
+    // and MspaCoveredTransaction has no not-applicable (0) value.
+    for (let offset = 6; offset < dataBits; offset += 2) {
+      const field = bits.slice(offset, offset + 2);
+      if (field === "11" || (offset === dataBits - 6 && field === "00")) return null;
+    }
+    const optOuts = bits.slice(18, 24).match(/../g);
+    return optOuts.includes("10") ? {state: "unknown"} : null;
   }
 
   // Cookiebot: CookieConsent={stamp:'…',necessary:true,preferences:false,statistics:false,marketing:false,…}; "-2" = no prompt needed.
@@ -119,6 +147,7 @@
 
   const COOKIE_TOOLS = [
     {tool: "OneTrust", match: (n) => n === "OptanonConsent", read: oneTrust},
+    {tool: "OneTrust GPP", match: (n) => n === "OTGPPConsent", read: oneTrustGpp},
     {tool: "Cookiebot", match: (n) => n === "CookieConsent", read: cookiebot},
     {tool: "IAB TCF", match: (n) => n === "euconsent-v2" || n === "eupubconsent-v2", read: tcf},
     {tool: "US Privacy", match: (n) => n === "usprivacy", read: usPrivacy},
@@ -154,11 +183,12 @@
     };
     consider(COOKIE_TOOLS, "cookie", Object.entries(cookies || {}));
     consider(STORAGE_TOOLS, "storage", Object.entries(storage || {}));
-    const state = tools.some((t) => t.state === "accepted") ? "accepted" : tools.length ? "rejected" : "unknown";
+    const state = tools.some((t) => t.state === "accepted") ? "accepted"
+      : tools.length && tools.every((t) => t.state === "rejected") ? "rejected" : "unknown";
     return {state, tools, fixes};
   }
 
-  const api = {verdict, STORAGE_KEYS, _decoders: {oneTrust, cookiebot, tcf, usPrivacy, cookieYes, didomi, trustArc, complianz, iubenda}};
+  const api = {verdict, STORAGE_KEYS, _decoders: {oneTrust, oneTrustGpp, cookiebot, tcf, usPrivacy, cookieYes, didomi, trustArc, complianz, iubenda}};
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.EGConsentVerify = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
