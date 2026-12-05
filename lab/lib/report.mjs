@@ -1,6 +1,7 @@
 // The readable report: one self-contained HTML page built from a run summary (sealed values only, never raw ones).
 // Pure: summary + changes + ranked findings in, HTML out.
 import {realSummary, loadReviews} from "./realsites.mjs";
+import {TIME_BUDGET} from "./cost.mjs";
 import {entropyOf, entropySources, UNIQUE_BITS} from "./score.mjs";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"})[c]);
@@ -12,6 +13,7 @@ const mark = (s, title = "") => `<i class="m ${s}" title="${esc(title || WORD[s]
 const yesNo = (v) => v === null || v === undefined ? "–" : v ? "yes" : "no";
 const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const ms = (v) => v === null || v === undefined ? "–" : String(Math.round(v * 10) / 10);
+const signed = (v) => `${v > 0 ? "+" : ""}${ms(v)}`;
 
 function headline(C, base, main) {
   if (base === main) return {title: `${C[main].label}: ${C[main].card.tracking.tracked} of ${C[main].card.tracking.testable} tracking techniques work`, lede: ""};
@@ -83,17 +85,22 @@ function evidence(C, main) {
   return `<details><summary>What each technique does, and the evidence in ${esc(C[main].label)}</summary><dl class="how">${how}</dl><div class="scroll"><table class="ev"><tbody>${rows}</tbody></table></div></details>`;
 }
 
-function findingRows(findings, C, main, cost = null) {
+export function findingRows(findings, C, main, cost = null) {
   if (!findings.length) return "";
   const at = new Map(C[main].tests.map((t) => [t.id, t]));
   const where = short(main, C[main]);
   // A finding is shown open or fixed from this run's own data: the suite cases it names, or one score-card fact.
   const status = (f) => {
-    // Page-load cost comes from the cost study: open while the lower end of the overhead's interval is above `above`.
+    // Page-load cost comes from the cost study. Only elapsed time from a quiet, converged and narrow enough study can
+    // call a finding fixed or open; anything else leaves it unsettled.
     if (f.study) {
-      const d = cost?.study?.overhead?.[main]?.[f.study];
+      const study = cost?.study, d = study?.overhead?.[main]?.[f.study];
       if (!d || d.low == null) return {open: true, text: "No cost study yet: run node lab/run.mjs --cost-study"};
-      return {open: d.low > (f.above ?? 0), text: `${d.low > (f.above ?? 0) ? "Open" : "Fixed"} in ${where}: ${f.cardLabel} +${ms(d.difference)} ms (95% interval ${ms(d.low)} to ${ms(d.high)})`};
+      const why = !study.confidence ? "an old study" : study.mode !== "wall-clock" ? "not an elapsed-time study"
+        : !(study.hostLoad?.max <= study.hostLoad?.limit) ? "the machine was busy" : !study.converged || !(Number.isFinite(d.high) && d.high - d.low <= TIME_BUDGET.width) ? "the interval is too wide" : null;
+      const above = f.above ?? 0, verdict = why ? null : d.high <= above ? "Fixed" : d.low > above ? "Open" : null;
+      const figure = `${f.cardLabel} ${signed(d.difference)} ms (${study.confidence ? "at least " : ""}95% interval ${ms(d.low)} to ${ms(d.high)})`;
+      return {open: verdict !== "Fixed", text: `${verdict || "Not settled"} in ${where}: ${figure}${verdict ? "" : `; ${why || "the interval straddles the line"}`}`};
     }
     if (f.card) {
       const value = f.card.split(".").reduce((o, k) => o?.[k], C[main].card);
@@ -254,14 +261,14 @@ const plainLabel = (label) => String(label).replace(/^Egress Guard · /, "");
 // Trace items in plain words; the file stays, since it is what the fix touches.
 const workLabel = (key) => key.replace(/^script \(extension (.+)\)$/, "extension script $1").replace(/^script \(page\)$/, "the page's own script")
   .replace(/^other \((.+)\)$/, "$1");
-function costSection(cost) {
+export function costSection(cost) {
   const s = cost?.study;
   if (!s) return `<p class="quiet">No cost study yet: run <code>node lab/run.mjs --cost-study</code>.</p>`;
   const label = (arm) => plainLabel(s.labels?.[arm] || arm);
   const arms = Object.keys(s.arms), others = arms.filter((a) => a !== s.base), pages = Object.keys(PAGES).filter((p) => s.arms[arms[0]]?.[p]);
   const ci = (low, high) => `<small class="ci">${ms(low)} to ${ms(high)}</small>`;
   const rows = pages.map((page) => `<tr><th>${esc(PAGES[page])}</th>${arms.map((arm) => { const i = s.arms[arm][page]; return `<td>${ms(i.median)} ms${ci(i.low, i.high)}</td>`; }).join("")}`
-    + `${others.map((arm) => { const d = s.overhead[arm][page]; return `<td><b>+${ms(d.difference)} ms</b>${ci(d.low, d.high)}</td>`; }).join("")}</tr>`).join("");
+    + `${others.map((arm) => { const d = s.overhead[arm][page]; return `<td><b>${signed(d.difference)} ms</b>${ci(d.low, d.high)}</td>`; }).join("")}</tr>`).join("");
   const head = `<tr><th>Page</th>${arms.map((a) => `<th>${esc(label(a))}</th>`).join("")}${others.map((a) => `<th>${esc(label(a))} adds</th>`).join("")}</tr>`;
   // Shares, not milliseconds: tracing slows a load, so its times run above the untraced medians.
   const work = s.work ? others.map((arm) => {
@@ -270,7 +277,10 @@ function costSection(cost) {
     return `<h3>Where ${esc(label(arm))}'s time goes on the page with no third parties</h3><p class="quiet">Share of the page's main-thread time in five traced loads.</p><div class="scroll"><table class="lies work"><tbody>${top}</tbody></table></div>`;
   }).join("") : "";
   const stamp = cost.started ? cost.started.slice(0, 16).replace("T", " ") : "";
-  return `<p>${s.rounds} rounds of interleaved loads: the configurations alternate order every round, so drift on the machine falls on all of them alike. Sampling stopped once every median's 95% interval was within ${Math.round(s.target * 100)}% of it${s.converged ? "" : " (it reached the round limit first)"}. Every load is uncached; small figures are 95% intervals.</p>`
+  const how = s.confidence
+    ? `Added time is the paired Hodges–Lehmann difference with a signed-rank interval of at least 95%; the speed gate asks for an upper end of at most +${TIME_BUDGET.upper} ms and an interval at most ${TIME_BUDGET.width} ms wide on both pages, and this study ${s.gate?.passed ? "passed it" : "did not pass it"}. The 1-minute load reached ${ms(s.hostLoad?.max)} against a quiet limit of ${ms(s.hostLoad?.limit)}${s.hostLoad?.max <= s.hostLoad?.limit ? "" : ", so its elapsed times settle nothing"}.`
+    : `Sampling stopped once every median's 95% interval was within ${Math.round(s.target * 100)}% of it${s.converged ? "" : " (it reached the round limit first)"}.`;
+  return `<p>${s.rounds} rounds of interleaved loads: the configurations alternate order every round, so drift on the machine falls on all of them alike. ${how} Every load is uncached; small figures are intervals.</p>`
     + `<div class="scroll"><table class="lies cost"><thead>${head}</thead><tbody>${rows}</tbody></table></div>${work}`
     + `<p class="quiet">Study of ${esc(stamp)} UTC, companion ${esc(cost.source?.commit?.slice(0, 7) || "")}, ${esc(s.chrome || "Chrome")} headless.</p>`;
 }
