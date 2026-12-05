@@ -111,7 +111,7 @@ export function writeTable(out, record) {
   const rows = [];
   const fields = ["status", "ads", "placeholders", "overlays", "placement_ads", "placement_gaps", "placement_overlays", "text", "composed_text", "main_text", "nav", "search", "sign_in", "cart", "bottom"];
   const safe = v => String(v ?? "").replace(/[\t\r\n]/g, " ");
-  rows.push(["site", "page", "url", "control_basis", "after_artifact", "matched_sample", ...arms.flatMap(a => fields.map(f => `${a}_${f}`)), "content_check", "visual_review"].join("\t"));
+  rows.push(["site", "page", "url", "control_basis", "after_artifact", "round1_comparable", "matched_sample", ...arms.flatMap(a => fields.map(f => `${a}_${f}`)), "content_check", "visual_review"].join("\t"));
   for (const s of record.sites) for (const type of ["home", "detail"]) {
     const p = s[type];
     const {basis, metrics} = comparison(p.configs);
@@ -125,7 +125,7 @@ export function writeTable(out, record) {
       return [c.visualIssue || (policyPending ? "cosmetic policy pending" : d.bottomReached ? "ok" : d.sampleComplete ? `sampled ${d.screenLimit} screens` : "scroll incomplete"), d.ad, d.placeholder, d.overlay, d.placements?.ad, d.placements?.placeholder, d.placements?.overlay, t.text, t.composedText, t.mainText, t.nav, t.search, t.signIn, t.cart, d.bottomReached ? "yes" : "no"];
     });
     const review = arms.flatMap(a => (p.configs[a]?.reviewNotes || []).map(n => `${a}: ${n}`)).join("; ");
-    rows.push([new URL(s.home.url).hostname, type, p.url || "", basis, p.configs["standard-after"] && !p.configs["standard-after"].excluded ? p.configs["standard-after"].buildId || record.builds.after?.buildId : "", matchedSample(p.configs) ? "yes" : "no", ...data, contentCheck(p.configs), review].map(safe).join("\t"));
+    rows.push([new URL(s.home.url).hostname, type, p.url || "", basis, p.configs["standard-after"] && !p.configs["standard-after"].excluded ? p.configs["standard-after"].buildId || record.builds.after?.buildId : "", p.priorComparable == null ? "" : p.priorComparable ? "yes" : "no", matchedSample(p.configs) ? "yes" : "no", ...data, contentCheck(p.configs), review].map(safe).join("\t"));
   }
   fs.writeFileSync(path.join(out, "per-page.tsv"), rows.join("\n") + "\n", {mode: 0o600});
   const report = path.join(out, "audit.json"), tmp = `${report}.tmp`;
@@ -248,6 +248,9 @@ async function run() {
     schema: 3, screenLimit: opt.screens, sampleDate: sample.date, started: new Date().toISOString(), builds: {}, sites: sample.sites.map((s, i) => ({category: s.category, home: {url: s.url, configs: {}}, detail: {url: seed?.sites[i].detail.url || null, configs: {}}}))};
   if (record.schema !== 3 || record.screenLimit !== opt.screens) throw new Error("Resume with the same bounded audit method and screen count");
   if (record.sampleDate !== sample.date || JSON.stringify(record.sites.map(s => s.home.url)) !== JSON.stringify(sample.sites.map(s => s.url))) throw new Error("baseline used another real-sites sample");
+  if (seed?.schema === 1) for (let i = 0; i < record.sites.length; i++) for (const type of ["home", "detail"]) {
+    record.sites[i][type].priorComparable = matchedSample(seed.sites[i][type].configs);
+  }
   record.measurementNote = `Normal headless Chrome, fresh test profile per site/arm and reused for home/detail. Up to ${opt.screens} viewport positions scanned; retained page candidates and independently marked placements. Only visible, explicit reject/necessary-only cookie controls can be clicked. ${opt.skipRefused ? "All-arm prior HTTP/access refusals retained as excluded rows." : "All listed URLs attempted."}`;
   const registerBuild = (arm, dir) => {
     const buildId = JSON.parse(fs.readFileSync(path.join(dir, "rules", "build.json"), "utf8")).build;
