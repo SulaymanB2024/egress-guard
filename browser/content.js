@@ -638,22 +638,19 @@
   function paidNativeCard(node) {
     // A native placement ID alone may also be reused by a feed. Require the
     // card's own short disclosure before hiding a nonempty creative.
-    const stack = [node], seen = new Set();
+    const stack = [node]; let walked = 0;
     while (stack.length) {
       const c = stack.pop();
-      if (!c || seen.has(c)) continue;
-      if (seen.size >= MAX_SLOT_WALK || !shadowCharge()) return false;
-      seen.add(c);
-      if (c.nodeType === 1 && !SLOT_INERT.has(c.localName)) {
+      if (++walked > MAX_SLOT_WALK || !shadowCharge()) return false;
+      if (c.nodeType !== 1 || SLOT_INERT.has(c.localName)) continue;
+      const name = `${c.id || ""} ${c.getAttribute("class") || ""}`;
+      if (/(?:attribution|sponsor|ad[-_]?label|disclosure|ad[-_]?badge)/i.test(name)) {
         const label = c.getAttribute("aria-label") || smallText(c, 65, 8);
-        const name = `${c.id || ""} ${c.getAttribute("class") || ""}`;
-        if (label && /^(?:sponsored(?: content)?|advertisement|ad|paid (?:placement|promotion))$/i.test(label.trim()) &&
-            /(?:attribution|sponsor|ad[-_]?label|disclosure|ad[-_]?badge)/i.test(name)) return true;
+        if (label && /^(?:sponsored(?: content)?|advertisement|ad|paid (?:placement|promotion))$/i.test(label.trim())) return true;
       }
-      if (c.nodeType === 1 && SLOT_INERT.has(c.localName)) continue;
       const lists = [c.childNodes || [], openRoot(c)?.childNodes || []];
       for (const list of lists) {
-        if (list.length + stack.length + seen.size > MAX_SLOT_WALK) return false;
+        if (list.length + stack.length + walked > MAX_SLOT_WALK) return false;
         for (const child of list) stack.push(child);
       }
     }
