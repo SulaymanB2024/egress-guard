@@ -925,7 +925,8 @@ export function compileLearnedUrls(learned) {
 
 export function build({out = path.join(ROOT, "dist-browser"), lists = null, filters = null, requireComplete = false, learned = null,
   allowParameterQuarantine = [], chunk = dnr.DEFAULT_CHUNK, maxRulesetBytes = MAX_RULESET_BYTES,
-  optimizeRegex = false, re2Python = "python3", redistributable = false, scriptletSites = scriptletCompiler.PRIORITY_SITES} = {}) {
+  optimizeRegex = false, re2Python = "python3", redistributable = false, scriptletSites = scriptletCompiler.PRIORITY_SITES,
+  scriptletMediaTargets = scriptletCompiler.REVIEWED_MEDIA_TARGETS} = {}) {
   if (redistributable && FILTER_LISTS.some(f => f.localOnly && filters?.[f.id])) throw Error("Redistributable builds must omit local-only filter sources");
   if (typeof optimizeRegex !== "boolean" || typeof re2Python !== "string" || !re2Python || re2Python.length > 4096 || re2Python.includes("\0")) {
     throw new Error("Regex optimization requires an explicit Boolean option and a bounded Python executable name");
@@ -1020,6 +1021,8 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
   const scriptlets = scriptletCompiler.compileScriptlets(FILTER_LISTS.filter(f => filters?.[f.id] && (!f.kind || f.kind === "network"))
     .map(f => ({id: f.id, text: filters[f.id].text})), {sites: scriptletSites,
     validate: spec => validateScriptlet([spec], undefined, null, true)[0]});
+  scriptletCompiler.addMediaTargets(scriptlets, scriptletMediaTargets,
+    {sites: scriptletSites, validate: spec => validateScriptlet([spec], undefined, null, true)[0]});
   const scriptletAsset = scriptletCompiler.renderSites(scriptlets.entries, {runtime: scriptletRuntime, media: scriptletMedia});
   const registrations = scriptletAsset.registrations;
   const scriptletBody = "/* Generated scope index; page scripts are only registered on these sites. */\nglobalThis.EGScriptletRegistrations = Object.freeze(" +

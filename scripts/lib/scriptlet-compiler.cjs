@@ -33,6 +33,10 @@ const PRIORITY_SITES = Object.freeze([
   "cbssports.com", "cbsnews.com", "pcworld.com", "techcrunch.com", "arstechnica.com",
   "nypost.com", "pagesix.com", "9to5google.com", "9to5mac.com", "electrek.co",
 ]);
+// Only endpoint-specific review may populate this code-owned table. A list
+// cannot introduce a media rewrite. No public presentation has been qualified
+// yet; synthetic native tests pass their own local exact endpoint.
+const REVIEWED_MEDIA_TARGETS = Object.freeze([]);
 const LIMITS = Object.freeze({sites: 64, perSite: 12, total: 384, regex: 96, perSiteRegex: 4,
   line: 32768, args: 24, argBytes: 1024, scopes: 1024});
 const YOUTUBE = new Set(["youtube.com", "youtube-nocookie.com", "youtubekids.com"]);
@@ -289,6 +293,43 @@ function compileScriptlets(sources, {validate, sites = PRIORITY_SITES, limits = 
   return {entries, stats: {...totals, sites: entries.length, specs: total, regex, sources: bySource}};
 }
 
+/** Admit an explicitly qualified manifest presentation, not a guessed
+ * CDN/path pattern. Keep it separate from the +js source-row denominator. */
+function addMediaTargets(compilation, targets, {sites = PRIORITY_SITES, validate, limits = LIMITS} = {}) {
+  if (!Array.isArray(targets) || targets.length > limits.total) throw Error("Invalid reviewed media target list");
+  let added = 0;
+  for (const target of targets) {
+    if (!target || !["hls", "dash"].includes(target.kind) || typeof target.host !== "string" ||
+        typeof target.url !== "string" || typeof target.evidence !== "string" || !target.evidence.trim() || target.evidence.length > 240) {
+      throw Error("Media target must name an exact qualified host, URL and evidence");
+    }
+    const host = hosts.normalizeHost(target.host), site = host && hosts.siteOf(host);
+    let url;
+    try { url = new URL(target.url); } catch { throw Error("Invalid media endpoint"); }
+    if (!host || host !== target.host || !sites.includes(site) || siteExcluded(host, site) ||
+        !["https:", "http:"].includes(url.protocol) || url.username || url.password || url.hash || url.search ||
+        url.href !== target.url || SENSITIVE_NAME.test(url.hostname) || SENSITIVE_NAME.test(url.pathname) ||
+        !url.pathname.endsWith(target.kind === "hls" ? ".m3u8" : ".mpd")) throw Error("Unqualified or protected media target");
+    const spec = {name: "rewrite-" + target.kind, args: [url.href]};
+    if (!validate(spec)?.ok) throw Error("Unsupported reviewed media endpoint");
+    let entry = compilation.entries.find(row => row.site === site);
+    if (!entry) {
+      if (compilation.entries.length >= limits.sites) throw Error("Media scriptlet site budget exceeded");
+      entry = {site, rows: [], regex: 0, matches: [], excludeMatches: hosts.scopeExclusions(site).map(h => "*://*." + h + "/*")};
+      compilation.entries.push(entry);
+    }
+    if (entry.rows.some(r => r.include === host && r.exactHost && signature(r.spec) === signature(spec))) continue;
+    if (entry.rows.length >= limits.perSite || compilation.stats.specs >= limits.total) throw Error("Media scriptlet spec budget exceeded");
+    entry.rows.push({include: host, exactHost: true, exclude: hosts.scopeExclusions(site), deny: [], spec});
+    entry.matches = sortedUnique([...entry.matches, "*://" + host + "/*"]);
+    compilation.stats.specs++; added++;
+  }
+  compilation.entries.sort((a,b) => a.site.localeCompare(b.site));
+  compilation.stats.sites = compilation.entries.length;
+  compilation.stats.mediaSpecs = added;
+  return compilation;
+}
+
 /** Generate one closed asset shared by the independently managed site
  * registrations. It contains declarative scoped arguments, not third-party
  * code. No permanent page-global binding; an exempt document installs no hook. */
@@ -305,7 +346,7 @@ function renderSites(entries, {runtime, media}) {
   if (!entry) return;
   const specs = [], seen = new Set();
   for (const row of entry.rows) {
-    if (!within(row.include) || row.exclude.some(within)) continue;
+    if (!(row.exactHost ? host === row.include : within(row.include)) || row.exclude.some(within)) continue;
     if (row.deny.some(e => (!e.include.length || e.include.some(within)) && !e.exclude.some(within))) continue;
     const key = JSON.stringify(row.spec);
     if (!seen.has(key)) { seen.add(key); specs.push(row.spec); }
@@ -324,4 +365,4 @@ function renderSite(entry, options) {
   const registration = asset.registrations[0];
   return {...registration, file: "scriptlets/" + registration.id + "-" + hash(asset.source).slice(0,16) + ".js", source: asset.source};
 }
-module.exports = {compileScriptlets, renderSite, renderSites, splitArgs, parse, PRIORITY_SITES, LIMITS, reviewedArguments};
+module.exports = {compileScriptlets, addMediaTargets, renderSite, renderSites, splitArgs, parse, PRIORITY_SITES, REVIEWED_MEDIA_TARGETS, LIMITS, reviewedArguments};

@@ -79,3 +79,14 @@ example.test##+js(set, adConfig, null)`, ["example.test","other.test"],
   assert.equal(file.allFrames,false);
   assert.equal(file.source.includes("globalThis.EG"),false);
 });
+
+test("marked-media rewrite requires explicit code-owned exact qualified presentation", () => {
+  const r = compile("example.test##+js(set, adSlots, null)");
+  const target = {host:"other.test",url:"https://media.other.test/vod/main.m3u8",kind:"hls",evidence:"synthetic VOD"};
+  c.addMediaTargets(r,[target],{sites:["example.test","other.test"],validate});
+  assert.equal(r.stats.mediaSpecs,1);
+  assert.deepEqual(selected(r,"other.test"),[{name:"rewrite-hls",args:[target.url]}]);
+  assert.deepEqual(selected(r,"sub.other.test"),[]);
+  assert.throws(()=>c.addMediaTargets(r,[{...target,url:target.url+"?token=synthetic"}],{sites:["other.test"],validate}),/Unqualified/);
+  assert.throws(()=>c.addMediaTargets(r,[{...target,evidence:""}],{sites:["other.test"],validate}),/evidence/);
+});

@@ -6,13 +6,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
-import {createRequire} from "node:module";
 import {build, loadLists, FILTER_LISTS} from "../../scripts/build-browser.mjs";
 import {startServer} from "../../lab/lib/server.mjs";
 import {launch, stockProfile, removeProfile, attachWorker, waitForBackground, waitFor, DEFAULT_CHROME} from "./cdp.mjs";
 
-const require = createRequire(import.meta.url);
-const compiler = require("../../scripts/lib/scriptlet-compiler.cjs");
 const here = path.dirname(fileURLToPath(import.meta.url)), root = path.resolve(here, "../.."), cache = path.join(root, ".cache");
 const chromeOption = process.argv.indexOf("--chrome"), bin = chromeOption < 0 ? DEFAULT_CHROME : process.argv[chromeOption + 1];
 const text = [
@@ -81,23 +78,22 @@ const receipts = new Map();
 let browser, server;
 try {
   fs.mkdirSync(profile); stockProfile(profile);
-  build({out: dist, lists: loadLists(path.join(here, "fixtures/feeds"), {allowSmall: true, allowMissing: true}), filters: {easylist: {text, source}}, scriptletSites: ["scriptlets.test"]});
+  // Qualify the same code-owned exact-media admission path as a reviewed
+  // presentation, but exclusively in this disposable synthetic build.
+  build({out: dist, lists: loadLists(path.join(here, "fixtures/feeds"), {allowSmall: true, allowMissing: true}),
+    filters: {easylist: {text, source}}, scriptletSites: ["scriptlets.test", "media-fixture.test"],
+    scriptletMediaTargets: [{host:"media-fixture.test", url:hlsURL, kind:"hls", evidence:"synthetic complete marked VOD"}]});
   const workerFile = path.join(extension, "background.js"), code = fs.readFileSync(workerFile, "utf8");
   const index = /^globalThis\.EGScriptletRegistrations = Object\.freeze\((\[.*\])\);$/m.exec(code);
   assert(index, "synthetic package has the actual compiler registration index");
   const generated = JSON.parse(index[1]);
-  assert.equal(generated.length, 1, "one publisher registration");
-  assert.equal(generated[0].site, "scriptlets.test");
+  assert.equal(generated.length, 2, "publisher and exact media registrations");
+  assert.ok(generated.some(r => r.site === "scriptlets.test"));
+  const mediaRegistration = generated.find(r => r.site === "media-fixture.test");
+  assert.ok(mediaRegistration);
   const report = JSON.parse(fs.readFileSync(path.join(extension, "rules/scriptlets-report.json"), "utf8"));
-  assert.equal(report.specs, 12, "all reviewed synthetic primitive rows represented");
-  // The production compiler never admits speculative media rules. Add a code-owned,
-  // exact synthetic endpoint to THIS disposable package's scope index only so the same
-  // registration, runtime and media parser can be exercised in actual Chrome.
-  const runtime = fs.readFileSync(path.join(root, "browser/page-scriptlets.js"), "utf8").trim(), media = fs.readFileSync(path.join(root, "browser/core/scriptlets-media.js"), "utf8").trim();
-  const mediaEntry = compiler.renderSite({site: "media-fixture.test", matches: ["https://media-fixture.test/*"], excludeMatches: [], rows: [{include: "media-fixture.test", exclude: [], deny: [], spec: {name: "rewrite-hls", args: [hlsURL]}}]}, {runtime, media});
-  const {source: mediaScript, ...mediaRegistration} = mediaEntry;
-  fs.writeFileSync(path.join(extension, mediaRegistration.file), mediaScript);
-  fs.writeFileSync(workerFile, code.replace(index[0], `globalThis.EGScriptletRegistrations = Object.freeze(${JSON.stringify([...generated, mediaRegistration])});`));
+  assert.equal(report.specs, 13, "all reviewed synthetic primitive and media specs represented");
+  assert.equal(report.mediaSpecs, 1);
   server = await startServer({certDir: path.join(work, "cert"), handle(req, res, u) {
     const key = `${u.hostname} ${req.method} ${u.pathname}`; receipts.set(key, (receipts.get(key) || 0) + 1);
     const send = (mime, body) => { res.writeHead(200, {"content-type": mime, "cache-control": "no-store"}); res.end(body); };
@@ -126,7 +122,7 @@ try {
     if (!on) return assert.equal(actual, undefined, "site registration removed before reload");
     assert(actual && actual.world === "MAIN" && actual.runAt === "document_start" && !actual.allFrames && actual.persistAcrossSessions !== false, "native document-start MAIN top-only registration");
   };
-  await checkRegistration(generated[0].id, true); await checkRegistration(mediaRegistration.id, true);
+  await checkRegistration(generated.find(r => r.site === "scriptlets.test").id, true); await checkRegistration(mediaRegistration.id, true);
   const {targetId} = await browser.cdp("Target.createTarget", {url: "about:blank", background: true});
   const {sessionId: page} = await browser.cdp("Target.attachToTarget", {targetId, flatten: true});
   await browser.cdp("Page.enable", {}, page);
@@ -172,20 +168,20 @@ try {
   const act = message => sw(`__EGBackground.handle(${JSON.stringify(message)}, ${popup})`);
   const tabId = await sw(`chrome.tabs.query({}).then(t=>t.find(x=>x.url===${JSON.stringify(scriptletURL)}).id)`);
   const pause = await act({type: "pause-site", tabUrl: scriptletURL, tabId, reload: true}); assert(pause.ok, pause.error);
-  await checkRegistration(generated[0].id, false); await checkRegistration(mediaRegistration.id, true);
+  await checkRegistration(generated.find(r => r.site === "scriptlets.test").id, false); await checkRegistration(mediaRegistration.id, true);
   check(await obs(await read(scriptletURL, "fixtureProbe", current.stamp)), false);
   const resume = await act({type: "resume-site", tabUrl: scriptletURL, tabId}); assert(resume.ok, resume.error);
-  await checkRegistration(generated[0].id, true); check(await obs(await navigate(scriptletURL)), true);
+  await checkRegistration(generated.find(r => r.site === "scriptlets.test").id, true); check(await obs(await navigate(scriptletURL)), true);
   const relaxed = await act({type: "set-mode", tabUrl: scriptletURL, tabId, mode: "relaxed"}); assert(relaxed.ok, relaxed.error);
-  await checkRegistration(generated[0].id, false); check(await obs(await navigate(scriptletURL)), false);
+  await checkRegistration(generated.find(r => r.site === "scriptlets.test").id, false); check(await obs(await navigate(scriptletURL)), false);
   const standard = await act({type: "set-mode", tabUrl: scriptletURL, tabId, mode: "standard"}); assert(standard.ok, standard.error);
-  await checkRegistration(generated[0].id, true);
+  await checkRegistration(generated.find(r => r.site === "scriptlets.test").id, true);
   console.log("PASS existing pause-and-reload, Resume and Relaxed toggle scriptlets before navigation");
   const mediaActive = await navigate(mediaURL, "mediaProbe");
   assert.equal(mediaActive.fetch, hlsClean); assert.equal(mediaActive.clone, hlsClean); assert.equal(mediaActive.xhr, hlsClean);
   assert.equal(mediaActive.variant, hlsMarked); assert.equal(mediaActive.mime, hlsMarked); assert.equal(mediaActive.url, hlsURL);
   const mediaRelaxed = await act({type: "set-mode", tabUrl: mediaURL, tabId, mode: "relaxed"}); assert(mediaRelaxed.ok, mediaRelaxed.error);
-  await checkRegistration(mediaRegistration.id, false); await checkRegistration(generated[0].id, true);
+  await checkRegistration(mediaRegistration.id, false); await checkRegistration(generated.find(r => r.site === "scriptlets.test").id, true);
   const mediaOff = await navigate(mediaURL, "mediaProbe"); assert.equal(mediaOff.fetch, hlsMarked); assert.equal(mediaOff.xhr, hlsMarked);
   console.log("PASS exact test-only HLS MIME/URL transformation for fetch/clone/XHR and site Relaxed restoration (manifest, not playback, proof)");
 } finally {
