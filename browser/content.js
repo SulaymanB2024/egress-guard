@@ -73,6 +73,7 @@
   const shadowRules = new Map(), composedSlots = new Map(), shadowOnlyRules = new Set(), shadowRoots = new Map(), shadowDirty = new Set(), shadowPins = new Map();
   const shadowQueued = new Map(), shadowReviewQueued = new Map(), shadowScheduled = new Set(), shadowCounts = new Map();
   let shadowVisited = 0;
+  let layoutTimer = null;
   let pick = null, toast = null;
   const documentId = root.crypto && typeof root.crypto.randomUUID === "function" ? root.crypto.randomUUID() : `doc-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   let domGeneration = 0, nextCandidate = 0, semanticMuted = false;
@@ -241,6 +242,7 @@
       record.display = record.node.style.getPropertyValue("display");
       record.priority = record.node.style.getPropertyPriority("display");
       record.node.style.setProperty("display", "none", "important");
+      noticeLayout(record);
     } else {
       revealed.add(record.node);
       restoreDisplay(record);
@@ -257,6 +259,15 @@
     if (!ownsDisplay(record)) return;
     if (record.display) record.node.style.setProperty("display", record.display, record.priority);
     else record.node.style.removeProperty("display");
+    noticeLayout(record);
+  }
+
+  // The measured weather map and publisher sticky header calculate their
+  // layout at load/resize time. One coalesced normal resize notification
+  // after their verified reservation changes allows those widgets to refit.
+  function noticeLayout(record) {
+    if (!record.layoutResize || layoutTimer !== null || typeof root.dispatchEvent !== "function" || typeof root.Event !== "function") return;
+    layoutTimer = setTimeout(() => { layoutTimer = null; root.dispatchEvent(new root.Event("resize")); }, 100);
   }
 
   function release(record) {
@@ -285,6 +296,7 @@
       // Obvious empty ad slots do not need an injected review row replacing
       // the advertisement. They are still reversible via Restore or Pause.
       const record = {node, parent: rule.shadow ? node.parentNode : node.parentElement, placeholder: null, label: null, button: null, ruleId: rule.id,
+        layoutResize: Boolean(rule.layoutResize),
         source: rule.source || "slot", silent: true, anchor: rule.anchor || node, reviewed: Boolean(rule.reviewed),
         seed: rule.seed || null, shadow: rule.shadow || null, hidden: false, display: "", priority: ""};
       records.set(node, record);
@@ -349,7 +361,9 @@
     // Prefer the existing USER-origin sheet to DOM writes for its exact slots.
     if (coveredByCSS(target)) return true;
     if (reviewed && (reviewedCounts.get(rule.id) || 0) >= MAX_REVIEWED_PER_RULE) { genericLimits.add("reviewed-slot-records"); return true; }
-    return hide(target, {...(rule || {id: `slot-${++nextSlot}`, source: "slot"}), silent: true, anchor, reviewed});
+    const host = root.location?.hostname || site;
+    const layoutResize = reviewed && rule.selector === "div.ad.should-hold-space" && ["epicurious.com", "bonappetit.com"].some(domain => generic.matchesScope(host, domain));
+    return hide(target, {...(rule || {id: `slot-${++nextSlot}`, source: "slot"}), silent: true, anchor, reviewed, layoutResize});
   }
 
   // Shadow work is deliberately separate from the generic and manual lanes.
@@ -719,7 +733,7 @@
       if (seen.size >= MAX_GENERIC_DEPTH || !shadowCharge() || records.get(p)?.hidden) return;
       seen.add(p); parents.push(...shadowParents(p));
     }
-    hide(node, {...rule, seed: seed || inner, silent: true, shadow: {scope, inner, selector: rule.selector, dependencies}});
+    hide(node, {...rule, seed: seed || inner, silent: true, layoutResize: info.structure === "weather-slot", shadow: {scope, inner, selector: rule.selector, dependencies}});
   }
 
   function shadowTask(task) {
