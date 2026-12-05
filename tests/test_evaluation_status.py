@@ -85,6 +85,18 @@ class EvaluationStatusTests(unittest.TestCase):
         self.assertEqual(report["status"], "running")
         self.assertEqual(report["steps"]["learn.next"]["status"], "pending")
 
+    def test_evidence_health_states_preserve_other_steps(self):
+        folder = self.state / "learn"
+        folder.mkdir()
+        data = {"schema_version": 1, "status": "degraded", "started_at": self.now - 90, "completed_at": self.now - 30,
+                "steps": {"learn.retention": {"status": "ok"}, "learn.domain_nightly": {"status": "frozen"},
+                          "learn.id_nightly": {"status": "partial"}, "learn.next": {"status": "unavailable"}}}
+        (folder / "health.json").write_text(json.dumps(data))
+        report = read_learning_health(self.state, now=self.now)
+        self.assertEqual(report["status"], "degraded")
+        self.assertEqual({key: value["status"] for key, value in report["steps"].items()},
+                         {key: value["status"] for key, value in data["steps"].items()})
+
     def lab(self):
         descriptor = {"id": "canvas", "version": 1, "family": "rendering", "scope": "device",
                       "contexts": ["top"], "timeout_ms": 300, "permission": "none",
