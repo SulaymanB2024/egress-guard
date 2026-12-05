@@ -16,26 +16,28 @@ messages, remote lookups or per-site persistent state. Keep the existing GPC
 fallback until Chrome's native preference is actually available and selected;
 no page-visible fingerprint spoof or unsupported browser flag is introduced.
 
-**Evidence.** On the built 126,828-byte packed policy, 296 exact host/name/order
-and path decisions match the previous implementation. Sixty interleaved
-fresh-context Node/V8 process-CPU pairs give first policy lookup 12.402 →
-4.320 ms (paired delta −9.240, 95% CI [−9.320, −9.113]); subsequent lookup
-0.094 → 0.098 ms (delta +0.004 [0.004, 0.005]). Link module startup 0.104 →
-0.068 ms (delta −0.036 [−0.037, −0.035]); initialization plus first activation
-0.120 → 0.116 ms (delta −0.004 [−0.005, −0.003]). Reproduce with
-`node tests/browser/page-policy-bench.mjs ba34cb0 BUILT_CHROME/core/param-data.js`.
-Unit tests retain the complete first-click redirector/scanner behavior, source
-exception boundaries, field validation, mutation checks and all logical cell
-limits.
+**Evidence.** With the current expanded-list/peer parameter artifact
+(c3c94c4), 301 exact host/name/order and path decisions match. Sixty
+interleaved fresh-context Node/V8 CPU pairs give first policy lookup
+18.565 → 6.434 ms (paired −12.650, 95% CI [−13.731, −12.131]); subsequent
+lookup 0.115 → 0.112 ms (−0.003 [−0.003, −0.002]). Link module startup
+0.191 → 0.120 ms (−0.061 [−0.082, −0.048]); initialization plus first
+activation 0.139 → 0.138 ms (−0.005 [−0.006, −0.003]). Reproduce with
+`node tests/browser/page-policy-bench.mjs c3c94c4 BUILT_CHROME/core/param-data.js`.
+Unit controls retain first-click redirects/scanners, source exceptions,
+field/content/length validation and the logical cell ceiling.
 
-**Native gate and cost.** The matched production packages differ only in the
-two core modules, bundled worker and build metadata; all DNR files match.
-603 units, 80/80 real Chrome and 105/105 receiver cases pass (Chrome/Standard/
-Strict 26/6/4, no new fingerprint lies). The 300-round paired navigation study
-was **not converged** (5.3% widest interval): clean 27.60 → 27.10 ms, difference
-−0.50 [−2.05, +1.15]; trackers 53.85 → 51.30 ms, −2.55 [−5.40, +2.30].
-Supplemental same-round paired differences: clean +0.10 [−0.70, +1.05],
-trackers −1.35 [−3.15, −0.30]. No resolved navigation slowdown; the official
-precision gate remains open and an isolated retry is queued. No new real-site
-identifier or ad outcome claimed. Revert the two modules for rollback; rule
-files, permissions and stored policy schema stay unchanged.
+**Native gate and cost.** Matched packages differ only in two core modules,
+bundled worker and build metadata; all DNR files match. At c3c94c4 (after
+the lists and peer parameter merges): 620 units, 80/80 real Chrome,
+105/105 receiver cases unchanged (26/6/4, no new fingerprint lies).
+Rebased onto the separately qualified consent-verifier parent aa1e743:
+identical rule files, 51 directly affected units passed. The first 300-round
+paired navigation study (061f72f) was **not converged** (5.3% widest): clean
+27.60 → 27.10 ms, difference −0.50 [−2.05,+1.15]; trackers 53.85 → 51.30,
+−2.55 [−5.40,+2.30]. Same-round medians +0.10 [−0.70,+1.05] and
+−1.35 [−3.15,−0.30]. A current-parent retry was stopped under competing
+Chrome jobs; the final matched pair awaits a quiet slot. No resolved
+navigation slowdown or new real-site/visible-ad outcome claimed. Revert
+the two modules to roll back; rule files, permissions and policy schema
+stay unchanged.
