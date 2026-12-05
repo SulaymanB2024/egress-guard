@@ -704,6 +704,37 @@
       ["unsupported-runtime", "ownership-conflict", "registration-failed", "self-test-failed", "ownership-lost", "stopped"].includes(guard.reason);
   }
 
+  // The worker publishes a minimal receipt to extension-only session storage.
+  function bindMacProtection() {
+    if (IS_FIREFOX || !B.storage?.session || !$('mac-protection')) return;
+    const key = "egressGuardProtection", ack = "egressGuardProtectionAck";
+    const line = $("mac-protection"), button = $("mac-protection-continue");
+    let incident = null;
+    async function refresh() {
+      const values = await B.storage.session.get([key, ack]).catch(() => ({}));
+      const value = values[key];
+      const fresh = value && Number.isFinite(value.expiresAt) && value.observedAt <= Date.now() && value.expiresAt > Date.now();
+      const state = fresh ? value.state : "UNKNOWN";
+      line.hidden = state === "FULL" && value.emergency === false;
+      if (line.hidden) return;
+      const messages = {DEGRADED_PROXY: "Mac proxy protection reduced.", DEGRADED_DNS: "Mac DNS protection reduced.",
+        FAIL_OPEN: "Mac protection is off.", PAUSED: "Mac protection paused.", UNKNOWN: "Mac protection status unknown.",
+        FULL: "Mac protection restored."};
+      const fallback = value?.emergency === true ? " Browser fallback on." : value?.emergency === null ? " Browser fallback unconfirmed." : " Browser rules continue.";
+      $("mac-protection-text").textContent = (messages[state] || messages.UNKNOWN) + fallback;
+      incident = value?.incident || null;
+      button.hidden = state === "FULL" || incident !== null && values[ack] === incident;
+      button.disabled = !incident;
+      fitVisible();
+    }
+    button.addEventListener("click", async () => {
+      if (incident) await B.storage.session.set({[ack]: incident}).catch(() => {});
+      await refresh();
+    });
+    B.storage.onChanged?.addListener((changes, area) => { if (area === "session" && (changes[key] || changes[ack])) refresh().catch(() => {}); });
+    refresh().catch(() => {});
+  }
+
   async function render() {
     const state = await send({type: "popup-state"});
     lastState = state;
@@ -1042,6 +1073,7 @@
       await B.tabs.create({url: B.runtime.getURL(`site-reset.html?tab=${tab.id}`)});
       root.close();
     });
+    bindMacProtection();
     for (const id of TABS) $(`tab-${id}`).addEventListener("click", () => selectTab(id));
     $("advanced-toggle").addEventListener("click", () => setAdvanced(!advanced, true));
     $("glance").addEventListener("click", () => selectTab("learning", true));

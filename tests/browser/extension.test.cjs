@@ -65,10 +65,7 @@ test("extension source has no HTML injection, eval or unapproved browser network
     let code = fs.readFileSync(file, "utf8");
     // The one sanctioned read: the Chrome worker loads its own packaged threat ruleset (CSP connect-src 'self').
     // And it asks Chrome how a navigation to a host would match (testMatchOutcome), which sends nothing.
-    if (path.basename(file) === "background-chrome.js") code = code.replace("fetch(OWN + file)", "OWN_RULESET").replace('fetch(OWN + "rules/build.json"', "OWN_STAMP(").replace("url: `https://${host}/`", "url: PROBE")
-      // After the system proxy refused a page, the worker asks the local guard why, on the reserved name
-      // egress-guard.invalid that only the proxy answers (CSP connect-src names exactly that origin).
-      .replace("fetch(WHY + encodeURIComponent(host)", "ASK_GUARD(");
+    if (path.basename(file) === "background-chrome.js") code = code.replace("fetch(OWN + file)", "OWN_RULESET").replace('fetch(OWN + "rules/build.json"', "OWN_STAMP(").replace("url: `https://${host}/`", "url: PROBE");
     // The learning layer (worker/learning.js) posts to the local guard; see the audit of those two reads below.
     if (path.relative(path.join(root, "browser"), file) === path.join("worker", "learning.js")) code = code
       // Every few minutes the worker posts the learning layer's daily aggregates and feedback (core/telemetry.js: counts,

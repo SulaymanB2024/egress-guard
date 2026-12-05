@@ -665,6 +665,7 @@ export function loadLists(feedsDir, {tier = "pro.plus", threatTier = "full", all
   for (const [kind, specs] of Object.entries(feedSpecs(tier, threatTier))) {
     const names = [];
     const sources = [];
+    const emergencyNames = [];
     for (let spec of specs) {
       if (!exists(path.join(dir, spec.file)) && spec.fallback && exists(path.join(dir, spec.fallback.file))) {
         log(`${spec.file} not cached; using ${spec.fallback.name}`);
@@ -679,11 +680,15 @@ export function loadLists(feedsDir, {tier = "pro.plus", threatTier = "full", all
       }
       const snap = readSnapshot(file, {minimum: allowSmall ? 0 : spec.minimum, ips: Boolean(spec.ips)});
       for (const name of snap.names) names.push(name);
+      if (kind === "threats" && ["urlhaus-filter", "phishing-army"].includes(spec.id)) {
+        // Prioritize the existing malware and phishing sources, with one small DNR chunk.
+        emergencyNames.push(...snap.names.slice(0, 10000 - emergencyNames.length));
+      }
       if (snap.addresses.length) log(`${spec.file}: ${snap.addresses.length} IP addresses not used (Chrome rules match host names)`);
       sources.push({id: spec.id, name: spec.name, url: spec.url, license: spec.license, entries: snap.names.length, excludedAddresses: snap.addresses.length,
         sha256: snap.sha256, published_at: snap.published_at, updated_at: snap.updated_at});
     }
-    out[kind] = {names, sources, required: specs.map(spec => spec.id), development: allowSmall};
+    out[kind] = {names, sources, required: specs.map(spec => spec.id), development: allowSmall, ...(kind === "threats" ? {emergencyNames} : {})};
   }
   return out;
 }
@@ -702,7 +707,7 @@ const AUTOCONSENT_FILES = ["vendor/autoconsent/content.bundle.js", "vendor/autoc
 const autoconsentWorker = () => "globalThis.EGAutoconsent = (function () { const module = {exports: {}}; const exports = module.exports;\n" +
   fs.readFileSync(path.join(SRC, "vendor/autoconsent/autoconsent.cjs.js"), "utf8") + "\nreturn module.exports; })();\n";
 const CHROME_ONLY = ["welcome.html", "welcome.css", "welcome.js", "warning.html", "warning.css", "warning.js", "refused.html", "refused.js", "unwrap.html", "unwrap.css", "unwrap.js", "page-gpc.js", "page-guard.js", "page-hygiene.js", "page-youtube.js", "offscreen.html", "offscreen.js", "core/cookies.js", "core/tracking-protocols.js", "semantic.html", "semantic.css", "semantic.js", "core/local-model.js", "privacy.html", "privacy.css", "privacy.js", "site-reset.html", "site-reset.css", "site-reset.js", "core/browser-privacy.js", "core/privacy-hardening.js", "core/id-model.js", "core/learner.js", "core/tiers.js", "core/telemetry.js", "core/decorations.js", "core/fp-cookies.js", "core/consent-verify.js", "core/weekly.js", "consent-guard.js", ...AUTOCONSENT_FILES, ...SURROGATE_FILES];
-const CHROME_WORKER = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/store.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/cookies.js", "core/privacy-hardening.js", "core/id-model.js", "core/learner.js", "core/tiers.js", "core/telemetry.js", "core/decorations.js", "core/fp-cookies.js", "core/collector-learning.js", "core/learned-urls.js", "core/consent-verify.js", "core/weekly.js", "core/dnr.js", "core/cosmetic-selectors.js", "core/cosmetic.js", "core/browser-privacy.js", "worker/imported-cosmetic.js", "worker/consent.js", "worker/blocked-log.js", "worker/copy-link.js", "worker/bounce.js", "worker/collector-learning.js", "worker/site-reset.js", "worker/learning.js", "worker/policy.js", "worker/messages.js", "worker/scriptlets.js", "worker/easing.js"];
+const CHROME_WORKER = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/store.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/cookies.js", "core/privacy-hardening.js", "core/id-model.js", "core/learner.js", "core/tiers.js", "core/telemetry.js", "core/decorations.js", "core/fp-cookies.js", "core/collector-learning.js", "core/learned-urls.js", "core/consent-verify.js", "core/weekly.js", "core/dnr.js", "core/protection-state.js", "core/cosmetic-selectors.js", "core/cosmetic.js", "core/browser-privacy.js", "worker/imported-cosmetic.js", "worker/consent.js", "worker/blocked-log.js", "worker/copy-link.js", "worker/bounce.js", "worker/collector-learning.js", "worker/site-reset.js", "worker/learning.js", "worker/policy.js", "worker/messages.js", "worker/scriptlets.js", "worker/easing.js"];
 export const GUARANTEED_STATIC_RULES = 30000;   // Chrome's GUARANTEED_MINIMUM_STATIC_RULES
 export const MAX_STATIC_REGEX_RULES = 1000;     // Chrome's MAX_NUMBER_OF_REGEX_RULES
 export const FILTER_REGEX_CEILING = 938;       // measured pre-expansion total; don't consume the remaining headroom
@@ -944,11 +949,32 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
   const unwrapUrl = `chrome-extension://${id}/unwrap.html`;
   const compiledHosts = Object.fromEntries(["threats", "trackers", "cname"].map(kind => [kind,
     dnr.compileList(kind, lists?.[kind]?.names || [], {chunk, warningUrl})]));
+  // The emergency set reuses already-admitted block semantics. It is independent of
+  // the ordinary enabled sets, and it never blocks a telemetry navigation.
+  const suppliedThreats = lists?.threats?.names || [];
+  const preferredThreats = new Set(lists?.threats?.emergencyNames || []);
+  const emergencyThreats = preferredThreats.size ? suppliedThreats.filter(name => preferredThreats.has(name)).slice(0, 10000)
+    : suppliedThreats.slice(0, 10000);
+  // A lower-priority, domain-only threat rule preserves the ordinary warning
+  // page when its ruleset is on and needs no additional regex slot.
+  const emergencyRules = dnr.compileList("trackers", emergencyThreats).rules
+    .map(rule => ({...rule, priority: dnr.PRIORITY.threat - 1,
+      condition: {...rule.condition, resourceTypes: ["main_frame", ...dnr.SUBRESOURCE_TYPES]}}));
+  const telemetryDomains = ["google-analytics.com", "analytics.google.com", "stats.g.doubleclick.net", "clarity.ms",
+    "api.segment.io", "api.amplitude.com", "api2.amplitude.com", "api.mixpanel.com", "api-eu.mixpanel.com",
+    "analytics.tiktok.com", "bat.bing.com", "doubleclick.net", "amazon-adsystem.com", "adnxs.com", "criteo.com"];
+  const coveredHosts = new Set([...compiledHosts.trackers.rules, ...compiledHosts.cname.rules].flatMap(r => r.condition.requestDomains));
+  const alreadyBlocked = host => {
+    for (let suffix = host; suffix.includes("."); suffix = suffix.slice(suffix.indexOf(".") + 1)) {
+      if (coveredHosts.has(suffix)) return true;
+    }
+    return false;
+  };
+  emergencyRules.push(...dnr.compileList("trackers", telemetryDomains.filter(alreadyBlocked)).rules.map(rule => ({...rule, id: 1000 + rule.id - 1})));
   const learnedUrls = compileLearnedUrls(learned);
   const fixed = [...compiledParams.rules, ...dnr.compileEmbedParams(), ...dnr.compileLinks(unwrapUrl), ...dnr.compileSurrogates(),
-    ...Object.values(compiledHosts).flatMap(c => c.rules), ...Object.values(learnedUrls.rulesets).flat()];
+    ...Object.values(compiledHosts).flatMap(c => c.rules), ...Object.values(learnedUrls.rulesets).flat(), ...emergencyRules];
   const fixedRegex = fixed.filter(r => r.condition.regexFilter).length;
-  const coveredHosts = new Set([...compiledHosts.trackers.rules, ...compiledHosts.cname.rules].flatMap(r => r.condition.requestDomains));
   const compiledFilters = compileFilterRulesets(filters, {prepared, deferParams: true, coveredHosts,
     maxRegex: FILTER_REGEX_CEILING - fixedRegex, maxRules: GUARANTEED_STATIC_RULES - fixed.length,
     globalPoolRules: OPTIONAL_STATIC_RULES,
@@ -1045,6 +1071,11 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
       fs.writeFileSync(path.join(chrome, "rules", `${rid}.json`), JSON.stringify(rules));
       resources.push({id: rid, enabled: true, path: `rules/${rid}.json`});
       summary.rulesets[rid] = rules.length;
+    }
+    if (emergencyRules.length) {
+      fs.writeFileSync(path.join(chrome, "rules/emergency.json"), JSON.stringify(emergencyRules));
+      resources.push({id: "emergency", enabled: false, path: "rules/emergency.json"});
+      summary.rulesets.emergency = emergencyRules.length;
     }
     // Learned addresses: off until the worker switches single entries on as core/tiers.js promotes them.
     for (const [rid, rules] of Object.entries(learnedUrls.rulesets)) {

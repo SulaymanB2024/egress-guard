@@ -49,6 +49,7 @@ See the [phone and desktop comparison](docs/dashboard-review.md) and the [design
 | 2026-12-04 | [1Password browser extension](https://support.1password.com/getting-started-browser/) (logged above) | [Official capture](docs/design/references/1password-extension-popup-warning.png) | One loud block on a calm surface, only when something needs attention. | A warning that pushes the main control below the fold. | Popup: the callout appears only after a reload within 5 s of a block, and the "From …" line steps aside for it | Claude |
 
 | 2026-12-04 | Existing [Brave Shields](https://brave.com/shields/), [Privacy Badger collapsed popup](https://github.com/EFForg/privacybadger), [AdGuard extension popup](https://chromewebstore.google.com/detail/adguard-adblocker/bgnkhhnnamicmpeenaelnjfhikgbkllg) references logged above | [Current synthetic product capture](docs/design/review/current/product-overview.png) and [390/1440 comparisons](docs/design/review/current/index.html) | One site/status/count and one Pause/Resume action; pinning before optional settings | Always-expanded modes, learning and diagnostics | browser/popup.*, browser/welcome.*; README | Codex |
+| 2026-12-05 | Existing Brave Shields, Privacy Badger collapsed popup and AdGuard popup references above | [Accepted popup](docs/design/review/current/popup-after-390-light.png) | One plain status line beside the existing cause, action beside its reason | Modal or persistent recovery banner when FULL | Mac protection status line | Codex bridge |
 
 ## Blocking at a glance — companion review, December 4
 

@@ -100,6 +100,13 @@ test("a list too large for one Chrome ruleset file is split, and the manifest an
     const rulesOf = (id) => JSON.parse(fs.readFileSync(path.join(chrome, `rules/${id}.json`), "utf8"));
     assert.ok(rulesOf("easyprivacy").some((r) => r.condition.urlFilter === "||youtube.com/youtubei/v1/log_event"), "the hand-written measurement filters ship");
     assert.ok(ids.includes("embed-params") && rulesOf("embed-params").some((r) => r.condition.urlFilter === "/embed*?si="), "so does the embed share-id cut");
+    const emergency = cm.declarative_net_request.rule_resources.find(r => r.id === "emergency");
+    if (emergency) {
+      assert.equal(emergency.enabled, false);
+      const rules = JSON.parse(fs.readFileSync(path.join(chrome, emergency.path), "utf8"));
+      assert.ok(rules.length <= 2 && rules.every(rule => !rule.condition.regexFilter));
+      assert.ok(rules.filter(rule => rule.id < 1000).every(rule => rule.condition.requestDomains.every(name => lists.threats.names.includes(name))));
+    }
     const names = ids.filter((id) => /^threats/.test(id)).flatMap((id) => JSON.parse(fs.readFileSync(path.join(chrome, `rules/${id}.json`), "utf8")))
       .filter((r) => r.action.type === "block").flatMap((r) => r.condition.requestDomains);
     assert.equal(new Set(names).size, 30, "every name lands in exactly one part");
@@ -372,7 +379,7 @@ test("learned addresses: read from the learned-browser feeds, compiled to off-by
     const learnedSets = manifest.declarative_net_request.rule_resources.filter((r) => r.id.startsWith("learned-browser"));
     assert.deepEqual(learnedSets, [{id: "learned-browser-T1", enabled: false, path: "rules/learned-browser-T1.json"},
       {id: "learned-browser-T2", enabled: false, path: "rules/learned-browser-T2.json"}]);
-    assert.ok(manifest.declarative_net_request.rule_resources.filter((r) => !r.id.startsWith("learned-browser")).every((r) => r.enabled), "lists stay on");
+    assert.ok(manifest.declarative_net_request.rule_resources.filter((r) => !r.id.startsWith("learned-browser") && r.id !== "emergency").every((r) => r.enabled), "lists stay on");
     const worker = fs.readFileSync(path.join(chrome, "background.js"), "utf8");
     assert.ok(worker.includes(body.trim()), "the worker's index is the generated one");
     assert.equal(fs.readFileSync(path.join(chrome, "core/learned-urls.js"), "utf8"), body);
