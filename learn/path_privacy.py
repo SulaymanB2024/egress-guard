@@ -1,38 +1,67 @@
-"""Path-only telemetry normalization. Keep endpoint structure, redact common identifier patterns."""
+"""Path-only telemetry normalization. Never retain the text of a path segment."""
 from __future__ import annotations  # the scheduled run uses /usr/bin/python3 (3.9)
 
 import re
 from urllib.parse import unquote
 
-PRIVATE_PARENT = re.compile(r"(?:users?|accounts?|members?|customers?|patients?|profiles?|u|auth|oauth2?|sso|login|access|codes?|keys?|apikey|credentials?|reset|password-reset|reset-password|recover|recovery|tokens?|sessions?|invite|invites|invitations|activate|activation|verify|verification)", re.I)
-PUBLIC_ACCOUNT = re.compile(r"(?:me|self|current)", re.I)
+# A closed vocabulary, not a test for whether arbitrary text "looks private".
+# Even known words are replaced, not preserved. Unknown strings (including
+# names, short account IDs, encoded delimiters and filenames) are opaque.
+WORDS = frozenset("api assets auth beacon cart collect content data event events health image images "
+                  "index login logout page pages pixel public query register search session settings "
+                  "status telemetry track tracker user users verify".split())
+TOKENS = frozenset(("{num}", "{hex}", "{uuid}", "{word}", "{other}"))
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+
+
+def segment_type(raw):
+    if raw in TOKENS:
+        return raw
+    try:
+        part = unquote(raw, errors="strict")
+    except (UnicodeError, ValueError):
+        return "{other}"
+    if UUID.fullmatch(part):
+        return "{uuid}"
+    if re.fullmatch(r"[0-9]+", part):
+        return "{num}"
+    if part.lower() in WORDS:
+        return "{word}"
+    if re.fullmatch(r"[0-9a-f]{8,}", part, re.I):
+        return "{hex}"
+    return "{other}"
 
 
 def normalize_path(path):
     if not isinstance(path, str) or not path.startswith("/") or len(path) > 4096:
         return None
-    parts, previous = [], ""
-    for raw in re.split(r"[?#]", path, maxsplit=1)[0].split("/"):
-        part = raw
-        try:
-            for _ in range(3):
-                if not re.search(r"%[0-9a-f]{2}", part, re.I):
-                    break
-                decoded = unquote(part, errors="strict")
-                if decoded == part:
-                    break
-                part = decoded
-        except (UnicodeError, ValueError):
-            part = "_id"
-        private = (PRIVATE_PARENT.fullmatch(previous) and part and not PUBLIC_ACCOUNT.fullmatch(part)) or any((
-            re.search(r"[@\/;%?#=\x00-\x20\x7f]", part), len(part) > 64,
-            re.search(r"\d{4,}", part), re.search(r"[a-f0-9]{12,}", part, re.I),
-            re.fullmatch(r"[a-z0-9_-]{20,}(?:\.[a-z0-9_-]+)*", part, re.I),
-            re.fullmatch(r"[a-z0-9_-]{12,}(?:\.[a-z0-9_-]+)*", part, re.I) and re.search(r"[A-Z]", part) and re.search(r"[a-z0-9]", part),
-            re.fullmatch(r"[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+", part, re.I)))
-        previous = part
-        parts.append("_id" if private else part)
-    return "/".join(parts)
+    parts = re.split(r"[?#]", path, maxsplit=1)[0].split("/")
+    if len(parts) > 33:
+        return None
+    return "/".join(segment_type(p) if p else "" for p in parts)
+
+
+def normalize_feature_paths(features):
+    """Apply the same structural privacy boundary to new and previously stored aggregates.
+
+    A cut encoded key is not a path, and a shape that cannot fit the existing
+    key budget is dropped rather than stored as a partial endpoint. Counts for
+    different original paths with the same shape are merged.
+    """
+    safe = dict(features)
+    for group in ("paths", "blocked_paths"):
+        if group not in features:
+            continue
+        normalized = {}
+        for key, count in (features[group] or {}).items():
+            path, cut = decode_key(key)
+            shape = None if cut else normalize_path(path)
+            if shape:
+                encoded = encode_key(shape)
+                if not encoded.endswith("_zz"):
+                    normalized[encoded] = normalized.get(encoded, 0) + count
+        safe[group] = normalized
+    return safe
 
 
 def encode_key(text):

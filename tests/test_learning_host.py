@@ -105,7 +105,10 @@ class LearningHostTests(unittest.TestCase):
             self.assertFalse(learning_host.handle_request(request)["ok"])
 
     def test_receiver_normalizes_paths_and_discards_cut_identifiers(self):
-        cases = json.loads((Path(__file__).parent / "fixtures/telemetry-paths.json").read_text())
+        # The native-store boundary uses strictly structural shapes; the browser
+        # producer's legacy redaction fixtures are not exact endpoint evidence.
+        cases = [("/collect/123", "/{word}/{num}"), ("/users/short-private", "/{word}/{other}"),
+                 ("/api/a1b2c3d4", "/{word}/{hex}"), ("/alice@example.test", "/{other}")]
         for source, expected in cases:
             self.assertEqual(path_privacy.normalize_path(source), expected)
             value = batch()
