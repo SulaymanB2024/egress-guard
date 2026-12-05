@@ -11,6 +11,7 @@
   const chromeStyle = Boolean(root.chrome) && !(B.runtime.getManifest?.().browser_specific_settings?.gecko);
   const picker = root.EGPicker;
   const MAX_PER_RULE = 25;
+  const MAX_REVIEWED_PER_RULE = 96, REVIEWED_PER_TASK = 4;
   const MAX_TASKS_PER_TURN = 12;
   const MAX_DIRTY_ROOTS = 32;
   const MAX_RECORDS = 500;
@@ -18,12 +19,16 @@
   const GENERIC_NODES_PER_TASK = 96, MAX_GENERIC_DEPTH = 64, MAX_GENERIC_NODES = 50000;
   const PROTECTED_TAGS = new Set(["html", "head", "body", "main", "nav", "header", "footer", "form", "video", "audio", "dialog", "input", "textarea", "select", "button"]);
   const PROTECTED_INSIDE = new Set(["main", "nav", "header", "footer", "form", "video", "audio", "input", "textarea", "select", "button", "dialog", "iframe"]);
-  const PROTECTED_ROLES = new Set(["main", "navigation", "banner", "contentinfo", "search", "dialog", "alertdialog", "textbox", "searchbox", "combobox"]);
+  const PROTECTED_ROLES = new Set(["main", "navigation", "banner", "contentinfo", "search", "dialog", "alertdialog", "textbox", "searchbox", "combobox",
+    "button", "menu", "menubar", "menuitem", "menuitemcheckbox", "menuitemradio", "tab", "checkbox", "radio", "switch", "slider", "spinbutton", "listbox", "option"]);
   const PROTECTED_CONTEXT = new Set(["nav", "form", "video", "audio", "dialog", "button", "input", "textarea", "select"]);
   const SLOT_CONTAINERS = new Set(["div", "aside", "section", "span", "ins", "amp-ad", "amp-sticky-ad", "iframe", "frame"]);
   const SLOT_INERT = new Set(["script", "style", "template", "noscript", "link"]);
   const SLOT_NON_AD_CONTENT = new Set(["article", "h1", "h2", "h3", "h4", "h5", "h6", "picture", "img", "canvas", "svg", "object", "embed", "video", "audio"]);
   const MAX_SLOT_WALK = 160, MAX_SLOT_ANCESTORS = 3;
+  const KNOWN_AD_COMPONENTS = new Set(["amp-ad", "amp-sticky-ad"]);
+  const essentialText = /^(?:log[ -]?in|sign[ -]?in|sign[ -]?up|my account|menu|search|cart|shopping cart|basket|checkout|check out|add to (?:cart|bag|basket)|subscribe|manage subscription|newsletter|donate|support us|(?:your )?privacy choices|cookie settings|(?:accept|reject) cookies|opt out)(?:\s|$|[(:])/i;
+  const essentialHref = /\/(?:login|log-in|signin|sign-in|register|account|checkout|cart|basket|search|subscribe|subscription|donate|privacy|privacy-choices|consent)(?:[/?#]|$)/i;
   // Only the reviewed MSN component pairs use this discovery lane. The rest
   // of the document, and every other site, keep the existing light-DOM work.
   const SHADOW_TAGS = ["entry-point", "me-stripe-tile", "cs-responsive-feed-layout", "views-native-ad"];
@@ -62,7 +67,7 @@
   let indexed = null, importedPolicy = null, hostScoped = null;
   const validScoped = (r) => r && r.kind === "cosmetic" && r.source === "scoped" && typeof r.selector === "string" && typeof r.id === "string" &&
     (!r.program || (procedural && procedural.validProgram(r.program)));
-  const genericCounts = new Map(), genericLimits = new Set();
+  const genericCounts = new Map(), reviewedCounts = new Map(), genericLimits = new Set();
   let genericVisited = 0;
   const shadowRules = new Map(), shadowRoots = new Map(), shadowDirty = new Set(), shadowQueued = new Set(), shadowCounts = new Map();
   let shadowVisited = 0;
@@ -97,17 +102,18 @@
   };
 
   /** Never hide page structure, media, forms or editors, or anything containing them or focus. */
-  function safe(node, adShell = false) {
+  function safe(node, adShell = false, automatic = false) {
     if (!node.isConnected || !node.parentElement || inUi(node)) return false;
-    if (PROTECTED_TAGS.has(node.localName) || protectedRole(node) || editable(node) || essentialLink(node)) return false;
+    if (PROTECTED_TAGS.has(node.localName) || protectedRole(node) || editable(node) || essentialLink(node) || (automatic && (unknownComponent(node) || node.assignedSlot))) return false;
     if (document.activeElement && document.activeElement !== document.body && node.contains(document.activeElement)) return false;
     let depth = 0;
     for (let parent = node.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
-      if (++depth > MAX_GENERIC_DEPTH || PROTECTED_CONTEXT.has(parent.localName) || editable(parent) ||
-          (!adShell && (parent.localName === "header" || parent.localName === "footer" || /(?:^|\s)(?:banner|contentinfo)(?:\s|$)/.test(parent.getAttribute("role") || ""))) ||
-          /(?:^|\s)(?:navigation|search|dialog|alertdialog|textbox|searchbox|combobox)(?:\s|$)/.test(parent.getAttribute("role") || "")) return false;
+      if (++depth > MAX_GENERIC_DEPTH || PROTECTED_CONTEXT.has(parent.localName) || editable(parent) || essentialLink(parent) || (automatic && (unknownComponent(parent) || parent.assignedSlot)) ||
+          (!adShell && (parent.localName === "header" || parent.localName === "footer" || roleTokens(parent).some(r => r === "banner" || r === "contentinfo"))) ||
+          contextRole(parent)) return false;
     }
-    const stack = [...node.children];
+    if (node.children.length > MAX_WALK) return false;
+    const stack = Array.from(node.children);
     let seen = 0;
     while (stack.length) {
       const child = stack.pop();
@@ -116,31 +122,60 @@
       // dismiss button. Arbitrary iframes, players, checkout and login controls
       // retain exactly the same protection as manual rules.
       if (adShell && generic && (generic.adFrame(child) || generic.adClose(child))) continue;
-      if (PROTECTED_INSIDE.has(child.localName) || protectedRole(child) || editable(child) || essentialLink(child)) return false;
-      stack.push(...child.children);
+      if (PROTECTED_INSIDE.has(child.localName) || protectedRole(child) || editable(child) || essentialLink(child) || (automatic && unknownComponent(child))) return false;
+      const children = child.children;
+      if (children.length + stack.length + seen > MAX_WALK) return false;
+      for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
     }
     return true;
   }
-  const protectedRole = (n) => String(n.getAttribute("role") || "").split(/\s+/).some((r) => PROTECTED_ROLES.has(r));
+  const roleTokens = n => String(n.getAttribute("role") || "").toLowerCase().split(/\s+/);
+  const protectedRole = n => roleTokens(n).some(r => PROTECTED_ROLES.has(r));
+  // An ad leaf may sit inside main or a reviewed header; never hide a
+  // control, editor or navigation branch inside either context.
+  const contextRole = n => roleTokens(n).some(r => PROTECTED_ROLES.has(r) && !["main", "banner", "contentinfo"].includes(r));
   const editable = (n) => n.isContentEditable === true || (n.getAttribute("contenteditable") !== null && n.getAttribute("contenteditable") !== "false");
+  const unknownComponent = n => Boolean(n.shadowRoot) || (n.localName.includes("-") && !KNOWN_AD_COMPONENTS.has(n.localName));
+  function smallText(node, max = 256, maxNodes = 64) {
+    const stack = [node]; let text = "", seen = 0;
+    while (stack.length) {
+      const n = stack.pop();
+      if (++seen > maxNodes) return null;
+      if (n.nodeType === 3) {
+        if (n.length > max - text.length) return null;
+        text += n.data ?? n.textContent ?? "";
+        if (text.length > max) return null;
+      } else if (n.nodeType === 1 && !SLOT_INERT.has(n.localName)) {
+        if (unknownComponent(n)) return null;
+        const children = n.childNodes || [];
+        if (children.length + stack.length + seen > maxNodes) return null;
+        for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+      }
+    }
+    return text;
+  }
   // Not all navigation, account and purchase controls are actual buttons or
   // descendants of <nav>; preserve labelled links and explicitly named routes.
   function essentialLink(n) {
-    if (n.localName !== "a" && !/^(?:link|button)$/.test(n.getAttribute("role") || "")) return false;
+    if (n.localName !== "a" && !roleTokens(n).some(r => r === "link" || r === "button")) return false;
     const href = n.getAttribute("href") || "";
-    if (/\/(?:login|log-in|signin|sign-in|register|account|checkout|cart|basket|search)(?:[/?#]|$)/i.test(href)) return true;
-    const label = (n.getAttribute("aria-label") || n.getAttribute("title") || (n.children.length <= 2 ? n.textContent : "") || "").trim();
-    return label.length <= 65 && /^(?:log[ -]?in|sign[ -]?in|sign[ -]?up|my account|menu|search|cart|shopping cart|basket|checkout|check out|add to (?:cart|bag|basket))(?:\s|$|[(:])/i.test(label);
+    if (href.length > 4096 || essentialHref.test(href)) return true;
+    const label = n.getAttribute("aria-label") || n.getAttribute("title") || smallText(n);
+    return label === null || label.length > 4096 || essentialText.test(label.trim().replace(/\s+/g, " "));
   }
 
   // No layout read for ordinary content. Called only beside a known ad marker,
   // after checking that the wrapper has no other branches or material text.
-  function reserved(node) {
+  const materialBackground = value => Boolean(value && String(value).trim().toLowerCase() !== "none");
+  function shellAppearance(node, measureReservation = false) {
     const pixels = value => /^\d+(?:\.\d+)?px$/.test(value || "") && parseFloat(value) > 50;
-    if (pixels(node.style.getPropertyValue("height")) || pixels(node.style.getPropertyValue("min-height"))) return true;
-    if (typeof root.getComputedStyle !== "function") return false;
-    const s = root.getComputedStyle(node);
-    return pixels(s.minHeight) || pixels(s.height);
+    if (materialBackground(node.style?.getPropertyValue("background-image"))) return {clear: false, reserved: false};
+    const known = generic.slotMarker(node) || pixels(node.style?.getPropertyValue("height")) || pixels(node.style?.getPropertyValue("min-height"));
+    if (typeof root.getComputedStyle !== "function" || generic.adFrame(node)) return {clear: true, reserved: known};
+    try {
+      const s = root.getComputedStyle(node);
+      return {clear: !materialBackground(s.backgroundImage), reserved: known || (measureReservation && (pixels(s.minHeight) || pixels(s.height)))};
+    } catch { return {clear: false, reserved: false}; }
   }
 
   /** Verify an ad reservation structurally, not just by a class substring or
@@ -148,28 +183,31 @@
   function adOnlyShell(node, anchor = node, reviewed = false) {
     if (!generic || !node || !anchor || !node.contains(anchor) || !SLOT_CONTAINERS.has(node.localName) ||
         !(reviewed || generic.slotMarker(anchor))) return false;
-    if (node !== anchor && !generic.slotMarker(node)) {
+    if (node !== anchor) {
       let branch = anchor;
-      while (branch && branch.parentElement !== node) branch = branch.parentElement;
-      if (!branch) return false;
+      for (let depth = 0; branch && branch.parentElement !== node && depth < MAX_SLOT_ANCESTORS; depth++) branch = branch.parentElement;
+      if (!branch || branch.parentElement !== node || node.children.length > MAX_SLOT_WALK) return false;
       for (const c of node.children) {
         if (c === branch || SLOT_INERT.has(c.localName) || generic.slotMarker(c) || generic.adClose(c)) continue;
-        if (c.children.length || !generic.slotLabel(c.textContent)) return false;
+        if (c.children.length || !generic.slotLabel(smallText(c, 100, 8))) return false;
       }
     }
-    const stack = [node]; let walked = 0, label = "";
+    const stack = [node]; let walked = 0, label = "", textUnits = 0;
     while (stack.length) {
       const c = stack.pop();
       if (++walked > MAX_SLOT_WALK) return false;
       if (c.nodeType === 3) {
-        const t = String(c.textContent || "").trim();
+        if (c.length > 2048 - textUnits) return false;
+        const value = String(c.data ?? c.textContent ?? "");
+        if ((textUnits += value.length) > 2048) return false;
+        const t = value.trim();
         if (t) { if (label.length + t.length > 100) return false; label += ` ${t}`; }
         continue;
       }
       if (c.nodeType !== 1 || SLOT_INERT.has(c.localName)) continue;
       if (generic.adFrame(c) || generic.adClose(c)) continue;
       if (c.localName === "iframe" || c.localName === "frame" || PROTECTED_TAGS.has(c.localName) ||
-          SLOT_NON_AD_CONTENT.has(c.localName) || protectedRole(c) || editable(c) || c.shadowRoot ||
+          SLOT_NON_AD_CONTENT.has(c.localName) || protectedRole(c) || editable(c) || unknownComponent(c) || materialBackground(c.style?.getPropertyValue("background-image")) ||
           /\b(?:sign[ -]?in|log[ -]?in|checkout|cart|search|navigation|menu)\b/i.test(c.getAttribute("aria-label") || "") ||
           (c.localName === "a" && c.hasAttribute("href"))) return false;
       const children = c.childNodes || [];
@@ -212,6 +250,10 @@
     restoreDisplay(record);
     if (record.placeholder) record.placeholder.remove();
     records.delete(record.node);
+    if (record.reviewed && record.source === "scoped" && !record.shadow) {
+      const count = (reviewedCounts.get(record.ruleId) || 1) - 1;
+      if (count > 0) reviewedCounts.set(record.ruleId, count); else reviewedCounts.delete(record.ruleId);
+    }
     if (record.shadow) {
       const count = (shadowCounts.get(record.ruleId) || 1) - 1;
       if (count > 0) shadowCounts.set(record.ruleId, count); else shadowCounts.delete(record.ruleId);
@@ -231,6 +273,7 @@
         source: rule.source || "slot", silent: true, anchor: rule.anchor || node, reviewed: Boolean(rule.reviewed),
         seed: rule.seed || null, shadow: rule.shadow || null, hidden: false, display: "", priority: ""};
       records.set(node, record);
+      if (record.reviewed && record.source === "scoped" && !record.shadow) reviewedCounts.set(record.ruleId, (reviewedCounts.get(record.ruleId) || 0) + 1);
       if (record.shadow) shadowCounts.set(record.ruleId, (shadowCounts.get(record.ruleId) || 0) + 1);
       if (record.source === "generic") genericCounts.set(record.ruleId, (genericCounts.get(record.ruleId) || 0) + 1);
       setHidden(record, true);
@@ -244,7 +287,7 @@
     const button = element("button");
     button.type = "button";
     const record = {node, placeholder, label, button, ruleId: rule.id, source: rule.source || "user", seed: rule.seed || null, fingerprint: rule.fingerprint || null, hidden: false, display: "", priority: ""};
-    button.addEventListener("click", () => { if (records.get(node) === record && (record.hidden || safe(node))) setHidden(record, !record.hidden); });
+    button.addEventListener("click", () => { if (records.get(node) === record && (record.hidden || safe(node, false, record.source !== "user"))) setHidden(record, !record.hidden); });
     row.append(label, button);
     shadow.append(row);
     node.before(placeholder);
@@ -273,17 +316,20 @@
     if (!generic) return false;
     const reviewed = Boolean(rule && generic.reviewedSlot?.(root.location?.hostname || site, rule.selector));
     if (!(reviewed || generic.slotMarker(anchor)) || revealed.has(anchor)) return false;
-    let target = adOnlyShell(anchor, anchor, reviewed) && safe(anchor, true) ? anchor : null;
+    let target = adOnlyShell(anchor, anchor, reviewed) && safe(anchor, true, true) && shellAppearance(anchor).clear ? anchor : null;
     // An imported rule stays bound to its validated target; following a known
     // ad frame into a reservation is discovery, not an expansion of that rule.
     if (!rule) for (let p = anchor.parentElement, i = 0; p && i < MAX_SLOT_ANCESTORS; p = p.parentElement, i++) {
-      if (!adOnlyShell(p, anchor) || !safe(p, true) || revealed.has(p)) break;
-      if (generic.slotMarker(p) || reserved(p)) target = p;
+      if (!adOnlyShell(p, anchor) || !safe(p, true, true) || revealed.has(p)) break;
+      const appearance = shellAppearance(p, true);
+      if (!appearance.clear) break;
+      if (appearance.reserved) target = p;
     }
     if (!target) return false;
     if (records.has(target) || hiddenAncestor(target)) return true;
     // Prefer the existing USER-origin sheet to DOM writes for its exact slots.
     if (coveredByCSS(target)) return true;
+    if (reviewed && (reviewedCounts.get(rule.id) || 0) >= MAX_REVIEWED_PER_RULE) { genericLimits.add("reviewed-slot-records"); return true; }
     return hide(target, {...(rule || {id: `slot-${++nextSlot}`, source: "slot"}), silent: true, anchor, reviewed});
   }
 
@@ -355,11 +401,10 @@
     }
     if (shadowDirty.size && timer === null) timer = setTimeout(scan, 150);
   }
-  const linkLike = n => n.localName === "a" || /^(?:link|button)$/.test(n.getAttribute("role") || "");
-  const essentialText = /^(?:log[ -]?in|sign[ -]?in|sign[ -]?up|my account|menu|search|cart|shopping cart|basket|checkout|check out|add to (?:cart|bag|basket))(?:\s|$|[(:])/i;
+  const linkLike = n => n.localName === "a" || roleTokens(n).some(r => r === "link" || r === "button");
   function shadowLinkSafe(link) {
     const href = link.getAttribute("href") || "", label = link.getAttribute("aria-label") || link.getAttribute("title") || "";
-    if (href.length > 4096 || /\/(?:login|log-in|signin|sign-in|register|account|checkout|cart|basket|search)(?:[/?#]|$)/i.test(href) || essentialText.test(label.trim())) return false;
+    if (href.length > 4096 || essentialHref.test(href) || label.length > 4096 || essentialText.test(label.trim())) return false;
     // Split labels and slotted text also count; never read unbounded
     // textContent (which can include script/style text outside the walk).
     let text = "";
@@ -391,8 +436,7 @@
     while (parents.length) {
       const parent = parents.pop();
       if (seenParents.has(parent) || parent === document.body || parent === document.documentElement) continue;
-      if (seenParents.size >= MAX_GENERIC_DEPTH || !shadowCharge() || PROTECTED_CONTEXT.has(parent.localName) || editable(parent) || linkLike(parent) ||
-          /(?:^|\s)(?:navigation|search|dialog|alertdialog|textbox|searchbox|combobox)(?:\s|$)/.test(parent.getAttribute("role") || "")) return false;
+      if (seenParents.size >= MAX_GENERIC_DEPTH || !shadowCharge() || PROTECTED_CONTEXT.has(parent.localName) || editable(parent) || linkLike(parent) || contextRole(parent)) return false;
       seenParents.add(parent); parents.push(...shadowParents(parent));
     }
     // Inspect both light content and accessible open roots, including assigned
@@ -418,7 +462,7 @@
       if (c.nodeType !== 1 || SLOT_INERT.has(c.localName)) continue;
       if (empty && (generic.adFrame(c) || generic.adClose(c))) continue;
       if (PROTECTED_TAGS.has(c.localName) || PROTECTED_INSIDE.has(c.localName) || protectedRole(c) || editable(c) ||
-          c.localName === "frame" || (empty && SLOT_NON_AD_CONTENT.has(c.localName)) ||
+          c.localName === "frame" || (empty && (SLOT_NON_AD_CONTENT.has(c.localName) || materialBackground(c.style?.getPropertyValue("background-image")))) ||
           /\b(?:sign[ -]?in|log[ -]?in|checkout|cart|search|navigation|menu)\b/i.test(c.getAttribute("aria-label") || "")) return false;
       if (linkLike(c)) { if (empty || c.getAttribute("role") === "button") return false; links.push(c); }
       const scope = openRoot(c);
@@ -469,7 +513,7 @@
     if (rule.selector === "#displayAdCard" || rule.selector === 'cs-responsive-card[id^="nativead"]') {
       if (inner.localName !== "cs-responsive-card" || !openRoot(inner)) return null;
     } else if (!SLOT_CONTAINERS.has(inner.localName)) return null;
-    return shadowSafe(inner, true) ? inner : null;
+    return shadowSafe(inner, true) && shellAppearance(inner).clear ? inner : null;
   }
   function shadowEntry(scope, rule) {
     return rule && shadowOn() && rule.source === "scoped" && liveShadow(scope) &&
@@ -575,10 +619,13 @@
   function observe() {
     if (!observer || paused || !document.documentElement) return;
     const options = {childList: true, subtree: true, characterData: true, attributes: true,
-      attributeFilter: [...new Set(["class", "id", "hidden", "role", "contenteditable", "aria-label", "href", "type", "autocomplete"].concat(collapseOn() ? ["src", "data-src", "data-ad-slot", "data-ad-unit", "data-google-query-id"] : [], attrNames()))]};
+      attributeFilter: [...new Set(["class", "id", "hidden", "role", "contenteditable", "aria-label", "title", "href", "type", "autocomplete"].concat(collapseOn() ? ["src", "data-src", "data-ad-slot", "data-ad-unit", "data-google-query-id"] : [], attrNames()))]};
     if (shadowOn()) options.attributeFilter = [...new Set([...options.attributeFilter, "slot", "name", "title", "src", "data-src"])];
     observer.observe(document.documentElement, options);
     if (shadowOn()) for (const scope of shadowRoots.keys()) if (liveShadow(scope)) observer.observe(scope, options);
+    // Watch style-only changes on known collapsed shells, not every animated
+    // element of an otherwise clean page.
+    for (const record of records.values()) if (record.silent && record.node.isConnected) observer.observe(record.node, {attributes: true, subtree: true, attributeFilter: ["style"]});
   }
   function enqueue(scope = document, complete = false) {
     if (complete || scope === document || dirtyRoots.size >= MAX_DIRTY_ROOTS) { fullScan = true; dirtyRoots.clear(); }
@@ -618,8 +665,10 @@
   function genericTask(task) {
     if ((!indexedOn() && !collapseOn() && !shadowOn()) || !task.stack.length || (task.scope !== document && !task.scope.isConnected)) return true;
     const discoverShadow = shadowOn();
-    let consumed = 0;
+    let consumed = 0, slotChecks = 0;
+    const started = Date.now();
     while (task.stack.length && consumed < GENERIC_NODES_PER_TASK) {
+      if (slotChecks >= 8 || (slotChecks && Date.now() - started >= 8)) return false;
       if (records.size >= MAX_RECORDS) { genericLimits.add("hide-records"); return true; }
       if (task.visited >= MAX_GENERIC_NODES) { genericLimits.add("subtree-nodes"); return true; }
       const frame = task.stack[task.stack.length - 1], node = frame.node;
@@ -636,8 +685,9 @@
           const slot = collapseOn() && (matches.length || node.localName === "iframe" || node.localName === "frame" ||
             node.localName === "amp-ad" || node.localName === "amp-sticky-ad" || node.localName === "ins" ||
             (node.id || "").startsWith("div-gpt-ad") || node.hasAttribute("data-ad-slot") || node.hasAttribute("data-ad-unit") || node.hasAttribute("data-google-query-id"));
-          if ((slot && collapseSlot(node)) || (matches.length && coveredByCSS(node))) { /* CSS already hides this unit; no replacement row */ }
-          else if (matches.length && safe(node)) for (const rule of matches) {
+          if (slot) slotChecks++;
+          if ((slot && (hiddenAncestor(node) || collapseSlot(node))) || (matches.length && coveredByCSS(node))) { /* CSS or an ad-only ancestor already hides this unit; no replacement row */ }
+          else if (matches.length && safe(node, false, true)) for (const rule of matches) {
             if ((genericCounts.get(rule.id) || 0) >= MAX_PER_RULE) { genericLimits.add("per-selector-records"); continue; }
             if (hide(node, rule)) break;
           }
@@ -665,13 +715,13 @@
         if (record.shadow) { if (!validShadowRecord(record, rule)) release(record); continue; }
         const semanticRecord = record.source === "native" || record.source === "model";
         const slotRecord = record.source === "slot";
-        const validShell = !record.silent || (record.parent === record.node.parentElement && adOnlyShell(record.node, record.anchor, record.reviewed));
+        const validShell = !record.silent || (record.parent === record.node.parentElement && ownsDisplay(record) && adOnlyShell(record.node, record.anchor, record.reviewed) && shellAppearance(record.node).clear);
         const stillMatches = () => {
           if (!rule) return false;
           if (rule.source === "scoped" && rule.program) return procedural && procedural.matchProgram(record.seed || record.node, rule.program) === record.node;
           try { return record.node.matches(rule.selector); } catch { return false; }
         };
-        if (!validShell || !safe(record.node, record.silent) || (record.placeholder && record.placeholder.parentElement !== record.node.parentElement) ||
+        if (!validShell || !safe(record.node, record.silent, record.source !== "user") || (record.placeholder && record.placeholder.parentElement !== record.node.parentElement) ||
             (slotRecord ? !collapseOn() : semanticRecord ? record.stale || fingerprint(record.node) !== record.fingerprint : !stillMatches())) release(record);
       } else if (task.kind === "generic") {
         if (!genericTask(task)) { taskAt--; break; }
@@ -680,7 +730,7 @@
       } else if (task.kind === "native") {
         if (semanticMuted || !genericWanted || genericPaused || sensitivePage()) continue;
         for (const node of collectCards(task.scope, true)) {
-          if (records.has(node) || revealed.has(node) || !safe(node)) continue;
+          if (records.has(node) || revealed.has(node) || !safe(node, false, true)) continue;
           const data = describeCard(node);
           if (data && data.classification === "paid-placement" && data.confidence === "high") {
             hide(node, {id: `native-${++nextCandidate}`, source: "native", fingerprint: fingerprint(node)});
@@ -691,28 +741,39 @@
         if (scope !== document && !scope.isConnected) continue;
         // A task queued before a setting/rule change cannot resurrect a removed policy.
         if (!activeRules().some((r) => r.id === rule.id && r.selector === rule.selector)) continue;
-        let matches;
-        if (rule.source === "scoped" && rule.program) {
-          if (!procedural) continue;
-          const result = procedural.queryProgram(scope, rule.program, MAX_PER_RULE);
-          if (result.overflow) { overbroad.add(rule.id); continue; }
-          matches = result.matches;
-        } else {
-          let nodes;
-          try { nodes = [...(scope.querySelectorAll ? scope.querySelectorAll(rule.selector) : [])]; if (scope.nodeType === 1 && scope.matches(rule.selector)) nodes.unshift(scope); } catch { continue; }
-          if (nodes.length > MAX_PER_RULE) { overbroad.add(rule.id); continue; }
-          matches = nodes.map(node => ({node, seed: null}));
+        const reviewed = rule.source === "scoped" && generic?.reviewedSlot?.(root.location?.hostname || site, rule.selector);
+        const limit = reviewed ? MAX_REVIEWED_PER_RULE : MAX_PER_RULE;
+        if (!task.matches) {
+          if (rule.source === "scoped" && rule.program) {
+            if (!procedural) continue;
+            const result = procedural.queryProgram(scope, rule.program, MAX_PER_RULE);
+            if (result.overflow) { overbroad.add(rule.id); continue; }
+            task.matches = result.matches;
+          } else {
+            try {
+              const nodes = scope.querySelectorAll ? scope.querySelectorAll(rule.selector) : [], self = scope.nodeType === 1 && scope.matches(rule.selector);
+              if (nodes.length + Number(self) > limit) { overbroad.add(rule.id); continue; }
+              task.matches = Array.from(nodes, node => ({node, seed: null}));
+              if (self) task.matches.unshift({node: scope, seed: null});
+            } catch { continue; }
+          }
+          task.matchAt = 0; overbroad.delete(rule.id);
         }
-        overbroad.delete(rule.id);
-        for (const {node, seed} of matches) {
+        let processed = 0;
+        while (task.matchAt < task.matches.length && (!reviewed || (processed < REVIEWED_PER_TASK && (processed === 0 || Date.now() - started < 12)))) {
+          const {node, seed} = task.matches[task.matchAt++]; processed++;
           if (records.has(node) || revealed.has(node)) continue;
+          // Reviewed batches yield; an old query is not permission to hide a
+          // node whose selector or content changed in the meantime.
+          if (reviewed) { try { if (!node.isConnected || !node.matches(rule.selector)) continue; } catch { continue; } }
           const selected = seed ? {...rule, seed} : rule;
           if (rule.source === "scoped" && collapseSlot(node, selected)) continue;
           if (rule.source === "scoped" && coveredByCSS(node)) continue;
-          if (rule.source === "scoped" && generic?.reviewedSlot?.(root.location?.hostname || site, rule.selector)) continue; // reviewed reservation acquired other content
-          if (!safe(node)) { protectedHits.add(rule.id); continue; }
+          if (reviewed) continue; // reviewed reservation acquired other content
+          if (!safe(node, false, rule.source === "scoped")) { protectedHits.add(rule.id); continue; }
           hide(node, selected);
         }
+        if (task.matchAt < task.matches.length) { taskAt--; break; }
       }
     }
     observe();
@@ -914,7 +975,7 @@
       stack.push(...n.children);
     }
     const structure = {tag: node.localName, repeatedPeers: peers(node), hasLink, textLength: value.text.length, nestedCards};
-    const protectedNode = !safe(node);
+    const protectedNode = !safe(node, false, true);
     const result = semantic.classify({disclosures, structure, protected: protectedNode});
     return {
       kind: "card", disclosures: [...new Set(disclosures)].slice(0, 4).map((s) => s.slice(0, 80)),
@@ -972,7 +1033,7 @@
       const c = candidates.get(label.id);
       if (!c || c.stale || c.href !== currentHref() || Date.now() - c.at > MAX_CANDIDATE_AGE || !c.node.isConnected || fingerprint(c.node) !== c.fingerprint) { rejected.push({id: label.id, reason: "stale"}); continue; }
       if (label.category !== "paid-placement") continue;
-      if (c.data.classification === "essential-commerce" || !safe(c.node) || revealed.has(c.node)) { rejected.push({id: label.id, reason: "protected"}); continue; }
+      if (c.data.classification === "essential-commerce" || !safe(c.node, false, true) || revealed.has(c.node)) { rejected.push({id: label.id, reason: "protected"}); continue; }
       if (!records.has(c.node) && hide(c.node, {id: `model-${label.id}`, source: "model", fingerprint: c.fingerprint})) applied++;
       candidates.delete(label.id);
     }

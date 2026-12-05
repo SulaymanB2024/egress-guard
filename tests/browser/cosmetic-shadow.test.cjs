@@ -82,16 +82,17 @@ test("paid shortcuts project only an exclusive, label-proven component and reval
   sibling.remove(); mutation(p, paid.root); assert.equal(hidden(paid.host), true); assert.equal(hidden(paid.content), false);
 });
 
-test("composed navigation/forms, split essential labels, slot assignments and focused controls stay protected", async () => {
-  const p = await fixture(), d = p.doc, inNav = tile(d), inForm = tile(d), essential = tile(d), slotted = tile(d), focused = tile(d);
+test("composed navigation/forms, ARIA fallback controls, split essential labels, slot assignments and focus stay protected", async () => {
+  const p = await fixture(), d = p.doc, inNav = tile(d), inForm = tile(d), essential = tile(d), slotted = tile(d), focused = tile(d), aria = tile(d);
   const nav = el(d, "nav"), form = el(d, "form"); nav.append(inNav.host); form.append(inForm.host);
   // An essential link may be split across descendants and use an opaque URL.
   const split = el(d, "a", {href: "/opaque"}); split.append(el(d, "span", {text: "Sign "}), el(d, "span", {text: "in"})); essential.content.append(split);
   const slot = el(d, "slot"), purchase = el(d, "a", {href: "/checkout", text: "Checkout"}); slotted.host.append(purchase);
   slot.assignedNodes = () => [purchase]; purchase.assignedSlot = slot; slotted.content.append(slot);
+  const control = el(d, "div", {text: "Help"}); control.setAttribute("role", "button menuitem"); control.setAttribute("aria-label", "Get help"); aria.content.append(control);
   d.activeElement = focused.host; focused.root.activeElement = focused.link;
-  add(p, nav, form, essential.host, slotted.host, focused.host);
-  for (const t of [inNav, inForm, essential, slotted, focused]) { assert.equal(hidden(t.host), false); assert.equal(hidden(t.content), false); }
+  add(p, nav, form, essential.host, slotted.host, focused.host, aria.host);
+  for (const t of [inNav, inForm, essential, slotted, focused, aria]) { assert.equal(hidden(t.host), false); assert.equal(hidden(t.content), false); }
   d.activeElement = null; focused.root.activeElement = null; mutation(p, focused.subtitle);
   assert.equal(hidden(focused.host), true);
   d.activeElement = focused.host; focused.root.activeElement = focused.link;

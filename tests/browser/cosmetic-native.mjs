@@ -21,6 +21,7 @@ const text = [
   "site-a.test#?#.paid-card:has(> .label:has-text(/^Fixture disclosure$/))",
   "site-a.test#?#.badge:has-text(Ad label):upward(.offer):remove()",
   "site-a.test#?#.fixed-card:matches-css(position: fixed):has-text(Advertisement)",
+  "site-a.test#?#.slide-ad-wrapper:has-text(/^Advertisement$/)",
   "##.ambiguous",
 ].join("\n") + "\n";
 const source = {...FILTER_LISTS.find(s => s.id === "easylist"), name: "Synthetic cosmetic fixture", url: "fixture://cosmetic-native",
@@ -78,7 +79,7 @@ try {
   await browser.evaluate(page, "document.getElementById('label').textContent='Editorial'");
   await until(s => s.paid === true, "text mutation restores the formerly sponsored card");
   await browser.cdp("Page.navigate", {url: `http://site-b.test:${port}/`}, page);
-  await until(s => s.paid === true && s.upward === true && s.overlay === true && s.reserve === false, "procedural rules do not leak to unrelated site");
+  await until(s => s.paid === true && s.upward === true && s.overlay === true && s.reserve === false && s['repeat-blank'] === true, "procedural rules do not leak to unrelated site");
 } finally {
   await browser.close(); await removeProfile(profile);
   await new Promise(resolve => server.close(resolve)); fs.rmSync(work, {recursive: true, force: true});

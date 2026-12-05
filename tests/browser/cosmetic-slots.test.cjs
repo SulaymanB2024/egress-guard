@@ -75,13 +75,19 @@ test("shadow admission is exact to the reviewed site, component root and selecto
   assert.equal(C.shadowRule("www.msn.com", "me-stripe-tile", ".me-stripe-tile-content:has(a[href*=\"?\"] .me-stripe-title-subtitle)"), null);
 });
 
-test("repeated publisher reservations use bounded native CSS and a protected-descendant veto", () => {
+test("measured repeated reservations are scoped, bounded, empty-only and reversible", async () => {
   const css = C.cssSelectors();
-  for (const selector of ["div.slide-ad-wrapper", "section.tp-display-ad", 'div[class^="AdsSpacer-"]', "div.ad.ad--hero.should-hold-space"]) {
-    const actual = css.find(s => s.startsWith(selector));
-    assert.ok(actual.includes(":not(:has(main,article,nav,header,footer,form,"));
-  }
+  for (const selector of ["div.slide-ad-wrapper", "section.tp-display-ad", 'div[class^="AdsSpacer-"]', "div.ad.ad--hero.should-hold-space", "div.ad-slot-top", "div[data-ad-unit]"])
+    assert.ok(!css.some(s => s.startsWith(selector)), `${selector} cannot bypass runtime protection through global CSS`);
   assert.ok(!css.some(s=>s.includes("grid-layout--adrail")), "mixed editorial/ad-rail grid is not an ad slot");
+  const repeated = Array.from({length: 32}, (_, i) => `<div class="slide-ad-wrapper" id="blank-${i}" style="height:58px">Advertisement</div>`).join("");
+  const markup = repeated + '<div class="slide-ad-wrapper" id="editorial">Keep this recipe</div><div class="slide-ad-wrapper" id="media"><img src="/recipe.jpg"></div><div class="slide-ad-wrapper" id="navigation" role="navigation"><span>Account route</span></div><div class="slide-ad-wrapper" id="edit"><div contenteditable>Draft</div></div><div class="slide-ad-wrapper" id="dialog"><div role="dialog">Payment</div></div>';
+  const p = await page({host: "www.foodnetwork.com", markup}); p.t.flush();
+  for (let i = 0; i < 32; i++) assert.equal(p.hidden(`blank-${i}`), true);
+  for (const id of ["editorial", "media", "navigation", "edit", "dialog"]) assert.equal(p.hidden(id), false, id);
+  const unrelated = await page({host: "another.example", markup: repeated}); unrelated.t.flush();
+  assert.equal(unrelated.hidden("blank-0"), false);
+  await p.send({type: "restore-page"}); assert.equal(p.hidden("blank-31"), false);
 });
 
 test("imported selectors cannot hide links in navigation/header or named account, search and purchase controls", async () => {
@@ -98,4 +104,35 @@ test("a built-in CSS slot never gets a second imported-rule replacement row", as
   p.t.flush();
   assert.equal(H.walk(p.doc, n => n.localName === "egress-guard-hidden").length, 0);
   assert.ok(p.api.status().generic.on, "native CSS remains the owner of hiding this slot");
+});
+
+test("inferred reservations cannot acquire unknown components, unrelated skeletons, backgrounds or generic controls", async () => {
+  const frame = '<iframe src="https://sub.doubleclick.net/ad"></iframe>';
+  const markup = `<div id="unknown" style="height:250px"><div class="ad-spacer">${frame}<checkout-widget></checkout-widget></div></div><div id="marked" class="ad-spacer" style="height:250px">${frame}<div id="skeleton"></div></div><div id="art" style="height:250px;background-image:url(/weather-map.png)">${frame}</div><div id="generic-close" style="height:250px">${frame}<button type="button" aria-label="Close">Close</button></div><div id="ad-close" style="height:250px">${frame}<button type="button" aria-label="Close ad">Close</button></div>`;
+  const p = await page({markup}); p.t.flush();
+  for (const id of ["unknown", "marked", "art", "generic-close"]) assert.equal(p.hidden(id), false, id);
+  assert.equal(p.hidden("ad-close"), true, "explicit ad-only dismiss remains collapsible");
+});
+
+test("appearance and large sibling/text bounds fail closed without reading an unbounded label", async () => {
+  const p = await page({markup: '<div id="box" style="height:250px"><iframe src="https://sub.doubleclick.net/ad"></iframe></div>'}); p.t.flush();
+  assert.equal(p.hidden("box"), true);
+  const box = p.doc.getElementById("box"); box.style.setProperty("background-image", "url(/weather-map.png)");
+  mutate(p, box); assert.equal(p.hidden("box"), false);
+  const q = await page({markup: '<div id="huge" style="height:250px"><iframe src="https://sub.doubleclick.net/ad"></iframe>' + '<span>Advertisement</span>'.repeat(161) + '</div>'}); q.t.flush();
+  assert.equal(q.hidden("huge"), false);
+  const r = await page({markup: '<div id="text" style="height:250px"><iframe src="https://sub.doubleclick.net/ad"></iframe><span>' + ' '.repeat(2049) + 'Advertisement</span></div>'}); r.t.flush();
+  assert.equal(r.hidden("text"), false);
+});
+
+test("automatic procedural projection protects essential-link ancestors and unknown shadow content", async () => {
+  const data = compileCosmetics(['publisher.example#?#.badge:has-text(Sign in)', 'publisher.example#?#.label:has-text(Sponsored):upward(1)']);
+  const p = await page({data, markup: '<a href="/account/signin"><span class="badge" id="label">Sign in</span></a><div class="offer" id="ordinary"><span class="label">Sponsored</span></div>'});
+  const host = p.doc.createElement("div"), label = p.doc.createElement("span"); host.id = "open-host"; label.className = "label"; label.textContent = "Sponsored";
+  host.append(label); host.attachShadow({mode: "open"}).append(p.doc.createElement("form")); p.doc.body.append(host);
+  const slotted = p.doc.createElement("div"), child = p.doc.createElement("span"); child.id = "slotted-label"; child.className = "badge"; child.textContent = "Sign in";
+  slotted.append(child); slotted.attachShadow({mode: "open"}).append(p.doc.createElement("nav")); p.doc.body.append(slotted);
+  mutate(p, p.doc.body, "childList", {addedNodes: [host, slotted]});
+  assert.equal(p.hidden("label"), false); assert.equal(p.hidden("open-host"), false); assert.equal(p.hidden("ordinary"), true);
+  assert.equal(p.hidden("slotted-label"), false);
 });
