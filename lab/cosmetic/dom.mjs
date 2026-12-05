@@ -143,13 +143,20 @@ export function installProbe({selectors, programs = [], hosts, party, failures, 
     const token = s => /^[-_A-Za-z][\w-]{0,65}$/.test(s || "") && !/\d{8,}/.test(s) ? s : null;
     return [e.localName, token(e.id) ? `#${e.id}` : "", ...Array.from(e.classList).slice(0, 6).map(token).filter(Boolean).map(s => `.${s}`)].join("");
   }
+  function hasPlacementEvidence(e, sources) {
+    if (disclosureOnly(e)) return false;
+    if ([...sources].some(s => /^(?:reviewed placement |ad host resource|empty ad ancestor|anti-adblock overlay|fixed\/sticky ad)/.test(s))) return true;
+    if (/^(?:A|SPAN|SMALL|LABEL|BUTTON)$/.test(e.tagName)) return false;
+    if (sources.has("ad-slot marker")) return true;
+    if (!sources.has("paid-placement label")) return false;
+    const r = rect(e);
+    return r.width >= 80 && r.height >= 50;
+  }
   function remember(e, type, sources) {
     let key = identities.get(e);
     if (key == null) { key = ++next; identities.set(e, key); }
     const r = rect(e);
-    const placement = !disclosureOnly(e) && ([...sources].some(s => /^(?:reviewed placement |ad host resource|empty ad ancestor|anti-adblock overlay|fixed\/sticky ad)/.test(s)) ||
-      (sources.has("ad-slot marker") && !/^(?:A|SPAN|SMALL|LABEL|BUTTON)$/.test(e.tagName)) ||
-      (sources.has("paid-placement label") && r.width >= 80 && r.height >= 50 && !/^(?:A|SPAN|SMALL|LABEL|BUTTON)$/.test(e.tagName)));
+    const placement = hasPlacementEvidence(e, sources);
     const item = {type, placement, selector: signature(e), width: Math.round(r.width), height: Math.round(r.height), y: Math.round(scrollY + r.top),
       shadowHost: e.getRootNode()?.host ? signature(e.getRootNode().host) : null, evidence: [...sources].slice(0, 5)};
     // Gaps are the reservations left in the final layout, not transient skeletons
@@ -205,7 +212,8 @@ export function installProbe({selectors, programs = [], hosts, party, failures, 
     }
     // A hidden/failed ad frame may leave a visible, unlabelled outer reservation.
     for (const [e, why] of [...entries]) {
-      if (shown(e)) { const overlay = overlayAncestor(e); if (overlay) add(overlay, "fixed/sticky ad"); }
+      const identified = hasPlacementEvidence(e, why);
+      if (shown(e)) { const overlay = overlayAncestor(e); if (overlay) add(overlay, identified ? "fixed/sticky ad" : "fixed/sticky candidate"); }
       if (shown(e) && visibleContent(e)) continue;
       let branch = e, p = e.parentElement;
       for (let i = 0; p && i < 3; i++, branch = p, p = p.parentElement) {
@@ -213,7 +221,7 @@ export function installProbe({selectors, programs = [], hosts, party, failures, 
         // Do not call a general grid, carousel or feed a gap merely because an
         // ad occurs somewhere in it; all its other branches must be ad-only.
         if ([...p.children].some(c => c !== branch && !/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(c.tagName) && !entries.has(c) && !ownLabel(c))) break;
-        if (shown(p) && rect(p).height > 50 && !visibleContent(p)) add(p, "empty ad ancestor");
+        if (shown(p) && rect(p).height > 50 && !visibleContent(p)) add(p, identified ? "empty ad ancestor" : "empty candidate ancestor");
         if (shown(p) && visibleContent(p)) break;
       }
     }
@@ -227,7 +235,7 @@ export function installProbe({selectors, programs = [], hosts, party, failures, 
       if (!shown(e, viewportOnly) || disclosureOnly(e)) continue;
       const r = rect(e), content = visibleContent(e);
       if (viewportOnly && content) observedGaps.delete(identities.get(e));
-      const overlay = why.has("fixed/sticky ad") || why.has("anti-adblock overlay") || !!overlayAncestor(e);
+      const overlay = why.has("fixed/sticky ad") || why.has("fixed/sticky candidate") || why.has("anti-adblock overlay") || !!overlayAncestor(e);
       if (!content && r.height > 50) classified.set(e, {type: overlay ? "overlay" : "placeholder", why});
       else if (content || why.has("paid-placement label") || overlay) classified.set(e, {type: overlay ? "overlay" : "ad", why});
     }
@@ -239,7 +247,9 @@ export function installProbe({selectors, programs = [], hosts, party, failures, 
       }
       if (!ancestor) remember(e, type, why);
     }
-    const body = document.body, main = nodes.find(e => e.matches('main,[role="main"],article') && shown(e));
+    const body = document.body;
+    const main = (party === "msn.com" && nodes.find(e => e.matches('cp-article,.consumption-page-content-wrapper.article_content') && shown(e))) ||
+      nodes.find(e => e.matches('main,[role="main"]') && shown(e)) || nodes.find(e => e.matches('article') && shown(e) && (e.innerText || "").length > 200);
     const insideNav = e => { for(let n=e.parentElement||e.getRootNode()?.host, i=0;n&&i<64;n=n.parentElement||n.getRootNode()?.host,i++) if(n.matches('nav,[role="navigation"]')) return true; return false; };
     function controlCounts(list) {
       const count = selector => list.filter(e => e.matches(selector) && shown(e)).length;
@@ -259,6 +269,8 @@ export function installProbe({selectors, programs = [], hosts, party, failures, 
     // body.innerText alone can be zero on real component-based sites (MSN).
     // Keep its original value and add visible open-root text for comparison.
     const shadowText = openRoots.reduce((n, r) => n + [...r.children].filter(e => shown(e)).reduce((m,e)=>m+(e.innerText?.length||0),0), 0);
+    const inMain = r => { for (let n = r.host, i = 0; n && i < 64; n = n.parentElement || n.getRootNode()?.host, i++) if (n === main) return true; return false; };
+    const mainText = (main?.innerText.length || 0) + (main ? openRoots.filter(inMain).reduce((n,r)=>n+[...r.children].filter(e=>shown(e)).reduce((m,e)=>m+(e.innerText?.length||0),0),0) : 0);
     const text = body?.innerText.length || 0;
     let mid = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
     for (let i = 0; mid?.shadowRoot?.elementFromPoint && i < 8; i++) {
@@ -283,7 +295,7 @@ export function installProbe({selectors, programs = [], hosts, party, failures, 
         else if (/\b(?:sign in|log in|sign up|subscribe|donate)\b/i.test(t)) obstruction = "Account or subscription prompt";
       }
     }
-    return {text, composedText: text + shadowText, shadowText, mainText: main?.innerText.length || 0, ...controls,
+    return {text, composedText: text + shadowText, shadowText, mainText, ...controls,
       lightControls: {...lightControls, mainText: lightMain?.innerText.length || 0}, localNav, centerFrame, challenge, obstruction, y: Math.round(scrollY), height: document.scrollingElement?.scrollHeight || 0, viewport: innerHeight, scrollLocked: [body, document.documentElement].some(e => e && /^(hidden|clip)$/.test(getComputedStyle(e).overflowY))};
   }
   function summary() {

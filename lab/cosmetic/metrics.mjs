@@ -12,6 +12,7 @@ export function matchedSample(configs) {
   if (measured.every(c => c.audit.screenLimit == null)) return measured.every(qualified);
   const screenLimit = measured[0].audit.screenLimit;
   return Number.isInteger(screenLimit) && measured.every(c => c.audit.screenLimit === screenLimit && c.audit.sampleComplete) &&
+    measured.every(c => c.sameRoute !== false && c.finalHost === measured[0].finalHost) &&
     measured.slice(1).every(c => c.audit.settledPolicy?.observed && c.audit.settledPolicy.ready);
 }
 const controlKeys = ["mainText", "nav", "search", "signIn", "cart", "headings", "forms", "articles"];

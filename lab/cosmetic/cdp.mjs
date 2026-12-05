@@ -86,12 +86,14 @@ export async function openAuditSession({chrome, profile, extension, level, settl
       if (a.error || nav.errorText || !a.status || !a.ready) return {status: a.status, loadMs, refused: a.error || nav.errorText || "Document did not become interactive"};
       await sleep(settleMs);
       const pageInfo = await evaluate(page, "({href: location.href, title: document.title})");
-      const finalHost = new URL(pageInfo.href).hostname;
+      const finalURL = new URL(pageInfo.href), finalHost = finalURL.hostname;
+      const route = p => p.replace(/\/$/, "") || "/";
+      const sameRoute = route(finalURL.pathname) === route(new URL(url).pathname);
       if (!/^https?:/.test(pageInfo.href) || /just a moment|access denied|attention required|are you a robot|captcha|verify you are (a )?human|request blocked|pardon our interruption|unusual traffic/i.test(pageInfo.title))
         return {status: a.status, loadMs, finalHost, refused: "Document access or verification prompt"};
       try {
         const audit = await inspect(browser, page, a.failures, [...a.contexts.values()]);
-        return {status: a.status, loadMs, finalHost, audit};
+        return {status: a.status, loadMs, finalHost, sameRoute, audit};
       } catch (error) { return {status: a.status, loadMs, finalHost, auditError: String(error.message || error).slice(0, 200)}; }
     } finally {
       active = null;

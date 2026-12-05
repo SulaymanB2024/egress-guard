@@ -290,6 +290,7 @@ async function run() {
       const {audit} = c;
       if (!c.refused && audit?.settledTop?.challenge) c.refused = "Visible bot-verification prompt";
       if (audit?.settledTop?.obstruction || audit?.top?.obstruction) c.visualIssue = audit.settledTop.obstruction || audit.top.obstruction;
+      if (c.sameRoute === false) c.visualIssue ||= "Public URL redirected to another route";
       if (audit?.settledTop?.centerFrame?.covers && audit.settledTop.centerFrame.failed) c.visualIssue = "Failed frame covers the viewport";
     } catch (error) { c = {error: String(error.message || error).slice(0, 200)}; }
     p.configs[arm] = c;
