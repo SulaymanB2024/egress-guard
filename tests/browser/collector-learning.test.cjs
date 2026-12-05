@@ -32,12 +32,12 @@ test("query and supported small body fields need an identifier and preserve func
   assert.deepEqual(fields(`/collect?%76isitor_id=${ID}`), []);
   assert.deepEqual(fields(`/collect?visitor_id=shared`), []);
   const body = (text) => ({raw: [{bytes: new TextEncoder().encode(text).buffer}]});
-  assert.deepEqual(C.bodyFields(body(`{"visitor_id":"${ID}","csrf":"${ID}","order":"${ID}"}`)), [{name: "visitor_id", value: ID}]);
-  assert.deepEqual(C.bodyFields({formData: {visitor_id: [ID]}}), [{name: "visitor_id", value: ID}]);
-  assert.deepEqual(C.bodyFields(body(`visitor_id=${ID}&keep=true`)), [{name: "visitor_id", value: ID}]);
-  assert.deepEqual(C.bodyFields(body(`visitor_id=${ID}&visitor_id=${ID2}`)), []);
-  assert.deepEqual(C.bodyFields(body("x".repeat(5000))), []);
-  assert.deepEqual(C.bodyFields({raw: [{file: "/private/path"}]}), []);
+  assert.deepEqual(C.bodySample(body(`{"visitor_id":"${ID}","csrf":"${ID}","order":"${ID}"}`)), {fields:[{name: "visitor_id", value: ID}],exclusive:false});
+  assert.deepEqual(C.bodySample({formData: {visitor_id: [ID]}}), {fields:[{name: "visitor_id", value: ID}],exclusive:true});
+  assert.deepEqual(C.bodySample(body(`visitor_id=${ID}&keep=true`)), {fields:[{name: "visitor_id", value: ID}],exclusive:false});
+  assert.deepEqual(C.bodySample(body(`visitor_id=${ID}&visitor_id=${ID2}`)).fields, []);
+  assert.deepEqual(C.bodySample(body("x".repeat(5000))).fields, []);
+  assert.deepEqual(C.bodySample({raw: [{file: "/private/path"}]}).fields, []);
 });
 
 function match(fields, {cookie = "", storage = {}, requireTracking = false, origin = "https://news.example"} = {}) {

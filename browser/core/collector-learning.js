@@ -72,26 +72,32 @@
     return candidateFields(url.searchParams, "query").filter(({name}) => url.search.startsWith(`?${name}=`) || url.search.includes(`&${name}=`));
   }
 
-  /** Only small, textual, top-level string fields. No uploads, nested general JSON or raw bodies in saved state. */
-  function bodyFields(body) {
-    if (!body || body.error) return [];
+  /** Only small textual bodies. Whole-body blocking needs a payload made entirely
+   * of candidate identity fields, since DNR cannot preserve other form data. */
+  function bodySample(body) {
+    const empty = {fields: [], exclusive: false};
+    const sample = (pairs) => {
+      const fields = candidateFields(pairs, "body");
+      return {fields, exclusive: fields.length > 0 && fields.length === pairs.length};
+    };
+    if (!body || body.error) return empty;
     if (body.formData) {
       const pairs = Object.entries(body.formData);
-      if (pairs.length > 32 || pairs.some(([, values]) => !Array.isArray(values) || values.length !== 1 || typeof values[0] !== "string")) return [];
-      if (pairs.reduce((n, [key, values]) => n + key.length + values[0].length, 0) > MAX_BODY) return [];
-      return candidateFields(pairs.map(([key, values]) => [key, values[0]]), "body");
+      if (pairs.length > 32 || pairs.some(([, values]) => !Array.isArray(values) || values.length !== 1 || typeof values[0] !== "string")) return empty;
+      if (pairs.reduce((n, [key, values]) => n + key.length + values[0].length, 0) > MAX_BODY) return empty;
+      return sample(pairs.map(([key, values]) => [key, values[0]]));
     }
-    if (!Array.isArray(body.raw) || body.raw.length !== 1 || !body.raw[0].bytes || body.raw[0].file || body.raw[0].bytes.byteLength > MAX_BODY) return [];
+    if (!Array.isArray(body.raw) || body.raw.length !== 1 || !body.raw[0].bytes || body.raw[0].file || body.raw[0].bytes.byteLength > MAX_BODY) return empty;
     let text;
-    try { text = new TextDecoder("utf-8", {fatal: true}).decode(body.raw[0].bytes); } catch { return []; }
-    if (!text || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text)) return [];
+    try { text = new TextDecoder("utf-8", {fatal: true}).decode(body.raw[0].bytes); } catch { return empty; }
+    if (!text || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text)) return empty;
     if (text.trimStart().startsWith("{")) {
       try {
         const parsed = JSON.parse(text);
-        return parsed && !Array.isArray(parsed) && typeof parsed === "object" ? candidateFields(Object.entries(parsed), "body") : [];
-      } catch { return []; }
+        return parsed && !Array.isArray(parsed) && typeof parsed === "object" ? sample(Object.entries(parsed)) : empty;
+      } catch { return empty; }
     }
-    return /^[A-Za-z][A-Za-z0-9_.-]*=/.test(text) ? candidateFields(new URLSearchParams(text), "body") : [];
+    return /^[A-Za-z][A-Za-z0-9_.-]*=/.test(text) ? sample([...new URLSearchParams(text)]) : empty;
   }
 
   /** Runs on demand in the exact isolated document. It returns candidate indexes only. A cookie's GA client-id
@@ -162,6 +168,8 @@
       const check = routeFor({frameId: 0, documentId: "stored", method: route.method, type: route.type, initiator}, url, site);
       if (!check || check.first !== route.first || check.opaque !== route.opaque || !evidence || !Array.isArray(evidence.docs) ||
           evidence.docs.length > MAX_DOCS || evidence.docs.some((doc) => typeof doc !== "string" || !/^[a-z0-9]{1,7}$/.test(doc))) return false;
+      if (!Array.isArray(evidence.sources) || !evidence.sources.length || evidence.sources.length > MAX_SITES ||
+          evidence.sources.some((source) => hosts.normalizeHost(source) !== source || hosts.siteOf(source) !== site)) return false;
     }
     return Object.keys(entry.sites).length <= MAX_SITES;
   }
@@ -175,7 +183,7 @@
     const positive = Object.values(entry.sites).filter((e) => e.docs.length);
     return entry.route.first ? positive.some((e) => e.docs.length >= 3) : positive.length >= learner.THRESHOLD;
   }
-  function observe(state, {route, name = "", site, documentId, now = Date.now()}) {
+  function observe(state, {route, name = "", site, source = site, documentId, now = Date.now()}) {
     const subject = subjectOf(route, name), kind = name ? "collector" : "collector-body";
     let entry = state.entries[subject];
     if (!entry) {
@@ -186,15 +194,16 @@
     let evidence = entry.sites[site];
     if (!evidence) {
       if (Object.keys(entry.sites).length >= MAX_SITES) return null;
-      evidence = entry.sites[site] = {docs: []};
+      evidence = entry.sites[site] = {docs: [], sources: []};
     }
+    if (!evidence.scoped && !evidence.sources.includes(source) && evidence.sources.length < MAX_SITES) evidence.sources.push(source);
     // Browser-generated document IDs deduplicate requests and are not stored in full.
     const doc = learner.hash(documentId);
     if (!evidence.docs.includes(doc) && evidence.docs.length < MAX_DOCS) evidence.docs.push(doc);
     // The recipient's repeated evidence supports a separately shadowed decision for each publisher.
     // A previously unseen publisher never inherits a promoted rule.
     return ready(entry) ? Object.entries(entry.sites).filter(([, e]) => !e.mixed && e.docs.length)
-      .map(([where]) => ({subject: siteSubject(subject, where), kind, site: where})) : [];
+      .map(([where, e]) => { e.scoped = true; return {subject: siteSubject(subject, where), kind, site: where}; }) : [];
   }
   /** A previously correlated route also used this field or body for uncorroborated data on this publisher.
    * Keep the veto even if a later observation sends the advertising identity again. */
@@ -228,8 +237,11 @@
       const party = hosts.siteOf(new URL(route.origin).hostname);
       if (!route.first && ownParty(party)) continue;
       const exclusions = hosts.scopeExclusions(site);
+      // A same-origin observation establishes the sending host. Native DNR
+      // can scope initiator host suffixes, though it has no frame-id test.
+      const initiators = route.first ? [new URL(route.origin).hostname] : entry.sites[site].sources;
       const condition = {isUrlFilterCaseSensitive: true, resourceTypes: [route.type], requestMethods: [route.method],
-        topDomains: [site], initiatorDomains: [site], ...(exclusions.length ? {excludedTopDomains: exclusions, excludedInitiatorDomains: exclusions} : {})};
+        topDomains: [site], initiatorDomains: initiators, ...(exclusions.length ? {excludedTopDomains: exclusions, excludedInitiatorDomains: exclusions} : {})};
       const prefix = `|${route.origin}${route.path}`;
       if (kind === "collector" && decision.tier === "T1") {
         const action = {type: "redirect", redirect: {transform: {queryTransform: {removeParams: [name]}}}};
@@ -241,6 +253,6 @@
     return rules;
   }
 
-  const api = Object.freeze({KINDS, BODY_URLS, MAX_DECISIONS, safeField, safeStorageName, routeFor, queryFields, bodyFields, matchInDocument, subjectOf, siteSubject, lookup, createState, validState, observe, mixedField, prune, compile});
+  const api = Object.freeze({KINDS, BODY_URLS, MAX_DECISIONS, safeField, safeStorageName, routeFor, queryFields, bodySample, matchInDocument, subjectOf, siteSubject, lookup, createState, validState, observe, mixedField, prune, compile});
   if (node) module.exports = api; else root.EGCollectorLearning = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

@@ -14,9 +14,9 @@
       try { url = new URL(d.url); } catch { return; }
       const route = routeFor(d, url, topOf(d.tabId));
       if (!route) return;
-      const fields = api.bodyFields(d.requestBody);
+      const sample = api.bodySample(d.requestBody);
       if (pendingBodies.size >= MAX_PENDING) pendingBodies.delete(pendingBodies.keys().next().value);
-      pendingBodies.set(d.requestId, {url: d.url, documentId: d.documentId, fields, at: Date.now()});
+      pendingBodies.set(d.requestId, {url: d.url, documentId: d.documentId, ...sample, at: Date.now()});
     }
     if (C.webRequest?.onBeforeRequest) {
       C.webRequest.onBeforeRequest.addListener(beforeRequest, {urls: ["http://*/*", "https://*/*"], types: ["ping"]}, ["requestBody"]);
@@ -30,7 +30,7 @@
       return Array.from(bytes, (n) => n.toString(16).padStart(2, "0")).join("");
     };
     function noteKnownCookie(c, site) {
-      if (!isEnabled() || !site || c.httpOnly || c.partitionKey || !fp) return;
+      if (!isEnabled() || !site || c.httpOnly || c.partitionKey || c.path !== "/" || !fp) return;
       const tokens = fp.tokens(c.value);
       if (!tokens.length) return;
       const now = Date.now();
@@ -68,16 +68,16 @@
       if (!Array.isArray(matches) && !known.length) return null;
       return new Set([...(matches || []), ...known].filter((i) => Number.isInteger(i) && i >= 0 && i < fields.length));
     }
-    function record(route, name, top, documentId, party, tabId, now) {
+    function record(route, name, top, source, documentId, party, tabId, now) {
       const state = getState();
-      const decisions = api.observe(state.collectors, {route, name, site: top, documentId, now}) || [];
+      const decisions = api.observe(state.collectors, {route, name, site: top, source, documentId, now}) || [];
       for (const {subject, kind, site} of decisions) {
         const key = tiers.keyOf(kind, subject);
         if (!tiers.get(state.tiers, key)) {
           if (Object.values(state.tiers.decisions).filter((d) => api.KINDS.includes(d.kind)).length >= api.MAX_DECISIONS) continue;
           propose(kind, subject, kind === "collector-body" ? "T2" : "T1", now);
         }
-        if (site === top) fired(key, top, tabId, party, now);
+        if (site === top && api.lookup(state.collectors, subject)?.entry.sites[top].sources.includes(source)) fired(key, top, tabId, party, now);
       }
       save(false);
     }
@@ -108,7 +108,7 @@
         }
       }
       const capturedBody = body && body.url === d.url && body.documentId === d.documentId && now - body.at < 10000;
-      const bodyFields = capturedBody ? body.fields : [];
+      const bodyFields = capturedBody && body.exclusive ? body.fields : [];
       const bodySubject = api.siteSubject(api.subjectOf(route), top);
       const knownBody = capturedBody && api.lookup(getState().collectors, bodySubject);
       if (!query.length && !bodyFields.length) {
@@ -124,8 +124,12 @@
       const fields = [...query, ...bodyFields];
       probe(d, top, route, fields).then((matched) => {
         if (!matched || !isEnabled()) return;
-        for (let i = 0; i < query.length; i++) if (matched.has(i)) record(route, query[i].name, top, d.documentId, party, d.tabId, now);
-        if (bodyFields.some((_, i) => matched.has(i + query.length))) record(route, "", top, d.documentId, party, d.tabId, now);
+        const source = new URL(d.initiator).hostname;
+        for (let i = 0; i < query.length; i++) {
+          if (matched.has(i)) record(route, query[i].name, top, source, d.documentId, party, d.tabId, now);
+          else mixedField(route, top, query[i].name);
+        }
+        if (bodyFields.length && bodyFields.every((_, i) => matched.has(i + query.length))) record(route, "", top, source, d.documentId, party, d.tabId, now);
         else if (knownBody) mixedField(route, top);
       }).catch(() => {}).finally(() => { inFlight--; });
     }

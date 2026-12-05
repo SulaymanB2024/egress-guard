@@ -10,11 +10,11 @@
   const sameScope = (a, b) => b && a.site === b.site && a.origin === b.origin && sameList(a.publisher, b.publisher) &&
     sameList(a.cache, b.cache) && Array.isArray(b.documents) && a.documents.length === b.documents.length &&
     a.documents.every((doc, i) => doc.id === b.documents[i].id && doc.documentId === b.documents[i].documentId && doc.origin === b.documents[i].origin);
-  async function readWithDeadline(work) {
+  async function readWithDeadline(work, origin) {
     let timer;
     try {
       return await Promise.race([work, new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error("A site tab could not be read. Open its page, wait for it to load, and review again.")), 6000);
+        timer = setTimeout(() => reject(new Error(`A tab at ${origin} could not be read. Open its page, wait for it to load, and review again.`)), 6000);
       })]);
     } finally { clearTimeout(timer); }
   }
@@ -49,10 +49,16 @@
       const tabs = await siteTabs(site);
       if (!tabs.some((tab) => tab.id === tabId)) throw new Error("The selected site tab changed. Open the reset again.");
       const publisher = new Set(), cache = new Set(), documents = [];
-      for (const tab of tabs.sort((a, b) => a.id - b.id)) {
+      const readTab = async (tab) => {
         const tabOrigin = webOrigin(tab.url);
         if (!tabOrigin || tab.pendingUrl && tab.pendingUrl !== tab.url) throw new Error("A site tab is navigating. Wait for it to finish and review again.");
-        const frames = await readWithDeadline(C.scripting.executeScript({target: {tabId: tab.id, allFrames: true}, func: resources, world: "ISOLATED", injectImmediately: true}));
+        const frames = await readWithDeadline(C.scripting.executeScript({target: {tabId: tab.id, allFrames: true}, func: resources, world: "ISOLATED", injectImmediately: true}), tabOrigin);
+        return {tab, tabOrigin, frames};
+      };
+      tabs.sort((a, b) => a.id - b.id);
+      const rows = [];
+      for (let i = 0; i < tabs.length; i += 4) rows.push(...await Promise.all(tabs.slice(i, i + 4).map(readTab)));
+      for (const {tab, tabOrigin, frames} of rows) {
         const top = frames.find((frame) => frame.frameId === 0);
         if (!top || !top.documentId || top.result?.origin !== tabOrigin || !top.result.origins) throw new Error("Could not read the site's open documents. Review the reset again.");
         documents.push({id: tab.id, documentId: top.documentId, origin: tabOrigin});
@@ -100,8 +106,12 @@
       const ids = scope.documents.map((doc) => doc.id);
       let tabsClosed = false, siteCleared = false, cacheCleared = false;
       try {
-        const current = await Promise.all(ids.map((id) => C.tabs.get(id)));
-        if (current.some((tab, i) => !tab || tab.incognito || webOrigin(tab.url) !== scope.documents[i].origin || tab.pendingUrl && tab.pendingUrl !== tab.url)) {
+        const current = await Promise.all(ids.map(async (id) => ({
+          tab: await C.tabs.get(id),
+          frame: await C.webNavigation.getFrame({tabId: id, frameId: 0}).catch(() => null),
+        })));
+        if (current.some(({tab, frame}, i) => !tab || tab.incognito || webOrigin(tab.url) !== scope.documents[i].origin ||
+            tab.pendingUrl && tab.pendingUrl !== tab.url || frame?.documentId !== scope.documents[i].documentId)) {
           throw new Error("A reviewed tab changed. Review the reset again.");
         }
         await C.tabs.remove(ids);

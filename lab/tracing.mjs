@@ -26,7 +26,7 @@ const collector = "measurement-receiver.test";
 const unknown = "tracing-other.test", outside = "unrelated-control.test";
 const ID_COOKIE = "site_state", ID_STORE = "visitor_marker";
 const GA_ID = "1234567890.1700000000";
-const endpoints = {image: "/a/pixel", fetch: "/b/collect", beacon: "/k7/e", body: "/q4/b", mixed: "/q4/m", envelope: "/id/collect"};
+const endpoints = {image: "/a/pixel", fetch: "/b/collect", beacon: "/k7/e", body: "/q4/b", mixed: "/q4/m", mixedQuery: "/u2/m", envelope: "/id/collect"};
 const hits = [];
 let phase = "", fixture = null;
 const token = () => crypto.randomBytes(48).toString("base64url");
@@ -48,38 +48,40 @@ for(let i=0;i<keys.length;i++)localStorage.setItem(store[i],JSON.stringify({[key
 async function reports(){ for(let i=0;i<keys.length;i++) {await new Promise(resolve=>{const im=new Image();im.onload=im.onerror=resolve;im.src=${esc(receiverURL(endpoints.envelope))}+'?keep=1&'+keys[i]+'='+encodeURIComponent(values[i]);});await new Promise(r=>setTimeout(r,130));} window.done=true; }
 reports();</script>`;
   }
-  if (kind === "mixed") return `<script>localStorage.setItem('analytics_visitor',${esc(id)});navigator.sendBeacon(${esc(endpoints.mixed)},${esc(fixture.mixed ? JSON.stringify({event: "functional"}) : JSON.stringify({visitor_id: id}))});setTimeout(()=>window.done=true,150);</script>`;
+  if (kind === "mixed") return `<script>localStorage.setItem('analytics_visitor',${esc(id)});navigator.sendBeacon(${esc(endpoints.mixed)},${esc(fixture.mixed ? JSON.stringify({visitor_id:id,receipt:"functional"}) : JSON.stringify({visitor_id: id}))});setTimeout(()=>window.done=true,150);</script>`;
+  if (kind === "mixed-query") return `<script>localStorage.setItem('analytics_visitor',${esc(id)});navigator.sendBeacon(${esc(endpoints.mixedQuery+`?visitor_id=${fixture.mixed?uid():id}`)},"{}");setTimeout(()=>window.done=true,150);</script>`;
   return `<script>
 const id=${esc(id)}, wait=ms=>new Promise(r=>setTimeout(r,ms));
+const within=(promise,stage)=>Promise.race([promise,wait(5000).then(()=>{throw Error(stage+" timed out");})]);
 window.fixtureStage="storage";
 localStorage.setItem('analytics_visitor',id);
 document.cookie='_ga=GA1.1.${GA_ID};path=/;max-age=63072000;Secure';
 async function run(){
  window.fixtureStage="image";
- await new Promise(resolve=>{const im=new Image();im.onload=im.onerror=resolve;im.src=${esc(receiverURL(endpoints.image, `?visitor_id=${id}&keep=1`))};});await wait(200);
+ await within(new Promise(resolve=>{const im=new Image();im.onload=im.onerror=resolve;im.src=${esc(receiverURL(endpoints.image, `?visitor_id=${id}&keep=1`))};}),"image");await wait(200);
  window.fixtureStage="fetch";
- await fetch(${esc(receiverURL(endpoints.fetch, `?keep=1&visitor_id=${id}`))},{method:'POST',body:'functional=keep',keepalive:true,mode:'no-cors'}).catch(()=>{});await wait(200);
+ await within(fetch(${esc(receiverURL(endpoints.fetch, `?keep=1&visitor_id=${id}`))},{method:'POST',body:'functional=keep',keepalive:true,mode:'no-cors'}).catch(()=>{}),"keepalive");await wait(200);
  window.fixtureStage="beacons";
  navigator.sendBeacon('${endpoints.beacon}?d=${GA_ID}&keep=1','{}');await wait(200);
  navigator.sendBeacon('${endpoints.body}',JSON.stringify({visitor_id:id}));await wait(200);
  // Functional controls use the same identifier-like value but an ordinary resource, sign-in, checkout or adjacent endpoint.
  window.fixtureStage="controls";
- await new Promise(resolve=>{const im=new Image();im.onload=im.onerror=resolve;im.src=${esc(asset)};});
- await fetch('/checkout?state='+id,{method:'POST',body:'keep=1'});await fetch('/login?state='+id,{method:'POST',body:'keep=1'});
- await fetch('/video?visitor_id='+id);await fetch('/comments?visitor_id='+id);navigator.sendBeacon('/k7/ex?d=0987654321.1700000001','{}');
+ await within(new Promise(resolve=>{const im=new Image();im.onload=im.onerror=resolve;im.src=${esc(asset)};}),"avatar");
+ await within(fetch('/checkout?state='+id,{method:'POST',body:'keep=1'}),"checkout");await within(fetch('/login?state='+id,{method:'POST',body:'keep=1'}),"login");
+ await within(fetch('/video?visitor_id='+id),"video");await within(fetch('/comments?visitor_id='+id),"comments");navigator.sendBeacon('/k7/ex?d=0987654321.1700000001','{}');
  window.fixtureStage="complete";window.done=true;
 }run().catch(error=>{window.fixtureError=String(error);});</script>`;
 };
 const server = await startServer({certDir: path.join(scratch, "certs"), handle: async (req, res, url) => {
   if (url.pathname === "/seed") return html(res, `<script>document.cookie='${ID_COOKIE}=keep; path=/; Secure';localStorage.setItem('${ID_STORE}','keep');window.done=true;</script>`);
   if (phase === "cache" && suite.handle(req, res, url)) return;
-  if (url.pathname === "/learn" || url.pathname === "/identity" || url.pathname === "/link" || url.pathname === "/mixed") return html(res, `<!doctype html><title>Local learner control</title>${pageScripts(url.hostname, url.pathname.slice(1))}`);
+  if (["/learn","/identity","/link","/mixed","/mixed-query"].includes(url.pathname)) return html(res, `<!doctype html><title>Local learner control</title>${pageScripts(url.hostname, url.pathname.slice(1))}`);
   const body = req.method === "POST" ? await readBody(req, 4096) : "";
   if (url.pathname === "/landing") {
     hits.push({host: url.hostname, path: url.pathname, id: url.searchParams.has("ref_uid"), kept: url.searchParams.get("state") === "keep"});
     return html(res, "<script>window.done=true</script>");
   }
-  const isCollector = url.hostname === collector || [endpoints.beacon, endpoints.body, endpoints.mixed].includes(url.pathname);
+  const isCollector = url.hostname === collector || [endpoints.beacon, endpoints.body, endpoints.mixed, endpoints.mixedQuery].includes(url.pathname);
   if (isCollector || ["/avatar", "/checkout", "/login", "/video", "/comments", "/k7/ex"].includes(url.pathname)) {
     const fields = ["visitor_id", "d", "advertising_token", "euid", "ats_envelope"].filter(name => url.searchParams.has(name) || body.includes(`"${name}"`));
     hits.push({host: url.hostname, path: url.pathname, method: req.method, fields, kept: url.searchParams.get("keep") === "1", bodyPreserved: body === "functional=keep"});
@@ -121,8 +123,10 @@ async function arm(dir, level, fn) {
     }
     async function navigate(tab, url, done = "window.done === true") {
       await cdp("Target.activateTarget",{targetId:tab.targetId});
+      await evaluate(tab.sessionId,"window.done=false;window.__labDone=null;window.fixtureError=null;true").catch(()=>{});
       await cdp("Page.navigate", {url}, tab.sessionId);
-      if (!await waitFor(async () => (await evaluate(tab.sessionId, `location.hostname === ${esc(new URL(url).hostname)} && (${done})`)), 20000)) {
+      const finished=await waitFor(async () => (await evaluate(tab.sessionId, `location.hostname === ${esc(new URL(url).hostname)} && location.pathname===${esc(new URL(url).pathname)} && ((${done})||Boolean(window.fixtureError))`)), 20000);
+      if (!finished || await evaluate(tab.sessionId,"Boolean(window.fixtureError)")) {
         const observed=await evaluate(tab.sessionId,"({host:location.hostname,path:location.pathname,ready:document.readyState,visible:document.visibilityState,stage:window.fixtureStage,error:window.fixtureError})").catch(()=>null);
         console.log("Fixture readiness",observed,"receivers",hits.map(h=>[h.host,h.path,h.method,h.fields?.length]));
         assert.fail(`fixture page did not finish: ${new URL(url).pathname}`);
@@ -259,6 +263,9 @@ async function learnedCases(dir, level) {
     for(let i=0;i<4;i++){fixture={mixed:false};await learnPage(publishers[0],"mixed");}
     await waitRows("body-only mixed route did not enter shadow", s=>Object.values(s.tiers.decisions).some(d=>d.kind==="collector-body"&&d.subject.includes(endpoints.mixed)));
     fixture={mixed:true};await learnPage(publishers[0],"mixed");
+    for(let i=0;i<4;i++){fixture={mixed:false};await learnPage(publishers[0],"mixed-query");}
+    await waitRows("query mixed route did not enter shadow", s=>Object.values(s.tiers.decisions).some(d=>d.kind==="collector"&&d.subject.includes(endpoints.mixedQuery)));
+    fixture={mixed:true};await learnPage(publishers[0],"mixed-query");
     for(let i=0;i<4;i++){
       const source=publishers[i%3], destination=["landing-one.test","landing-two.test","landing-three.test","landing-four.test"][i];
       fixture={destination,id:uid()};
@@ -273,7 +280,7 @@ async function learnedCases(dir, level) {
     fixture={destination:"landing-five.test",id:uid()};await a.cdp("Page.navigate",{url:`https://${publishers[0]}/link`},page.sessionId);
     assert(await waitFor(()=>a.evaluate(page.sessionId,"location.hostname==='landing-five.test'&&window.done===true"),15000));await sleep(250);
     await a.sw("__EGBackground.learning.age(8).then(()=>__EGBackground.learning.tick())");
-    assert((await tierRows("collector")).filter(d=>!d.subject.includes(endpoints.envelope)).every(d=>d.tier==="T1"), "query decisions did not earn T1");
+    assert((await tierRows("collector")).filter(d=>!d.subject.includes(endpoints.envelope)&&!d.subject.includes(endpoints.mixedQuery)).every(d=>d.tier==="T1"), "query decisions did not earn T1");
     assert((await tierRows("collector-body")).every(d=>d.tier==="T0"), "body block promoted too early");
     assert.equal((await state()).tiers.decisions["param:ref_uid"].tier,"T1");
     hits.length=0;await learnPage(publishers[0]);checkReports(0,1);
@@ -286,6 +293,7 @@ async function learnedCases(dir, level) {
     await a.sw("__EGBackground.learning.age(8).then(()=>__EGBackground.learning.tick())");
     hits.length=0;await learnPage(publishers[0]);checkReports(0,0);
     fixture={mixed:true};hits.length=0;await learnPage(publishers[0],"mixed");assert(hits.some(h=>h.path===endpoints.mixed),"mixed-use beacon must not be blocked");
+    fixture={mixed:true};hits.length=0;await learnPage(publishers[0],"mixed-query");assert(hits.some(h=>h.path===endpoints.mixedQuery&&h.fields.includes("visitor_id")),"an uncorroborated query use must veto stripping");
     fixture={destination:"landing-final.test",id:uid()};hits.length=0;await a.cdp("Page.navigate",{url:`https://${publishers[0]}/link`},page.sessionId);
     assert(await waitFor(()=>a.evaluate(page.sessionId,"location.hostname==='landing-final.test'&&window.done===true"),15000));
     assert.deepEqual(hits.filter(h=>h.path==="/landing").map(h=>[h.id,h.kept]),[[false,true]],"native learned link rule must strip before landing");
