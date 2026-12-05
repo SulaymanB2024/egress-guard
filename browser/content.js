@@ -552,7 +552,7 @@
       }
       if (c.nodeType !== 1 || SLOT_INERT.has(c.localName)) continue;
       if (empty && (generic.adFrame(c) || generic.adClose(c))) continue;
-      // Non-navigating labels in the measured ad components only.
+      // Verified non-navigating ad labels.
       if (empty && c.localName === "a" && !c.hasAttribute("href") && !c.hasAttribute("role") && !editable(c) &&
           !c.hasAttribute("form") && !essentialLink(c) && (!c.hasAttribute("tabindex") || c.getAttribute("tabindex") === "-1")) {
         const host = treeRoot(c)?.host?.localName;
@@ -664,7 +664,7 @@
     if (info.structure === "river") {
       if (!soleRiverBranch(scope, inner)) return null;
       const host = scope.host, parent = host.parentElement;
-      const branches = parent?.localName === "div" && shadowBranches(parent);
+      const branches = parent?.localName === "div" && !openRoot(parent) && shadowBranches(parent);
       if (branches?.length === 1 && branches[0] === host) {
         const outer = accept(parent, false, true);
         if (outer) return outer;
@@ -713,6 +713,7 @@
     const target = shadowTarget(scope, inner, rule, info);
     if (!target) { protectedHits.add(rule.id); return; }
     const {node, dependencies} = target;
+    if (records.has(node) || revealed.has(node)) return;
     const parents = shadowParents(node), seen = new Set();
     while (parents.length) {
       const p = parents.pop();
@@ -834,7 +835,7 @@
     // Checking records is bounded and separate from finding new matches. Workload never restores them en masse.
     for (const record of records.values()) {
       const rule = live.get(record.ruleId) || (indexedOn() ? indexed.rules.get(record.ruleId) : null);
-      // Pinned clean records need no unrelated-feed revalidation.
+      // Skip clean pinned records.
       if (record.shadow?.dependencies.size && !record.shadow.dirty && rule && record.node.isConnected && record.parent === record.node.parentNode && ownsDisplay(record)) continue;
       tasks.push({kind: "record", record, rule});
     }

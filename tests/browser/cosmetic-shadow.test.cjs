@@ -279,6 +279,10 @@ test("the exclusive paid river's reserved parent collapses and restores before e
   const p=await fixture(), d=p.doc, paid=river(d), outer=el(d,"div");
   outer.style.setProperty("min-height","373px"); outer.append(paid.host); add(p,outer);
   assert.equal(hidden(outer),true); assert.equal(hidden(paid.host),false);
+  paid.heading.className="heading c4 fixture";mutation(p,paid.heading,"attributes",{attributeName:"class"});assert.equal(hidden(outer),true);
   const story=el(d,"h2",{text:"More stories"});outer.append(story);mutation(p,outer,"childList",{addedNodes:[story]});
   assert.equal(hidden(outer),false);assert.equal(hidden(paid.host),true);assert.equal(hidden(story),false);
+  const mixed=attach(d,"div"), another=river(d), editorial=el(d,"h2",{text:"Editorial sibling"}), slot=el(d,"slot");
+  mixed.host.append(another.host);mixed.root.append(slot,editorial);slot.assignedNodes=()=>[another.host];another.host.assignedSlot=slot;add(p,mixed.host);
+  assert.equal(hidden(mixed.host),false);assert.equal(hidden(editorial),false);
 });
