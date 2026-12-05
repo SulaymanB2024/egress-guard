@@ -24,7 +24,7 @@ function fake({failCache = false} = {}) {
     calls.push(["close", [...ids]]); for (let i=tabs.length-1;i>=0;i--)if(ids.includes(tabs[i].id))tabs.splice(i,1);
   },onRemoved:{addListener(){}}}, scripting:{executeScript:async ({target}) => frameData.get(target.tabId) || []}, storage:{session:{
     get:async key=>({[key]:saved[key]}), set:async value=>Object.assign(saved,JSON.parse(JSON.stringify(value))), remove:async key=>delete saved[key],
-  }}, browsingData:{remove:async (scope, types)=>{
+  }}, webNavigation:{getFrame:async ({tabId})=>frameData.get(tabId)?.find(x=>x.frameId===0)}, browsingData:{remove:async (scope, types)=>{
     calls.push(["remove",JSON.parse(JSON.stringify(scope)),JSON.parse(JSON.stringify(types))]);if(types.cache&&failCache)throw new Error("cache unavailable");
   }}};
   const ctx = vm.createContext({URL, crypto:{randomUUID}, chrome, console, setTimeout,clearTimeout});vm.runInContext(code,ctx);
