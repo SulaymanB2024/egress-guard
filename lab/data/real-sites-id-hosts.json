@@ -90,7 +90,9 @@
     {"party": "theplatform.com", "verdict": "leave", "serves": "the site's own company", "on": ["nbcdfw.com"], "carried": "query formats", "reason": "Comcast's own video platform, playing NBC's station video."},
     {"party": "foxtv.com", "verdict": "leave", "serves": "the site's own company", "on": ["fox4news.com", "foxsports.com"], "carried": "query tl", "reason": "Fox's own image server."},
     {"party": "liveperson.net", "verdict": "leave", "serves": "site chat", "paths": ["^/api/js/"], "carried": "query vid, sid, identities", "reason": "The support chat the site offers."},
-    {"party": "zappos.app", "verdict": "leave", "serves": "the site's own company", "on": ["zappos.com"], "carried": "query sessionId", "reason": "Zappos' own application domain."}
+    {"party": "zappos.app", "verdict": "leave", "serves": "the site's own company", "on": ["zappos.com"], "carried": "query sessionId", "reason": "Zappos' own application domain."},
+    {"party": "video.fox", "verdict": "leave", "serves": "the site's own company", "on": ["foxsports.com"], "paths": ["^/mcvbs"], "carried": "POST body: device and stream ids", "reason": "Fox's own video service starting a live stream session."},
+    {"party": "syndigo.com", "verdict": "block", "receives": false, "carried": "query u, visitid", "reason": "Product content a shop fetches carries the shopper's id. Rule: embed-params cuts it; the content still loads."}
   ],
   "notes": [
       "prod.idgraph.dt.fox (Fox's identity graph, called by foxnews.com) posts an id, but its preflight answered 403 so nothing arrived. It is Fox's own domain.",
