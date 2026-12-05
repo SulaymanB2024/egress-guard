@@ -21,6 +21,7 @@
   const isNode = typeof module !== "undefined" && module.exports;
   const learner = isNode ? require("./learner.js") : root.EGLearner;
   const params = isNode ? require("./params.js") : root.EGParams;
+  const hosts = isNode ? require("./hosts.js") : root.EGHosts;
 
   const THRESHOLD = 3;
   const MAX_NAMES = 400, MAX_SITES = 12, MAX_VALUES = 32, MAX_VALUE_SITES = 4, MAX_PER_URL = 16, MAX_RULE_NAMES = 200;
@@ -127,9 +128,16 @@
       if (!eligibleName(name) || !learner.identifies(value, name, "query")) continue;
       const n = entry(state, name, now);
       if (n.undone) continue;
+      const sources = Array.isArray(n.sources) ? n.sources : (n.sources = []);
+      if (!sources.includes(from) && sources.length < MAX_SITES) sources.push(from);
       mark(n, to, "stored-id", now);
       const hit = check(state, name, n, now);
-      if (hit) learnedNow.push(hit);
+      if (hit) {
+        // Cookie corroboration describes an outward flow from these particular
+        // publishers. Preserve other source sites and internal navigation.
+        n.sourceScope = [...sources].sort();
+        learnedNow.push(hit);
+      }
     }
     return learnedNow;
   }
@@ -167,23 +175,28 @@
    * clean address. Sites where a decoration was lifted after breakage keep it (excludedRequestDomains).
    * enforced: [{subject (name), off: [sites]}].
    */
-  function compile(enforced, {firstId, priority, globalNames = params ? params.GLOBAL.filter((n) => !params.KEPT.includes(n)) : [],
+  function compile(enforced, {firstId, priority, state = null, globalNames = params ? params.GLOBAL.filter((n) => !params.KEPT.includes(n)) : [],
     excludedHosts = params ? params.EXCLUDED_HOSTS : []}) {
     if (!Number.isSafeInteger(firstId) || !Number.isSafeInteger(priority)) throw new Error("decoration rules need an id and a priority");
-    const chosen = enforced.filter((e) => eligibleName(e.subject)).slice(0, MAX_RULE_NAMES);
+    const chosen = enforced.filter((e) => eligibleName(e.subject)).slice(0, MAX_RULE_NAMES).map((e) => {
+      const stored = state?.names[e.subject]?.sourceScope;
+      return {...e, sourceScope: Array.isArray(stored) ? stored.filter((site) => hosts && hosts.siteOf(site) === site && hosts.canScopeSite(site)).slice(0, MAX_SITES) : null};
+    }).filter((e) => e.sourceScope === null || e.sourceScope.length);
     if (!chosen.length) return [];
     // A name lifted on some site is removed only by its own rules, which skip that site; every other rule removes the
     // global names and the names that are lifted nowhere.
-    const common = chosen.filter((e) => !(e.off || []).length).map((e) => e.subject);
+    const common = chosen.filter((e) => !(e.off || []).length && e.sourceScope === null).map((e) => e.subject);
     const actionFor = (name) => ({type: "redirect", redirect: {transform: {queryTransform: {removeParams: [...new Set([...globalNames, ...common, name])]}}}});
     const rules = [];
     let id = firstId;
-    for (const {subject, off = []} of chosen) {
+    for (const {subject, off = [], sourceScope} of chosen) {
       const action = actionFor(subject);
       const excludedRequestDomains = [...new Set([...excludedHosts, ...off])].sort();
+      const sourceExclusions = sourceScope ? [...new Set(sourceScope.flatMap(hosts.scopeExclusions))].sort() : [];
       for (const sep of ["?", "&"]) {
         rules.push({id: id++, priority, action, condition: {urlFilter: `${sep}${subject}=`, isUrlFilterCaseSensitive: true,
-          resourceTypes: ["main_frame"], requestMethods: ["get"], ...(excludedRequestDomains.length ? {excludedRequestDomains} : {})}});
+          resourceTypes: ["main_frame"], requestMethods: ["get"], ...(excludedRequestDomains.length ? {excludedRequestDomains} : {}),
+          ...(sourceScope ? {domainType: "thirdParty", initiatorDomains: sourceScope, ...(sourceExclusions.length ? {excludedInitiatorDomains: sourceExclusions} : {})} : {})}});
       }
     }
     return rules;

@@ -348,7 +348,7 @@
       if (state.off) return [];
       if (!tiersApi || !learn.learning) return learnerApi.compile(state, {firstId: LEARNED_BASE, priority: dnr.PRIORITY.learned});
       const rules = learnerApi.compile(state, {firstId: LEARNED_BASE, priority: dnr.PRIORITY.learned, enforced: tiersApi.enforced(learn.learning.tiers, "party")});
-      if (decoApi) rules.push(...decoApi.compile(tiersApi.enforced(learn.learning.tiers, "param"), {firstId: DECORATION_BASE, priority: dnr.PRIORITY.params}));
+      if (decoApi) rules.push(...decoApi.compile(tiersApi.enforced(learn.learning.tiers, "param"), {firstId: DECORATION_BASE, priority: dnr.PRIORITY.params, state: learn.learning.decorations}));
       if (collectorApi && learn.learning.collectors) {
         const modes = effectiveModes();
         rules.push(...collectorApi.compile(learn.learning.collectors,

@@ -275,6 +275,11 @@ async function learnedCases(dir, level) {
     fixture={destination:"landing-final.test",id:uid()};hits.length=0;await a.cdp("Page.navigate",{url:`https://${publishers[0]}/link`},page.sessionId);
     assert(await waitFor(()=>a.evaluate(page.sessionId,"location.hostname==='landing-final.test'&&window.done===true"),15000));
     assert.deepEqual(hits.filter(h=>h.path==="/landing").map(h=>[h.id,h.kept]),[[false,true]],"native learned link rule must strip before landing");
+    for (const [source,destination] of [[unknown,"landing-other.test"],[publishers[0],publishers[0]]]) {
+      fixture={destination,id:uid()};hits.length=0;await a.cdp("Page.navigate",{url:`https://${source}/link`},page.sessionId);
+      assert(await waitFor(()=>a.evaluate(page.sessionId,`location.hostname===${esc(destination)}&&window.done===true`),15000));
+      assert.deepEqual(hits.filter(h=>h.path==="/landing").map(h=>[h.id,h.kept]),[[true,true]],"unobserved sources and same-site links must keep their ordinary fields");
+    }
     await learnPage(publishers[0]);
     await a.stopWorker();hits.length=0;
     await a.evaluate(page.sessionId,`new Promise(resolve=>{const im=new Image();im.onload=im.onerror=resolve;im.src=${esc(receiverURL(endpoints.image))}+'?keep=1&visitor_id='+localStorage.getItem('analytics_visitor')})`);
