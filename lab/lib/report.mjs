@@ -152,14 +152,18 @@ function surfaceTable(C, names) {
 const siteName = (url) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; } };
 const list = (items) => items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items.join("");
 const num = (n) => Number(n || 0).toLocaleString("en-US");
-const VERDICT = {block: "blocked from now", strip: "stripped from now", leave: "left on purpose"};
+const VERDICT = {block: "blocked from now", strip: "stripped from now", leave: "left on purpose", cannot: "cannot be stopped without breaking the page"};
 
 export function realSection(record, reviews = {}) {
   if (!record) return `<h2>On real sites</h2><p class="quiet">No real-site run yet: run <code>node lab/run.mjs --real-sites</code>.</p>`;
   const r = realSummary(record, {reviews}), c = r.totals.chrome, s = r.totals.standard;
   const row = (label, k, note = "", head = false) => `<tr${head ? ' class="lead"' : ""}><th>${esc(label)}${note ? `<small class="ci">${esc(note)}</small>` : ""}</th><td class="n">${num(c[k])}</td><td class="n">${num(s[k])}</td></tr>`;
   const group = (label) => `<tr class="cat"><th colspan="3">${esc(label)}</th></tr>`;
-  const summary = `<div class="scroll"><table class="real"><thead><tr><th>Across ${r.sites} home pages</th><th class="n">Chrome</th><th class="n">Standard</th></tr></thead><tbody>`
+  const pages = r.journey ? "visits" : "home pages";
+  const summary = `<div class="scroll"><table class="real"><thead><tr><th>Across ${r.sites} ${pages}</th><th class="n">Chrome</th><th class="n">Standard</th></tr></thead><tbody>`
+    + group("Third parties that received an identifier")
+    + row("Trackers", "idTrackers", "registrable domains, each counted once", true)
+    + row("Functional services", "idFunctional", "named below with what each does")
     + group("Third-party requests")
     + row("Attempted by the browser", "attempted")
     + row("Blocked by the extension", "extension")
@@ -168,9 +172,8 @@ export function realSection(record, reviews = {}) {
     + group("Requests carrying an identifier")
     + row("Attempted by the browser", "id", "an ID-like value in the address or body, or an identifying cookie")
     + row("Blocked by the extension", "idExtension")
-    + row("Stopped by this Mac's DNS or proxy filter", "idNetwork", "not the extension")
+    + row("Stopped only by this Mac's DNS or proxy filter", "idNetwork", "the extension let these go")
     + row("Reached a server", "idReached", "", true)
-    + row("Third parties that received one", "idParties", "registrable domains, each counted once", true)
     + row("Hosts that received one, summed over sites", "idHosts")
     + group("Ad and tracker hosts on the reference list, summed over sites")
     + row("Contacted", "listedHosts")
@@ -184,11 +187,17 @@ export function realSection(record, reviews = {}) {
     + row("Reference malware hosts reached", "malwareReached")
     + `</tbody></table></div>`;
   const pair = (x, k) => `<td class="n pair"><span>${num(x.chrome[k])} →</span> <b>${num(x.standard[k])}</b></td>`;
-  const sites = r.rows.map((x) => `<tr><th>${esc(siteName(x.url))}<small class="ci">${esc(x.category)}</small></th>${pair(x, "reached")}${pair(x, "idReached")}${pair(x, "idParties")}${pair(x, "listedReached")}</tr>`).join("");
-  const receivers = r.receivers.length ? `<div class="scroll"><table class="real who"><thead><tr><th>Party</th><th class="n">Sites</th><th class="n">Requests</th><th>Request and identifier</th><th>Review</th></tr></thead><tbody>${r.receivers.map((p) =>
-    `<tr><th>${esc(p.party)}<small class="ci">${p.listed ? "on the reference list" : esc(p.sites.slice(0, 3).map(siteName).join(", "))}</small></th><td class="n">${p.sites.length}</td><td class="n">${num(p.idReached)}</td>`
-    + `<td class="req">${(p.requests.length ? p.requests : p.names).map((q) => `<code>${esc(q)}</code>`).join("<br>") || "not recorded"}</td>`
-    + `<td class="why">${p.verdict ? `<b>${esc(VERDICT[p.verdict] || p.verdict)}</b> ${esc(p.reason || "")}` : '<span class="quiet">not reviewed</span>'}</td></tr>`).join("")}</tbody></table></div>` : `<p class="quiet">None.</p>`;
+  const sites = r.rows.map((x) => `<tr><th>${esc(siteName(x.url))}<small class="ci">${esc(x.category)}</small></th>${pair(x, "idTrackers")}${pair(x, "idReached")}${pair(x, "reached")}${pair(x, "listedReached")}</tr>`).join("");
+  const requests = (p) => (p.requests.length ? p.requests : p.names).map((q) => `<code>${esc(q)}</code>`).join("<br>") || "not recorded";
+  const who = (p) => `<th>${esc(p.party)}<small class="ci">${p.listed ? "on the reference list" : esc(p.sites.slice(0, 3).map(siteName).join(", "))}</small></th>`;
+  const review = (p) => p.verdict ? `<b>${esc(VERDICT[p.verdict] || p.verdict)}</b> ${esc(p.reason || "")}` : '<span class="quiet">not reviewed</span>';
+  const table = (list, heads, cells) => `<div class="scroll"><table class="real who"><thead><tr>${heads}</tr></thead><tbody>${list.map((p) => `<tr>${cells(p)}</tr>`).join("")}</tbody></table></div>`;
+  const trackers = r.receivers.filter((p) => p.tracker && p.verdict !== "cannot"), stuck = r.receivers.filter((p) => p.tracker && p.verdict === "cannot"), useful = r.receivers.filter((p) => !p.tracker);
+  const heads = (last) => `<th>Party</th><th class="n">Sites</th><th class="n">Requests</th><th>Request and identifier</th><th>${last}</th>`;
+  const counts = (p) => `<td class="n">${p.sites.length}</td><td class="n">${num(p.idSent)}${p.idLate ? `<small class="ci">${num(p.idLate)} delivered, then blocked</small>` : ""}</td><td class="req">${requests(p)}</td>`;
+  const tracking = trackers.length ? table(trackers, heads("Review"), (p) => `${who(p)}${counts(p)}<td class="why">${review(p)}</td>`) : `<p><b>None.</b></p>`;
+  const cannot = stuck.length ? `<h3>Trackers that cannot be stopped without breaking a page</h3>${table(stuck, heads("Why"), (p) => `${who(p)}${counts(p)}<td class="why">${esc(p.reason || "")}</td>`)}` : "";
+  const functional = useful.length ? table(useful, heads("What it does, and why it stays"), (p) => `${who(p)}${counts(p)}<td class="why"><b>${esc(p.serves)}</b> ${esc(p.reason || "")}</td>`) : `<p class="quiet">None.</p>`;
   const unlisted = r.unlisted.length ? `<div class="scroll"><table class="real"><thead><tr><th>Party</th><th class="n">Sites</th><th class="n">Requests</th><th>Identifier in</th><th>Reference list</th></tr></thead><tbody>${r.unlisted.map((p) =>
     `<tr><th>${esc(p.party)}</th><td class="n">${p.sites}</td><td class="n">${p.idReached}</td><td>${esc(p.names?.length ? p.names.join(", ") : "not recorded")}</td><td>${p.reference ? "listed" : "not listed"}</td></tr>`).join("")}</tbody></table></div>` : `<p class="quiet">None on two or more sites.</p>`;
   const listed = r.listedReached.length ? `<p>${esc(list(r.listedReached.map((h) => `${h.host} (${h.sites} ${h.sites === 1 ? "site" : "sites"})`)))}${r.listedReachedHosts > r.listedReached.length ? `, and ${r.listedReachedHosts - r.listedReached.length} more` : ""}.</p>` : `<p class="quiet">None.</p>`;
@@ -197,26 +206,34 @@ export function realSection(record, reviews = {}) {
   for (const l of r.loops) { const k = `${l.url} ${l.host}`; if (!loopGroups.has(k)) loopGroups.set(k, []); loopGroups.get(k).push(l); }
   const loops = loopGroups.size ? `<h3>Retry loops</h3><p>${esc(list([...loopGroups.values()].map((g) => `${siteName(g[0].url)} asked for ${g[0].host} ${list(g.map((l) =>
     `${l.attempts.toLocaleString("en-US")} times in ${l.config === "standard" ? "Standard" : "Chrome"}${stopper(l) ? ` (each stopped by ${stopper(l)})` : ""}`))}`)))}. A blocked address a page keeps asking for costs CPU and battery even when nothing gets through; it also raises the attempted count.</p>` : "";
-  const refused = r.refused.length ? `<p class="quiet">Left out, because a configuration did not load the page: ${esc(list(r.refused.map((x) => `${siteName(x.url)} (${x.why})`)))}.</p>` : "";
+  const causes = new Map();
+  for (const x of r.refused) { const k = x.cause || ""; causes.set(k, [...(causes.get(k) || []), x]); }
+  const refused = r.refused.length ? `<h3>Not measured: ${plural(r.refused.length, "site")} that did not load in every configuration</h3>${[...causes].map(([cause, xs]) =>
+    `<p class="quiet">${cause ? `${esc(cause[0].toUpperCase() + cause.slice(1))}: ${esc(list(xs.map((x) => siteName(x.url))))}.` : `${esc(list(xs.map((x) => `${siteName(x.url)} (${x.why})`)))}.`}</p>`).join("")}` : "";
   const lists = Object.values(r.lists).map((l) => `${l.file} (${l.date})`).join(" and ");
+  const loaded = r.journey
+    ? `${r.of < r.sample ? `The first ${r.of} of ${r.sample} sites` : `Each of ${r.of} sites`} from a sample dated ${esc(r.date)} ${r.of < r.sample ? "were" : "was"} visited on ${esc(r.started.slice(0, 10))} once in plain Chrome and once in Standard, each in a fresh headless profile${r.stopped ? ` (the run stopped there: ${esc(r.stopped)})` : ""}: the home page scrolled to the bottom, two inner pages scrolled the same way, then the home page again. ${r.sites} loaded in both.`
+    : `${r.of < r.sample ? `The first ${r.of} of ${r.sample} home pages` : `Each of ${r.of} home pages`} from a fixed sample dated ${esc(r.date)} ${r.of < r.sample ? "were" : "was"} loaded on ${esc(r.started.slice(0, 10))} once in plain Chrome and once in Standard, each in a fresh headless profile${r.stopped ? ` (the run stopped there: ${esc(r.stopped)})` : ""}; ${r.sites} loaded in both.`;
+  const waited = r.journey ? "each page waited until the network went quiet, at most 12 s" : `from navigation until ${Math.round(r.settleMs / 1000)} s after the load event, with no scrolls`;
   return `<h2>On real sites: what reaches third parties, Chrome against Standard</h2>
-<p>${r.of < r.sample ? `The first ${r.of} of ${r.sample} home pages` : `Each of ${r.of} home pages`} from a fixed sample dated ${esc(r.date)} ${r.of < r.sample ? "were" : "was"} loaded on ${esc(r.started.slice(0, 10))} once in plain Chrome and once in Standard, each in a fresh headless profile${r.stopped ? ` (the run stopped there: ${esc(r.stopped)})` : ""}; ${r.sites} loaded in both. This Mac's own DNS filter and proxy stay in front of Chrome in both, so what they stop is counted on its own lines, never as the extension's work.</p>${summary}
-<h3>Per site, most identifier requests first</h3><p class="quiet">Chrome → Standard. Third-party requests that reached a server, those carrying an identifier, third parties that received one, and reference ad and tracker hosts reached.</p>
-<div class="scroll"><table class="real sites"><thead><tr><th>Site</th><th class="n">Requests</th><th class="n">With an ID</th><th class="n">ID parties</th><th class="n">Ad hosts</th></tr></thead><tbody>${sites}</tbody></table></div>
-<h3>Every third party that still receives an identifier with Standard on</h3><p class="quiet">The request type, its path (variable parts starred) and the names of the query parameters, cookies and body keys that carried the identifier; never their values. Review: <code>lab/data/real-sites-id-hosts.json</code>.</p>${receivers}
+<p>${loaded} This Mac's own DNS filter and proxy stay in front of Chrome in both, so what they stop is counted on its own lines, never as the extension's work: a party only they stopped still counts as receiving what the extension let go.</p>${summary}
+<h3>Trackers that still receive an identifier with Standard on</h3><p class="quiet">Every third party the extension let an identifier go to that is not one of the functional services below. The request type, its path (variable parts starred) and the names of the query parameters, cookies and body keys that carried the identifier; never their values.</p>${tracking}${cannot}
+<h3>Functional services that still receive an identifier</h3><p class="quiet">Without these a visitor loses something: the check that they are not a bot, signing in, paying, the consent choice, the paywall, the site's own company, a signed video, a map. Review: <code>lab/data/real-sites-id-hosts.json</code>.</p>${functional}
+<h3>Per site, most trackers first</h3><p class="quiet">Chrome → Standard. Trackers that received an identifier, requests carrying one that reached a server, third-party requests that reached a server, and reference ad and tracker hosts reached.</p>
+<div class="scroll"><table class="real sites"><thead><tr><th>Site</th><th class="n">Trackers</th><th class="n">With an ID</th><th class="n">Requests</th><th class="n">Ad hosts</th></tr></thead><tbody>${sites}</tbody></table></div>
 <h3>Learner candidates</h3><p class="quiet">Parties the extension blocked nothing from on any site that received identifiers on two or more. Bot checks, payments, sign-in and consent services, which the learner never learns, are left out.</p>${unlisted}
 <h3>Reference ad and tracker hosts Standard still let through</h3>${listed}${loops}${refused}
-<p class="quiet">Recorded: every request the page, its frames and its workers attempted, from navigation until ${Math.round(r.settleMs / 1000)} s after the load event, with no clicks, scrolls or consent choices (Standard answers consent banners by itself; Chrome does not). Chrome ran headless as itself, so a site that refuses headless browsers is left out rather than worked around. Identifiers are judged by the extension's own tests on the address, the Cookie header and JSON or form request bodies up to 64 KB; compressed or encoded bodies are not read. Reference lists: ${esc(lists || "not found on this machine")}, independent of the extension's own lists.</p>`;
+<p class="quiet">Recorded: every request the page, its frames and its workers attempted; ${waited}; no clicks or consent choices (Standard answers consent banners by itself; Chrome does not). Chrome ran headless as itself, so a site that refuses headless browsers is left out rather than worked around. Identifiers are judged by the extension's own tests on the address, the Cookie header and JSON or form request bodies up to 64 KB, leaving out values every visitor sends alike (font and feature lists, file hashes, page titles, callback names, image sizes, browser names); compressed or encoded bodies are not read. A request the extension blocked only once the response arrived had already reached its server and counts as received. Third parties are other registrable domains; a tracker served from the site's own domain is not counted here. Reference lists: ${esc(lists || "not found on this machine")}, independent of the extension's own lists.</p>`;
 }
 
-/** The report's lead when there is a real-site run: its totals, Chrome against Standard. */
-export function realLead(record) {
+/** The report's lead when there is a real-site run: trackers that received an identifier, Chrome against Standard. */
+export function realLead(record, reviews = {}) {
   if (!record) return null;
-  const r = realSummary(record), c = r.totals.chrome, s = r.totals.standard;
+  const r = realSummary(record, {reviews}), c = r.totals.chrome, s = r.totals.standard;
   if (!r.sites) return null;
   const fig = (label, k, key = false) => `<div class="fig-n${key ? " key" : ""}"><b>${num(s[k])}</b><span>${esc(label)}</span><small>Chrome: ${num(c[k])}</small></div>`;
-  return {title: `On ${r.sites} real sites, Standard lets an identifier reach ${num(s.idParties)} third ${s.idParties === 1 ? "party" : "parties"}; plain Chrome, ${num(c.idParties)}`,
-    figures: fig("third parties that received an identifier", "idParties", true) + fig("requests that carried one to a third party", "idReached")
+  return {title: `On ${r.sites} real sites, Standard lets ${plural(s.idTrackers, "tracker")} receive an identifier; plain Chrome, ${num(c.idTrackers)}`,
+    figures: fig("trackers that received an identifier", "idTrackers", true) + fig("functional services that received one (sign-in, bot checks, payment and the like)", "idFunctional")
       + fig("third-party requests that reached a server", "reached") + fig("listed ad and tracker hosts reached", "listedReached")};
 }
 
@@ -321,9 +338,9 @@ export function renderReport(summary, changes = [], findings = [], since = null,
   if (!names.length) return `<!DOCTYPE html><meta charset="utf-8"><title>Tracking lab report</title><p>No configuration completed: ${esc(failed.map((n) => `${n}: ${C[n].error}`).join("; "))}</p>`;
   const base = names.includes("chrome") ? "chrome" : names[0];
   const main = names.includes("standard") ? "standard" : names.find((n) => n !== base) || base;
-  const suite = headline(C, base, main), lead = realLead(real);
+  const suite = headline(C, base, main), lead = realLead(real, reviews);
   const title = lead ? lead.title : suite.title;
-  const lede = lead ? `${real.sites.length} home pages from a fixed sample, loaded once in plain Chrome and once in Standard on ${real.started.slice(0, 10)}. The lab's own tracking suite and fingerprint cards follow.` : suite.lede;
+  const lede = lead ? `${real.journey ? `${real.sites.length} real sites, each visited (home page, two inner pages, then the home page again)` : `${real.sites.length} home pages from a fixed sample, loaded`} once in plain Chrome and once in Standard on ${real.started.slice(0, 10)}. A third party counts as a tracker unless a visitor would lose something without it. The number covers other companies' servers only: it does not include analytics a site sends to its own domain, what a server passes on afterwards, fingerprinting, or ads shown on screen. The lab's own tracking suite and fingerprint cards follow.` : suite.lede;
   const sources = Object.entries(entropySources()).map(([k, s]) => `<li><b>${esc(k)}</b>: ${esc(s.cite)}. ${esc(s.population)}; ${esc(s.table)}. <a href="${esc(s.url)}">${esc(s.url)}</a></li>`).join("");
   const when = summary.started.slice(0, 16).replace("T", " ");
   const commit = `${summary.source.commit.slice(0, 7)}${summary.source.dirty ? " with uncommitted changes" : ""}`;

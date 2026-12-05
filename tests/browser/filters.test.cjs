@@ -289,6 +289,145 @@ test("ad-block recovery: Admiral is stopped by its server on any domain it rotat
   assert.equal(outcome([...rules, ...relaxed], {url: "https://almostunited.com/x", initiator: "weather.example", type: "script", frame: {url: "https://weather.example/", type: "main_frame"}}), "allow", "Relaxed lifts it");
 });
 
+test("measurement: embedded players and bystander sites stop reporting; the services opened directly are left alone", () => {
+  const rules = dnr.compileHand("measurement");
+  const hit = (url, top, type = "xmlhttprequest", initiator = new URL(url).hostname) => outcome(rules, {url, top, initiator, type}) === "block";
+  // A player's frame on another site: first party to itself, so the rule goes by the page at the top.
+  assert.ok(hit("https://www.youtube.com/youtubei/v1/log_event?alt=json", "news.example"));
+  assert.ok(hit("https://www.youtube.com/api/stats/qoe?cpn=x&docid=y", "news.example"));
+  assert.ok(hit("https://gue1-spclient.spotify.com/gabo-receiver-service/public/v3/events", "news.example"));
+  assert.ok(!hit("https://www.youtube.com/youtubei/v1/log_event?alt=json", "youtube.com"));
+  assert.ok(!hit("https://gue1-spclient.spotify.com/gabo-receiver-service/public/v3/events", "spotify.com"));
+  for (const url of ["https://www.youtube.com/youtubei/v1/player", "https://www.youtube.com/youtubei/v1/next", "https://gue1-spclient.spotify.com/metadata/4/episode/x"])
+    assert.ok(!hit(url, "news.example"), `${url} is what playback needs`);
+  assert.ok(hit("https://firebaseinstallations.googleapis.com/v1/projects/w/installations", "weather.example", "xmlhttprequest", "weather.example"));
+  assert.ok(hit("https://firebaseremoteconfig.googleapis.com/v1/projects/w/namespaces/firebase:fetch", "weather.example", "xmlhttprequest", "weather.example"));
+  assert.ok(!hit("https://firebaseinstallations.googleapis.com/v1/projects/w/installations", "app.web.app", "xmlhttprequest", "app.web.app"));
+  assert.ok(!hit("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword", "weather.example", "xmlhttprequest", "weather.example"), "Firebase sign-in is not touched");
+  assert.ok(hit("https://www.surveywriter.net/in/survey/a/b", "med.example", "script", "med.example"));
+  assert.ok(!hit("https://www.surveywriter.net/in/survey/a/b", "surveywriter.net", "sub_frame"), "a survey opened on its own site works");
+  assert.ok(hit("https://api.surveysparrow.com/api/internal/spotcheck/widget/x/properties", "sports.example", "xmlhttprequest", "sports.example"));
+  assert.ok(!hit("https://forms.surveysparrow.com/s/form", "sports.example", "sub_frame", "sports.example"), "a form a site embeds stays");
+  assert.ok(hit("https://featureassets.org/v1/initialize?k=client-x", "design.example", "xmlhttprequest", "design.example"));
+  assert.ok(!hit("https://featureassets.org/v1/initialize?k=client-x", "bloomberg.com", "xmlhttprequest", "bloomberg.com"), "the lists' exception on bloomberg.com stands");
+  assert.ok(!hit("https://s.youtube.com/api/stats/playback?cpn=x", "news.example"), "so does the one for s.youtube.com");
+  assert.ok(hit("https://prodregistryv2.org/v1/rgstr?k=client-x&sid=y", "design.example", "xmlhttprequest", "design.example"));
+  assert.ok(hit("https://l7ox5un97g.execute-api.us-west-2.amazonaws.com/sqs/send/q", "deals.example", "xmlhttprequest", "deals.example"));
+  assert.ok(!hit("https://other.execute-api.us-west-2.amazonaws.com/sqs/send/q", "deals.example", "xmlhttprequest", "deals.example"), "other sites' APIs are not guessed at");
+  assert.ok(hit("https://kinesis.us-east-1.amazonaws.com/", "sports.example", "xmlhttprequest", "sports.example"));
+  assert.ok(hit("https://cognito-identity.us-east-1.amazonaws.com/", "247sports.com", "xmlhttprequest", "247sports.com"));
+  assert.ok(!hit("https://cognito-identity.us-east-1.amazonaws.com/", "app.example", "xmlhttprequest", "app.example"), "Cognito signs people in elsewhere");
+  assert.ok(hit("https://capture.navattic.com/api/enrichment?projectId=x", "saas.example"));
+  assert.ok(!hit("https://x-station-ono.amagi.tv/ts-us-w2-n2/beacon/x/y/z?bcn=1&redirect_url=s&user_id=b", "station.example", "xmlhttprequest", "station.example"), "stitched streams fetch each segment through their beacon address");
+  for (const rule of rules) {
+    assert.equal(rule.priority, dnr.PRIORITY.hand);
+    assert.ok(!rule.condition.resourceTypes.includes("main_frame"));
+    assert.ok(!rule.condition.regexFilter, "regex rules are scarce; this set needs none");
+  }
+});
+
+test("product content: the shopper's id and visit id are cut from the request, which still goes", () => {
+  const rules = dnr.compileEmbedParams();
+  const act = (url) => outcome(rules, {url, initiator: "shop.example", top: "shop.example", type: "xmlhttprequest"});
+  assert.equal(act("https://content.syndigo.com/page/a/p1.json?u=3D23F9B8-FF5A&siteid=a&visitid=E862971D"), "redirect");
+  assert.equal(act("https://content.syndigo.com/page/a/p1.json?siteid=a&pageid=p1"), "none");
+  const cut = rules.filter((r) => r.condition.requestDomains.includes("content.syndigo.com"));
+  for (const rule of cut) assert.deepEqual(rule.action.redirect.transform.queryTransform.removeParams, ["u", "visitid"]);
+});
+
+test("an embedded radio player's lookups go without the listener's install id; TuneIn itself is not touched", () => {
+  const rules = dnr.compileEmbedParams();
+  const act = (url, top) => outcome(rules, {url, initiator: "tunein.com", top, type: "xmlhttprequest"});
+  assert.equal(act("https://api.platform.prod.us-west-2.tunein.com/profiles/s310584?serial=90e61886", "news.example"), "redirect");
+  assert.equal(act("https://api.platform.prod.us-west-2.tunein.com/profiles/s310584", "news.example"), "none");
+  assert.equal(act("https://api.platform.prod.us-west-2.tunein.com/profiles/s310584?serial=90e61886", "tunein.com"), "none");
+});
+
+test("a help centre's search stylesheet loads without Coveo's per-browser key", () => {
+  const rules = dnr.compileEmbedParams();
+  const act = (url, type = "stylesheet") => outcome(rules, {url, initiator: "help.example", top: "help.example", type});
+  assert.equal(act("https://static.cloud.coveo.com/searchui/v2.1/css/CoveoFullSearch.min.css?portal=89&theme=19&c=2f70"), "redirect");
+  assert.equal(act("https://static.cloud.coveo.com/searchui/v2.1/css/CoveoFullSearch.min.css?portal=89&theme=19"), "none");
+  assert.equal(act("https://static.cloud.coveo.com/searchui/v2.1/js/CoveoJsSearch.min.js?c=2f70", "script"), "none");
+});
+
+test("experiment lookups: HuffPost's question to its parent company goes under one id for everyone, and still goes", () => {
+  const rules = dnr.compileEmbedParams();
+  const act = (url, top = "huffpost.example") => outcome(rules, {url, initiator: top, top, type: "xmlhttprequest"});
+  assert.equal(act("https://abeagle-public.buzzfeed.com/v3/experiment_variants?experiment_names=a%2Cb&user_id=x9"), "redirect");
+  assert.equal(act("https://abeagle-public.buzzfeed.com/v3/experiment_variants?user_id=x9"), "redirect");
+  assert.equal(act("https://abeagle-public.buzzfeed.com/v3/experiment_variants?experiment_names=a"), "none");
+  for (const rule of rules.filter((r) => r.condition.requestDomains.includes("buzzfeed.com")))
+    assert.deepEqual(rule.action.redirect.transform.queryTransform, {addOrReplaceParams: [{key: "user_id", value: "00000000-0000-4000-8000-000000000000", replaceOnly: true}]});
+  assert.equal(act("https://abeagle-public.buzzfeed.com/v3/experiment_variants?user_id=x9", "buzzfeed.com"), "none", "BuzzFeed's own pages are not touched");
+  assert.equal(outcome(dnr.compileHand("measurement"), {url: "https://abeagle-public.buzzfeed.com/v3/experiment_variants?user_id=x9", initiator: "huffpost.example", top: "huffpost.example", type: "xmlhttprequest"}), "none");
+  for (const rule of rules) assert.ok(!rule.condition.urlFilter.startsWith("/") || /\*[?&]|\/[?&]/.test(rule.condition.urlFilter), `${rule.condition.urlFilter} matches the name wherever it stands in the query`);
+});
+
+test("embedded players on other sites: their frames' own requests go without cookies, and their playback reports stop", () => {
+  const rules = dnr.compilePrivacy({}).cookies;
+  const inFrame = (url, top, type = "xmlhttprequest") => strips(rules, {url, initiator: new URL(url).hostname, top, type});
+  assert.ok(inFrame("https://www.youtube.com/embed/establish_zw", "news.example"));
+  assert.ok(inFrame("https://www.youtube.com/s/player/x/base.js", "news.example", "script"));
+  assert.ok(inFrame("https://player.vimeo.com/video/1/outro", "saas.example"));
+  assert.ok(inFrame("https://open.spotify.com/embed-legacy/x", "news.example"));
+  assert.ok(!inFrame("https://www.youtube.com/youtubei/v1/player", "youtube.com"), "YouTube itself keeps its cookies");
+  assert.ok(!inFrame("https://www.youtube.com/embed/x", "docs.google.com", "sub_frame"), "so do Google's own pages");
+  assert.ok(!inFrame("https://accounts.google.com/o/oauth2/x", "news.example"), "signing in is untouched");
+  const hand = dnr.compileHand("measurement");
+  const hit = (url, top) => outcome(hand, {url, initiator: "youtube.com", top, type: "xmlhttprequest"}) === "block";
+  for (const path of ["api/stats/playback?cpn=x", "api/stats/watchtime?cpn=x", "youtubei/v1/video_stats"]) {
+    assert.ok(hit(`https://www.youtube-nocookie.com/${path}`, "news.example"), path);
+    assert.ok(hit(`https://www.youtube.com/${path}`, "news.example"), path);
+    assert.ok(!hit(`https://www.youtube.com/${path}`, "youtube.com"), `${path} on YouTube keeps the watch history`);
+  }
+  const frame = (url, top) => outcome(hand, {url, initiator: "edge-auth.microsoft.com", top, type: "xmlhttprequest"}) === "block";
+  assert.ok(frame("https://edge-auth.microsoft.com/metric", "news.example"), "sent from inside the prompt's frame");
+  assert.ok(!frame("https://edge-auth.microsoft.com/metric", "microsoft.com"));
+  assert.ok(!hit("https://edge-auth.microsoft.com/v0.5/signinprompt?uuid=x", "news.example"), "the sign-in prompt stays");
+});
+
+test("embedded players: a share id is cut from the frame's address, and only the share id", () => {
+  const rules = dnr.compileEmbedParams();
+  const act = (url, type = "sub_frame") => outcome(rules, {url, initiator: "news.example", top: "news.example", type});
+  assert.equal(act("https://www.youtube-nocookie.com/embed/xgz5bkhrZDY?si=HJg9Ux"), "redirect");
+  assert.equal(act("https://www.youtube.com/embed/xgz5bkhrZDY?rel=0&si=HJg9Ux"), "redirect");
+  assert.equal(act("https://open.spotify.com/embed/episode/4rOoJ6?utm_source=generator&si=ab12"), "redirect");
+  assert.equal(act("https://www.youtube.com/embed/xgz5bkhrZDY?rel=0"), "none");
+  assert.equal(act("https://www.youtube.com/watch?v=x&si=ab12"), "none", "pages are cleaned by the navigation rules, not these");
+  assert.equal(act("https://www.youtube.com/embed/x?si=ab12", "main_frame"), "none");
+  assert.equal(act("https://player.example/embed/x?si=ab12"), "none");
+  assert.equal(act("https://everlit.audio/embeds/artl_agLNU?eut=01a243bc&ui_title_intro=Listen"), "redirect");
+  assert.equal(act("https://everlit.audio/embeds/artl_agLNU?ui_title_intro=Listen"), "none");
+  assert.deepEqual(rules.map((r) => r.id), rules.map((_, i) => i + 1));
+  for (const rule of rules.filter((r) => r.condition.requestDomains.includes("youtube.com"))) assert.deepEqual(rule.action.redirect.transform.queryTransform.removeParams, ["si"]);
+});
+
+test("live TV with stitched-in ads: the device id is cut from the stream's address, and the stream stays", () => {
+  const rules = dnr.compileEmbedParams();
+  const act = (url, type = "xmlhttprequest") => outcome(rules, {url, initiator: "station.example", top: "station.example", type});
+  assert.equal(act("https://x-station-ono.amagi.tv/ts/playlist/x/playlist.m3u8?ads.did=c92179&ads.dnt=0"), "redirect");
+  assert.equal(act("https://cdn-uw2-prod.tsv2.amagi.tv/linear/x/playlist.m3u8?did=c92179&rdid=c92179"), "redirect");
+  assert.equal(act("https://x-station-ono.amagi.tv/ts/playlist/x/playlist.m3u8?ads.dnt=0"), "none");
+  assert.equal(act("https://x-station-ono.amagi.tv/240p/seg_1.ts"), "none");
+  assert.equal(act("https://api.example/v1/devices?did=c92179"), "none", "the names are only cut on the stream host");
+  const cut = rules.filter((r) => r.condition.requestDomains.includes("amagi.tv"));
+  for (const rule of cut) assert.deepEqual(rule.action.redirect.transform.queryTransform.removeParams, ["ads.did", "ads.rdid", "did", "rdid"], "one redirect removes them all");
+  assert.equal(act("https://foxvideo-fts.akamaized.net/live/exp=1~acl=/*~hmac=ab/kdfw/index.m3u8?device_id=5c909cb8&vcid2=5c909cb8&hdnts=x"), "redirect");
+  assert.equal(act("https://foxvideo-fts.global.ssl.fastly.net/exp=1~hmac=ab/live/kdfw/index.m3u8?device_id=5c909cb8"), "redirect", "the same stream on its second address");
+  assert.equal(act("https://foxvideo-fts.akamaized.net/live/exp=1~acl=/*~hmac=ab/kdfw/index_4_4789.ts"), "none");
+  assert.equal(act("https://other.akamaized.net/live/index.m3u8?device_id=5c909cb8"), "none", "only Fox's stream host");
+});
+
+test("embedded players that stay: Spotify and audio-narration frames from other sites go without cookies", () => {
+  const rules = dnr.compilePrivacy({}).cookies;
+  assert.ok(strips(rules, {url: "https://open.spotify.com/embed/show/4rOoJ6", initiator: "news.example", type: "sub_frame"}));
+  assert.ok(strips(rules, {url: "https://everlit.audio/embeds/artl_x", initiator: "news.example", type: "sub_frame"}));
+  assert.ok(strips(rules, {url: "https://player.vimeo.com/video/76979871", initiator: "saas.example", type: "sub_frame"}));
+  assert.ok(!strips(rules, {url: "https://open.spotify.com/embed/show/4rOoJ6", initiator: "spotify.com", type: "sub_frame"}));
+  assert.ok(!strips(rules, {url: "https://accounts.spotify.com/authorize", initiator: "news.example", type: "main_frame"}), "signing in with Spotify keeps its cookies");
+});
+
 // ---- link unwrapping ----
 test("link unwrapping: known redirectors yield their destination", () => {
   const cases = [
@@ -871,5 +1010,5 @@ test("categories: every block-capable ruleset has a popup label; header and allo
     const cat = dnr.categoryOf(id);
     assert.ok(cat && dnr.CATEGORIES[cat].label, id);
   }
-  for (const id of ["params", "gpc", "referrer", "filter-allow"]) assert.equal(dnr.categoryOf(id), null, id);
+  for (const id of ["params", "embed-params", "gpc", "referrer", "filter-allow"]) assert.equal(dnr.categoryOf(id), null, id);
 });
