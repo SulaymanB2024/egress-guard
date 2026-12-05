@@ -541,7 +541,7 @@
           if (!match) return [];
           const {route, name} = match.entry;
           return [{kind: d.kind, subject: d.subject, site: match.site, host: new URL(route.origin).hostname, path: route.path,
-            name, ...decisionState(d.kind, d.subject)}];
+            name, mixed: Boolean(match.entry.sites[match.site].mixed), ...decisionState(d.kind, d.subject)}];
         }).slice(0, 120) : [];
       return {on: !state.off, counts,
         learned: learnerApi.learned(state).map(({party, action, sites, why}) => ({party, action, sites: sites.length, why, ...decisionState("party", party)})),

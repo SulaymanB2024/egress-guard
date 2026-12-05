@@ -29,7 +29,10 @@
 
   // ---- learning layer (worker/learning.js; docs/learning-system.md) ----
   // Created here, before anything else registers a listener, exactly where its listeners were registered inline.
-  const learn = root.EGWorkerLearning.create({chrome: C, hosts, sync: () => sync()});
+  const learn = root.EGWorkerLearning.create({chrome: C, hosts, sync: () => sync(), cleanCookie: async (cookie) => {
+    await ready;
+    if (modeFor(hosts.siteOf(cookie.domain.replace(/^\./, ""))) !== "relaxed") await onCookie({removed: false, cookie});
+  }});
   const {learnerApi, tiersApi, telemetryApi, decoApi, fpApi, LEARN_ALARM, EMAIL_DIRECT,
     tabTop, partyCookie, matchedCategory, urlIndex, fpMemory, learnerLoaded, saveLearner, saveAggSoon, learningOn, countWeek, weekTotals,
     siteOfHost, siteOfUrl, fired, recentBlocks, breakageSignal, flushTelemetry, learningTick, decisionState, suspectOf, expectReload} = learn;

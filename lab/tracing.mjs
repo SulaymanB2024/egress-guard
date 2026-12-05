@@ -22,12 +22,14 @@ fs.mkdirSync(scratch, {recursive: true});
 if (shots) fs.mkdirSync(shots, {recursive: true});
 const suite = createSuite(TESTS.filter((t) => ["etag", "http-cache"].includes(t.id)));
 const publishers = ["tracing-a.test", "tracing-b.test", "tracing-c.test"];
+const repairSite = "tracing-repair.test";
 const collector = "measurement-receiver.test";
-const unknown = "tracing-other.test", outside = "unrelated-control.test";
+const unknown = "tracing-other.test", outside = "unrelated-control.test", cacheControl = "unrelated-cache.test";
 const ID_COOKIE = "site_state", ID_STORE = "visitor_marker";
 const GA_ID = "1234567890.1700000000";
 const endpoints = {image: "/a/pixel", fetch: "/b/collect", beacon: "/k7/e", body: "/q4/b", mixed: "/q4/m", mixedQuery: "/u2/m", envelope: "/id/collect"};
 const hits = [];
+let cacheCanaryHits = 0;
 let phase = "", fixture = null;
 const token = () => crypto.randomBytes(48).toString("base64url");
 const uid = () => crypto.randomUUID();
@@ -73,6 +75,12 @@ async function run(){
 }run().catch(error=>{window.fixtureError=String(error);});</script>`;
 };
 const server = await startServer({certDir: path.join(scratch, "certs"), handle: async (req, res, url) => {
+  if (url.hostname === cacheControl && url.pathname === "/cache-control") return html(res,
+    `<script src="/cache-control.js${url.search}"></script><script>window.done=window.cacheCanary===true;</script>`);
+  if (url.hostname === cacheControl && url.pathname === "/cache-control.js") {
+    cacheCanaryHits++;
+    return send(res, 200, "text/javascript", "window.cacheCanary=true;", {"cache-control":"max-age=86400"});
+  }
   if (url.pathname === "/seed") return html(res, `<script>document.cookie='${ID_COOKIE}=keep; path=/; Secure';localStorage.setItem('${ID_STORE}','keep');window.done=true;</script>`);
   if (phase === "cache" && suite.handle(req, res, url)) return;
   if (["/learn","/identity","/link","/mixed","/mixed-query"].includes(url.pathname)) return html(res, `<!doctype html><title>Local learner control</title>${pageScripts(url.hostname, url.pathname.slice(1))}`);
@@ -92,7 +100,7 @@ const server = await startServer({certDir: path.join(scratch, "certs"), handle: 
   return html(res, "<script>window.done=true</script>");
 }});
 
-async function arm(dir, level, fn) {
+async function arm(dir, level, fn, {seed = false} = {}) {
   const profile = fs.mkdtempSync(path.join(scratch, "profile-"));
   stockProfile(profile);
   const browser = launch({bin: chrome, profile, args: ["--no-proxy-server", "--disable-quic", "--disable-renderer-backgrounding",
@@ -101,6 +109,11 @@ async function arm(dir, level, fn) {
   const {cdp, evaluate} = browser;
   let worker;
   try {
+    if (seed) await cdp("Storage.setCookies",{cookies:[
+      {name:"_ga",value:`GA1.1.${GA_ID}`,url:`https://${publishers[0]}/`,secure:true},
+      {name:"member_session",value:"fixture-session",url:`https://${publishers[0]}/`,secure:true},
+      {name:"_ga",value:`GA1.1.${GA_ID}`,url:`https://${repairSite}/`,secure:true},
+    ]});
     const {id} = await cdp("Extensions.loadUnpacked", {path: dir});
     async function sw(expression) {
       if (!worker) {
@@ -183,6 +196,13 @@ async function cacheCases(dir, candidate, level = "standard") {
     }
     const outcomes = [];
     for (const c of suite.cases.filter(x => x.journey === "respawn")) {
+      const canaryUrl = `https://${cacheControl}/cache-control?case=${c.test.id}`;
+      const canary = async () => {
+        const tab = await a.newTab(); await a.navigate(tab, canaryUrl);
+        await a.cdp("Target.closeTarget", {targetId: tab.targetId});
+      };
+      cacheCanaryHits=0;
+      if(candidate){await canary();await canary();assert.equal(cacheCanaryHits,1,"unrelated HTTP-cache positive control did not cache");}
       suite.begin(c);
       const first = suite.journey(c)[0];
       const page = await a.newTab(), extra = await a.newTab();
@@ -207,6 +227,8 @@ async function cacheCases(dir, candidate, level = "standard") {
         const targets = (await a.cdp("Target.getTargets")).targetInfos;
         assert(!targets.some(x => [page.targetId, extra.targetId].includes(x.targetId)), "reviewed site tabs must be closed");
         for (const control of [other, resource]) assert(await a.evaluate(control.sessionId, `document.cookie.includes('${ID_COOKIE}=keep') && localStorage.getItem('${ID_STORE}')==='keep'`), "unrelated site state must survive");
+        await canary();
+        assert.equal(cacheCanaryHits,1,"origin-filtered HTTP reset evicted an unrelated cached file");
         if (c.test.id === "etag" && level === "standard") await a.screenshot(confirm, "reset-complete", 390);
         await a.cdp("Target.closeTarget", {targetId: confirm.targetId});
         readPage = await a.newTab();
@@ -236,6 +258,12 @@ async function learnedCases(dir, level) {
       const path=new URL(d.url).pathname;if(['/a/pixel','/b/collect','/k7/e'].includes(path))__reportRedirectStages.push({path,status:d.statusLine,ip:!!d.ip,fromCache:d.fromCache});
     },{urls:['http://*/*','https://*/*']});true`);
     const page = await a.newTab();
+    await a.navigate(page,`https://${publishers[0]}/seed`);
+    assert(await waitFor(()=>a.sw(`chrome.cookies.getAll({domain:${esc(publishers[0])}}).then(jar=>!jar.some(c=>c.name==="_ga")&&jar.some(c=>c.name==="member_session"))`),10000),"pre-existing tracking cookie cleanup or session preservation failed");
+    const preserve=await a.sw(`__EGBackground.handle({type:"set-clean",on:false,tabUrl:${esc(`https://${repairSite}/seed`)}},${a.popup})`);assert(preserve.ok);
+    await a.navigate(page,`https://${repairSite}/seed`);
+    await sleep(250);
+    assert(await a.sw(`chrome.cookies.getAll({domain:${esc(repairSite)}}).then(jar=>jar.some(c=>c.name==="_ga"))`),"cookie cleaning repair must keep seeded tracking state");
     const state = () => a.sw("__EGBackground.learning.state()");
     const tierRows = async kind => Object.values((await state()).tiers.decisions).filter(d => d.kind === kind);
     const waitRows = async (label, predicate) => {
@@ -339,14 +367,14 @@ async function learnedCases(dir, level) {
       for(const width of [390,1440])await a.screenshot(pop,"learned-report",width);
     }
     console.log(`PASS ${level}: 3 query reporting receivers + unknown decoration + body-only report + 3 identity fields, native first match after worker stop, functional controls and Allow`);
-  });
+  }, {seed:true});
 }
 
 try {
   if(only==="all"||only==="cache") {
     const a=await cacheCases(before,false),b=await cacheCases(extension,true);
     assert.deepEqual(a,[true,true],"cookie-only baseline must reproduce both cache respawns");assert.deepEqual(b,[false,false],"confirmed reset must close both respawns");
-    console.log("PASS explicit site reset: 2/2 cookie-only respawns → 0/2; both unrelated cookie/storage controls retained");
+    console.log("PASS explicit site reset: 2/2 cookie-only respawns → 0/2; both unrelated cookie/storage controls and unrelated HTTP cache retained");
   }
-  if(only==="all"||only==="learning") for(const level of ["standard","strict"])await learnedCases(extension,level);
+  if(only==="all"||only==="learning") for(const level of opt("--level") ? [opt("--level")] : ["standard","strict"]) await learnedCases(extension,level);
 } finally {await server.close();}
