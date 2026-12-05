@@ -350,6 +350,14 @@ test("a second browser proves an identifier: repeated by the first on the revisi
   assert.ok(!JSON.stringify(found).includes("a8Fj29dkLq0Zx"));
 });
 
+test("a clock rounded to the minute is not proof; a moment kept to the second is", async () => {
+  const now = Date.UTC(2026, 11, 5, 18, 50, 12), frame = String(Date.UTC(2026, 11, 5, 18, 45) / 1000), later = String(Date.UTC(2026, 11, 5, 18, 55) / 1000);
+  const born = String(Date.UTC(2026, 11, 5, 18, 49, 37) / 1000), bornLater = String(Date.UTC(2026, 11, 5, 18, 53, 11) / 1000);
+  const visit = (ts, first) => ["home", "revisit"].map((stage) => ({url: `https://maps.t.example/tile?ts=${ts}&first=${first}`, type: "Fetch", responded: true, stage}));
+  const found = await prove(visit(frame, born), visit(later, bornLater), {outcome, redact: redactPath, now});
+  assert.deepEqual(found["maps.t.example"].proven, ["query first"]);
+});
+
 test("with a second browser the report leads with what it proves, and names the network layers it ran under", () => {
   const layers = {dnsFilter: "on", systemProxy: "on", vpn: "on", vpnBlockers: "off"};
   const px = (proven) => host("px.example", {id: 2, idReached: 2, idNames: {"query uid": 2}, idRequests: {"Image /p [query uid]": 2},

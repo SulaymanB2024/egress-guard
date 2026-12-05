@@ -4,6 +4,9 @@
 // page's own; one A does not repeat is per load. Values are compared in memory and never written. The labelling is the
 // differential crawl's (learn/idcrawl/crawl.mjs).
 //
+// A clock reading rounded to the minute (a radar frame, a cache bucket) differs between A and B only because B ran
+// later, so it proves nothing. A moment recorded to the second or finer still counts: it follows the browser.
+//
 // What this cannot see: a value derived from the machine itself (a fingerprint hash, the network address) is the same
 // in A and B, so it reads as the page's own; a value sent on only one page of the visit cannot be repeated.
 import {createRequire} from "node:module";
@@ -15,13 +18,21 @@ const {identifierLike} = require("../../browser/core/learner.js");
 const MAX_NAMES = 24, MAX_SAMPLES = 24;
 const label = (surface, key) => surface === "body" ? key.split(".").map((s) => s.length > 40 || identifierLike(s) ? "*" : s).join(".") : key.length > 60 ? "*" : key;
 
+const DAY_MS = 86400000;
+/** Unix time, in seconds or milliseconds, on a whole minute and within a day of `now`. */
+function clockBucket(value, now) {
+  if (!/^(?:\d{10}|\d{13})$/.test(value)) return false;
+  const at = Number(value) * (value.length === 10 ? 1000 : 1);
+  return at % 60000 === 0 && Math.abs(at - now) < DAY_MS;
+}
+
 /**
  * Per host, from profile A's requests (each with `stage`, and `header` for the Cookie header sent) and profile B's:
  * {proven, unjudged, samples}. `proven` names identifiers the extension let A send (they reached a server, or only this
  * Mac's filter stopped them); `unjudged` names values A repeated under a key B never sent, which prove nothing either
  * way; `samples` are request lines as the record keeps them, for the proven ones. `outcome` and `redact` are the lab's.
  */
-export async function prove(a, b, {outcome, redact}) {
+export async function prove(a, b, {outcome, redact, now = Date.now()}) {
   const {tokensOf, label: judge} = await import("../../learn/idcrawl/crawl.mjs");
   const store = (requests) => {
     const obs = new Map(), carried = new Map();
@@ -47,7 +58,7 @@ export async function prove(a, b, {outcome, redact}) {
     const one = store(a.filter((r) => r.stage === stage)), rest = store(a.filter((r) => r.stage !== stage));
     for (const {o, value, kind} of judge(one, rest, other)) {
       const k = `${o.key}\u0001${value}`, went = whole.carried.get(k);
-      if (!went) continue;
+      if (!went || clockBucket(value, now)) continue;
       const name = `${o.surface} ${label(o.surface, o.name)}`;
       if (kind === "persistent") {
         const h = of(o.host);
