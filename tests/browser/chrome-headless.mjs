@@ -298,7 +298,7 @@ try {
     if (shots) for (const [width, name] of [[1440, "welcome-1440"], [390, "welcome-390"]]) await screenshot(welcome, path.join(shots, `${name}.png`), width);
     await cdp("Target.closeTarget", {targetId: welcomeTarget.targetId});
   }
-  check("first install opens the welcome page, which reports every block list on from Chrome's read-back", /^Confirmed by Chrome \| Chrome confirms all \d+ protection lists are active\./.test(welcomeWord || ""), welcomeWord || "no welcome tab");
+  check("first install opens the welcome page, which reports every block list on from Chrome's read-back", /^Confirmed by Chrome \| Egress Guard now blocks [\d.,]+( million)? known ad, tracker and malware addresses in Chrome\./.test(welcomeWord || ""), welcomeWord || "no welcome tab");
   const available = await swEval("chrome.declarativeNetRequest.getAvailableStaticRuleCount()");
   check("static rule budget left after the lists", available > 0, `${available} rules still available`);
   if (realFeeds) {

@@ -79,3 +79,13 @@ The owner rejected the a0cd906 popup, report and welcome ("walls of small grey t
 | 2026-12-04 | [Little Snitch network monitor](https://help.obdev.at/littlesnitch6/lsm-overview) (logged above) | [Official capture](docs/design/references/littlesnitch6-network-monitor.jpg) | Show connections as a picture: where traffic goes and where it stops. | A world map; we have no geography worth showing. | Welcome art: the page with a wall each side | Claude |
 | 2026-12-04 | [Raycast](https://www.raycast.com/) | [Capture](docs/design/references/20261204-v2-raycast-home.png) | Restraint: one statement, large type, lots of space, product shown small and crisp. | Dark-only, gradients. | Welcome hero and step pictures | Claude |
 | 2026-12-04 | [1Password extension](https://support.1password.com/getting-started-browser/) (logged above) | [Official capture](docs/design/references/1password-extension-popup-warning.png) | One loud block on a calm surface only when something is wrong. | Repeating colour on routine states. | Threat callout in the popup | Claude |
+
+## Companion craft pass: direction A in cards — December 4
+
+The owner picked A (companies first) and liked B's cards, but said A still did not look like a designer finished it. This pass keeps A's content and voice, puts it on cards and raises the craft. The real company marks follow DuckDuckGo and NextDNS (logged above).
+
+| Date | Reference | Screenshot | Take | Avoid | Used in | Added by |
+|---|---|---|---|---|---|---|
+| 2026-12-04 | [Stripe](https://stripe.com/) | [Product cards](docs/design/references/20261204-v3-stripe-product-cards.jpg) | Each card is a statement followed by a small, crisp piece of real product with small value pills. | Gradient art behind the cards. | Report cards; verdict pills on the companies list | Claude |
+| 2026-12-04 | [Apple Safari](https://www.apple.com/safari/) | [Bento](docs/design/references/20261204-v3-apple-safari-bento.jpg), [comparison](docs/design/references/20261204-v3-apple-safari-compare.jpg) | Large-radius cards on a pale ground, one idea per card, and plain check-or-not comparison rows. | Purple gradient hero tiles. | Report 12-column card grid; the lab comparison bars | Claude |
+| 2026-12-04 | [Linear](https://linear.app/) | [Type](docs/design/references/20261204-v3-linear-type.jpg) | Tight negative tracking on large type and tabular numbers; one weight change carries the hierarchy. | Mono "FIG" eyebrows, all-dark ground. | Big numbers (-.045em), card headings | Claude |

@@ -58,7 +58,6 @@
       learningOff: knownLearner && learner.off === true, learning, listsAt};
   }
 
-  const direction = () => document.documentElement.dataset.direction === "b" ? "b" : "a";
   function el(tag, cls, text) {
     const n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -66,20 +65,8 @@
     return n;
   }
   const weekday = date => date.toLocaleDateString("en-US", {weekday: "long"});
-  const ICONS = {
-    links: "M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1",
-    cookies: "M12 3a9 9 0 1 0 9 9 3 3 0 0 1-3-3 3 3 0 0 1-3-3 3 3 0 0 1-3-3ZM8.5 11.5h.01M11 16h.01M15.5 14.5h.01",
-    consent: "M4 5h16v10H4zM8 19h8M7 12h4",
-    threats: "M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6l-8-3ZM12 8v5M12 16h.01",
-    email: "M4 6h16v12H4zM4 7l8 6 8-6",
-  };
-  function icon(name) {
-    const NS = "http://www.w3.org/2000/svg";
-    const svg = document.createElementNS(NS, "svg"), p = document.createElementNS(NS, "path");
-    svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true"); svg.setAttribute("class", "icon");
-    p.setAttribute("d", ICONS[name]); svg.append(p);
-    return svg;
-  }
+  const ICON_FOR = {threats: "threat", links: "link", cookies: "cookie", consent: "consent", email: "mail"};
+  const icon = name => root.EGIcons ? root.EGIcons.icon(ICON_FOR[name] || name) : el("span", "icon");
 
   function renderWeek(daily, total) {
     const known = daily.filter(d => d.stops !== null);
@@ -130,23 +117,65 @@
     const acted = blocked + stripped;
     $("following-lede").textContent = acted ? `${fmt(acted)} of them ${plural(acted, "is", "are")} now cut off.` +
       (learningOff ? " Learning is off." : "") : learningOff ? "Learning is off." : "Each one is watched before Egress Guard steps in.";
-    const max = Math.max(1, ...shown.map(p => p.sites));
-    $("parties").replaceChildren(...shown.map(p => {
+    const companies = shown.map(p => {
       const hit = root.EGCompanies && root.EGCompanies.lookup(p.domain);
-      const name = hit ? hit.name : p.domain;
+      return {...p, name: hit ? hit.name : p.domain};
+    });
+    $("parties").replaceChildren(...companies.map(p => {
       const li = el("li", "party");
       li.dataset.state = p.state;
-      const mark = el("span", "face", root.EGCompanies ? root.EGCompanies.initials(name, p.domain) : name[0]);
-      mark.dataset.purpose = hit ? hit.purpose : "tracking";
-      mark.setAttribute("aria-hidden", "true");
       const who = el("span", "who");
-      who.append(el("span", "name", name), el("span", "where", `On ${fmt(p.sites)} ${plural(p.sites, "site", "sites")}`));
-      const reach = el("span", "reach");
-      const fill = el("i"); fill.style.setProperty("--w", `${100 * p.sites / max}%`); reach.append(fill);
-      reach.setAttribute("aria-hidden", "true");
-      li.append(mark, who, reach, el("span", "verdict", STATE_WORD[p.state]));
+      who.append(el("span", "name", p.name), el("span", "where", `On ${fmt(p.sites)} ${plural(p.sites, "site", "sites")}`));
+      li.append(mark(p), who, el("span", "verdict", STATE_WORD[p.state]));
       return li;
     }));
+    renderReach(companies);
+  }
+  const mark = c => root.EGCompanies && root.EGCompanies.markNode ? root.EGCompanies.markNode(c) : el("span", "mark-tile", c.name[0]);
+  const CUT = new Set(["blocked", "stripped"]);
+  /**
+   * The picture for "following you": you in the middle, Egress Guard's ring around you, each company outside it. A
+   * company still watched reaches through the ring (dashed line); one that is cut off stops at it.
+   */
+  function renderReach(companies) {
+    const fig = $("reach-figure");
+    if (!fig || typeof document.createElementNS !== "function") return;
+    const NS = "http://www.w3.org/2000/svg", R = 96, RING = 54, C = 120;
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "0 0 240 240");
+    svg.setAttribute("class", "reach-lines");
+    const ring = document.createElementNS(NS, "circle");
+    ring.setAttribute("cx", C); ring.setAttribute("cy", C); ring.setAttribute("r", RING); ring.setAttribute("class", "reach-ring");
+    svg.append(ring);
+    const nodes = [];
+    const step = 360 / Math.max(companies.length, 1);
+    companies.forEach((c, i) => {
+      const deg = -90 + i * step, rad = deg * Math.PI / 180, cut = CUT.has(c.state);
+      const line = document.createElementNS(NS, "line");
+      const from = R - 18, to = cut ? RING + 12 : 22;
+      const at = r => [(C + r * Math.cos(rad)).toFixed(1), (C + r * Math.sin(rad)).toFixed(1)];
+      const [x1, y1] = at(from), [x2, y2] = at(to);
+      line.setAttribute("x1", x1); line.setAttribute("y1", y1); line.setAttribute("x2", x2); line.setAttribute("y2", y2);
+      line.setAttribute("class", cut ? "cut" : "open");
+      svg.append(line);
+      if (cut) {
+        // A short bar across the line, just outside the ring: stopped here.
+        const stop = document.createElementNS(NS, "line"), r = RING + 8, dx = 6 * -Math.sin(rad), dy = 6 * Math.cos(rad);
+        const [sx, sy] = at(r);
+        stop.setAttribute("x1", (+sx - dx).toFixed(1)); stop.setAttribute("y1", (+sy - dy).toFixed(1));
+        stop.setAttribute("x2", (+sx + dx).toFixed(1)); stop.setAttribute("y2", (+sy + dy).toFixed(1));
+        stop.setAttribute("class", "stop");
+        svg.append(stop);
+      }
+      const m = mark(c);
+      m.className += " reach-mark";
+      m.dataset.state = cut ? "cut" : "open";
+      m.style.setProperty("--a", `${deg}deg`);
+      nodes.push(m);
+    });
+    const you = el("span", "reach-you", "You");
+    fig.replaceChildren(svg, you, ...nodes);
+    fig.setAttribute("aria-hidden", "true");
   }
 
   function renderLearning(learning) {
@@ -170,7 +199,7 @@
   function renderLab() {
     const lab = LAB_SNAPSHOT, max = Math.max(lab.chrome, lab.standard);
     $("lab-caption").replaceChildren(el("strong", "", `${fmt(lab.chrome - lab.standard)} fewer trackers got an ID`),
-      document.createTextNode(` on ${fmt(lab.loaded)} popular sites we test, compared with Chrome on its own. Tested ${lab.date}.`));
+      document.createTextNode(` on ${fmt(lab.loaded)} popular sites we test, compared with Chrome on its own. `), el("span", "nowrap", `Tested ${lab.date}.`));
     $("lab-bars").replaceChildren(...[["Chrome on its own", lab.chrome, "chrome"], ["With Egress Guard", lab.standard, "guard"]].map(([label, n, key]) => {
       const li = el("li");
       li.dataset.bar = key;
@@ -210,7 +239,6 @@
       Boolean(C.declarativeNetRequest && C.declarativeNetRequest.onRuleMatchedDebug)));
   }
 
-  try { if (new URLSearchParams(root.location.search).get("d") === "b") document.documentElement.dataset.direction = "b"; } catch {}
   let current = null, hardeningCurrent = null, busy = false, dirty = false, hardeningDirty = false;
   const bad = error => { $("error").textContent = String(error && error.message || error).slice(0, 500); $("error").hidden = false; };
   const clearError = () => { $("error").textContent = ""; $("error").hidden = true; };

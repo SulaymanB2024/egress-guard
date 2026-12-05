@@ -148,6 +148,7 @@
   function fitVisible() {
     if (!LAYOUT) return;
     fitHeader();
+    if (currentTab === "page" && root.EGSummary && root.EGSummary.fit) root.EGSummary.fit($("summary"), document.querySelector("main"));
     const panel = $(`panel-${currentTab}`);
     if (!panel || panel.hidden) return;
     for (const row of panel.querySelectorAll(".row")) fitRow(row);

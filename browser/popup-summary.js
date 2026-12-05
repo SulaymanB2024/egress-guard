@@ -1,13 +1,13 @@
-/* The popup's answer for this page: who was blocked and what they wanted. Presentation only.
- * Direction "a" names companies first (marks and a sentence); direction "b" measures first (one number, a bar split by
- * purpose, a bar per company). The review picks one; ?d=b selects the second until then.
- * All page-derived strings are set with textContent. */
+/* The popup's answer for this page: which companies were kept off it and what each wanted. Presentation only.
+ * One card holds the answer (how many companies, a picture of them held outside the page, and one bar split by what
+ * their requests were for); the companies follow as rows with their own marks. All page-derived strings are set with
+ * textContent. */
 (function (root) {
   "use strict";
   const CO = root.EGCompanies;
   const PURPOSES = ["ads", "tracking", "recording", "threat"];
   const WORD = {ads: "Ads", tracking: "Tracking", recording: "Recording", threat: "Malware"};
-  const ROWS = 3, FACES = 5;
+  const ROWS = 3, RING = 6;
   const fmt = (n) => Number(n || 0).toLocaleString("en-US");
   const plural = (n, one, many) => (n === 1 ? one : many);
   function el(tag, cls, text) {
@@ -16,14 +16,7 @@
     if (text !== undefined && text !== null) n.textContent = String(text);
     return n;
   }
-  const direction = () => (document.documentElement.dataset.direction === "b" ? "b" : "a");
 
-  function face(c) {
-    const f = el("span", "face", CO.initials(c.name, c.domain));
-    f.dataset.purpose = c.threat ? "threat" : c.purposes[0] || "tracking";
-    f.setAttribute("aria-hidden", "true");
-    return f;
-  }
   function purposeWords(c) {
     const p = el("span", "purposes");
     for (const k of c.threat ? ["threat"] : c.purposes) {
@@ -32,10 +25,6 @@
       p.append(w);
     }
     return p;
-  }
-  function names(list) {
-    const shown = list.slice(0, 2).map((c) => c.name);
-    return list.length <= 2 ? shown.join(" and ") : `${shown.join(", ")} and ${fmt(list.length - 2)} more`;
   }
 
   /** Extras the page also got, as one sentence of facts we have. */
@@ -48,8 +37,8 @@
     return parts;
   }
   function sentence(parts, lead) {
-    const p = el("p", "also");
     if (!parts.length) return null;
+    const p = el("p", "also");
     p.append(document.createTextNode(lead));
     parts.forEach(([n, words], i) => {
       if (i) p.append(document.createTextNode(i === parts.length - 1 ? " and " : ", "));
@@ -69,8 +58,10 @@
     if (!bad.length) return null;
     const box = el("div", "callout threat-callout");
     box.dataset.state = "threat";
+    if (root.EGIcons) box.append(root.EGIcons.icon("threat"));
     const p = el("p");
-    p.append(el("strong", "state-text", "Dangerous site stopped. "), document.createTextNode(`${bad.map((c) => c.domain).join(", ")} is on a malware and phishing list.`));
+    const host = el("span", "nowrap", bad.map((c) => c.domain).join(", "));
+    p.append(el("strong", "state-text", "Dangerous site stopped. "), host, document.createTextNode(" is on a malware and phishing list."));
     box.append(p);
     return box;
   }
@@ -81,134 +72,134 @@
     b.type = "button";
     const n = el("span", "num", fmt(sum));
     n.id = "blocked-count";
-    b.append(document.createTextNode(sum ? "See all " : ""), n, document.createTextNode(` blocked ${plural(sum, "request", "requests")}`));
+    b.append(document.createTextNode(sum ? "See the full list of " : ""), n, document.createTextNode(" blocked"));
+    if (sum && root.EGIcons) b.append(root.EGIcons.icon("arrow"));
     b.hidden = !sum;
     b.addEventListener("click", open);
     return b;
   }
-  function more(rest, open) {
-    if (rest <= 0) return null;
-    const b = el("button", "link more", `${fmt(rest)} more`);
-    b.type = "button";
-    b.addEventListener("click", open);
-    return b;
+
+  /**
+   * The picture: this page in the middle, a ring for the protection around it, and the blocked companies outside the
+   * ring. Up to six marks; more show as "+N" in the last place.
+   */
+  function orbit(listed, site) {
+    const fig = el("div", "orbit");
+    fig.setAttribute("aria-hidden", "true");
+    const page = el("span", "orbit-page");
+    page.append(el("i"), el("i"), el("i"));
+    const ring = el("span", "orbit-ring");
+    fig.append(ring, page);
+    const shown = listed.length > RING ? listed.slice(0, RING - 1) : listed.slice(0, RING);
+    const slots = shown.length + (listed.length > RING ? 1 : 0);
+    const step = 360 / Math.max(slots, 1);
+    const start = slots === 1 ? -45 : -90;
+    shown.forEach((c, i) => {
+      const m = CO.markNode(c);
+      m.className += " orbit-mark";
+      m.style.setProperty("--a", `${start + i * step}deg`);
+      fig.append(m);
+    });
+    if (listed.length > RING) {
+      const more = el("span", "mark-tile orbit-mark more", `+${listed.length - shown.length}`);
+      more.style.setProperty("--a", `${start + shown.length * step}deg`);
+      fig.append(more);
+    }
+    if (site) fig.dataset.site = site;
+    return fig;
   }
 
-  // ---- Direction A: companies first -------------------------------------------------------------------------------
-  function renderA(box, s) {
-    const {companies, sum, state, page, open} = s;
-    const listed = companies.filter((c) => !c.threat);
-    const head = el("div", "lead");
-    if (listed.length) {
-      const faces = el("div", "faces");
-      for (const c of listed.slice(0, FACES)) faces.append(face(c));
-      if (listed.length > FACES) faces.append(el("span", "face extra", `+${listed.length - FACES}`));
-      head.append(faces);
+  function purposeBar(split) {
+    const parts = PURPOSES.filter((k) => split[k] > 0);
+    if (!parts.length) return null;
+    const wrap = el("div", "purpose-split");
+    const bar = el("div", "split");
+    bar.setAttribute("role", "img");
+    bar.setAttribute("aria-label", "Blocked requests by purpose: " + parts.map((k) => `${fmt(split[k])} ${WORD[k].toLowerCase()}`).join(", "));
+    for (const k of parts) {
+      const seg = el("i");
+      seg.dataset.purpose = k;
+      seg.style.setProperty("flex-grow", String(split[k]));
+      bar.append(seg);
     }
+    const legend = el("ul", "legend");
+    legend.setAttribute("aria-hidden", "true");
+    for (const k of parts) {
+      const li = el("li");
+      li.dataset.purpose = k;
+      li.append(el("span", "key"), el("span", "", WORD[k]), el("span", "num", fmt(split[k])));
+      legend.append(li);
+    }
+    wrap.append(bar, legend);
+    return wrap;
+  }
+
+  function renderPage(box, {companies, sum, split, state, page, open}) {
+    const listed = companies.filter((c) => !c.threat);
+    const card = el("div", "answer-card");
+    const top = el("div", "answer-top");
     const h = el("h1", "answer");
     if (listed.length) {
-      h.append(el("span", "big num", fmt(listed.length)), el("span", "words", `${plural(listed.length, "company", "companies")} blocked from tracking you here`));
+      h.append(el("span", "big num", fmt(listed.length)), el("span", "words", `${plural(listed.length, "company", "companies")} blocked from tracking you`));
     } else {
+      if (root.EGIcons) h.append(root.EGIcons.icon("shield"));
       h.append(el("span", "words solo", "Nothing to block on this page."));
     }
-    head.append(h);
-    box.append(head);
+    top.append(h);
+    if (listed.length) top.append(orbit(listed, state.site));
+    card.append(top);
+    const bar = sum ? purposeBar(split) : null;
+    if (bar) card.append(bar);
+    if (!listed.length && !bar) card.className += " quiet";
+    box.append(card);
+
     const warn = threatCallout(companies);
     if (warn) box.append(warn);
+
     if (listed.length) {
       const ul = el("ul", "companies");
       ul.setAttribute("aria-label", "Blocked companies");
-      for (const c of listed.slice(0, ROWS)) {
+      // A dangerous site's warning takes the room of all but the first company.
+      for (const c of listed.slice(0, warn ? 1 : ROWS)) {
         const li = el("li", "company");
         const main = el("span", "who");
         main.append(el("span", "name", c.name), purposeWords(c));
         const n = el("span", "count num", fmt(c.count));
         n.title = `${fmt(c.count)} ${plural(c.count, "request", "requests")} blocked`;
-        li.append(face(c), main, n);
+        li.append(CO.markNode(c), main, n);
         ul.append(li);
       }
       box.append(ul);
     }
-    const tail = sentence(extras(state, page), "Also ");
-    if (tail) box.append(tail);
-    box.append(seeAll(sum, open));
-    const a = allowances(state);
-    if (a) box.append(a);
-  }
-
-  // ---- Direction B: measure first ---------------------------------------------------------------------------------
-  function renderB(box, s) {
-    const {companies, sum, split, state, page, open} = s;
-    const metric = el("p", "metric focal");
-    const value = el("span", "value t-display num", fmt(sum));
-    value.id = "blocked-count";
-    if (sum) metric.append(value, el("span", "label", `${plural(sum, "request", "requests")} blocked on this page`));
-    else metric.append(el("span", "words solo", "Nothing to block on this page."), Object.assign(value, {className: "sr-only"}));
-    box.append(metric);
-    const warn = threatCallout(companies);
-    if (warn) box.append(warn);
-    if (sum) {
-      const bar = el("div", "split");
-      const parts = PURPOSES.filter((k) => split[k] > 0);
-      bar.setAttribute("role", "img");
-      bar.setAttribute("aria-label", parts.map((k) => `${fmt(split[k])} ${WORD[k].toLowerCase()}`).join(", "));
-      for (const k of parts) {
-        const seg = el("i");
-        seg.dataset.purpose = k;
-        seg.style.setProperty("flex-grow", String(split[k]));
-        bar.append(seg);
-      }
-      const legend = el("ul", "legend");
-      legend.setAttribute("aria-hidden", "true");
-      for (const k of parts) {
-        const li = el("li");
-        li.dataset.purpose = k;
-        li.append(el("span", "key"), el("span", "", WORD[k]), el("span", "num", fmt(split[k])));
-        legend.append(li);
-      }
-      box.append(bar, legend);
-    }
-    const listed = companies.filter((c) => !c.threat);
-    if (listed.length) {
-      const h = el("h2", "from", `From ${fmt(listed.length)} ${plural(listed.length, "company", "companies")}`);
-      const ul = el("ul", "company-bars");
-      const max = Math.max(...listed.map((c) => c.count), 1);
-      for (const c of listed.slice(0, ROWS)) {
-        const li = el("li");
-        li.title = `${c.name}: ${c.purposes.map((k) => CO.LABEL[k]).join(", ")}`;
-        const track = el("span", "track");
-        const fill = el("i");
-        fill.dataset.purpose = c.purposes[0] || "tracking";
-        fill.style.setProperty("width", `${Math.max(4, 100 * c.count / max)}%`);
-        track.append(fill);
-        li.append(el("span", "name", c.name), track, el("span", "num", fmt(c.count)));
-        ul.append(li);
-      }
-      box.append(h, ul);
-      const m = more(listed.length - ROWS, open);
-      if (m) box.append(m);
-    }
-    const tail = sentence(extras(state, page), "Also ");
-    if (tail) box.append(tail);
+    const foot = el("div", "summary-foot");
+    foot.append(seeAll(sum, open));
+    const tail = warn ? null : sentence(extras(state, page), "Also ");
+    if (tail) foot.append(tail);
+    box.append(foot);
     const a = allowances(state);
     if (a) box.append(a);
   }
 
   /** Counts-only builds name no addresses: the purpose rows are all there is. */
-  function renderCounts(box, sums, labelOf) {
+  function renderCounts(box, sums, labelOf, state) {
     const total = Object.values(sums).reduce((a, b) => a + b, 0);
+    const card = el("div", "answer-card");
     const metric = el("p", "metric focal");
     const value = el("span", "value t-display num", fmt(total));
     value.id = "blocked-count";
     metric.append(value, el("span", "label", `${plural(total, "request", "requests")} blocked on this page`));
     const ul = el("ul", "kinds");
-    for (const [id, n] of Object.entries(sums).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).slice(0, ROWS)) {
+    const entries = Object.entries(sums).filter(([, n]) => n > 0).sort((a, b) => (b[0] === "threats") - (a[0] === "threats") || b[1] - a[1]);
+    for (const [id, n] of entries.slice(0, ROWS + (sums.threats > 0 ? 1 : 0))) {
       const li = el("li");
       li.dataset.purpose = id === "threats" ? "threat" : id === "easylist" ? "ads" : id === "replay" ? "recording" : "tracking";
       li.append(el("span", "key"), el("span", "name", labelOf(id)), el("span", "num", fmt(n)));
       ul.append(li);
     }
-    box.append(metric, ul);
+    card.append(metric, ul);
+    box.append(card);
+    const a = allowances(state);
+    if (a) box.append(a);
   }
 
   /**
@@ -217,22 +208,32 @@
    */
   function render(box, {state, page, sums, labelOf, open}) {
     box.replaceChildren();
-    box.dataset.direction = direction();
     if (state.feedback === "badge") {
       const p = el("p", "badge-only");
       p.append(el("span", "words solo", "Blocking is on."), el("span", "label", " Chrome shows this page’s count on the toolbar button."));
-      box.append(p, Object.assign(el("span", "sr-only"), {id: "blocked-count", textContent: "–"}));
+      box.append(p, Object.assign(el("span", "", "–"), {id: "blocked-count", hidden: true}));   // no count in this build
       return;
     }
-    if (state.feedback === "counts") return renderCounts(box, sums, labelOf);
+    if (state.feedback === "counts") return renderCounts(box, sums, labelOf, state);
     const blocked = state.blocked || [];
     const companies = CO.group(blocked, state.site);
     const sum = blocked.reduce((n, b) => n + (Number(b.count) || 0), 0);
-    const s = {companies, sum, split: CO.byPurpose(blocked), state, page, open};
-    if (direction() === "b") renderB(box, s); else renderA(box, s);
+    renderPage(box, {companies, sum, split: CO.byPurpose(blocked), state, page, open});
   }
 
-  root.EGSummary = Object.freeze({render, direction});
-  // Review builds only: ?d=b shows the second direction.
-  try { if (new URLSearchParams(root.location.search).get("d") === "b") document.documentElement.dataset.direction = "b"; } catch {}
+  /**
+   * Keep the everyday view inside the popup's height budget without scrolling: drop company rows from the bottom
+   * (keeping one), then the "Also" sentence, then the legend, as callouts (paused, reduced, a breakage) take room. Every dropped
+   * fact is still under "See the full list". `main` is the scrolling element.
+   */
+  const BUDGET = 520;   // the whole popup, header and footer included (DESIGN.md)
+  function fit(box, main) {
+    if (!box || !main || !main.clientHeight) return;
+    const chrome = document.body.getBoundingClientRect().height - main.clientHeight;
+    const over = () => main.scrollHeight > Math.min(main.clientHeight, BUDGET - chrome) + 1;
+    for (const row of [...box.querySelectorAll(".company")].slice(1).reverse()) { if (!over()) return; row.remove(); }
+    for (const sel of [".also", ".legend", ".allowed"]) { if (!over()) return; const n = box.querySelector(sel); if (n) n.remove(); }
+  }
+
+  root.EGSummary = Object.freeze({render, fit});
 })(globalThis);

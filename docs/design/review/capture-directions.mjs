@@ -1,5 +1,5 @@
-// Headless capture of the companion's popup, privacy report and welcome page in each design direction (?d=a, ?d=b),
-// with stubbed extension APIs and the fixtures in ext-fixtures.mjs. Review builds only.
+// Headless capture of the companion's popup, privacy report and welcome page, light and dark, with stubbed extension
+// APIs and the fixtures in ext-fixtures.mjs. For design reviews; files are named a-<page>-<width>-<scheme>.png.
 // node docs/design/review/capture-directions.mjs <out dir> [filter]
 import fs from "node:fs";
 import os from "node:os";
@@ -39,16 +39,16 @@ async function shoot(url, width, scheme, init, file, {height = 900, popup = fals
 const popups = [["main", fx.REAL, fx.REAL_PAGE], ["threat", fx.REAL_THREAT, fx.REAL_PAGE], ["clean", fx.REAL_CLEAN, fx.REAL_PAGE]];
 const pages = [["privacy", "privacy.html", fx.privacyStub()], ["welcome", "welcome.html", fx.WELCOME_STUB]];
 try {
-  for (const d of ["a", "b"]) for (const scheme of ["light", "dark"]) {
+  for (const d of ["a"]) for (const scheme of ["light", "dark"]) {
     for (const [name, state, pg] of popups) {
       const file = `${d}-popup-${name}-${scheme}.png`;
       if (filter && !file.includes(filter)) continue;
-      await shoot(page("popup.html") + `?d=${d}`, 360, scheme, fx.popupStub(state, pg, "https://www.news.example/politics/2026/12/council-budget"), file, {height: 600, popup: true});
+      await shoot(page("popup.html"), 360, scheme, fx.popupStub(state, pg, "https://www.news.example/politics/2026/12/council-budget"), file, {height: 600, popup: true});
     }
     for (const [name, f, stub] of pages) for (const w of [390, 1440]) {
       const file = `${d}-${name}-${w}-${scheme}.png`;
       if (filter && !file.includes(filter)) continue;
-      await shoot(page(f) + `?d=${d}`, w, scheme, stub, file);
+      await shoot(page(f), w, scheme, stub, file);
     }
   }
 } finally {
