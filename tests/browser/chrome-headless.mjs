@@ -273,11 +273,16 @@ try {
   // The HTTP impostor below identifies as Egress Guard throughout; it must receive zero learning posts.
   await swEval(`(() => {
     globalThis.__nativePosts = []; globalThis.__nativeAccept = true; globalThis.__nativeAvailable = true;
+    globalThis.__nativeProtection = "FULL"; globalThis.__nativeRealNow = Date.now.bind(Date);
     const contains = chrome.permissions.contains.bind(chrome.permissions);
     chrome.permissions.contains = p => p.permissions?.includes('nativeMessaging') ? Promise.resolve(true) : contains(p);
     chrome.runtime.sendNativeMessage = async (host, message) => {
       if (host !== 'org.egress_guard.learning' || !__nativeAvailable) throw new Error('fixture native host unavailable');
       if (message.command === 'capabilities') return {schema:1,ok:true,product:'egress-guard',transport:'native',learning:true};
+      if (message.command === 'protection-state') {
+        const observed = __nativeRealNow()/1000;
+        return {schema:1,ok:true,state:__nativeProtection,observed_at:observed,expires_at:observed+120};
+      }
       if (message.command !== 'ingest' || !__nativeAccept) return {schema:1,ok:false};
       const body = JSON.stringify(message.batch);
       __nativePosts.push({body,bytes:new TextEncoder().encode(body).length,type:'application/json'});
@@ -813,6 +818,35 @@ try {
   await navigate(page, PAGE);
   const probe = await evaluate(page, `fetch("chrome-extension://${id}/warning.html").then(() => "readable", () => "refused")`);
   check("fingerprint: a site cannot fetch warning.html at the fixed extension id", probe === "refused", probe);
+
+  // The state transport is mocked above, but Chrome's DNR, badge, storage and
+  // popup are real. Advance only the worker clock to avoid a one-minute wait.
+  {
+    const setProtection = (state, offset) => swEval(`(async () => {
+      __nativeProtection = ${JSON.stringify(state)}; Date.now = () => __nativeRealNow()+${offset};
+      return __EGBackground.protection.poll();
+    })()`);
+    const degraded = await setProtection("FAIL_OPEN", 61000);
+    const sets = await swEval("chrome.declarativeNetRequest.getEnabledRulesets()");
+    const badge = await swEval("chrome.action.getBadgeText({})");
+    check("Mac protection degraded: Chrome enables the emergency set and red badge", degraded.state === "FAIL_OPEN" && degraded.emergency === true && degraded.badgeRed === true && sets.includes("emergency") && badge === "!");
+    const targetId = (await cdp("Target.createTarget", {url: "about:blank"})).targetId;
+    const pop = (await cdp("Target.attachToTarget", {targetId, flatten: true})).sessionId;
+    await cdp("Page.enable", {}, pop);
+    await cdp("Emulation.setDeviceMetricsOverride", {width: 390, height: 600, deviceScaleFactor: 1, mobile: false}, pop);
+    await navigate(pop, `chrome-extension://${id}/popup.html?tab=${tabId}`);
+    await until(pop, "!document.getElementById('mac-protection').hidden && !document.getElementById('mac-protection-continue').disabled", "degraded status received");
+    if (shots) for (const width of [390, 1440]) await screenshot(pop, path.join(shots, `mac-degraded-${width}.png`), width);
+    await click(pop, "#mac-protection-continue");
+    await until(pop, "document.getElementById('mac-protection-continue').hidden", "degraded continuation acknowledged");
+    check("Mac protection: Continue degraded leaves the targeted fallback on", (await swEval("chrome.declarativeNetRequest.getEnabledRulesets()")).includes("emergency"));
+    const recovered = await setProtection("FULL", 0);
+    await swEval("Date.now = __nativeRealNow");
+    await until(pop, "document.getElementById('mac-protection').hidden", "Mac protection restored");
+    check("Mac protection restored: emergency rules and red badge clear", recovered.state === "FULL" && recovered.emergency === false && recovered.badgeRed === false && !(await swEval("chrome.declarativeNetRequest.getEnabledRulesets()")).includes("emergency"));
+    if (shots) for (const width of [390, 1440]) await screenshot(pop, path.join(shots, `mac-full-${width}.png`), width);
+    await cdp("Target.closeTarget", {targetId});
+  }
 
   const external = hits.filter((h) => !FIXTURE_HOSTS.includes(h.host) && !PORT_FIXTURES.includes(h.host) && !PORT_MAPPED.includes(h.host) && h.host !== "127.0.0.1");
   check("no unexpected hosts reached the fixture server", external.length === 0, JSON.stringify(external));
