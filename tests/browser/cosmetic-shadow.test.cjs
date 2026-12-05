@@ -78,6 +78,81 @@ test("nested open roots are observed and an acquired control or content releases
   assert.equal(hidden(blank), false); assert.equal(hidden(late), false); assert.equal(p.api.status().hidden, 0);
 });
 
+test("native feed cards require an empty shell or the card's own paid disclosure", async () => {
+  const p = await fixture(), d = p.doc, feed = attach(d, "cs-feed-layout");
+  const paid = card(d, "nativead-river-2", "open", "A product placement"), ordinary = card(d, "nativead-editorial", "open", "An ordinary story");
+  const label = el(d, "span", {cls: "ad-label", text: "Sponsored"});
+  paid.shadowRoot.append(label, el(d, "a", {href: "https://partner.example/item", text: "View offer"}));
+  feed.root.append(paid, ordinary); add(p, feed.host);
+  assert.equal(hidden(paid), true); assert.equal(hidden(ordinary), false);
+  label.textContent = "News"; mutation(p, label, "characterData");
+  assert.equal(hidden(paid), false, "revalidate the disclosure");
+  label.textContent = "Sponsored"; const login = el(d, "a", {href: "/signin", text: "Sign in"}); paid.shadowRoot.append(login);
+  mutation(p, paid.shadowRoot, "childList", {addedNodes: [login]}); assert.equal(hidden(paid), false);
+});
+
+test("a simple MSN banner keeps its prior empty-shell collapse and restores on content", async () => {
+  const p = await fixture(), d = p.doc, banner = el(d, "div", {cls: "consumption-page-banner-wrapper", text: "Advertisement"});
+  add(p, banner); assert.equal(hidden(banner), true);
+  const story = el(d, "h2", {text: "Real article"}); banner.append(story); mutation(p, banner, "childList", {addedNodes: [story]});
+  assert.equal(hidden(banner), false);
+});
+
+test("RT's measured open ad-unit wrappers collapse without consuming neighboring content or links", async () => {
+  const p = await fixture({host: "www.rottentomatoes.com"}), d = p.doc;
+  const top = el(d,"div",{id:"header_and_leaderboard"}), wrap = el(d,"div",{id:"top_leaderboard_wrapper",cls:"leaderboard_wrapper"}), unit = attach(d,"ad-unit");
+  const label = el(d,"a",{cls:"hide",text:"Advertise With Us"}); unit.root.append(el(d,"style"), label); wrap.append(unit.host); top.append(wrap);
+  const rail = el(d,"aside",{cls:"adColumn"}), railWrap = el(d,"div",{cls:"adColumn__content"}), railUnit = attach(d,"ad-unit");
+  railUnit.root.append(el(d,"a",{text:"Advertise With Us"})); railWrap.append(railUnit.host); rail.append(railWrap);
+  const mixed = el(d,"aside",{cls:"adColumn"}), mixedWrap = el(d,"div",{cls:"adColumn__content"}), mixedUnit = attach(d,"ad-unit");
+  mixedUnit.root.append(el(d,"a",{text:"Advertise With Us"})); mixedWrap.append(mixedUnit.host); mixed.append(mixedWrap,el(d,"h2",{text:"Featured movies"}));
+  add(p,top,rail,mixed); assert.equal(hidden(top),true); assert.equal(hidden(rail),true); assert.equal(hidden(mixed),false);
+  label.setAttribute("href",""); mutation(p,label,"attributes",{attributeName:"href"}); assert.equal(hidden(top),false);
+  label.removeAttribute("href"); mutation(p,label,"attributes",{attributeName:"href"}); assert.equal(hidden(top),true);
+  const checkout=el(d,"a",{href:"/checkout",text:"Checkout"}); unit.root.append(checkout); mutation(p,unit.root,"childList",{addedNodes:[checkout]}); assert.equal(hidden(top),false);
+});
+
+test("the measured MSN ad banner role permits only its own empty shimmer and display container", async () => {
+  const p = await fixture(), d = p.doc, entry = attach(d, "entry-point"), banner = el(d,"div",{cls:"ad-banner-wrapper"});
+  banner.setAttribute("role","banner");
+  banner.append(el(d,"div",{cls:"display-ads-container"}),el(d,"div",{cls:"ad-banner-placeholder shimmer"}));
+  entry.root.append(banner); add(p,entry.host); assert.equal(hidden(banner),true);
+  const control=el(d,"a",{href:"/signin",text:"Sign in"}); banner.append(control); mutation(p,banner,"childList",{addedNodes:[control]});
+  assert.equal(hidden(banner),false);
+});
+
+test("disabled Sponsored labels inside display-ads do not keep an empty native reservation", async () => {
+  const p=await fixture(), d=p.doc, feed=attach(d,"cs-responsive-feed-layout"), c=card(d,"displayAdCard","open",""), display=attach(d,"display-ads");
+  const label=el(d,"a",{cls:"adSlug adSlugDisabled"});label.setAttribute("tabindex","-1");label.append(el(d,"span",{text:"Sponsored"}));display.root.append(label);c.append(display.host);feed.root.append(c);
+  add(p,feed.host);assert.equal(hidden(c),true);
+  label.setAttribute("tabindex","0");mutation(p,label,"attributes",{attributeName:"tabindex"});assert.equal(hidden(c),false);
+  label.removeAttribute("tabindex");mutation(p,label,"attributes",{attributeName:"tabindex"});assert.equal(hidden(c),true);
+  label.setAttribute("href","");mutation(p,label,"attributes",{attributeName:"href"});assert.equal(hidden(c),false);
+  label.removeAttribute("href");mutation(p,label,"attributes",{attributeName:"href"});assert.equal(hidden(c),true);
+  label.setAttribute("href","/privacy");mutation(p,label,"attributes",{attributeName:"href"});assert.equal(hidden(c),false);
+});
+
+test("pinned empty shadow ad records observe style-only changes", async () => {
+  const p = await fixture(), d = p.doc, feed = attach(d, "cs-feed-layout"), blank = card(d, "nativead-river-9", "open", ""), child = el(d, "div");
+  const options = new Map(), observe = p.t.MutationObserver.prototype.observe;
+  p.t.MutationObserver.prototype.observe = function (target, value) { options.set(target, value); return observe.call(this, target, value); };
+  blank.shadowRoot.append(child); feed.root.append(blank); add(p, feed.host);
+  assert.equal(hidden(blank), true); assert.ok(options.get(blank.shadowRoot).attributeFilter.includes("style"));
+  child.style.setProperty("background-image", "url(editorial.png)"); mutation(p, child, "attributes", {attributeName: "style"});
+  assert.equal(hidden(blank), false);
+});
+
+test("a newly assigned checkout control restores a pinned shadow reservation", async () => {
+  const p = await fixture(), d = p.doc, view = attach(d, "views-native-ad");
+  const reservation = el(d, "div", {cls: "native-ad-container"}), slot = el(d, "slot");
+  slot.assignedNodes = () => []; reservation.append(slot); view.root.append(reservation); add(p, view.host);
+  assert.equal(hidden(reservation), true);
+  const checkout = el(d, "a", {href: "/checkout", text: "Checkout"});
+  checkout.assignedSlot = slot; slot.assignedNodes = () => [checkout]; view.host.append(checkout);
+  mutation(p, view.host, "childList", {addedNodes: [checkout]});
+  assert.equal(hidden(reservation), false);
+});
+
 test("paid shortcuts project only an exclusive, label-proven component and revalidate the original seed", async () => {
   const p = await fixture(), d = p.doc, paid = tile(d, "AD"), organic = tile(d, "Newsletter"), mixed = tile(d, "ad");
   const other = el(d, "div", {text: "Weather widget"}); mixed.root.append(other);
@@ -154,6 +229,27 @@ test("reviewed roots and verified safety dependencies displace discovery-only ro
   mutation(p, native.shadowRoot, "childList", {addedNodes: [login]}); assert.equal(hidden(native), false);
 });
 
+test("a reviewed feed can make room after a long series of organic reviewed tiles", async () => {
+  const p = await fixture(), d = p.doc;
+  const organic = Array.from({length: 130}, () => tile(d, "News"));
+  add(p, ...organic.map(t => t.host));
+  assert.equal(p.api.status().imported.shadowRoots, 128);
+  const feed = attach(d, "cs-feed-layout"), native = card(d, "nativead-river-7", "open", "");
+  feed.root.append(native); add(p, feed.host);
+  assert.equal(hidden(native), true); assert.ok(organic.every(t => !hidden(t.host)));
+  assert.equal(p.api.status().imported.shadowRoots, 128);
+});
+
+test("discovery can reach a reviewed feed behind an unretained ordinary component", async () => {
+  const p = await fixture(), d = p.doc;
+  const ordinary = Array.from({length: 128}, () => attach(d, "unrelated-component"));
+  add(p, ...ordinary.map(x => x.host));
+  const outer = attach(d, "unrelated-component"), feed = attach(d, "cs-feed-layout"), native = card(d, "nativead-river-8", "open", "");
+  feed.root.append(native); outer.root.append(feed.host); add(p, outer.host);
+  assert.equal(hidden(native), true);
+  assert.equal(p.api.status().imported.shadowRoots, 128, "only admitted dependencies are observed");
+});
+
 test("the exact sponsored river wrapper collapses only with its verified single paid branch", async () => {
   const p = await fixture(), d = p.doc;
   const paid = river(d), editorial = river(d, "More Stories"), mixed = river(d), sibling = river(d), unknown = river(d), checkout = river(d), inNav = river(d), wrongRoot = river(d);
@@ -177,4 +273,18 @@ test("the exact sponsored river wrapper collapses only with its verified single 
   await p.send({type: "restore-page"}); assert.equal(hidden(paid.host), false);
   const selector = C.reviewedSiteRules().split("\n").find(s => s.includes("h2.heading.c4")).replace("#?#", "#@?#");
   const q = await fixture({data: data(selector)}), exempt = river(q.doc); add(q, exempt.host); assert.equal(hidden(exempt.host), false);
+});
+
+test("the exclusive paid river's reserved parent collapses and restores before editorial siblings", async () => {
+  const p=await fixture(), d=p.doc, paid=river(d), outer=el(d,"div");
+  outer.style.setProperty("min-height","373px"); outer.append(paid.host); add(p,outer);
+  assert.equal(hidden(outer),true); assert.equal(hidden(paid.host),false);
+  paid.heading.className="heading c4 fixture";mutation(p,paid.heading,"attributes",{attributeName:"class"});assert.equal(hidden(outer),true);
+  const story=el(d,"h2",{text:"More stories"});outer.append(story);mutation(p,outer,"childList",{addedNodes:[story]});
+  assert.equal(hidden(outer),false);assert.equal(hidden(paid.host),true);assert.equal(hidden(story),false);
+  const mixed=attach(d,"div"), another=river(d), editorial=el(d,"h2",{text:"Editorial sibling"}), slot=el(d,"slot");
+  mixed.host.append(another.host);mixed.root.append(slot,editorial);slot.assignedNodes=()=>[another.host];another.host.assignedSlot=slot;add(p,mixed.host);
+  assert.equal(hidden(mixed.host),false);assert.equal(hidden(editorial),false);
+  const interactive=el(d,"div"), third=river(d);interactive.setAttribute("tabindex","0");interactive.append(third.host);add(p,interactive);
+  assert.equal(hidden(interactive),false);assert.equal(hidden(third.host),false);
 });

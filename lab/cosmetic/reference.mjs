@@ -8,6 +8,20 @@ const {siteOf} = require("../../browser/core/hosts.js");
 const {compileSelector} = require("../../browser/core/cosmetic-selectors.js");
 const {canonicalSelector} = require("../../scripts/lib/cosmetic-compiler.cjs");
 
+// Independent placement evidence from the December 4 screenshot/DOM audit.
+// These names remain in the measurement even if the production filter changes.
+const REVIEWED = {
+  "msn.com": ['cs-responsive-card[id^="nativead"]', '#displayAdCard', '.native-ad-container', '.consumption-page-banner-wrapper', '.ad-banner-wrapper'],
+  "rottentomatoes.com": ['#header_and_leaderboard', 'aside.adColumn'],
+  "wunderground.com": ['ad-slot.ad-empty'],
+  "epicurious.com": ['div.ad.should-hold-space'],
+  "bonappetit.com": ['div.ad.should-hold-space'],
+  "npr.org": ['aside#ad-standard-wrap.ad-wrap'],
+  "foodnetwork.com": ['div.rr-ad-wrapper'],
+  "yahoo.com": ['.cls-ad-top-center', '.native-ad-item', 'li[data-test-locator="stream-related-ad-item"]', '.gemini-ad'],
+  "google.com": ['#tads[aria-label]', '#tadsb[aria-label]', 'div[data-text-ad]', 'div[data-is-ad="1"]', 'div[data-section-type="ads"]'],
+};
+
 export function reference(text) {
   const entries = [], hosts = new Set(), exempt = [];
   for (const raw of text.split(/\r?\n/)) {
@@ -48,6 +62,13 @@ export function reference(text) {
       const proc = r.include.length && /:(?:has-text|contains|upward|remove|matches-css|min-text-length|if)\(/.test(r.selector) && compileSelector(canonicalSelector(r.selector));
       if (proc?.program) programs.push(proc.program); else selectors.push(r.selector);
     }
-    return {host: h, party: siteOf(h), selectors, programs};
+    const party = siteOf(h), reviewedPrograms = [];
+    if (party === "msn.com") {
+      for (const selector of ['.me-stripe-tile-content:has(.me-stripe-title-subtitle:has-text(/^ad$/i))', 'h2.heading.c4:has-text(/^Sponsored Content$/):has(+ views-native-ad.fetched):upward(1)']) {
+        const paid = compileSelector(selector);
+        if (paid.program) { reviewedPrograms.push(programs.length); programs.push(paid.program); }
+      }
+    }
+    return {host: h, party, selectors, programs, reviewedPrograms, reviewed: REVIEWED[party] || []};
   }};
 }
