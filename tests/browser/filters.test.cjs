@@ -365,7 +365,9 @@ test("embedded players on other sites: their frames' own requests go without coo
     assert.ok(hit(`https://www.youtube.com/${path}`, "news.example"), path);
     assert.ok(!hit(`https://www.youtube.com/${path}`, "youtube.com"), `${path} on YouTube keeps the watch history`);
   }
-  assert.ok(hit("https://edge-auth.microsoft.com/metric", "news.example"));
+  const frame = (url, top) => outcome(hand, {url, initiator: "edge-auth.microsoft.com", top, type: "xmlhttprequest"}) === "block";
+  assert.ok(frame("https://edge-auth.microsoft.com/metric", "news.example"), "sent from inside the prompt's frame");
+  assert.ok(!frame("https://edge-auth.microsoft.com/metric", "microsoft.com"));
   assert.ok(!hit("https://edge-auth.microsoft.com/v0.5/signinprompt?uuid=x", "news.example"), "the sign-in prompt stays");
 });
 
