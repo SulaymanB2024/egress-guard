@@ -9,28 +9,38 @@ import {DEFAULT_CHROME, sleep, waitFor, removeProfile} from "./cdp.mjs";
 const opts = {};
 for (let i = 2; i < process.argv.length; i += 2) {
   const key = process.argv[i].slice(2);
-  if (!["harness-root","before","extension","ubol","out","chrome"].includes(key) || !process.argv[i+1]) throw Error("Invalid option " + key);
-  opts[key] = path.resolve(process.argv[i+1]);
+  if (!["harness-root","before","extension","ubol","out","chrome","only","arms"].includes(key) || !process.argv[i+1]) throw Error("Invalid option " + key);
+  opts[key] = ["only","arms"].includes(key)?process.argv[i+1]:path.resolve(process.argv[i+1]);
 }
 for (const key of ["harness-root","before","extension","ubol","out"]) if (!opts[key]) throw Error("Required --" + key);
 const {openAuditSession} = await import(pathToFileURL(path.join(opts["harness-root"],"lab/cosmetic/cdp.mjs")).href);
 const manifest = JSON.parse(fs.readFileSync(path.join(opts.ubol,"manifest.json")));
 if (manifest.manifest_version !== 3 || !manifest.declarative_net_request?.rule_resources?.length) throw Error("Expected pinned uBOL MV3");
-const cases = [
+let cases = [
   {id:"sign-in-yahoo",flow:"sign-in",url:"https://login.yahoo.com/"},
   {id:"sign-in-github",flow:"sign-in",url:"https://github.com/login"},
   {id:"checkout-walmart",flow:"checkout",cart:"https://www.walmart.com/cart",url:"https://www.walmart.com/ip/Mainstays-4-Slice-Toaster-Black-with-6-Shade-Settings-and-Removable-Crumb-Tray/3768919920"},
   {id:"checkout-amazon",flow:"checkout",cart:"https://www.amazon.com/gp/cart/view.html",url:"https://www.amazon.com/HABA-Game-Meets-Puzzle-Copter/dp/B00Q6IZBIQ/"},
   {id:"video-dailymotion",flow:"video",url:"https://www.dailymotion.com/video/xc0im5e"},
-  {id:"video-youtube",flow:"video",url:"https://www.youtube.com/watch?v=jNQXAC9IVRw"},
+  {id:"video-youtube",flow:"video",url:"https://www.youtube.com/watch?v=kJQP7kiw5Fk"},
   {id:"comments-reddit",flow:"comments",url:"https://www.reddit.com/r/Muppets/comments/1s5m8s0/finally_found_the_tea_cup/"},
 ];
 cases.push({id:"comments-youtube",flow:"comments",url:cases.find(c=>c.id==="video-youtube").url});
-const arms = [
+let arms = [
   ["chrome",null,null],["standard",opts.extension,"standard"],["strict",opts.extension,"strict"],["ubol-complete",opts.ubol,"peer"],
   ["parent-standard",opts.before,"standard"],["parent-strict",opts.before,"strict"],
 ];
-const record = {cases, primary:arms.slice(0,4).map(a=>a[0]), parentControls:arms.slice(4).map(a=>a[0]), results:{}, peer:null};
+if(opts.only){
+  const wanted=opts.only.split(",");
+  if(wanted.some(x=>!cases.some(c=>c.id===x)))throw Error("Unknown flow case");
+  cases=cases.filter(c=>wanted.includes(c.id));
+}
+if(opts.arms){
+  const wanted=opts.arms.split(",");
+  if(wanted.some(x=>!arms.some(a=>a[0]===x)))throw Error("Unknown arm");
+  arms=wanted.map(x=>arms.find(a=>a[0]===x));
+}
+const record = {cases, primary:arms.filter(a=>!a[0].startsWith("parent-")).map(a=>a[0]), parentControls:arms.filter(a=>a[0].startsWith("parent-")).map(a=>a[0]), results:{}, peer:null};
 fs.mkdirSync(opts.out,{recursive:true,mode:0o700});
 const save = () => fs.writeFileSync(path.join(opts.out,"flows.json"),JSON.stringify(record,null,2)+"\n",{mode:0o600});
 async function setupPeer(browser, extension) {
@@ -73,29 +83,33 @@ async function inspect(browser,page,flow) {
   if(flow==="checkout") {
     const add=await clickControl(browser,page,"^add to cart$");
     if(!add)return {ok:null,reason:"no reachable add-to-cart control"};
-    await sleep(2200);
+    // Do not cancel an in-flight cart mutation by navigating immediately.
+    // The explicit cart/checkout entry remains the positive witness.
+    await sleep(6500);
     return {ok:null,added:true,reason:"anonymous cart action attempted; inspect cart next"};
   }
   if(flow==="cart") {
     const checkout=await clickControl(browser,page,"^(?:continue to |proceed to |go to |start )?checkout(?:\\s*\\(\\d+ items?\\))?$");
     if(!checkout)return {ok:false,reason:"no reachable checkout control after add to cart"};
-    await sleep(3000);
-    const next=await evaluate(`(() => {const visible=${visible.toString()};return /checkout|signin|login|sign-in|account/.test(location.pathname.toLowerCase())||[...document.querySelectorAll('input,button')].some(x=>visible(x)&&/^(?:sign in|continue as guest|guest checkout)$/i.test((x.innerText||x.value||x.getAttribute('aria-label')||'').trim()))})()`);
+    await sleep(1500);
+    const next=await waitFor(()=>evaluate(`(() => {const visible=${visible.toString()};return /checkout|signin|login|sign-in|account/.test(location.pathname.toLowerCase())||[...document.querySelectorAll('input,button')].some(x=>visible(x)&&/^(?:sign in|continue as guest|guest checkout)$/i.test((x.innerText||x.value||x.getAttribute('aria-label')||'').trim()))})()`),8000);
     return {ok:next,reason:next?"checkout or sign-in step reached; stopped before credentials/payment":"checkout step not confirmed"};
   }
   if(flow==="video") {
-    const probe=()=>evaluate(`(() => {const visible=${visible.toString()},v=[...document.querySelectorAll('video')].find(visible);return v?{time:v.currentTime,paused:v.paused,ready:v.readyState,ended:v.ended}:null})()`);
+    const probe=()=>evaluate(`(() => {const visible=${visible.toString()},v=[...document.querySelectorAll('video')].find(visible);return v?{time:v.currentTime,paused:v.paused,ready:v.readyState,ended:v.ended,ad:Boolean(document.querySelector('#movie_player.ad-showing'))}:null})()`);
     let a=await probe();
     if(!a||a.paused){await clickControl(browser,page,"^(?:play|play video)$");await sleep(1100);a=await probe();}
     if(!a)return {ok:null,reason:"top-level video not observable"};
+    if(a.ad){await waitFor(async()=>!(await probe())?.ad,8000);a=await probe();}
+    if(!a||a.ad)return {ok:null,reason:"content playback not observable during pre-roll"};
     await sleep(2500);
-    const b=await probe(),ok=Boolean(b&&b.time>a.time+0.25);
+    const b=await probe(),ok=Boolean(b&&!b.ad&&b.time>a.time+0.25);
     return {ok,reason:ok?"visible video time advanced":"video time did not advance"};
   }
   if(flow==="comments") {
     await evaluate("document.querySelector('#comments')?.scrollIntoView({block:'start'})");
-    await sleep(1800);
-    const count=await evaluate(`(() => {const visible=${visible.toString()};return [...document.querySelectorAll('shreddit-comment,[data-testid=comment],ytd-comment-thread-renderer,.Comment')].filter(visible).length})()`);
+    let count=0;
+    await waitFor(async()=>{count=await evaluate(`(() => {const visible=${visible.toString()};return [...document.querySelectorAll('shreddit-comment,[data-testid=comment],ytd-comment-thread-renderer,.Comment')].filter(visible).length})()`);return count>0;},8000);
     return {ok:count>0,reason:count?"rendered comments":"no visible comment elements",count};
   }
 }
