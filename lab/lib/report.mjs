@@ -340,7 +340,7 @@ export function renderReport(summary, changes = [], findings = [], since = null,
   const main = names.includes("standard") ? "standard" : names.find((n) => n !== base) || base;
   const suite = headline(C, base, main), lead = realLead(real, reviews);
   const title = lead ? lead.title : suite.title;
-  const lede = lead ? `${real.journey ? `${real.sites.length} real sites, each visited (home page, two inner pages, then the home page again)` : `${real.sites.length} home pages from a fixed sample, loaded`} once in plain Chrome and once in Standard on ${real.started.slice(0, 10)}. A third party counts as a tracker unless a visitor would lose something without it. The lab's own tracking suite and fingerprint cards follow.` : suite.lede;
+  const lede = lead ? `${real.journey ? `${real.sites.length} real sites, each visited (home page, two inner pages, then the home page again)` : `${real.sites.length} home pages from a fixed sample, loaded`} once in plain Chrome and once in Standard on ${real.started.slice(0, 10)}. A third party counts as a tracker unless a visitor would lose something without it. The number covers other companies' servers only: it does not include analytics a site sends to its own domain, what a server passes on afterwards, fingerprinting, or ads shown on screen. The lab's own tracking suite and fingerprint cards follow.` : suite.lede;
   const sources = Object.entries(entropySources()).map(([k, s]) => `<li><b>${esc(k)}</b>: ${esc(s.cite)}. ${esc(s.population)}; ${esc(s.table)}. <a href="${esc(s.url)}">${esc(s.url)}</a></li>`).join("");
   const when = summary.started.slice(0, 16).replace("T", " ");
   const commit = `${summary.source.commit.slice(0, 7)}${summary.source.dirty ? " with uncommitted changes" : ""}`;
