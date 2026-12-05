@@ -414,6 +414,7 @@ test("live TV with stitched-in ads: the device id is cut from the stream's addre
   const cut = rules.filter((r) => r.condition.requestDomains.includes("amagi.tv"));
   for (const rule of cut) assert.deepEqual(rule.action.redirect.transform.queryTransform.removeParams, ["ads.did", "ads.rdid", "did", "rdid"], "one redirect removes them all");
   assert.equal(act("https://foxvideo-fts.akamaized.net/live/exp=1~acl=/*~hmac=ab/kdfw/index.m3u8?device_id=5c909cb8&vcid2=5c909cb8&hdnts=x"), "redirect");
+  assert.equal(act("https://foxvideo-fts.global.ssl.fastly.net/exp=1~hmac=ab/live/kdfw/index.m3u8?device_id=5c909cb8"), "redirect", "the same stream on its second address");
   assert.equal(act("https://foxvideo-fts.akamaized.net/live/exp=1~acl=/*~hmac=ab/kdfw/index_4_4789.ts"), "none");
   assert.equal(act("https://other.akamaized.net/live/index.m3u8?device_id=5c909cb8"), "none", "only Fox's stream host");
 });
