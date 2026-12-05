@@ -28,8 +28,14 @@ Unit tests retain the complete first-click redirector/scanner behavior, source
 exception boundaries, field validation, mutation checks and all logical cell
 limits.
 
-**Cost and rollback.** These are CPU measurements, not navigation timing or
-new identifier-recipient reductions. The native Chrome suite, casewise 35-case
-card and paired navigation cost study are the release gates. Revert the two
-core modules for rollback; static DNR rules, source lists and stored policy
-schema are unchanged.
+**Native gate and cost.** The matched production packages differ only in the
+two core modules, bundled worker and build metadata; all DNR files match.
+603 units, 80/80 real Chrome and 105/105 receiver cases pass (Chrome/Standard/
+Strict 26/6/4, no new fingerprint lies). The 300-round paired navigation study
+was **not converged** (5.3% widest interval): clean 27.60 → 27.10 ms, difference
+−0.50 [−2.05, +1.15]; trackers 53.85 → 51.30 ms, −2.55 [−5.40, +2.30].
+Supplemental same-round paired differences: clean +0.10 [−0.70, +1.05],
+trackers −1.35 [−3.15, −0.30]. No resolved navigation slowdown; the official
+precision gate remains open and an isolated retry is queued. No new real-site
+identifier or ad outcome claimed. Revert the two modules for rollback; rule
+files, permissions and stored policy schema stay unchanged.
