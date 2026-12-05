@@ -30,7 +30,7 @@ const RULES = [
   // What a related-content or recommendation request says about the page it is on.
   ["page text", /^(?:page_?description|search)$/, (v) => words(v)],
   // A comment service's thread: the id of the article, which everyone reading it sends (OpenWeb, Viafoura, Disqus).
-  ["comment thread", /^conversation_id$/, (v) => /^sp_[A-Za-z0-9]{8}_[A-Za-z0-9]+$/.test(v)],
+  ["comment thread", /^conversation_ids?$/, (v) => /^sp_[A-Za-z0-9]{8}_[\w\-:.]+$/.test(v)],
   ["comment thread", /^container_id$/, (v, {path}) => /\/livecomments\//.test(path || "")],
   ["comment thread", /^(?:t_i|thread:ident)$/, (v, {path}) => /^\/(?:api\/3\.0\/threads\/|embed\/comments\/)/.test(path || "")],
   // Which videos a page asks YouTube's data service about.
@@ -55,6 +55,9 @@ const RULES = [
   ["page address", /^(?:url|page_?url|referrer|redirect_url|t_u|href)$/, (v) => /^https?:\/\/[^\s?#]+$/i.test(v)],
   // Which playlist an embedded player is to play.
   ["video id", /^list$/, (v, {path}) => /^\/embed\//.test(path || "") && /^(?:PL|UU|FL|RD|OL)[\w\-]{10,}$/.test(v)],
+  // The page's own tags and keywords, and the video platform's id for the publisher's account.
+  ["page text", /^(?:keywords|article:tag)$/, (v) => /[ ,]/.test(v) && /\p{L}{3,}/u.test(v)],
+  ["account id", /^sfid$/, (v) => /^001[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/.test(v)],
   ["image size", /^(?:im|imwidth|crop|resize|rect|fit)$/, (v) => /[x*:,()=]/i.test(v) && TRANSFORM.test(v.replace(/\s+/g, ""))],
   ["feature list", /^features?$/, (v) => FEATURES.test(v)],
   ["browser name", /^brand$/, (v) => /^(?:google chrome|chromium)$|not.{0,3}a.{0,3}brand/i.test(v)],

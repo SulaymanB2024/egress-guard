@@ -391,13 +391,18 @@ export function servesOn(review, siteUrl, samples = []) {
   const other = samples.filter((line) => !botOnly(line));
   if (samples.length && !other.length) return "bot or fraud check";
   samples = other;
-  if (!review || review.verdict !== "leave" || !SERVES.includes(review.serves)) return null;
+  if (!review || review.verdict !== "leave") return null;
   if (review.on && !review.on.includes(hostName(siteUrl))) return null;
-  if (review.paths) {
-    const allowed = review.paths.map((p) => new RegExp(p));
-    if (!samples.every((line) => allowed.some((re) => re.test(line.split(" ")[1] || "")))) return null;
+  // A party that does more than one named thing lists the others, each with its own paths, under `also`.
+  const functions = [review, ...(review.also || [])].filter((f) => SERVES.includes(f.serves)).map((f) => ({serves: f.serves, paths: f.paths?.map((p) => new RegExp(p))}));
+  if (!functions.length) return null;
+  const used = new Set();
+  for (const line of samples) {
+    const f = functions.find((x) => !x.paths || x.paths.some((re) => re.test(line.split(" ")[1] || "")));
+    if (!f) return null;
+    used.add(f.serves);
   }
-  return review.serves;
+  return used.size ? [...used].join(", ") : functions[0].serves;
 }
 
 // Per configuration, over third parties. Requests: attempted by the browser, blocked by the extension, stopped by this
@@ -506,5 +511,5 @@ export function realSummary(record, {base = "chrome", product = "standard", top 
 
 /** The review of identifier-receiving parties (lab/data/real-sites-id-hosts.json) as {party: review}. */
 export function loadReviews(file = new URL("../data/real-sites-id-hosts.json", import.meta.url)) {
-  try { return Object.fromEntries((JSON.parse(fs.readFileSync(file, "utf8")).parties || []).map(({party, verdict, reason, serves, on, paths}) => [party, {verdict, reason, serves, on, paths}])); } catch { return {}; }
+  try { return Object.fromEntries((JSON.parse(fs.readFileSync(file, "utf8")).parties || []).map(({party, verdict, reason, serves, on, paths, also}) => [party, {verdict, reason, serves, on, paths, also}])); } catch { return {}; }
 }
