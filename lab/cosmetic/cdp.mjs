@@ -92,7 +92,7 @@ export async function openAuditSession({chrome, profile, extension, level, settl
       const route = p => p.replace(/\/$/, "") || "/";
       const sameRoute = route(finalURL.pathname) === route(requestedURL.pathname) &&
         [...requestedURL.searchParams].every(([name, value]) => finalURL.searchParams.getAll(name).includes(value));
-      if (!/^https?:/.test(pageInfo.href) || /just a moment|access denied|attention required|are you a robot|captcha|verify you are (a )?human|request blocked|pardon our interruption|unusual traffic/i.test(pageInfo.title))
+      if (!/^https?:/.test(pageInfo.href) || /just a moment|access denied|attention required|are you a robot|robot check|captcha|verify you are (a )?human|request blocked|pardon our interruption|unusual traffic/i.test(pageInfo.title))
         return {status: a.status, loadMs, finalHost, refused: "Document access or verification prompt"};
       try {
         const audit = await inspect(browser, page, a.failures, [...a.contexts.values()]);

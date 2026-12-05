@@ -344,7 +344,7 @@ export function installProbe({selectors, programs = [], hosts, party, failures, 
       selector: signature(mid), host: resource(mid).host || null, adHost: adHost(mid), failed: failed.has(resource(mid).key),
       width: Math.round(rect(mid).width), height: Math.round(rect(mid).height), covers: rect(mid).width >= .8*innerWidth && rect(mid).height >= .8*innerHeight
     } : null;
-    const botPrompt = /quick verification|press\s*&\s*hold to confirm|verify (?:that )?you(?:'re| are) (?:a )?human|confirm you(?:'re| are) (?:a )?human|checking your browser/i;
+    const botPrompt = /quick verification|press\s*&\s*hold to confirm|verify (?:that )?you(?:'re| are) (?:a )?human|confirm you(?:'re| are) (?:a )?human|checking your browser|check the box to continue|\bI am human\b/i;
     let challenge = text < 1500 && botPrompt.test(body?.innerText || ""), obstruction = null;
     for(let p=mid,i=0;!challenge&&p&&i<7&&p!==body;p=p.parentElement||p.getRootNode()?.host,i++) {
       const r=rect(p), modal=/^(fixed|sticky)$/.test(getComputedStyle(p).position)||/^(dialog|alertdialog)$/.test(p.getAttribute("role")||"")||p.getAttribute("aria-modal")==="true";
