@@ -64,6 +64,9 @@ test("a request whose only identifiers are a bot vendor's cookies is the bot che
   assert.equal(servesOn({}, "https://a.example/", ["XHR /y [cookie __cf_bm, cookie visitor_id]"]), null);
   assert.equal(servesOn({verdict: "leave", serves: "signed media", paths: ["^/v/"]}, "https://a.example/", ["Media /v/x [query sig]", "Image /favicon.ico [cookie __cf_bm]"]), "signed media");
   assert.equal(servesOn({verdict: "leave", serves: "signed media", paths: ["^/v/"]}, "https://a.example/", ["Media /w/x [query sig]"]), null);
+  const stream = {verdict: "leave", serves: "video stream", paths: ["^/live/"], names: ["query traceid", "query CMCD"]};
+  assert.equal(servesOn(stream, "https://station.example/", ["XHR /live/*/index.m3u8 [query traceid, query CMCD]"]), "video stream");
+  assert.equal(servesOn(stream, "https://station.example/", ["XHR /live/*/index.m3u8 [query traceid, query device_id]"]), null, "another identifier on the same path is tracking");
   const two = {verdict: "leave", serves: "sign-in", paths: ["^/account/"], also: [{serves: "signed media", paths: ["^/v/"]}]};
   assert.equal(servesOn(two, "https://a.example/", ["XHR /account/x [body deviceId]", "Image /v/y [query sig]"]), "sign-in, signed media");
   assert.equal(servesOn(two, "https://a.example/", ["XHR /account/x [body deviceId]", "Ping /collect [query uid]"]), null);
@@ -277,6 +280,12 @@ test("values every visitor sends alike are not identifiers, but an id under the 
   assert.deepEqual(queryNames("https://w.apps.example/js/a.js?sign=f56d77f513b1c0d63489594aad566c97"), ["sign"]);
   assert.deepEqual(queryNames("https://reviews.example/data/reviews.json?filter=productid%3Aeq%3A4000282374&filter_reviews=contentlocale%3Aeq%3Aen_CA%2Cfr_CA%2Cen_US&filteredstats=Reviews%2C+questions%2C+answers&sort=relevancy%3Aa1&contentlocale=en_CA%2Cfr_CA%2Cen_US"), []);
   assert.deepEqual(queryNames("https://ab.example/v3/experiment_variants?user_id=00000000-0000-4000-8000-000000000000"), []);
+  assert.deepEqual(queryNames("https://ab.example/v3/experiment_variants?experiment_names=hp_video_lifestyle%3Bhp_client_crash_monitor%3BRT-15"), []);
+  assert.deepEqual(queryNames("https://clips.example/api/v1/stream?program=EP062700993567"), []);
+  assert.deepEqual(queryNames("https://cds.connatix.com/p/1/connatix.player.js?cid=b582666c-87a2-4193-8dad-2c835c276570"), []);
+  assert.deepEqual(queryNames("https://t.example/p.js?cid=b582666c-87a2-4193-8dad-2c835c276570"), ["cid"], "only on that player's own host");
+  assert.deepEqual(queryNames("https://d1.stream.example/hls/master.m3u8?ads._fw_site_page=https%253A%252F%252Fwww.station.example%252FNews9a&ads.flag=%252Bsltp%252Bemcr%252Bslcb%252Bsbid-fbad%252Baeti%252Bslif-"), [], "encoded twice");
+  assert.deepEqual(bodyNames(JSON.stringify({data: {"conversation/realtime-notifications": [{conversation_id: "sp_AbC12345_no$post9"}]}})), []);
   assert.deepEqual(queryNames("https://ab.example/v3/experiment_variants?user_id=00000000-0000-4000-8000-00000000000a"), ["user_id"]);
   assert.deepEqual(queryNames("https://reviews.example/data/reviews.json?filter=authorid%3Aeq%3Aa8Fj29dkLq0Zx&sort=a8Fj29dkLq0Zx"), ["filter", "sort"], "a filter on a person is still counted");
   assert.deepEqual(queryNames("https://audio.example/embeds/artl_x?ui_title_intro=Listen%20Now:&ste=aHR0cHM6Ly93d3cuZXhhbXBsZS5jb20vYXJ0aWNsZQ&pu=https://www.news.example/bayarea/article9Q&cp=%7B%22page_type2%22:%22article%22,%22PageUrl%22:%22https://www.news.example/a9Q%22%7D"), []);

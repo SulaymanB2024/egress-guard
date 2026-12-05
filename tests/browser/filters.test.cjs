@@ -335,6 +335,14 @@ test("product content: the shopper's id and visit id are cut from the request, w
   for (const rule of cut) assert.deepEqual(rule.action.redirect.transform.queryTransform.removeParams, ["u", "visitid"]);
 });
 
+test("an embedded radio player's lookups go without the listener's install id; TuneIn itself is not touched", () => {
+  const rules = dnr.compileEmbedParams();
+  const act = (url, top) => outcome(rules, {url, initiator: "tunein.com", top, type: "xmlhttprequest"});
+  assert.equal(act("https://api.platform.prod.us-west-2.tunein.com/profiles/s310584?serial=90e61886", "news.example"), "redirect");
+  assert.equal(act("https://api.platform.prod.us-west-2.tunein.com/profiles/s310584", "news.example"), "none");
+  assert.equal(act("https://api.platform.prod.us-west-2.tunein.com/profiles/s310584?serial=90e61886", "tunein.com"), "none");
+});
+
 test("experiment lookups: HuffPost's question to its parent company goes under one id for everyone, and still goes", () => {
   const rules = dnr.compileEmbedParams();
   const act = (url, top = "huffpost.example") => outcome(rules, {url, initiator: top, top, type: "xmlhttprequest"});
@@ -397,6 +405,9 @@ test("live TV with stitched-in ads: the device id is cut from the stream's addre
   assert.equal(act("https://api.example/v1/devices?did=c92179"), "none", "the names are only cut on the stream host");
   const cut = rules.filter((r) => r.condition.requestDomains.includes("amagi.tv"));
   for (const rule of cut) assert.deepEqual(rule.action.redirect.transform.queryTransform.removeParams, ["ads.did", "ads.rdid", "did", "rdid"], "one redirect removes them all");
+  assert.equal(act("https://foxvideo-fts.akamaized.net/live/exp=1~acl=/*~hmac=ab/kdfw/index.m3u8?device_id=5c909cb8&vcid2=5c909cb8&hdnts=x"), "redirect");
+  assert.equal(act("https://foxvideo-fts.akamaized.net/live/exp=1~acl=/*~hmac=ab/kdfw/index_4_4789.ts"), "none");
+  assert.equal(act("https://other.akamaized.net/live/index.m3u8?device_id=5c909cb8"), "none", "only Fox's stream host");
 });
 
 test("embedded players that stay: Spotify and audio-narration frames from other sites go without cookies", () => {
