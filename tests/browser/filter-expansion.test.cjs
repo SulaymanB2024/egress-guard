@@ -98,3 +98,45 @@ test("shared pool contains only later positive nonregex rows; unbreak stays in g
   assert.ok(c.rulesets["filter-allow"][0].priority < dnr.PRIORITY.hand);
   coverage.validateRow({...row, id: "adguard-base"});
 });
+
+test("imported guaranteed and shared-pool blocks participate in per-site easing", async () => {
+  const {compileFilterRulesets} = await import("../../scripts/build-browser.mjs");
+  const easing = require("../../browser/worker/easing.js");
+  const hosts = require("../../browser/core/hosts.js");
+  const initial = Object.values(compileFilterRulesets({}).rulesets).flat().length;
+  const source = {"adguard-tracking": {text: "||privacy-one.example/collect.js$script\n||privacy-two.example/collect.js$script\n"},
+    "adguard-base": {text: "||ad-new.example/banner.js$script\n"}};
+  const compiled = compileFilterRulesets(source, {maxRules: initial + 1, globalPoolRules: 4});
+  let syncs = 0;
+  const worker = easing.create({chrome: {storage: {local: {get: async () => ({}), set: async () => {}}}},
+    hosts, isThreat: async () => false, siteOfTab: () => "shop.com", suspectOf: () => null, sync: async () => {syncs++;}});
+  await worker.loaded;
+  for (const [id, host, path, category] of [
+    ["easyprivacy", "privacy-one.example", "/collect.js", "easyprivacy"],
+    ["easyprivacy-2", "privacy-two.example", "/collect.js", "easyprivacy"],
+    ["easylist-2", "ad-new.example", "/banner.js", "easylist"],
+  ]) {
+    const rules = compiled.rulesets[id] || compiled.overflowSets[id];
+    const block = rules.find(rule => rule.condition.urlFilter === `||${host}${path}`);
+    assert.equal(block.action.type, "block");
+    assert.equal(dnr.categoryOf(id), category, "same categoryOf path as background-chrome's listOf");
+    const request = {tabId: 1, url: `https://${host}${path}`, type: "script"};
+    const event = {list: dnr.categoryOf(id)};
+    worker.observe(request, event);
+    assert.deepEqual(await worker.signal("shop.com", "pause", {named: host}), []);
+    const evidence = worker.state().evidence[`shop.com ${host}`];
+    evidence.at = evidence.firm = [Date.now() - 60000];
+    worker.observe(request, event);
+    assert.deepEqual(await worker.signal("shop.com", "pause", {named: host}), [{site: "shop.com", host, list: category}]);
+    const eased = worker.compile({firstId: 700000}).filter(rule => rule.condition.requestDomains.includes(host));
+    assert.deepEqual(eased.map(rule => rule.action.type), ["allow", "modifyHeaders"]);
+    assert.ok(eased[0].priority > block.priority && eased[0].priority < dnr.PRIORITY.threat);
+    assert.deepEqual(eased[0].condition.topDomains, ["shop.com"]);
+    assert.ok(!eased[0].condition.resourceTypes.includes("main_frame"));
+  }
+  assert.equal(syncs, 3);
+  assert.equal(worker.forSite("shop.com").length, 3);
+  assert.deepEqual(worker.forSite("other.com"), []);
+  await worker.again("shop.com", "ad-new.example");
+  assert.ok(!worker.compile({firstId: 700000}).some(rule => rule.condition.requestDomains.includes("ad-new.example")));
+});
