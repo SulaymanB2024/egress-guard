@@ -258,7 +258,9 @@ async function run() {
     record.priorComparison = {pages: prior.length, before: counts("standard-before"), after: counts("standard-after"),
       gapIncreases: prior.flatMap(p => {
         const before = p.configs["standard-before"].audit.placeholder, after = p.configs["standard-after"].audit.placeholder;
-        return after > before ? [{url: p.url, before, after}] : [];
+        const reservations = (p.configs["standard-after"].audit.samples || []).filter(s=>s.type === "placeholder");
+        const examples = reservations.slice(0, 3).map(s=>`${s.selector} (${s.width}×${s.height}px)`);
+        return after > before ? [{url: p.url, before, after, examples}] : [];
       })};
     for (let i = 0; i < record.sites.length; i++) for (const type of ["home", "detail"]) {
       const p = record.sites[i][type], configs = seed.sites[i][type].configs;
