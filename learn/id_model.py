@@ -53,7 +53,9 @@ def read_runs(runs_dir: Path, names: list[str]) -> tuple[list[dict], dict]:
     rows, info = [], {"runs": [], "skipped": []}
     for run in sorted(p for p in runs_dir.glob("*/") if (p / "tokens.jsonl").exists()):
         meta = json.loads((run / "run.json").read_text()) if (run / "run.json").exists() else {}
-        if meta.get("features") != names:
+        # New differential evidence has no persisted value digests and is
+        # explicitly shadow-only while the ML pipeline is frozen.
+        if meta.get("trainingEligible") is False or meta.get("features") != names:
             info["skipped"].append(run.name)
             continue
         seen = set()

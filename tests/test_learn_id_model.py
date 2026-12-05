@@ -93,8 +93,12 @@ class IdNightlyTest(unittest.TestCase):
         from learn import id_nightly
         with tempfile.TemporaryDirectory() as d:
             run = Path(d)
-            (run / "run.json").write_text(json.dumps({"features": ["a"]}))
-            base = {"len": 12, "third": True, "surface": "query", "key": "k"}
+            (run / "run.json").write_text(json.dumps({"schema": 2, "runId": "7ca8e387-078c-40c0-9841-f8d001bf338b", "day": "2026-12-05", "features": ["a"], "rejectOnly": True,
+                "profilesRemoved": True, "matrix": [{"publisher": "p.example", "page": 0,
+                "arms": {"A1": "ok", "A2": "ok", "B1": "ok"}}], "qualifiedTriplets": 1, "plannedTriplets": 1}))
+            for file in ("requests.jsonl", "shadow-endpoints.jsonl"):
+                (run / file).touch()
+            base = {"len": 12, "third": True, "surface": "query", "key": "k", "site": "p.example", "page": 0}
             rows = [dict(base, kind="persistent", party="t.example", heur=True, f=[2.0]),
                     dict(base, kind="constant", party="t.example", heur=True, f=[0.0]),
                     dict(base, kind="ephemeral", party="u.example", heur=False, f=[0.0], surface="cookie", key="uid"),
@@ -105,7 +109,7 @@ class IdNightlyTest(unittest.TestCase):
                      "threshold": {"query": 0.5, "cookie": 0.6}}
             got = id_nightly.score_run(run, model)
             stale = id_nightly.score_run(run, dict(model, features=["b"]))
-        self.assertEqual((got["rows"], got["identifiers"], got["identifier_parties"]), (3, 1, 1))
+        self.assertEqual((got["rows"], got["identifiers"], got["shadow_parties"]), (3, 1, 2))
         self.assertEqual(got["rule"], {"precision": 0.5, "recall": 1.0, "f1": 0.6667})
         self.assertEqual(got["model"], {"precision": 1.0, "recall": 1.0, "f1": 1.0})
         self.assertNotIn("model", stale)
