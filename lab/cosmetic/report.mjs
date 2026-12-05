@@ -23,6 +23,23 @@ for (const p of pages.filter(p=>p.priorComparable===false)) {
   const reason = reasons.every(s=>s===reasons[0]) ? reasons[0] : reasons.join(" / ");
   priorReasons.set(reason,(priorReasons.get(reason)||0)+1);
 }
+const currentReasons = new Map();
+function failureReason(c) {
+  if (!c) return "Not measured";
+  const reason = c.refused || c.error || c.auditError || c.visualIssue;
+  if (reason) return reason;
+  if (c.audit?.nodeLimit) return "DOM measurement limit";
+  if (c.audit?.proceduralOverflow) return "Selector measurement limit";
+  if (!c.audit?.sampleComplete && !c.audit?.bottomReached) return "Scroll or rendering incomplete";
+  const policy = c.audit?.settledPolicy;
+  if (policy?.observed && (!policy.ready || policy.pending)) return "Cosmetic policy incomplete";
+  return null;
+}
+for(const p of pages) if(!matchedSample(p.configs)) {
+  const reasons=[...new Set(arms.map(a=>failureReason(p.configs[a])).filter(Boolean))];
+  const reason=reasons.join(" / ") || "Different public route or comparison method";
+  currentReasons.set(reason,(currentReasons.get(reason)||0)+1);
+}
 function cell(p, arm) {
   const c = p.configs[arm], hostname = new URL(p.site.home.url).hostname.replace(/^www\./,"");
   const prefix = `${String(p.i+1).padStart(2,"0")}-${hostname}-${p.type}-${arm}`;
@@ -34,7 +51,7 @@ function cell(p, arm) {
   if(!usable(c)) return `<td class="unknown">${esc(c?.error||c?.refused||c?.auditError||(p.url?"Not measured":"No public detail found"))}${review}<div class="shots">${images}</div></td>`;
   const a = c.audit, v = comparison(p.configs).metrics[arms.indexOf(arm)];
   const off = a.cosmeticOff?.view, offFile = `shots/${prefix}-cosmetic-off.jpg`;
-  const dismissal = (a.consent ? `<div><small>Dismissed: ${esc(a.consent)}</small></div>` : "") + (c.reviewedCanonicalRoute ? `<div><small>Reviewed canonical path ${esc(c.finalPath)}</small></div>` : "");
+  const dismissal = (a.consent ? `<div><small>Dismissed: ${esc(a.consent)}</small></div>` : "") + (c.reviewedCanonicalRoute ? `<div><small>Reviewed canonical path ${esc(c.finalPath)}</small></div>` : "") + (c.buildId ? `<div><small>Build ${esc(c.buildId.slice(0,8))}</small></div>` : "");
   const diagnostic = off ? `<div><small>Cosmetics off only: ${off.composedText ?? off.text} text · nav ${off.nav} · search ${off.search} · sign-in ${off.signIn} · cart ${off.cart}${fs.existsSync(path.join(dir,offFile))?` · <a href="${esc(offFile)}">screenshot</a>`:""}</small></div>` : "";
   return `<td><b>${a.ad} / ${a.placeholder} / ${a.overlay}</b>${a.placements?`<br><small>Placement evidence ${a.placements.ad} / ${a.placements.placeholder} / ${a.placements.overlay}</small>`:""}<br><small>${v.comparedText} text · ${v.mainText??"–"} main · nav ${v.nav??"–"} · search ${v.search??"–"} · sign-in ${v.signIn??"–"} · cart ${v.cart??"–"}</small>${qualified(c)?"":'<br><small class="unknown">'+esc(c.visualIssue||(a.sampleComplete?`Sampled ${a.screenLimit} screens` : "Scroll or selector coverage incomplete"))+'</small>'}${review}${dismissal}${diagnostic}<div class="shots">${images}</div></td>`;
 }
@@ -49,6 +66,7 @@ ${record.priorComparison ? `<p><b>Round one, ${record.priorComparison.pages} ful
 <p><b>Standard before/after pairs:</b> ${standardPairs.length}/${pages.length}; ${esc(names[1])} ${sums(standardPairs,"standard-before").join(" / ")} · ${esc(names[2])} ${sums(standardPairs,"standard-after").join(" / ")}. Pairs with an unavailable Chrome control retain their content-check warning.</p>
 ${pages.some(p=>p.priorComparable != null)?`<p><b>Previously incomplete pages recovered:</b> ${comparable.filter(p=>p.priorComparable===false).length}/${pages.filter(p=>p.priorComparable===false).length}. Prior fully comparable pages retained in this sample: ${comparable.filter(p=>p.priorComparable===true).length}/${pages.filter(p=>p.priorComparable===true).length}.</p>`:""}
 ${priorReasons.size?`<details><summary>Round-one comparison failures by observed reason</summary><ul>${[...priorReasons].sort((a,b)=>b[1]-a[1]).map(([reason,count])=>`<li>${count} · ${esc(reason)}</li>`).join("")}</ul></details>`:""}
+${currentReasons.size?`<details><summary>Current unmatched pages by observed reason</summary><ul>${[...currentReasons].sort((a,b)=>b[1]-a[1]).map(([reason,count])=>`<li>${count} · ${esc(reason)}</li>`).join("")}</ul></details>`:""}
 ${record.schema >= 2 ? `<p><b>Placement evidence on the comparable pages:</b> ${esc(totalText(comparable, true))}.</p>` : ""}
 <p><b>Fully scrolled and qualified:</b> ${complete.length}/${pages.length} pages. ${esc(totalText(complete))}.</p>
 <p><b>Loaded in all three, including incomplete scrolls:</b> ${loaded.length}/${pages.length}. ${esc(totalText(loaded))}.</p>
