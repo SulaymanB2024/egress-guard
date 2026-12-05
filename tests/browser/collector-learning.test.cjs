@@ -1,0 +1,117 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const C = require("../../browser/core/collector-learning.js");
+const D = require("../../browser/core/decorations.js");
+const T = require("../../browser/core/tiers.js");
+const L = require("../../browser/core/learner.js");
+const ID = "555bc373-e114-4551-a4c2-0dbc88c95267", ID2 = "c14d00c1-734b-4995-9ba0-c09cb4d66e87";
+const EPOCH = Date.UTC(2026, 11, 5);
+const detail = (site, extra = {}) => ({initiator: `https://${site}`, frameId: 0, documentId: "doc", method: "GET", type: "image", documentLifecycle: "active", ...extra});
+const receiver = (path) => new URL(`https://collector.example${path}`);
+const fields = (src) => C.queryFields(receiver(src));
+
+test("only a reporting-shaped request by the actual top-frame document can qualify", () => {
+  const site = "news.example", d = detail(site), r = receiver("/v2/collect?visitor_id=" + ID);
+  assert.ok(C.routeFor(d, r, site));
+  for (const path of ["/checkout/collect", "/account/metrics", "/f1a3d473-918e-437b-9ccc-7e83554b3858/collect", "/avatar", "/cart/track", "/collective", "/%63ollect"]) assert.equal(C.routeFor(d, receiver(path), site), null, path);
+  assert.equal(C.routeFor({...d, frameId: 1}, r, site), null);
+  assert.equal(C.routeFor({...d, initiator: "https://different.example"}, r, site), null);
+  assert.equal(C.routeFor({...d, type: "script"}, r, site), null);
+  assert.equal(C.routeFor({...d, documentLifecycle: "prerender"}, r, site), null);
+  assert.equal(C.routeFor({...d, method: "POST", type: "xmlhttprequest"}, new URL(`https://${site}/k7/e`), site), null);
+  assert.equal(C.routeFor({...d, method: "POST", type: "ping"}, new URL(`https://${site}/k7/e`), site).opaque, true);
+  assert.equal(C.routeFor({...d, method: "POST", type: "ping"}, new URL(`https://${site}/login`), site), null);
+  assert.equal(C.routeFor(d, new URL("https://stripe.com/collect"), site), null);
+});
+
+test("query and supported small body fields need an identifier and preserve functional keys and ambiguous fields", () => {
+  assert.deepEqual(fields(`/collect?visitor_id=${ID}&state=${ID}&session=${ID}&cart=${ID}&privacy=${ID}`), [{name: "visitor_id", value: ID}]);
+  assert.deepEqual(fields(`/collect?visitor_id=${ID}&visitor_id=${ID2}`), []);
+  assert.deepEqual(fields(`/collect?%76isitor_id=${ID}`), []);
+  assert.deepEqual(fields(`/collect?visitor_id=shared`), []);
+  const body = (text) => ({raw: [{bytes: new TextEncoder().encode(text).buffer}]});
+  assert.deepEqual(C.bodyFields(body(`{"visitor_id":"${ID}","csrf":"${ID}","order":"${ID}"}`)), [{name: "visitor_id", value: ID}]);
+  assert.deepEqual(C.bodyFields({formData: {visitor_id: [ID]}}), [{name: "visitor_id", value: ID}]);
+  assert.deepEqual(C.bodyFields(body(`visitor_id=${ID}&keep=true`)), [{name: "visitor_id", value: ID}]);
+  assert.deepEqual(C.bodyFields(body(`visitor_id=${ID}&visitor_id=${ID2}`)), []);
+  assert.deepEqual(C.bodyFields(body("x".repeat(5000))), []);
+  assert.deepEqual(C.bodyFields({raw: [{file: "/private/path"}]}), []);
+});
+
+function match(fields, {cookie = "", storage = {}, requireTracking = false, origin = "https://news.example"} = {}) {
+  const keys = Object.keys(storage), localStorage = {length: keys.length, key: i => keys[i], getItem: key => storage[key]};
+  const ctx = {document: {cookie}, location: {origin: "https://news.example"}, localStorage, fields, origin, requireTracking};
+  return JSON.parse(JSON.stringify(vm.runInNewContext(`(${C.matchInDocument.toString()})(origin, fields, requireTracking)`, ctx)));
+}
+test("document correlation returns indexes only, requires exact values, and keeps authentication/consent state out", () => {
+  const f = [{name: "visitor_id", value: ID}, {name: "visitor_id", value: ID2}, {name: "d", value: "1234567890.1700000000"}];
+  assert.deepEqual(match(f, {cookie: `session=${ID}; consent=${ID2}`, storage: {access_token: ID, userPassword: ID2}}), []);
+  assert.deepEqual(match(f, {storage: {visitor: ID, preference: ID2 + "-longer"}}), [0]);
+  assert.deepEqual(match(f, {storage: {preference: ID}, requireTracking: true}), []);
+  assert.deepEqual(match(f, {cookie: `visitor=${ID}; _ga=GA1.1.1234567890.1700000000`, requireTracking: true}), [0, 2]);
+  assert.deepEqual(match(f, {storage: {uid2: JSON.stringify({advertising_token: ID, refresh_token: ID2})}, requireTracking: true}), [0]);
+  assert.deepEqual(match(f, {origin: "https://other.example", storage: {visitor: ID}}), null);
+});
+
+test("cross-site correlation creates site-scoped shadow decisions, never inheriting a promoted rule on a new publisher", () => {
+  const s = C.createState(), tiers = T.createState(), sites = ["news.example", "shop.example", "sports.example"];
+  const url = receiver(`/collect?visitor_id=${ID}`), route = C.routeFor(detail(sites[0]), url, sites[0]);
+  let decisions = [];
+  for (let i = 0; i < 3; i++) {
+    decisions = C.observe(s, {route, name: "visitor_id", site: sites[i], documentId: "doc" + i, now: EPOCH});
+    assert.equal(decisions.length, i < 2 ? 0 : 3);
+  }
+  for (const row of decisions) {
+    T.propose(tiers, {...row, now: EPOCH});
+    T.fire(tiers, T.keyOf(row.kind, row.subject), row.site, EPOCH);
+  }
+  const compile = (state = s, extra = {}) => C.compile(state, T.enforced(tiers, "collector"), {firstId: 830000, priority: 1, ...extra});
+  assert.deepEqual(compile(), []);
+  T.tick(tiers, EPOCH + 8 * T.DAY);
+  const rules = compile(C.validState(JSON.parse(JSON.stringify(s))));
+  assert.equal(rules.length, 6);
+  assert.ok(rules.every((r) => r.condition.topDomains.length === 1 && r.condition.resourceTypes[0] === "image" && r.condition.requestMethods[0] === "get" && r.action.redirect.transform.queryTransform.removeParams[0] === "visitor_id"));
+  assert.ok(rules.every((r) => r.condition.urlFilter.startsWith("|https://collector.example/collect?")));
+  assert.equal(compile(s, {excludedSites: [sites[0]]}).length, 4);
+  assert.equal(compile(s, {ownParty: () => true}).length, 0);
+  C.observe(s, {route, name: "visitor_id", site: "fourth.example", documentId: "new", now: EPOCH + 8 * T.DAY});
+  assert.equal(compile().length, 6);
+  assert.ok(!JSON.stringify(s).includes(ID));
+  T.breakage(tiers, {site: sites[0], now: EPOCH + 8 * T.DAY, keys: [T.keyOf(decisions[0].kind, decisions[0].subject)]});
+  assert.equal(compile().length, 4);
+});
+
+test("an opaque same-origin beacon needs three separate documents, and body-only blocking waits two weeks with a mixed-use veto", () => {
+  const site = "news.example", url = new URL(`https://${site}/k7/e`);
+  const route = C.routeFor(detail(site, {type: "ping", method: "POST"}), url, site);
+  const s = C.createState(), tiers = T.createState();
+  const add = (documentId) => C.observe(s, {route, site, documentId, now: EPOCH});
+  assert.deepEqual(add("first"), []);
+  assert.deepEqual(add("first"), []);
+  assert.deepEqual(add("second"), []);
+  const [row] = add("third");
+  T.propose(tiers, {...row, max: "T2", now: EPOCH});
+  T.fire(tiers, T.keyOf(row.kind, row.subject), row.site, EPOCH);
+  assert.deepEqual(T.tick(tiers, EPOCH + 8 * T.DAY), []);
+  assert.deepEqual(T.tick(tiers, EPOCH + 15 * T.DAY), [], "the second shadow week needs a corroborated firing");
+  T.fire(tiers, T.keyOf(row.kind, row.subject), row.site, EPOCH + 8 * T.DAY);
+  assert.deepEqual(T.tick(tiers, EPOCH + 15 * T.DAY).map(x => x.to), ["T2"]);
+  const compile = () => C.compile(s, T.enforced(tiers, row.kind), {firstId: 830000, priority: 1});
+  assert.deepEqual(compile().map(x => x.condition.urlFilter), [`|https://${site}/k7/e|`, `|https://${site}/k7/e?`]);
+  assert.ok(compile().every(x => x.action.type === "block" && x.condition.resourceTypes[0] === "ping"));
+  C.mixedBody(s, route, site);
+  assert.deepEqual(compile(), []);
+});
+
+test("storage-proven decorations qualify across distinct destinations with different identifiers", () => {
+  const state = D.createState();
+  const found = value => [{name: "ref_uid", value}, {name: "state", value}];
+  assert.ok(L.identifies(ID, "ref_uid", "query") && L.identifies(ID2, "ref_uid", "query"));
+  for (const [i, to] of ["a.example", "b.example", "c.example"].entries()) {
+    assert.deepEqual(D.observeStoredNavigation(state, {from: "source.example", to, found: found(i === 1 ? ID2 : ID), now: EPOCH}), i < 2 ? [] : ["ref_uid"]);
+  }
+  assert.deepEqual(D.learned(state).map(x => [x.name, x.why]), [["ref_uid", ["stored-id"]]]);
+  assert.ok(!JSON.stringify(state).includes(ID));
+});

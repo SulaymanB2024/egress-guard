@@ -118,6 +118,22 @@
     return check(state, name, n, now);
   }
 
+  /** A browser-observed cross-site navigation carried the source site's own stored identifier.
+   * Values may differ at each publisher; independent destination sites still establish the same decoration name. */
+  function observeStoredNavigation(state, {from, to, found, now = Date.now()}) {
+    if (!from || !to || learner.related(from, to) || !learner.learnable(from) || !learner.learnable(to)) return [];
+    const learnedNow = [];
+    for (const {name, value} of found.slice(0, MAX_PER_URL)) {
+      if (!eligibleName(name) || !learner.identifies(value, name, "query")) continue;
+      const n = entry(state, name, now);
+      if (n.undone) continue;
+      mark(n, to, "stored-id", now);
+      const hit = check(state, name, n, now);
+      if (hit) learnedNow.push(hit);
+    }
+    return learnedNow;
+  }
+
   function undo(state, name) {
     const n = state.names[name];
     if (!n) return false;
@@ -173,7 +189,7 @@
     return rules;
   }
 
-  const api = Object.freeze({THRESHOLD, FUNCTIONAL, eligibleName, createState, validState, candidates, observeNavigation, observeFlow,
+  const api = Object.freeze({THRESHOLD, FUNCTIONAL, eligibleName, createState, validState, candidates, observeNavigation, observeFlow, observeStoredNavigation,
     undo, learned, prune, compile});
   if (isNode) module.exports = api;
   else root.EGDecorations = api;

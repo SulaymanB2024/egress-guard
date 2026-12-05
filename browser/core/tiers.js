@@ -29,7 +29,7 @@
   const MAX_DECISIONS = 4000, MAX_SITES = 24, MAX_OFF = 64, MAX_BROKE = 16;
   const STALE_DAYS = 90;              // shadow decisions that never fire again are forgotten
   const TIERS = Object.freeze(["T0", "T1", "T2"]);
-  const KINDS = Object.freeze(["party", "param", "cookie", "url"]);
+  const KINDS = Object.freeze(["party", "param", "cookie", "url", "collector", "collector-body"]);
   const rank = (tier) => TIERS.indexOf(tier);
 
   function createState() { return {schema: 1, decisions: {}}; }
@@ -46,7 +46,7 @@
 
   /** Record a newly learned decision in shadow; an existing one keeps its tier (its ceiling may only come down). */
   function propose(state, {kind, subject, max = "T1", now = Date.now()}) {
-    if (!KINDS.includes(kind) || typeof subject !== "string" || !subject || rank(max) < 1) return null;
+    if (!KINDS.includes(kind) || typeof subject !== "string" || !subject || rank(max) < 1 || kind === "collector-body" && max !== "T2") return null;
     const key = keyOf(kind, subject);
     let d = state.decisions[key];
     if (!d) {
@@ -95,11 +95,14 @@
     const changes = [];
     for (const [key, d] of Object.entries(state.decisions)) {
       if (d.undone || d.demoted || rank(d.tier) >= rank(d.max)) continue;
-      if (now - d.since < PROMOTE_DAYS * DAY) continue;
+      // Native rules cannot strip a body field. Whole-report blocking requires two clean shadow weeks.
+      const bodyOnly = d.kind === "collector-body";
+      if (now - d.since < (bodyOnly ? 2 : 1) * PROMOTE_DAYS * DAY) continue;
       if (!Object.values(d.fired).some((at) => at >= d.since)) continue;
+      if (bodyOnly && !Object.values(d.fired).some((at) => at >= d.since + PROMOTE_DAYS * DAY)) continue;
       if (d.broke.some((b) => b.at >= d.since)) continue;
       const from = d.tier;
-      d.tier = TIERS[rank(d.tier) + 1];
+      d.tier = bodyOnly ? "T2" : TIERS[rank(d.tier) + 1];
       d.since = now;
       changes.push({key, kind: d.kind, subject: d.subject, action: "promote", from, to: d.tier});
     }
