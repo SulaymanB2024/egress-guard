@@ -27,7 +27,7 @@ function fake({failCache = false} = {}) {
   }}, browsingData:{remove:async (scope, types)=>{
     calls.push(["remove",JSON.parse(JSON.stringify(scope)),JSON.parse(JSON.stringify(types))]);if(types.cache&&failCache)throw new Error("cache unavailable");
   }}};
-  const ctx = vm.createContext({URL, crypto:{randomUUID}, chrome, console});vm.runInContext(code,ctx);
+  const ctx = vm.createContext({URL, crypto:{randomUUID}, chrome, console, setTimeout,clearTimeout});vm.runInContext(code,ctx);
   const create = () => ctx.EGWorkerSiteReset.create({chrome,hosts,ownUrl:"chrome-extension://abc/"});
   return {create, tabs, frameData, calls, saved};
 }

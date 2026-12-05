@@ -10,6 +10,14 @@
   const sameScope = (a, b) => b && a.site === b.site && a.origin === b.origin && sameList(a.publisher, b.publisher) &&
     sameList(a.cache, b.cache) && Array.isArray(b.documents) && a.documents.length === b.documents.length &&
     a.documents.every((doc, i) => doc.id === b.documents[i].id && doc.documentId === b.documents[i].documentId && doc.origin === b.documents[i].origin);
+  async function readWithDeadline(work) {
+    let timer;
+    try {
+      return await Promise.race([work, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("A site tab could not be read. Open its page, wait for it to load, and review again.")), 6000);
+      })]);
+    } finally { clearTimeout(timer); }
+  }
   function webOrigin(value) {
     try {
       const url = new URL(value);
@@ -44,7 +52,7 @@
       for (const tab of tabs.sort((a, b) => a.id - b.id)) {
         const tabOrigin = webOrigin(tab.url);
         if (!tabOrigin || tab.pendingUrl && tab.pendingUrl !== tab.url) throw new Error("A site tab is navigating. Wait for it to finish and review again.");
-        const frames = await C.scripting.executeScript({target: {tabId: tab.id, allFrames: true}, func: resources, world: "ISOLATED", injectImmediately: true});
+        const frames = await readWithDeadline(C.scripting.executeScript({target: {tabId: tab.id, allFrames: true}, func: resources, world: "ISOLATED", injectImmediately: true}));
         const top = frames.find((frame) => frame.frameId === 0);
         if (!top || !top.documentId || top.result?.origin !== tabOrigin || !top.result.origins) throw new Error("Could not read the site's open documents. Review the reset again.");
         documents.push({id: tab.id, documentId: top.documentId, origin: tabOrigin});
