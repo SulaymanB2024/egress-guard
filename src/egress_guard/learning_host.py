@@ -21,8 +21,7 @@ def handle_request(request):
     if not isinstance(request, dict) or type(request.get("schema")) is not int or request["schema"] != 1:
         return {"schema": 1, "ok": False, "error": "unsupported-request"}
     if set(request) == {"schema", "command"} and request["command"] == "capabilities":
-        return {"schema": 1, "ok": True, "product": "egress-guard", "transport": "native", "learning": True,
-                "refusal_reason": True, "protection_state": True}
+        return {"schema": 1, "ok": True, "product": "egress-guard", "transport": "native", "learning": True}
     if set(request) == {"schema", "command"} and request["command"] == "protection-state":
         return {"schema": 1, "ok": True, **protection_bridge.protection_state()}
     if set(request) == {"schema", "command", "host"} and request["command"] == "refusal-reason":
