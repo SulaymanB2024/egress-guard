@@ -250,7 +250,7 @@ async function runRealSites(options, extension, source, log) {
     try {
       const cfg = CONFIGS[name];
       const shot = options.shots ? path.join(options.shots, `${String(i + 1).padStart(3, "0")}-${new URL(site.url).hostname.replace(/^www\./, "")}-${name}.jpg`) : null;
-      const result = await loadRealSite({chrome: options.chrome, profile, url: site.url, extension: cfg.level ? cfg.before ? options.before : extension : null, level: cfg.level, settleMs: options.settle, shot, journey: true, inner});
+      const result = await loadRealSite({chrome: options.chrome, profile, url: site.url, extension: cfg.level ? cfg.before ? options.before : extension : null, level: cfg.level, settleMs: options.settle, shot, journey: true, differential: true, inner});
       record.chrome ||= result.chrome;
       delete result.chrome;
       return result;
