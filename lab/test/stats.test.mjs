@@ -116,9 +116,10 @@ test("cost inventory counts packaged and actually active rules, regexes, and JS/
     write("a.json", JSON.stringify([{condition: {regexFilter: "x"}}, {condition: {urlFilter: "y"}}]));
     write("b.json", JSON.stringify([{condition: {regexFilter: "z"}}]));
     write("a.js", "1234"); write("a.css", "123"); write("b.js", "12");
-    const runtime = {enabledStaticIds: ["a"], dynamic: {rules: 5, regex: 2}, session: {rules: 3, regex: 0}, registeredScripts: [{js: ["b.js"]}]};
+    const runtime = {enabledStaticIds: ["a"], dynamic: {rules: 5, regex: 2}, session: {rules: 3, regex: 0}, registeredScripts: [{js: ["b.js"]}, {js: ["b.js", "a.js"]}]};
     const counts = costInventory(dir, runtime);
     assert.deepEqual([counts.packagedRules, counts.packagedRegexRules, counts.activeRules, counts.activeRegexRules, counts.contentScriptBytes], [3, 2, 10, 3, 9]);
+    assert.equal(counts.declaredContentScriptBytes, 15, "report repeated declarations without double-counting shared payload assets");
     assert.throws(() => costInventory(dir, {...runtime, enabledStaticIds: []}), /Expected ruleset is inactive/);
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 });
