@@ -15,4 +15,6 @@ Output under private `<learn dir>/idcrawl/YYYY-MM-DD`:
 
 No model retraining, automatic publication, live-browser telemetry expansion or enforcement changes. Candidates require independent purpose and function review by the tracing/real-site owners. First-party sessions, feature variants and shared functional infrastructure are expected shadow false positives. Existing offline detector evaluation only writes defined precision/recall/F1 on comparable labels; missing denominator means absent, with explicit unavailable/partial status.
 
+`crawl.mjs` temporarily re-exports the old pure in-memory `tokensOf`/`label` helpers for the currently shipped real-site scorer. They are not used by the nightly engine and should disappear when that owner adopts the strict library above.
+
 Synthetic checks: `node --test tests/browser/idcrawl-differential.test.cjs tests/browser/id-model.test.cjs`; `python3 -B -m unittest tests.test_learn_crawl_quality tests.test_learn_retention tests.test_learn_id_model`; serialized native fixture `node tests/browser/idcrawl-headless.mjs`.

@@ -221,8 +221,9 @@ def legacy_pending(root: Path, roster: dict[str, str], state: dict, today: datet
         # invent missing B1 success from a request file or use it for new labels.
         for line in (run / "sites.txt").read_text().splitlines():
             key = public_site(line)
-            if key in roster:
-                state["pending"].setdefault(key, {"since": run.name, "reason": "legacy_unqualified", "retry": True})
+            if key:
+                state["pending"].setdefault(key, {"since": run.name, "reason": "legacy_unqualified" if key in roster else "retired_from_roster",
+                                                   "retry": key in roster})
         token_file = run / "tokens.jsonl"
         if token_file.is_file() and token_file.stat().st_size <= 1:
             invalid.append(run.name)
