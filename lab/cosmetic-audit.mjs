@@ -272,6 +272,7 @@ async function run() {
     else if (prior.priorComparable === false) p.priorStatus = ["Round-one comparison incomplete; original artifact archived"];
   }
   record.measurementNote = `Normal headless Chrome, ${opt.warmArms ? "separate warm disposable profiles per arm, with a single active page" : "fresh test profile per site/arm, reused for home/detail"}. Up to ${opt.screens} viewport positions scanned; retained page candidates and independently marked placements. Only visible, explicit reject/necessary-only cookie controls and already-applied GPC acknowledgements can be clicked. ${opt.skipRefused ? "All-arm prior HTTP/access refusals retained as excluded rows." : "All listed URLs attempted."}`;
+  delete record.stopped;
   const registerBuild = (arm, dir) => {
     const buildId = JSON.parse(fs.readFileSync(path.join(dir, "rules", "build.json"), "utf8")).build;
     const old = record.builds[arm];
@@ -293,13 +294,13 @@ async function run() {
     /^(?:net::ERR_|Document did not become interactive)/.test(c.refused || "") ||
     /^(?:Opaque or failed frame|No rendered page content)/.test(c.visualIssue || "") || (!c.refused && !c.visualIssue && !c.audit?.sampleComplete)));
   let failures = 0, stopping = false;
-  for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => { stopping = true; });
+  for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => { record.stopped = `Interrupted by ${signal}`; stopping = true; });
   const needsVisit = (p, arm) => p.url && (!p.configs[arm] || (opt.retry && failed(p.configs[arm])));
   const visit = async (session, i, s, type, arm, settleMs) => {
     const p = s[type];
     if (stopping) return false;
     if (!needsVisit(p, arm)) return true;
-    if (freeGB(opt.out) < 5) { console.log("Stopping: under 5 GB free"); return false; }
+    if (freeGB(opt.out) < 5) { record.stopped = "Under 5 GB free"; console.log(`Stopping: ${record.stopped}`); return false; }
     const shot = path.join(shots, `${String(i + 1).padStart(2, "0")}-${new URL(s.home.url).hostname.replace(/^www\./, "")}-${type}-${arm}`);
     let c;
     try {
@@ -319,11 +320,12 @@ async function run() {
       if (audit?.settledTop?.centerFrame?.covers && (audit.settledTop.centerFrame.failed || audit.settledTop.composedText < 200)) c.visualIssue = "Opaque or failed frame covers the viewport";
       if (audit?.settledTop && audit.settledTop.composedText === 0 && !audit.settledTop.nav && !audit.settledTop.headings && !audit.settledTop.articles) c.visualIssue ||= "No rendered page content";
     } catch (error) { c = {error: String(error.message || error).slice(0, 200)}; }
+    if (arm !== "chrome") c.buildId = record.builds[arm === "standard-before" ? "before" : "after"].buildId;
     p.configs[arm] = c;
     failures = c.error ? failures + 1 : 0;
     writeTable(opt.out, record);
     console.log(`${i + 1}/${sample.sites.length} ${new URL(s.home.url).hostname} ${type} ${arm}: ${c.error || c.refused || c.auditError || `${c.audit.ad} ads, ${c.audit.placeholder} gaps, ${c.audit.overlay} overlays`}`);
-    if (failures >= 3) { console.log("Stopping: three consecutive browser/loader errors; resume with --retry"); return false; }
+    if (failures >= 3) { record.stopped = "Three consecutive browser/loader errors"; console.log(`Stopping: ${record.stopped}; resume with --retry`); return false; }
     return true;
   };
   const warmSessions = new Map();
@@ -338,7 +340,7 @@ async function run() {
     // settle in every arm. The comparison conditions stay matched per site.
     const needsHydration = seed && ["home", "detail"].some(type => {
       const p = seed.sites[i][type];
-      return (p.priorComparable === false && !arms.every(a=>accessRefusal(p.configs[a]))) || Object.values(p.configs).some(c => /hydration|rendering incomplete|virtual catalog|policy pending|failed-frame/i.test(c?.visualIssue || c?.refused || ""));
+      return (s[type].priorComparable === false && !arms.every(a=>accessRefusal(p.configs[a]))) || Object.values(p.configs).some(c => /hydration|rendering incomplete|virtual catalog|policy pending|failed-frame/i.test(c?.visualIssue || c?.refused || ""));
     });
     const settleMs = needsHydration ? Math.max(opt.settle, 12000) : opt.settle;
     if (s.settleMs != null && s.settleMs !== settleMs) throw new Error("Resume each site with its original settle time");
@@ -377,11 +379,24 @@ async function run() {
   };
   const order = [...new Set([...opt.priority, ...(opt.onlySites || Array.from({length: opt.last - opt.first + 1}, (_,i) => opt.first + i))])]
     .filter(i => !opt.onlySites || opt.onlySites.includes(i)).map(i=>i-1);
-  let next = 0;
+  let next = 0, unreachableSites = 0;
   // Site configurations remain sequential to keep their conditions similar.
   // Async-local inspection state keeps optional independent sites isolated.
   try {
-    while (!stopping && next < order.length) if (!await oneSite(order[next++])) stopping = true;
+    while (!stopping && next < order.length) {
+      const i = order[next++], s = record.sites[i];
+      const active = opt.phase === "after" ? ["standard-after"] : opt.candidate ? arms : ["chrome", "standard-before"];
+      const pending = [s.home, s.detail].flatMap(p => active.filter(a => needsVisit(p, a)).map(a => [p, a]));
+      if (!await oneSite(i)) { stopping = true; break; }
+      if (!pending.length) continue;
+      const transportFailure = ([p, a]) => /net::ERR_(?:CONNECTION_CLOSED|INTERNET_DISCONNECTED|PROXY_CONNECTION_FAILED|TUNNEL_CONNECTION_FAILED)/.test(p.configs[a]?.refused || p.configs[a]?.error || "");
+      unreachableSites = pending.every(transportFailure) ? unreachableSites + 1 : 0;
+      if (unreachableSites >= 2) {
+        record.stopped = "Transport failed in every attempted arm on two consecutive sites";
+        console.log(`Stopping: ${record.stopped}; resume with --retry after connectivity returns`);
+        stopping = true;
+      }
+    }
   } finally { for (const handle of warmSessions.values()) await closeSession(handle); }
   writeTable(opt.out, record);
 }
