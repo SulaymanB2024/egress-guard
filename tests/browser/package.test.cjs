@@ -47,6 +47,10 @@ test("packaging acknowledges only reviewed parameter quarantines and preserves e
       : spec.kind === "domains" ? "link.fixture.example\n" : "||tracker.example^\n"}]));
   build({out: path.join(tmp, "dist"), lists, filters, requireComplete: true, allowParameterQuarantine: [name]});
   const from = path.join(tmp, "dist", "chrome"), out = path.join(tmp, "release");
+  assert.throws(() => packageCompanion({from, out, allowReduced: true}), /local-only filter data/);
+  const publicFilters = Object.fromEntries(Object.entries(filters).filter(([id]) => !FILTER_LISTS.find(s => s.id === id)?.localOnly));
+  build({out: path.join(tmp, "dist"), lists, filters: publicFilters, requireComplete: true,
+    allowParameterQuarantine: [name], redistributable: true});
   const receiptPath = path.join(from, "rules", "build.json");
   const original = fs.readFileSync(receiptPath, "utf8");
   const receipt = JSON.parse(original);

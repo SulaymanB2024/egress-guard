@@ -37,7 +37,8 @@ if (realFeeds) {
   const real = loadLists(path.resolve(realFeeds), {log: (m) => console.log(`note: ${m}`)});
   lists = {};
   for (const kind of Object.keys(real)) {
-    lists[kind] = {names: [...real[kind].names, ...fixtureLists[kind].names], sources: real[kind].sources};
+    lists[kind] = {names: [...real[kind].names, ...fixtureLists[kind].names],
+      sources: [...real[kind].sources, ...fixtureLists[kind].sources.map(source => ({...source, id: "fixture-" + source.id}))]};
   }
 }
 const t0 = Date.now();

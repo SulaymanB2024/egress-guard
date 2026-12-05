@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const {compileRemoveParams, presentRegex, labelPrefixComplement, partition} = require("../../scripts/lib/removeparam-compiler.cjs");
+const {compileRemoveParams, presentRegex, labelPrefixComplement, partition, compactPreserveRegexes} = require("../../scripts/lib/removeparam-compiler.cjs");
 const params = require("../../browser/core/params.js");
 const policy = require("../../browser/core/param-policy.js");
 
@@ -251,4 +251,120 @@ test("Amazon path removal remains productive and all-name exceptions protect it"
     const input = `https://${host}/item/ref=keep?click=keep`;
     assert.equal(navigation(entityPolicy, input).url, input); assert.equal(clean(entityPolicy, input), input);
   }
+});
+
+test("supplemental maintained removeparam rules are additive, native, and preserve scoped and cross-list exceptions", () => {
+  // Reference: uBlock static-filter syntax / removeparam and AdGuard filter
+  // rules / removeparam. A literal name matches the query key, not its
+  // substring, value or case variant. A matching exception cancels removal.
+  const primaryText = "$removeparam=old_click\n@@||protected.example^$removeparam=old_click\n" +
+    "||old-scope.example^$removeparam=scope_key\n@@||archive.example^$removeparam\n";
+  const primary = compileRemoveParams(primaryText);
+  const result = compileRemoveParams(primaryText, {maxRegex: primary.rules.length, supplementalSources: [
+    {id: "url-tracking-a", text: "$removeparam=new_click\n||fixture.example^$removeparam=vendor_click\n" +
+      "@@||keep.fixture.example^$removeparam=vendor_click\n$removeparam=old_click\n$removeparam=scope_key\n"},
+    {id: "unbreak-b", text: "$removeparam=new_click\n@@||third.example^$removeparam=new_click\n@@||also-safe.example^$removeparam\n"},
+  ]});
+  assert.ok(result.rules.length <= primary.rules.length);
+  assert.equal(result.coverage.reduced, false);
+  assert.equal(result.supplemental["url-tracking-a"].enforcedRows, 2);
+  assert.equal(result.supplemental["url-tracking-a"].duplicateRows, 1);
+  assert.equal(result.supplemental["url-tracking-a"].dropped["primary-parameter-policy-retained"], 1);
+  assert.equal(result.supplemental["unbreak-b"].duplicateRows, 1);
+  for (const row of [result.primaryCoverage, ...Object.values(result.supplemental)]) {
+    assert.equal(row.sourceRows, row.enforcedRows + row.duplicateRows + row.controlRows + Object.values(row.dropped).reduce((n, c) => n + c, 0));
+  }
+  const cases = [
+    ["https://fixture.example/?vendor_click=x&new_click=y&data=z", "https://fixture.example/?data=z"],
+    ["https://sub.fixture.example/?vendor_click=x", "https://sub.fixture.example/"],
+    ["https://keep.fixture.example/?vendor_click=x&new_click=y", "https://keep.fixture.example/?vendor_click=x"],
+    ["https://elsewhere.example/?vendor_click=x&scope_key=y&old_click=z", "https://elsewhere.example/?vendor_click=x&scope_key=y"],
+    ["https://third.example/?new_click=x&old_click=y", "https://third.example/?new_click=x"],
+    ["https://archive.example/?new_click=x&old_click=y", "https://archive.example/?new_click=x&old_click=y"],
+    ["https://also-safe.example/?new_click=x&old_click=y", "https://also-safe.example/?new_click=x"],
+    ["https://protected.example/?old_click=x&new_click=y", "https://protected.example/?old_click=x"],
+    ["https://fixture.example/?Vendor_click=x&other_vendor_click=y&q=%3Fvendor_click%3Dz", "https://fixture.example/?Vendor_click=x&other_vendor_click=y&q=%3Fvendor_click%3Dz"],
+    ["https://fixture.example/login?vendor_click=x&new_click=y", "https://fixture.example/login?vendor_click=x&new_click=y"],
+    ["https://fixture.example/?sig=signed&vendor_click=x", "https://fixture.example/?sig=signed&vendor_click=x"],
+    ["https://fixture.example/?vendor_click=x&bare", "https://fixture.example/?vendor_click=x&bare"],
+  ];
+  for (const [input, expected] of cases) {
+    for (const reverse of [false, true]) assert.equal(navigation(result, input, reverse).url, expected, input);
+    // The click cleaner can preserve raw bare parameters while removing a
+    // tracked key; DNR intentionally preserves the entire bare-query address.
+    assert.equal(clean(result, input), input.endsWith("&bare") ? "https://fixture.example/?bare" : expected, input);
+  }
+  assert.equal(matching(result.rules, cases[0][0], {method: "post"}).length, 0);
+  assert.equal(matching(result.rules, cases[0][0], {type: "xmlhttprequest"}).length, 0);
+});
+
+test("supplemental unrepresentable exceptions cannot broaden or disable the reviewed primary policy", () => {
+  const old = "$removeparam=old_click\n@@||safe.example^$removeparam=old_click\n";
+  const named = compileRemoveParams(old, {supplementalSources: [{id: "adguard", text:
+    "$removeparam=new_click\n@@/complex*path$removeparam=new_click\n$removeparam=other_click\n" +
+    "@@/unbounded*primary$removeparam=old_click\n"}]});
+  assert.equal(named.coverage.reduced, false, "supplemental ambiguity is not a new primary approval");
+  assert.equal(named.supplemental.adguard.dropped["quarantined-parameter"], 1);
+  assert.equal(named.supplemental.adguard.dropped["primary-parameter-policy-retained"], 1);
+  assert.equal(clean(named, "https://news.example/?new_click=keep&old_click=remove&other_click=remove"), "https://news.example/?new_click=keep");
+  assert.equal(clean(named, "https://safe.example/?old_click=keep"), "https://safe.example/?old_click=keep");
+  const unbounded = compileRemoveParams(old, {supplementalSources: [
+    {id: "adguard", text: "$removeparam=new_click\n"},
+    {id: "unbreak", text: "@@*$removeparam\n"},
+  ]});
+  assert.equal(unbounded.coverage.reduced, false);
+  assert.equal(unbounded.supplemental.adguard.enforcedRows, 0);
+  assert.equal(clean(unbounded, "https://news.example/?new_click=keep&old_click=remove"), "https://news.example/?new_click=keep");
+  const unexpanded = compileRemoveParams(old, {supplementalSources: [
+    {id: "adguard", text: "$removeparam=new_click\n"},
+    {id: "unbreak", text: "!#include unknown.txt\n"},
+  ]});
+  assert.equal(unexpanded.supplemental.adguard.dropped["supplemental-exceptions-incomplete"], 1);
+  assert.equal(clean(unexpanded, "https://news.example/?new_click=keep&old_click=remove"), "https://news.example/?new_click=keep");
+});
+
+test("packed fixed brakes preserve their exact disjunction, freeing slots without new allows", () => {
+  const packed = compactPreserveRegexes(), originals = params.PRESERVE_URL_REGEXES;
+  assert.ok(packed.length < originals.length - 20);
+  const address = [
+    "https://ordinary.example/path?q=normal", "https://u:p@site.example/read?utm_source=1",
+    "https://site.example/?%73ig=keep&click=1", "https://site.example/?bare", "https://site.example/?a=v&&click=1",
+    ...params.SENSITIVE_KEYS.flatMap((key) => [
+      `https://site.example/?${key}=keep&click=1`,
+      `https://site.example/read?other=x&${key.toUpperCase()}=keep`,
+      `https://site.example/?other=${key}=not-a-key`,
+    ]),
+    ...["unsub", "unsubscribeFoo", "opt-out", "opt-down", "preferences", "preference-centre", "email-settings",
+      "manage-subscriptions", "subscriptions", "subscription-center", "notification-settings", "communication-preferences",
+      "authentication", "oauth2", "sso", "login", "log-in", "signin", "sign-in", "callback", "checkout", "payment"].flatMap((term) => [
+      `https://site.example/p/${term}/x?click=1`, `https://site.example/read?q=${term}`, `https://site.example/${term}x?click=1`,
+    ]),
+  ];
+  const any = (rs, url) => rs.some((re) => new RegExp(re, "i").test(url));
+  for (const url of address) assert.equal(any(packed, url), any(originals, url), url);
+});
+
+test("budget cuts withhold runtime additions and do not bypass broad supplemental entity exemptions", () => {
+  const text = "$removeparam=old_click\n";
+  const old = compileRemoveParams(text);
+  const supplementalSources = [{id: "url-tracking-a", text:
+    "@@||archive.*^$removeparam\n$removeparam=longer_vendor_key\n" +
+    Array.from({length: 40}, (_, i) => `||h-${i}.example^$removeparam=new_click_${i}`).join("\n")}];
+  const result = compileRemoveParams(text, {maxRegex: old.rules.length, supplementalSources});
+  assert.ok(result.rules.length <= old.rules.length);
+  assert.ok(result.stats.supplementalPolicy.budgetCuts > 0);
+  assert.equal(result.supplemental["url-tracking-a"].dropped["parameter-regex-budget"], result.stats.supplementalPolicy.budgetCuts);
+  for (const host of ["archive.example", "sub.archive.example", "arcadia.example", "a.example"]) {
+    const input = `https://${host}/?longer_vendor_key=keep&old_click=remove`;
+    assert.equal(clean(result, input), `https://${host}/?longer_vendor_key=keep`);
+    assert.equal(navigation(result, input).url, `https://${host}/?longer_vendor_key=keep`);
+  }
+  const kept = "https://news.example/?longer_vendor_key=remove&old_click=remove";
+  assert.equal(clean(result, kept), "https://news.example/");
+  assert.equal(navigation(result, kept, true).url, "https://news.example/");
+  for (let i = 0; i < 40; i++) {
+    const addr = `https://h-${i}.example/?new_click_${i}=value`;
+    assert.equal(navigation(result, addr).url, clean(result, addr), addr);
+  }
+  assert.equal(clean(result, "https://h-39.example/?new_click_39=keep"), "https://h-39.example/?new_click_39=keep");
 });
