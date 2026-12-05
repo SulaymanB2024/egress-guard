@@ -1,0 +1,180 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const H = require("./content-harness.cjs");
+const C = require("../../browser/core/cosmetic.js");
+const compiler = require("../../scripts/lib/cosmetic-compiler.cjs");
+const data = (...extra) => compiler.compileCosmetics([C.reviewedSiteRules(), ...extra]);
+const hidden = node => node.style.getPropertyValue("display") === "none";
+const fixture = options => H.content({host: "www.msn.com", generic: true, semantic: false, data: data(), ...options});
+function el(doc, tag, {id, cls, text, href} = {}) {
+  const n = doc.createElement(tag);
+  if (id) n.id = id;
+  if (cls) n.className = cls;
+  if (text) n.textContent = text;
+  if (href) n.setAttribute("href", href);
+  return n;
+}
+const attach = (doc, tag) => { const host = el(doc, tag); return {host, root: host.attachShadow({mode: "open"})}; };
+function card(doc, id, mode = "open", text = "Advertisement") {
+  const n = el(doc, "cs-responsive-card", {id});
+  if (mode) { const scope = n.attachShadow({mode}); if (text) scope.append(el(doc, "div", {text})); }
+  return n;
+}
+function tile(doc, label = "Ad") {
+  const t = attach(doc, "me-stripe-tile"), content = el(doc, "div", {cls: "me-stripe-tile-content"}), link = el(doc, "a", {href: "https://partner.example/deal"});
+  const subtitle = el(doc, "span", {cls: "me-stripe-title-subtitle", text: label});
+  link.append(el(doc, "span", {text: "Partner"}), subtitle); content.append(link); t.root.append(el(doc, "style", {text: ".tile{}"}), content);
+  return {...t, content, link, subtitle};
+}
+function river(doc, label = "Sponsored Content") {
+  const t = attach(doc, "above-river-block"), view = attach(doc, "views-native-ad"), paidCard = attach(doc, "responsive-views-ad-card");
+  const wrapper = el(doc, "div"), heading = el(doc, "h2", {cls: "heading c4", text: label}), container = el(doc, "div", {cls: "native-ad-container native-ad-multi"});
+  const leaf = card(doc, "river-1-cms", "open", "Partner offer");
+  leaf.setAttribute("role", "article");
+  leaf.shadowRoot.append(el(doc, "a", {href: "https://partner.example/offer", text: "View offer"}));
+  view.host.className = "fetched";
+  paidCard.root.append(leaf); container.append(paidCard.host); view.root.append(el(doc, "style"), container); wrapper.append(heading, view.host);
+  t.root.append(el(doc, "style"), wrapper);
+  return {...t, wrapper, heading, view, paidCard, leaf};
+}
+function mutation(p, target, type = "childList", more = {}) { p.t.emit([{target, type, ...more}]); p.t.flush(); }
+function add(p, ...nodes) { p.doc.body.append(...nodes); mutation(p, p.doc.body, "childList", {addedNodes: nodes}); }
+
+test("only exact reviewed MSN open-root pairs collapse proven empty reservations", async () => {
+  const p = await fixture({data: data("msn.com##.arbitrary-ad\n##.generic-ad")}), d = p.doc;
+  const feed = attach(d, "cs-responsive-feed-layout"), entry = attach(d, "entry-point"), view = attach(d, "views-native-ad"), wrong = attach(d, "unrelated-component");
+  const blank = card(d, "displayAdCard"), native = card(d, "nativead-river-1", "open", ""), closed = card(d, "nativead-closed", "closed", ""), unknown = card(d, "nativead-unknown", null);
+  const editorial = card(d, "nativead-editorial", "open", "Keep this ordinary story"), fake = el(d, "div", {id: "displayAdCard", text: "Editorial"});
+  const banner = el(d, "div", {cls: "ad-banner-wrapper", text: "Advertisement"}), container = el(d, "div", {cls: "native-ad-container", text: "Advertisement"});
+  const wrongCard = card(d, "displayAdCard"), arbitrary = el(d, "div", {cls: "arbitrary-ad generic-ad", text: "Keep"});
+  blank.style.setProperty("display", "grid", "important");
+  feed.root.append(blank, native, closed, unknown, editorial, fake, arbitrary); entry.root.append(banner); view.root.append(container); wrong.root.append(wrongCard);
+  add(p, feed.host, entry.host, view.host, wrong.host);
+  for (const n of [blank, native, banner, container]) assert.equal(hidden(n), true, n.localName + n.id + n.className);
+  for (const n of [closed, unknown, editorial, fake, wrongCard, arbitrary]) assert.equal(hidden(n), false, n.localName + n.id + n.className);
+  assert.equal(p.api.status().hidden, 4);
+  assert.equal(H.walk(d, n => n.localName === "egress-guard-hidden").length, 0, "no replacement UI rows");
+  await p.send({type: "restore-page"});
+  assert.equal(blank.style.getPropertyValue("display"), "grid");
+  assert.equal(blank.style.getPropertyPriority("display"), "important");
+  assert.equal(p.api.status().imported.shadowRoots, 0);
+  await p.send({type: "resume"}); p.t.flush(); assert.equal(hidden(blank), true);
+});
+
+test("nested open roots are observed and an acquired control or content releases a hidden shell", async () => {
+  const p = await fixture(), d = p.doc, outer = attach(d, "site-component"), feed = attach(d, "cs-responsive-feed-layout"), blank = card(d, "displayAdCard", "open", "");
+  const observed = new Set(), observe = p.t.MutationObserver.prototype.observe;
+  p.t.MutationObserver.prototype.observe = function (target, options) { observed.add(target); return observe.call(this, target, options); };
+  outer.root.append(feed.host); feed.root.append(blank); add(p, outer.host);
+  assert.ok(observed.has(outer.root) && observed.has(feed.root) && observed.has(blank.shadowRoot));
+  assert.equal(hidden(blank), true);
+  const signIn = el(d, "a", {href: "/signin", text: "Sign in"}); blank.shadowRoot.append(signIn);
+  mutation(p, blank.shadowRoot, "childList", {addedNodes: [signIn]}); assert.equal(hidden(blank), false);
+  signIn.remove(); mutation(p, blank.shadowRoot, "childList", {removedNodes: [signIn]}); assert.equal(hidden(blank), true);
+  const late = card(d, "nativead-river-late", "open", "Advertisement"); feed.root.append(late);
+  mutation(p, feed.root, "childList", {addedNodes: [late]}); assert.equal(hidden(late), true, "late nested root discovered through observer");
+  feed.host.remove(); mutation(p, outer.root, "childList", {removedNodes: [feed.host]});
+  assert.equal(hidden(blank), false); assert.equal(hidden(late), false); assert.equal(p.api.status().hidden, 0);
+});
+
+test("paid shortcuts project only an exclusive, label-proven component and revalidate the original seed", async () => {
+  const p = await fixture(), d = p.doc, paid = tile(d, "AD"), organic = tile(d, "Newsletter"), mixed = tile(d, "ad");
+  const other = el(d, "div", {text: "Weather widget"}); mixed.root.append(other);
+  add(p, paid.host, organic.host, mixed.host);
+  assert.equal(hidden(paid.host), true); assert.equal(hidden(paid.content), false);
+  assert.equal(hidden(organic.host), false); assert.equal(hidden(organic.content), false);
+  assert.equal(hidden(mixed.host), false); assert.equal(hidden(mixed.content), true); assert.equal(hidden(other), false);
+  paid.subtitle.textContent = "Organic"; mutation(p, paid.subtitle);
+  assert.equal(hidden(paid.host), false);
+  paid.subtitle.textContent = "ad"; mutation(p, paid.subtitle); assert.equal(hidden(paid.host), true);
+  const sibling = el(d, "div", {text: "Keep this branch"}); paid.root.append(sibling); mutation(p, paid.root);
+  assert.equal(hidden(paid.host), false); assert.equal(hidden(paid.content), true); assert.equal(hidden(sibling), false);
+  sibling.remove(); mutation(p, paid.root); assert.equal(hidden(paid.host), true); assert.equal(hidden(paid.content), false);
+});
+
+test("composed navigation/forms, ARIA fallback controls, split essential labels, slot assignments and focus stay protected", async () => {
+  const p = await fixture(), d = p.doc, inNav = tile(d), inForm = tile(d), essential = tile(d), slotted = tile(d), focused = tile(d), aria = tile(d);
+  const nav = el(d, "nav"), form = el(d, "form"); nav.append(inNav.host); form.append(inForm.host);
+  // An essential link may be split across descendants and use an opaque URL.
+  const split = el(d, "a", {href: "/opaque"}); split.append(el(d, "span", {text: "Sign "}), el(d, "span", {text: "in"})); essential.content.append(split);
+  const slot = el(d, "slot"), purchase = el(d, "a", {href: "/checkout", text: "Checkout"}); slotted.host.append(purchase);
+  slot.assignedNodes = () => [purchase]; purchase.assignedSlot = slot; slotted.content.append(slot);
+  const control = el(d, "div", {text: "Help"}); control.setAttribute("role", "button menuitem"); control.setAttribute("aria-label", "Get help"); aria.content.append(control);
+  d.activeElement = focused.host; focused.root.activeElement = focused.link;
+  add(p, nav, form, essential.host, slotted.host, focused.host, aria.host);
+  for (const t of [inNav, inForm, essential, slotted, focused, aria]) { assert.equal(hidden(t.host), false); assert.equal(hidden(t.content), false); }
+  d.activeElement = null; focused.root.activeElement = null; mutation(p, focused.subtitle);
+  assert.equal(hidden(focused.host), true);
+  d.activeElement = focused.host; focused.root.activeElement = focused.link;
+  d.dispatchEvent(H.event("focusin")); assert.equal(hidden(focused.host), false, "retargeted shadow focus releases a record");
+});
+
+test("scope exceptions and page controls do not execute shadow rules on other sites or disabled routes", async () => {
+  const other = await fixture({host: "publisher.example", data: data("publisher.example##.ad-banner-wrapper")}), t1 = attach(other.doc, "entry-point"), n1 = el(other.doc, "div", {cls: "ad-banner-wrapper", text: "Advertisement"});
+  t1.root.append(n1); add(other, t1.host); assert.equal(hidden(n1), false); assert.equal(other.api.status().imported.shadowRoots, undefined);
+  const p = await fixture({href: "https://www.msn.com/private/start", data: data("@@||msn.com/private*$elemhide")}), t2 = tile(p.doc);
+  add(p, t2.host); assert.equal(hidden(t2.host), false);
+  p.ctx.location.href = "https://www.msn.com/feed"; await p.send({type: "page-location"}); p.t.flush(); assert.equal(hidden(t2.host), true);
+  await p.send({type: "generic", on: false}); p.t.flush(); assert.equal(hidden(t2.host), false); assert.equal(p.api.status().imported.shadowRoots, 0);
+  await p.send({type: "generic", on: true}); p.t.flush(); assert.equal(hidden(t2.host), true);
+  p.ctx.location.href = "https://www.msn.com/private/settings"; await p.send({type: "page-location"}); p.t.flush(); assert.equal(hidden(t2.host), false);
+  const exempt = await fixture({data: data("msn.com#@##displayAdCard")}), feed = attach(exempt.doc, "cs-responsive-feed-layout"), c = card(exempt.doc, "displayAdCard");
+  feed.root.append(c); add(exempt, feed.host); assert.equal(hidden(c), false, "source selector exception retained");
+});
+
+test("root and traversal caps are explicit and do not enable arbitrary or partial matching", async () => {
+  const p = await fixture(), d = p.doc, hosts = Array.from({length: 130}, () => attach(d, "unrelated-component").host); add(p, ...hosts);
+  assert.equal(p.api.status().imported.shadowRoots, 128);
+  assert.ok(p.api.status().imported.limits.includes("shadow-roots"));
+  const q = await fixture(), entry = attach(q.doc, "entry-point"), banner = el(q.doc, "div", {cls: "ad-banner-wrapper", text: "Advertisement"});
+  entry.root.append(banner, ...Array.from({length: 2050}, () => el(q.doc, "i"))); add(q, entry.host);
+  assert.equal(hidden(banner), false); assert.ok(q.api.status().imported.limits.includes("shadow-root-nodes"));
+});
+
+test("reviewed roots and verified safety dependencies displace discovery-only roots at the cap", async () => {
+  const p = await fixture(), d = p.doc, discovery = Array.from({length: 130}, () => attach(d, "unrelated-component"));
+  const observed = new Set(), observe = p.t.MutationObserver.prototype.observe, disconnect = p.t.MutationObserver.prototype.disconnect;
+  p.t.MutationObserver.prototype.observe = function (target, options) { observed.add(target); return observe.call(this, target, options); };
+  p.t.MutationObserver.prototype.disconnect = function () { observed.clear(); return disconnect.call(this); };
+  add(p, ...discovery.map(x => x.host));
+  assert.equal(p.api.status().imported.shadowRoots, 128);
+  const infopane = attach(d, "cs-responsive-infopane"), native = card(d, "nativead-undefined", "open", "");
+  const ordinary = card(d, "editorial", "open", "Keep the real story"); infopane.root.append(native, ordinary);
+  // A late target nested inside an admitted discovery root also needs to
+  // keep that ancestor and its own card root observed after eviction.
+  const parent = discovery[127]; assert.ok(observed.has(parent.root)); parent.root.append(infopane.host);
+  mutation(p, parent.root, "childList", {addedNodes: [infopane.host]});
+  assert.equal(hidden(native), true); assert.equal(hidden(ordinary), false);
+  assert.equal(p.api.status().imported.shadowRoots, 128);
+  assert.ok(observed.has(parent.root) && observed.has(infopane.root) && observed.has(native.shadowRoot));
+  const paid = tile(d); add(p, paid.host); assert.equal(hidden(paid.host), true);
+  assert.ok(observed.has(parent.root) && observed.has(infopane.root) && observed.has(native.shadowRoot));
+  const login = el(d, "a", {href: "/signin", text: "Sign in"}); native.shadowRoot.append(login);
+  mutation(p, native.shadowRoot, "childList", {addedNodes: [login]}); assert.equal(hidden(native), false);
+});
+
+test("the exact sponsored river wrapper collapses only with its verified single paid branch", async () => {
+  const p = await fixture(), d = p.doc;
+  const paid = river(d), editorial = river(d, "More Stories"), mixed = river(d), sibling = river(d), unknown = river(d), checkout = river(d), inNav = river(d), wrongRoot = river(d);
+  const other = el(d, "div", {text: "Real editorial content"}); mixed.wrapper.append(other);
+  sibling.root.append(el(d, "div", {text: "Real section"}));
+  unknown.leaf.shadowRoot.append(el(d, "closed-product-widget"));
+  checkout.leaf.shadowRoot.append(el(d, "a", {href: "/checkout", text: "Checkout"}));
+  const nav = el(d, "nav"); nav.append(inNav.host);
+  const unrelated = attach(d, "unrelated-component"); unrelated.root.append(wrongRoot.wrapper);
+  const light = river(d); d.body.append(light.wrapper);
+  add(p, paid.host, editorial.host, mixed.host, sibling.host, unknown.host, checkout.host, nav, unrelated.host);
+  assert.equal(hidden(paid.host), true); assert.equal(hidden(paid.wrapper), false);
+  for (const t of [editorial, mixed, sibling, unknown, checkout, inNav, wrongRoot, light]) {
+    assert.equal(hidden(t.host), false); assert.equal(hidden(t.wrapper), false);
+  }
+  const control = el(d, "button", {text: "Sign in"}); paid.leaf.shadowRoot.append(control);
+  mutation(p, paid.leaf.shadowRoot, "childList", {addedNodes: [control]}); assert.equal(hidden(paid.host), false);
+  control.remove(); mutation(p, paid.leaf.shadowRoot, "childList", {removedNodes: [control]}); assert.equal(hidden(paid.host), true);
+  paid.heading.textContent = "Sponsored Content and News"; mutation(p, paid.heading); assert.equal(hidden(paid.host), false);
+  paid.heading.textContent = "Sponsored Content"; mutation(p, paid.heading); assert.equal(hidden(paid.host), true);
+  await p.send({type: "restore-page"}); assert.equal(hidden(paid.host), false);
+  const selector = C.reviewedSiteRules().split("\n").find(s => s.includes("h2.heading.c4")).replace("#?#", "#@?#");
+  const q = await fixture({data: data(selector)}), exempt = river(q.doc); add(q, exempt.host); assert.equal(hidden(exempt.host), false);
+});
