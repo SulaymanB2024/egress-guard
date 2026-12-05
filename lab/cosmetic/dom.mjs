@@ -27,12 +27,27 @@ export function detailLinks() {
 export function rejectConsent() {
   const reject = /^(?:reject all(?: cookies)?|reject optional cookies|reject non[- ]essential cookies|decline all(?: cookies)?|only necessary(?: cookies)?|necessary cookies only|use (?:only )?necessary cookies|accept only (?:necessary|essential)(?: cookies)?)$/i;
   const dialog = '[role="dialog"],[aria-modal="true"],dialog,#onetrust-banner-sdk,[id*="cookie" i][role="region"]';
-  for (const panel of document.querySelectorAll(dialog)) {
-    if (!panel.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}) || !/\b(?:cookie|cookies)\b/i.test(panel.innerText.slice(0, 4000))) continue;
-    if (/\b(?:verify (?:your|you are)|subscribe to continue|sign in to continue|payment required)\b/i.test(panel.innerText.slice(0, 4000))) continue;
+  const panels = new Set(document.querySelectorAll(dialog));
+  const gpcApplied = message => /\bGPC (?:detected|signal)\b/i.test(message) && /(?:automatically applied|already applied)/i.test(message) && /opt[- ]out/i.test(message);
+  // This acknowledgement is sometimes a publisher div without dialog ARIA.
+  // Find only a short visible panel containing the explicit applied notice.
+  for (const button of document.querySelectorAll('button,[role="button"]')) if (/^(?:close|dismiss)$/i.test((button.innerText || button.getAttribute("aria-label") || "").trim())) {
+    for (let p = button.parentElement, depth = 0; p && depth < 5; p = p.parentElement, depth++) {
+      const message = p.innerText || "";
+      if (message.length > 700) break;
+      if (gpcApplied(message)) { panels.add(p); break; }
+    }
+  }
+  for (const panel of panels) {
+    const message = (panel.innerText || "").slice(0, 4000);
+    // The Conde Nast GPC notice acknowledges an already applied opt-out.
+    // Its explicit Close control is an acknowledgement, with no consent grant.
+    const acknowledged = gpcApplied(message);
+    if (!panel.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}) || (!acknowledged && !/\b(?:cookie|cookies)\b/i.test(message))) continue;
+    if (/\b(?:verify (?:your|you are)|subscribe to continue|sign in to continue|payment required)\b/i.test(message)) continue;
     for (const e of panel.querySelectorAll('button,[role="button"],input[type="button"]')) {
       const label = (e.innerText || e.value || e.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ");
-      if (!reject.test(label) || e.disabled || !e.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) continue;
+      if (!(reject.test(label) || (acknowledged && /^(?:close|dismiss)$/i.test(label))) || e.disabled || !e.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) continue;
       const r = e.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
       if (x >= 0 && y >= 0 && x < innerWidth && y < innerHeight && e.contains(document.elementFromPoint(x, y))) return {x, y, label};
     }
@@ -287,8 +302,9 @@ export function installProbe({selectors, programs = [], hosts, party, failures, 
     let challenge = text < 1500 && botPrompt.test(body?.innerText || ""), obstruction = null;
     for(let p=mid,i=0;!challenge&&p&&i<7&&p!==body;p=p.parentElement||p.getRootNode()?.host,i++) {
       const r=rect(p), modal=/^(fixed|sticky)$/.test(getComputedStyle(p).position)||/^(dialog|alertdialog)$/.test(p.getAttribute("role")||"")||p.getAttribute("aria-modal")==="true";
+      const t = (p.innerText || "").slice(0, 2000);
+      if (modal && /\bGPC (?:detected|signal)\b/i.test(t) && /opt[- ]out/i.test(t)) obstruction = "GPC confirmation prompt";
       if(modal&&r.width*r.height>=.12*innerWidth*innerHeight) {
-        const t = (p.innerText || "").slice(0, 2000);
         if (botPrompt.test(t)) challenge=true;
         else if (anti.test(t)) obstruction = "Anti-adblock prompt";
         else if (/\b(?:cookie|cookies)\b/i.test(t) && /\b(?:consent|privacy|accept|reject|preferences)\b/i.test(t)) obstruction = "Consent prompt";

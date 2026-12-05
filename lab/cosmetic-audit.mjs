@@ -75,11 +75,12 @@ export function pickDetail(links, home, category) {
 }
 
 function args(argv) {
-  const opt = {phase: "before", chrome: DEFAULT_CHROME, out: null, extension: null, candidate: null, first: 1, last: null, settle: 6500, screens: 8, jobs: 1, retry: false, priority: [], onlySites: null, seedAudit: null, skipRefused: false};
+  const opt = {phase: "before", chrome: DEFAULT_CHROME, out: null, extension: null, candidate: null, first: 1, last: null, settle: 6500, screens: 8, jobs: 1, retry: false, priority: [], onlySites: null, seedAudit: null, skipRefused: false, warmArms: false};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--retry") { opt.retry = true; continue; }
     if (a === "--skip-refused") { opt.skipRefused = true; continue; }
+    if (a === "--warm-arms") { opt.warmArms = true; continue; }
     const v = argv[++i]; if (v == null) throw new Error(`${a} needs a value`);
     if (["--out", "--extension", "--candidate", "--chrome", "--phase"].includes(a)) opt[a.slice(2)] = v;
     else if (["--first", "--last", "--settle", "--jobs", "--screens"].includes(a)) opt[a.slice(2)] = Number(v);
@@ -245,13 +246,13 @@ async function run() {
   const ref = reference(fs.readFileSync(frozen, "utf8"));
   const build = path.resolve(opt.extension), afterBuild = opt.candidate || (opt.phase === "after" ? build : null);
   const record = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {
-    schema: 3, screenLimit: opt.screens, sampleDate: sample.date, started: new Date().toISOString(), builds: {}, sites: sample.sites.map((s, i) => ({category: s.category, home: {url: s.url, configs: {}}, detail: {url: seed?.sites[i].detail.url || null, configs: {}}}))};
-  if (record.schema !== 3 || record.screenLimit !== opt.screens) throw new Error("Resume with the same bounded audit method and screen count");
+    schema: 3, screenLimit: opt.screens, warmArms: opt.warmArms, sampleDate: sample.date, started: new Date().toISOString(), builds: {}, sites: sample.sites.map((s, i) => ({category: s.category, home: {url: s.url, configs: {}}, detail: {url: seed?.sites[i].detail.url || null, configs: {}}}))};
+  if (record.schema !== 3 || record.screenLimit !== opt.screens || Boolean(record.warmArms) !== opt.warmArms) throw new Error("Resume with the same bounded audit method, profile reuse and screen count");
   if (record.sampleDate !== sample.date || JSON.stringify(record.sites.map(s => s.home.url)) !== JSON.stringify(sample.sites.map(s => s.url))) throw new Error("baseline used another real-sites sample");
   if (seed?.schema === 1) for (let i = 0; i < record.sites.length; i++) for (const type of ["home", "detail"]) {
     record.sites[i][type].priorComparable = matchedSample(seed.sites[i][type].configs);
   }
-  record.measurementNote = `Normal headless Chrome, fresh test profile per site/arm and reused for home/detail. Up to ${opt.screens} viewport positions scanned; retained page candidates and independently marked placements. Only visible, explicit reject/necessary-only cookie controls can be clicked. ${opt.skipRefused ? "All-arm prior HTTP/access refusals retained as excluded rows." : "All listed URLs attempted."}`;
+  record.measurementNote = `Normal headless Chrome, ${opt.warmArms ? "separate warm disposable profiles per arm, with a single active page" : "fresh test profile per site/arm, reused for home/detail"}. Up to ${opt.screens} viewport positions scanned; retained page candidates and independently marked placements. Only visible, explicit reject/necessary-only cookie controls and already-applied GPC acknowledgements can be clicked. ${opt.skipRefused ? "All-arm prior HTTP/access refusals retained as excluded rows." : "All listed URLs attempted."}`;
   const registerBuild = (arm, dir) => {
     const buildId = JSON.parse(fs.readFileSync(path.join(dir, "rules", "build.json"), "utf8")).build;
     const old = record.builds[arm];
@@ -273,7 +274,7 @@ async function run() {
   let failures = 0, stopping = false;
   for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => { stopping = true; });
   const needsVisit = (p, arm) => p.url && (!p.configs[arm] || (opt.retry && failed(p.configs[arm])));
-  const visit = async (session, i, s, type, arm) => {
+  const visit = async (session, i, s, type, arm, settleMs) => {
     const p = s[type];
     if (stopping) return false;
     if (!needsVisit(p, arm)) return true;
@@ -289,7 +290,7 @@ async function run() {
           // text or a visibly counted control. Flagged pages get an extra shot.
           return /(?:^|\.)(?:foxnews|weather|msn|yahoo|amazon|wunderground|epicurious|bonappetit|rottentomatoes)\.com$/.test(new URL(p.url).hostname) || !!plain &&
             ((plain.text > 500 && settled.text < .8 * plain.text) || ["nav", "search", "signIn", "cart", "forms"].some(k=>Math.max(plain[k] || 0, before?.[k] || 0) > settled[k]));
-        } : null, opt.screens));
+        } : null, opt.screens), settleMs);
       const {audit} = c;
       if (!c.refused && audit?.settledTop?.challenge) c.refused = "Visible bot-verification prompt";
       if (audit?.settledTop?.obstruction || audit?.top?.obstruction) c.visualIssue = audit.settledTop.obstruction || audit.top.obstruction;
@@ -303,30 +304,45 @@ async function run() {
     if (failures >= 3) { console.log("Stopping: three consecutive browser/loader errors; resume with --retry"); return false; }
     return true;
   };
+  const warmSessions = new Map();
+  const closeSession = async handle => {
+    if (!handle) return;
+    try { if (handle.session) await handle.session.close(); }
+    finally { if (!await removeProfile(handle.profile)) console.log("A closed audit profile could not yet be removed"); }
+  };
   const oneSite = async i => {
     const s = record.sites[i], activeArms = opt.phase === "before" ? (i % 2 ? ["standard-before", "chrome"] : ["chrome", "standard-before"]) : ["standard-after"];
+    // A site that previously failed hydration uses a longer, preselected
+    // settle in every arm. The comparison conditions stay matched per site.
+    const needsHydration = seed && ["home", "detail"].some(type => Object.values(seed.sites[i][type].configs).some(c => /hydration|rendering incomplete|virtual catalog|policy pending|failed-frame/i.test(c?.visualIssue || c?.refused || "")));
+    const settleMs = needsHydration ? Math.max(opt.settle, 12000) : opt.settle;
+    if (s.settleMs != null && s.settleMs !== settleMs) throw new Error("Resume each site with its original settle time");
+    s.settleMs = settleMs;
     if (opt.candidate) activeArms.push("standard-after");
     // Pinned round-one URLs need only one warm session per arm.
     const deferred = [];
     const runArm = async (arm, detailOnly = false) => {
       if ((detailOnly || !needsVisit(s.home, arm)) && !needsVisit(s.detail, arm)) return true;
       if (stopping || freeGB(opt.out) < 5) return false;
-      const profile = fs.mkdtempSync(path.join(profileDir, "site-"));
-      let session;
+      let handle = warmSessions.get(arm);
       try {
-        session = await openAuditSession({chrome: opt.chrome, profile, extension: arm === "chrome" ? null : arm === "standard-after" ? afterBuild : build,
-          level: arm === "chrome" ? null : "standard", settleMs: opt.settle});
-        if (!detailOnly && !await visit(session, i, s, "home", arm)) return false;
+        if (handle && !handle.session.reusable()) { warmSessions.delete(arm); await closeSession(handle); handle = null; }
+        if (!handle) {
+          handle = {profile: fs.mkdtempSync(path.join(profileDir, "site-"))};
+          handle.session = await openAuditSession({chrome: opt.chrome, profile: handle.profile, extension: arm === "chrome" ? null : arm === "standard-after" ? afterBuild : build,
+            level: arm === "chrome" ? null : "standard", settleMs});
+          if (opt.warmArms) warmSessions.set(arm, handle);
+        }
+        if (!detailOnly && !await visit(handle.session, i, s, "home", arm, settleMs)) return false;
         if (!detailOnly && !s.detail.url && opt.phase === "before") s.detail.url = s.home.configs[arm]?.audit?.detail || null;
         if (!detailOnly && !s.detail.url) deferred.push(arm);
-        if (!await visit(session, i, s, "detail", arm)) return false;
+        if (!await visit(handle.session, i, s, "detail", arm, settleMs)) return false;
       } catch (error) {
         for (const type of ["home", "detail"]) if (needsVisit(s[type], arm)) s[type].configs[arm] = {error: String(error.message || error).slice(0, 200)};
         writeTable(opt.out, record);
         if (++failures >= 3) return false;
       } finally {
-        if (session) await session.close();
-        if (!await removeProfile(profile)) console.log("A closed audit profile could not yet be removed");
+        if (!opt.warmArms || !handle?.session?.reusable()) { warmSessions.delete(arm); await closeSession(handle); }
       }
       return true;
     };
@@ -339,9 +355,9 @@ async function run() {
   let next = 0;
   // Site configurations remain sequential to keep their conditions similar.
   // Async-local inspection state keeps optional independent sites isolated.
-  await Promise.all(Array.from({length: opt.jobs}, async () => {
+  try {
     while (!stopping && next < order.length) if (!await oneSite(order[next++])) stopping = true;
-  }));
+  } finally { for (const handle of warmSessions.values()) await closeSession(handle); }
   writeTable(opt.out, record);
 }
 

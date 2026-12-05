@@ -38,4 +38,23 @@ test('matched bounded samples require the same screen count and ready companion 
   assert.equal(matchedSample({...configs, 'standard-after':{audit:{...a.audit, screenLimit:5}}}), false);
   assert.equal(matchedSample({...configs, 'standard-after':{...a, visualIssue:'Consent prompt'}}), false);
   assert.equal(matchedSample({...configs, 'standard-after':{audit:{...a.audit, settledPolicy:{observed:false}}}}), false);
+  assert.equal(matchedSample({...configs, 'standard-after':{...a, sameRoute:false}}), false);
+  assert.equal(matchedSample({'standard-before':a, 'standard-after':a}, ['standard-before','standard-after']), true);
+});
+
+test('the audit uses visible rejection or an applied GPC acknowledgement only', async () => {
+  const {rejectConsent} = await import('../../lab/cosmetic/dom.mjs');
+  const {runInNewContext} = require('node:vm');
+  const resolve = (message, label) => {
+    const panel = {innerText:message, checkVisibility:()=>true, querySelectorAll:()=>[button]};
+    const button = {innerText:label, parentElement:panel, checkVisibility:()=>true, getAttribute:()=>null,
+      getBoundingClientRect:()=>({x:20,y:20,width:80,height:40}), contains:e=>e===button};
+    const doc = {querySelectorAll:s=>s.startsWith('button')?[button]:[panel], elementFromPoint:()=>button};
+    return runInNewContext(`(${rejectConsent.toString()})()`, {document:doc,innerWidth:1440,innerHeight:900});
+  };
+  assert.equal(resolve('Cookie preferences. Reject optional cookies.', 'Reject all').label, 'Reject all');
+  assert.equal(resolve('GPC Detected. We have automatically applied your opt-out preferences.', 'Close').label, 'Close');
+  assert.equal(resolve('Legal terms and privacy. Agree to collection and use of cookies.', 'Agree'), null);
+  assert.equal(resolve('Verify you are human to continue. Cookies.', 'Reject all'), null);
+  assert.equal(resolve('Cookie preferences', 'Accept all'), null);
 });

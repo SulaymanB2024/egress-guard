@@ -31,7 +31,7 @@ function resourceKey(url) {
 export async function openAuditSession({chrome, profile, extension, level, settleMs, timeout = 60000}) {
   stockProfile(profile);
   const browser = stockLaunch({bin: chrome, profile, args: ["--window-size=1440,900", "--lang=en-US"], timeout});
-  let active = null;
+  let active = null, reusable = true;
   const {cdp, on, evaluate} = browser;
   const current = session => active?.page === session ? active : null;
   on("Page.domContentEventFired", (_, session) => { const a = current(session); if (a?.mainRequest) a.ready = true; });
@@ -69,7 +69,8 @@ export async function openAuditSession({chrome, profile, extension, level, settl
     if (extension) await setUpCompanion(browser, extension, level, []);
   } catch (error) { await browser.close(); throw error; }
 
-  return {close: browser.close, async visit(url, inspect) {
+  return {close: browser.close, reusable: () => reusable && browser.child.exitCode === null && browser.child.signalCode === null, async visit(url, inspect, waitMs = settleMs) {
+    if (!reusable || browser.child.exitCode !== null || browser.child.signalCode !== null) throw new Error("Audit browser is no longer reusable");
     const {targetId} = await cdp("Target.createTarget", {url: "about:blank"});
     try {
       const {sessionId: page} = await cdp("Target.attachToTarget", {targetId, flatten: true});
@@ -84,7 +85,7 @@ export async function openAuditSession({chrome, profile, extension, level, settl
       const loadMs = a.ready ? Date.now() - started : null;
       if (a.status >= 400) return {status: a.status, loadMs, refused: `HTTP ${a.status}`};
       if (a.error || nav.errorText || !a.status || !a.ready) return {status: a.status, loadMs, refused: a.error || nav.errorText || "Document did not become interactive"};
-      await sleep(settleMs);
+      await sleep(waitMs);
       const pageInfo = await evaluate(page, "({href: location.href, title: document.title})");
       const finalURL = new URL(pageInfo.href), finalHost = finalURL.hostname;
       const route = p => p.replace(/\/$/, "") || "/";
@@ -97,7 +98,7 @@ export async function openAuditSession({chrome, profile, extension, level, settl
       } catch (error) { return {status: a.status, loadMs, finalHost, auditError: String(error.message || error).slice(0, 200)}; }
     } finally {
       active = null;
-      await cdp("Target.closeTarget", {targetId}).catch(() => {});
+      try { const closed = await cdp("Target.closeTarget", {targetId}); if (closed.success === false) reusable = false; } catch { reusable = false; }
     }
   }};
 }
