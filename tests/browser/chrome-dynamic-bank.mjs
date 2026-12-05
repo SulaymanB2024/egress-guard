@@ -64,8 +64,9 @@ try {
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   fs.mkdirSync(profile, {recursive: true}); stockProfile(profile);
   const port = server.address().port;
-  browser = launch({bin, profile, args: ["--no-proxy-server", `--host-resolver-rules=MAP ${PUBLISHER} 127.0.0.1:${port}, MAP ${ADS} 127.0.0.1:${port}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`]});
-  const {cdp, evaluate} = browser;
+  const launchProfile = () => launch({bin, profile, args: ["--no-proxy-server", `--host-resolver-rules=MAP ${PUBLISHER} 127.0.0.1:${port}, MAP ${ADS} 127.0.0.1:${port}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`]});
+  browser = launchProfile();
+  const cdp = (...args) => browser.cdp(...args), evaluate = (...args) => browser.evaluate(...args);
   const attach = async () => {
     worker = await attachWorker(cdp, loaded.id, {tries: 150}); assert.ok(worker, "MV3 worker did not start");
     await waitForBackground(browser, worker.sessionId, {timeout: 60000});
@@ -148,14 +149,28 @@ try {
   popupTarget = (await cdp("Target.createTarget", {url: `chrome-extension://${loaded.id}/popup.html`, background: true})).targetId;
   await attach(); await proof("worker restart exact native readback", 1);
   if (update) {
-    // Update the disposable unpacked package exactly as a normal reload,
-    // not a second loadUnpacked against an already attached/stale worker.
-    const oldWorker = worker.targetId;
-    makeFixture(true); expected = metadata();
-    await sw("setTimeout(() => chrome.runtime.reload(), 50); true"); // fixture profile only; return before target unload
-    assert.ok(await waitFor(async () => !(await cdp("Target.getTargets")).targetInfos.some(t => t.targetId === oldWorker), 15000), "old extension worker did not unload");
-    popupTarget = (await cdp("Target.createTarget", {url: `chrome-extension://${loaded.id}/popup.html`, background: true})).targetId;
+    // Exercise a version update with Chrome closed: preserve the profile and
+    // extension ID, avoid CDP calls into an unloading service worker, and
+    // require the previously stored user rule to survive.
+    const oldId = loaded.id;
+    await browser.close();
+    makeFixture(true);
+    const manifestPath = path.join(ext, "manifest.json"), manifest = JSON.parse(fs.readFileSync(manifestPath));
+    const version = manifest.version.split(".").map(Number);
+    version[version.length - 1]++;
+    manifest.version = version.join(".");
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+    expected = metadata();
+    browser = launchProfile();
+    loaded = await cdp("Extensions.loadUnpacked", {path: ext});
+    assert.equal(loaded.id, oldId, "same extension ID after update");
     await attach(); await proof("same-ID extension update", 1);
+    assert.equal(await sw("chrome.runtime.getManifest().version"), manifest.version);
+    const reopened = await cdp("Target.createTarget", {url:"about:blank", background:true});
+    page = (await cdp("Target.attachToTarget", {targetId:reopened.targetId,flatten:true})).sessionId;
+    await cdp("Page.enable", {}, page);
+    await cdp("Page.navigate", {url:`http://${PUBLISHER}/eg-bank-page`}, page);
+    assert.ok(await waitFor(() => evalPage("document.getElementById('ready')?.textContent==='ready'"), 30000));
     assert.equal(await evalPage(`fetch('http://${ADS}/eg-bank-ad/allowed',{cache:'no-store'}).then(r=>r.text()).catch(()=> 'blocked')`), "blocked", "obsolete allow no longer applies");
     pass("generation update removes obsolete allow; previous user rule remains");
   }
