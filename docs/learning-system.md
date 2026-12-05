@@ -51,7 +51,7 @@ named there check them.
    needs what this Mac saw.
 2. **More than one site, and a real third party.** The companion learner needs three sites and the classifier two. Sites
    where the party is the page's own company (`learner.js` ENTITIES, including names under a company's domain such as
-   csp.withgoogle.com) do not count.
+   csp.withgoogle.com) do not count. Scoped reporting-endpoint learning corroborates storage flow across three publishers, or across three distinct documents for a same-origin POST beacon with an analytics identity source. Every publisher earns its own shadow decision.
 3. **Never learned.** These are never learned:
    - sign-in, payments, bot and fraud checks, consent tools and google.com (`learner.js` NEVER_LEARN, which the classifier reads);
    - the user's own sites: a site the user opened as the page itself on two different days in the last 30
@@ -60,9 +60,8 @@ named there check them.
      day the site becomes the user's own.
 4. **Shadow first, one step at a time.** A decision starts at T0 (logged only). It moves up one tier after 7 days at its
    tier, provided it fired on at least one site in that time and there was no breakage signal (`tiers.js` `tick`).
-   - T1 strips cookies and parameters. Every kind can reach it.
-   - T2 blocks third-party subresources. Only a party that receives nothing but beacons and pixels, or a classifier address
-     on such a party, can reach T2. It never blocks a page navigation.
+   - T1 strips cookies and parameters, including a corroborated query field at a scoped reporting endpoint.
+   - T2 blocks subresources. A reporting body-only decision requires two clean shadow weeks and evidence of a firing in the second week before it can block its exact endpoint and transport. Mixed-use observations veto that publisher’s body decision. See [the reporting endpoint ADR](architecture/learned-reporting-endpoints.md).
    - The classifier's addresses also wait 7 nights of predictions with no breakage feedback before they reach a feed
      (`browser_classifier.publish`).
    - The classifier's threshold is the lowest score with at least 95% out-of-fold list-label precision and 20 positives.
