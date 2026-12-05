@@ -44,8 +44,10 @@
     let lastWall = Date.now();
     const knownTabs = new Map();
     const prewarmContexts = new Map(); // source tab id -> {site, expiresAt}
+    const bank = root.EGDynamicBank ? root.EGDynamicBank.create({chrome: C, metadata: LISTS.dynamicBank, ownUrl: OWN,
+      build: LISTS.build || "source", staticRules: LISTS.coverage?.globalPool?.guaranteedStaticRules}) : null;
     const policy = {state: "pending", desiredRevision: null, savedRevision: null, appliedRevision: null,
-      error: null, grantsPending: false, expirySemantics: "scheduled", warnings: [], topPartyCoverage: "unknown"};
+      error: null, grantsPending: false, expirySemantics: "scheduled", warnings: [], topPartyCoverage: "unknown", ...(bank ? {bank: bank.status} : {})};
     let hardening = {schema: 1, revision: 0, enabled: false};
     let hardeningLoaded = false, hardeningSaved = false, hardeningError = "";
     let syncing = Promise.resolve();
@@ -89,7 +91,11 @@
       if (!hardeningApi) return {error: "Client Hints control is unavailable in this build."};
       await loadHardening().catch(() => {});
       let observed = null, readError = "";
-      try { observed = (await C.declarativeNetRequest.getDynamicRules()).filter(rule => hardeningApi.ownsRuleId(rule.id)); }
+      try {
+        const D = C.declarativeNetRequest;
+        observed = (await (bank?.active ? D.getDynamicRules({ruleIds: hardeningApi.compile({enabled: true}).map((r) => r.id)}) : D.getDynamicRules()))
+          .filter(rule => hardeningApi.ownsRuleId(rule.id));
+      }
       catch (error) { readError = String(error && error.message || error).slice(0, 300); }
       const enabledRules = hardeningApi.compile({enabled: true, priority: dnr.PRIORITY.clientHints});
       const wanted = hardening.enabled ? enabledRules : [];
@@ -266,9 +272,13 @@
     function checkQuota(dynamicRules, sessionRules) {
       const D = C.declarativeNetRequest;
       const unsafe = dynamicRules.filter((r) => !["block", "allow", "allowAllRequests", "upgradeScheme"].includes(r.action.type)).length;
-      if (dynamicRules.length > (D.MAX_NUMBER_OF_DYNAMIC_RULES || 30000) || unsafe > (D.MAX_NUMBER_OF_UNSAFE_DYNAMIC_RULES || 5000)) throw new Error("Policy exceeds Chrome's dynamic-rule capacity. Reduce site overrides; the previous applied rules remain active.");
+      const bankRules = bank?.count || 0, bankRegex = bank?.regexCount || 0;
+      const dynamicLimit = (D.MAX_NUMBER_OF_DYNAMIC_RULES || 30000) - (bank?.active ? root.EGDynamicBank.HEADROOM : 0);
+      if (bank && dynamicRules.some((rule) => bank.ownsRuleId(rule.id))) throw new Error("Policy rule ID overlaps the guaranteed list bank.");
+      if (dynamicRules.length + bankRules > dynamicLimit || unsafe > (D.MAX_NUMBER_OF_UNSAFE_DYNAMIC_RULES || 5000)) throw new Error("Policy exceeds Chrome's dynamic-rule capacity or the reserved list-bank headroom. Reduce site overrides; the previous applied rules remain active.");
       if (sessionRules.length > (D.MAX_NUMBER_OF_SESSION_RULES || 5000)) throw new Error("Policy exceeds Chrome's session-rule capacity. Revoke an unused permission first.");
-      for (const list of [dynamicRules, sessionRules]) if (list.filter((r) => r.condition.regexFilter).length > (D.MAX_NUMBER_OF_REGEX_RULES || 1000)) throw new Error("Policy exceeds Chrome's regular-expression rule capacity.");
+      if (dynamicRules.filter((r) => r.condition.regexFilter).length + bankRegex > (D.MAX_NUMBER_OF_REGEX_RULES || 1000) ||
+          sessionRules.filter((r) => r.condition.regexFilter).length > (D.MAX_NUMBER_OF_REGEX_RULES || 1000)) throw new Error("Policy exceeds Chrome's regular-expression rule capacity.");
     }
 
     async function revokeSessionOnFailure() {
@@ -401,12 +411,14 @@
       learnedSetsApplied = signature;
     }
 
-    async function reconcile() {
+    async function reconcile({audit = false} = {}) {
       const D = C.declarativeNetRequest;
       const now = Date.now(), rollback = now < lastWall - 1000;
+      const repair = audit || policy.state === "degraded";
       lastWall = Math.max(lastWall, now);
       policy.state = "pending"; policy.error = null;
-      const [tabs, currentDynamic, currentSession] = await Promise.all([readTabs(), D.getDynamicRules(), D.getSessionRules()]);
+      const [tabs, dynamicView, currentSession] = await Promise.all([readTabs(), bank ? bank.readCurrent({audit: repair}) : D.getDynamicRules().then(policy => ({policy})), D.getSessionRules()]);
+      const currentDynamic = dynamicView.policy;
       const currentDigest = await digest(currentDynamic);
       if (applied && applied.dynamicDigest !== currentDigest) forgetDynamicReceipt();
       if (!applied && savedReceipt && savedReceipt.schema === 2 && savedReceipt.epoch === EPOCH &&
@@ -492,19 +504,26 @@
         preparationSchema: 1, preparationHold: siteModes.preparationHold, preparedSites: siteModes.preparedSites, privacyHardening: clone(hardening)};
       const revision = await digest({...snapshot, grants, dynamic: wantedDynamic, session: wantedSession});
       policy.desiredRevision = revision;
+      // Validate the packaged bank before native mutation. A version-identical bank is not reinstalled.
+      const bankPlan = bank ? await bank.prepare(dynamicView) : null;
       checkQuota(wantedDynamic, wantedSession);
 
       // Revocations precede permission additions and dynamic changes. Unknown rules,
       // including rules from older extension versions, are removed unconditionally.
       const remove = currentSession.filter((old) => !wantedSession.some((r) => canonical(r) === canonical(old))).map((r) => r.id);
       if (remove.length) await D.updateSessionRules({removeRuleIds: remove});
-      if (!sameRules(currentDynamic, wantedDynamic)) {
-        await D.updateDynamicRules({removeRuleIds: currentDynamic.map((r) => r.id), addRules: wantedDynamic});
+      const policyChanged = !sameRules(currentDynamic, wantedDynamic);
+      if (policyChanged || bankPlan?.changed) {
+        if (bank) await bank.beforeMutation(dynamicView, bankPlan);
+        // A list-generation change and policy changes share one atomic native transaction. Routine policy changes
+        // replace only their own IDs and leave the guaranteed bank (including its rule IDs) alone.
+        await D.updateDynamicRules({removeRuleIds: [...(policyChanged ? currentDynamic.map((r) => r.id) : []), ...(bankPlan?.removeRuleIds || [])],
+          addRules: [...(policyChanged ? wantedDynamic : []), ...(bankPlan?.addRules || [])]});
         // A successful mutation invalidates the old receipt immediately. If the
         // readback fails, neither old nor requested policy is attested as current.
         forgetDynamicReceipt();
       }
-      const checkedDynamic = await D.getDynamicRules();
+      const checkedDynamic = bank ? await bank.readback(dynamicView, bankPlan, wantedDynamic, policyChanged) : await D.getDynamicRules();
       if (!sameRules(checkedDynamic, wantedDynamic)) throw new Error("Chrome did not confirm the requested dynamic policy.");
       // Dynamic modes are independently confirmed even if a later session/storage step fails.
       applied = {...snapshot, revision, dynamicDigest: await digest(checkedDynamic), observedAt: now, clockHighWater: lastWall};
@@ -516,6 +535,7 @@
         ...Object.fromEntries(easedRules.map((rule) => [rule.id, null]))};
       decorationIds = new Set(learnedRules.filter((rule) => rule.id >= DECORATION_BASE && rule.id < URL_OVERRIDE_BASE).map((rule) => rule.id));
       allowIds = new Set(compiled.rules.filter((r) => r.action.type !== "block").map((r) => r.id));
+      if (bank) await bank.confirm(checkedDynamic);
 
       const intent = {schema: 2, epoch: EPOCH, phase: "intent", revision, observedAt: now, entries: clone(grants), endpoints: endpointGroups};
       await C.storage.session.set({[GRANT_KEY]: intent});
@@ -534,17 +554,19 @@
       await schedule();
     }
 
-    async function apply() {
+    async function apply(options = {}) {
       try {
         if (!loaded) await loadState();
-        await reconcile();
+        await reconcile(options);
         for (const site of endedWhileAsleep.splice(0)) await broadcastSite(site);
       } catch (error) {
         noteError(error);
         await revokeSessionOnFailure();
         // If even loading preferences failed, strip legacy permissive dynamic rules;
         // retain blocks/headers. No unknown stored permission is trusted by default.
-        if (!loaded) {
+        if (bank) {
+          try { await bank.revokeUnconfirmed({allPolicy: !loaded, error}); } catch { policy.grantsPending = true; }
+        } else if (!loaded) {
           try {
             const current = await C.declarativeNetRequest.getDynamicRules();
             const permissive = current.filter((r) => ["allow", "allowAllRequests"].includes(r.action.type));
@@ -555,7 +577,7 @@
         throw error;
       }
     }
-    function sync() { return serial(apply); }
+    function sync(options = {}) { return serial(() => apply(options)); }
     // Initialization never permanently poisons the message handlers. A recovery
     // alarm and the popup's Retry run the same idempotent reconciliation again.
     const ready = sync().catch(() => undefined);
@@ -613,6 +635,7 @@
       RECOVERY_ALARM, EMBED_MS, policy, knownTabs, prewarmContexts, clone, noteError, serial, sync, ready, apply, schedule, readTabs,
       hardeningStatus, setHardeningNow, retryHardeningNow, preparedHostScope, preparationFor, preparationForUrl, isolationFor, prewarm,
       saveEndpointRevocations, continues, changeGrantsNow, changeGrants, dropEndpointsNow, dropEndpoints, nextGrantId, addContinue, dropContinues,
+      ownsBankRule: (id) => Boolean(bank && bank.ownsRuleId(id)), bankCategory: (id) => bank ? bank.category(id) : null,
       // State that is reassigned as policy loads and applies: read it through these, never keep a copy.
       get loaded() { return loaded; },
       get restoredSessions() { return restoredSessions; },

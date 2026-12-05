@@ -28,6 +28,9 @@ const cosmetics = require(path.join(ROOT, "scripts/lib/cosmetic-compiler.cjs"));
 const parameters = require(path.join(ROOT, "scripts/lib/removeparam-compiler.cjs"));
 const listCoverage = require(path.join(ROOT, "scripts/lib/list-coverage.cjs"));
 const regexProof = require(path.join(ROOT, "scripts/lib/regex-optimization-plan.cjs"));
+const scriptletCompiler = require(path.join(ROOT, "scripts/lib/scriptlet-compiler.cjs"));
+const dynamicBank = require(path.join(ROOT, "scripts/lib/dynamic-bank.cjs"));
+
 const REGEX_ENGINE = Object.freeze({name: "google-re2", packageVersion: "1.1.20251105", maxMem: 2048, encoding: "Latin1"});
 const MAX_OPTIMIZER_BYTES = 64 * 1024 * 1024;
 const sha256 = (data) => crypto.createHash("sha256").update(data).digest("hex");
@@ -133,7 +136,7 @@ const AG_FILTER_HOME = "https://github.com/AdguardTeam/AdGuardFilters";
 const UASSETS_CDN = "https://ublockorigin.github.io/uAssetsCDN/filters/";
 // The CDN's min.txt versions resolve the yearly !#include files, but retain
 // platform conditionals and the publisher's title/license. All new sources
-// are network-only here; the cosmetic lane owns selector/scriptlet imports.
+// are network-only for DNR; the separate bounded scriptlet compiler handles +js data.
 const ag = (id, name, number, minimum, family, extra = {}) => ({id, name, kind: "network", family,
   url: `https://filters.adtidy.org/extension/chromium/filters/${number}.txt`, minimum,
   license: AG_FILTER_LICENSE, header: "publisher", homepage: AG_FILTER_HOME, checksum: true, ...extra});
@@ -573,7 +576,8 @@ export function compileFilterRulesets(filters, {maxSuspicious = MAX_SUSPICIOUS, 
     stats[spec.id].dropped["over the static rule budget"] -= rows.length;
     stats[spec.id].dropped = addCounts(stats[spec.id].dropped, extension.stats.dropped);
     if (!stats[spec.id].dropped["over the static rule budget"]) delete stats[spec.id].dropped["over the static rule budget"];
-    stats[spec.id].overflow = {rows: stated.optionalRows, nativeRules: stated.optionalNativeRules, dropped: projected.dropped};
+    stats[spec.id].overflow = {rows: stated.optionalRows, nativeRules: stated.optionalNativeRules, dropped: projected.dropped,
+      coverage: projected, converted: extension.stats.converted, blockingRules: extension.block.length + extension.important.length};
     const place = (rule, priority) => {
       const rid = family + "-2";
       const target = overflowSets[rid] ||= [];
@@ -707,11 +711,11 @@ const AUTOCONSENT_FILES = ["vendor/autoconsent/content.bundle.js", "vendor/autoc
 const autoconsentWorker = () => "globalThis.EGAutoconsent = (function () { const module = {exports: {}}; const exports = module.exports;\n" +
   fs.readFileSync(path.join(SRC, "vendor/autoconsent/autoconsent.cjs.js"), "utf8") + "\nreturn module.exports; })();\n";
 const CHROME_ONLY = ["welcome.html", "welcome.css", "welcome.js", "warning.html", "warning.css", "warning.js", "refused.html", "refused.js", "unwrap.html", "unwrap.css", "unwrap.js", "page-gpc.js", "page-guard.js", "page-hygiene.js", "page-youtube.js", "offscreen.html", "offscreen.js", "core/cookies.js", "core/tracking-protocols.js", "semantic.html", "semantic.css", "semantic.js", "core/local-model.js", "privacy.html", "privacy.css", "privacy.js", "site-reset.html", "site-reset.css", "site-reset.js", "core/browser-privacy.js", "core/privacy-hardening.js", "core/id-model.js", "core/learner.js", "core/tiers.js", "core/telemetry.js", "core/decorations.js", "core/fp-cookies.js", "core/consent-verify.js", "core/weekly.js", "consent-guard.js", ...AUTOCONSENT_FILES, ...SURROGATE_FILES];
-const CHROME_WORKER = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/store.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/cookies.js", "core/privacy-hardening.js", "core/id-model.js", "core/learner.js", "core/tiers.js", "core/telemetry.js", "core/decorations.js", "core/fp-cookies.js", "core/collector-learning.js", "core/learned-urls.js", "core/consent-verify.js", "core/weekly.js", "core/dnr.js", "core/protection-state.js", "core/cosmetic-selectors.js", "core/cosmetic.js", "core/browser-privacy.js", "worker/imported-cosmetic.js", "worker/consent.js", "worker/blocked-log.js", "worker/copy-link.js", "worker/bounce.js", "worker/collector-learning.js", "worker/site-reset.js", "worker/learning.js", "worker/policy.js", "worker/messages.js", "worker/scriptlets.js", "worker/easing.js"];
+const CHROME_WORKER = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/store.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/cookies.js", "core/privacy-hardening.js", "core/id-model.js", "core/learner.js", "core/tiers.js", "core/telemetry.js", "core/decorations.js", "core/fp-cookies.js", "core/collector-learning.js", "core/learned-urls.js", "core/consent-verify.js", "core/weekly.js", "core/dnr.js", "core/protection-state.js", "core/cosmetic-selectors.js", "core/cosmetic.js", "core/browser-privacy.js", "worker/imported-cosmetic.js", "worker/consent.js", "worker/blocked-log.js", "worker/copy-link.js", "worker/bounce.js", "worker/collector-learning.js", "worker/site-reset.js", "worker/learning.js", "worker/dynamic-bank.js", "worker/policy.js", "worker/messages.js", "worker/scriptlets.js", "worker/easing.js"];
 export const GUARANTEED_STATIC_RULES = 30000;   // Chrome's GUARANTEED_MINIMUM_STATIC_RULES
 export const MAX_STATIC_REGEX_RULES = 1000;     // Chrome's MAX_NUMBER_OF_REGEX_RULES
 export const FILTER_REGEX_CEILING = 938;       // measured pre-expansion total; don't consume the remaining headroom
-export const OPTIONAL_STATIC_RULES = 30000;    // bounded extra bank from Chrome's shared pool; never required for the base
+export const OPTIONAL_STATIC_RULES = 30000;    // former shared-pool compile pass; build places all retained rows in guaranteed banks
 
 function copy(files, dest) {
   for (const file of files) {
@@ -738,7 +742,8 @@ function notice(lists, filters = {}, protocols = false) {
     "notice, the GPL-3.0 text (https://www.gnu.org/licenses/gpl-3.0.txt) and the list sources linked here.",
     "EasyPrivacy and EasyList are dual licensed GPL-3.0 or CC BY-SA 3.0 (https://easylist.to/pages/licence.html);",
     "this build uses them under GPL-3.0, like the HaGeZi data. The rules in rules/fp-trackers.json, easyprivacy.json,",
-    "easylist.json, filter-allow.json and core/cosmetic-data.js are converted from them (see each source below).", "",
+    "easylist.json, filter-allow.json, dynamic-bank.json and core/cosmetic-data.js are converted from them (see each source below).",
+    "Generated site scriptlets contain declarative arguments from the listed filters; the engine is independent MIT code.", "",
     "Public Suffix List data is packaged in vendor/public_suffix_list.dat and compiled into core/psl-data.js.",
     "Its source notice, version and license (MPL-2.0) are preserved in vendor/PSL-NOTICE.md and the data header.",
     "Cookie-consent rejection uses DuckDuckGo autoconsent 18.6.0 (MPL-2.0), vendored unmodified in vendor/autoconsent/ with its LICENSE and NOTICE.md.",
@@ -920,7 +925,7 @@ export function compileLearnedUrls(learned) {
 
 export function build({out = path.join(ROOT, "dist-browser"), lists = null, filters = null, requireComplete = false, learned = null,
   allowParameterQuarantine = [], chunk = dnr.DEFAULT_CHUNK, maxRulesetBytes = MAX_RULESET_BYTES,
-  optimizeRegex = false, re2Python = "python3", redistributable = false} = {}) {
+  optimizeRegex = false, re2Python = "python3", redistributable = false, scriptletSites = scriptletCompiler.PRIORITY_SITES} = {}) {
   if (redistributable && FILTER_LISTS.some(f => f.localOnly && filters?.[f.id])) throw Error("Redistributable builds must omit local-only filter sources");
   if (typeof optimizeRegex !== "boolean" || typeof re2Python !== "string" || !re2Python || re2Python.length > 4096 || re2Python.includes("\0")) {
     throw new Error("Regex optimization requires an explicit Boolean option and a bounded Python executable name");
@@ -986,7 +991,43 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
       controlRows: row.controls, nativeRules: row.nativeRules, partialRows: row.converted, dropped: row.reasons} : row;
     st.coverage = mergeCoverageRow(st.coverage, normalized);
   }
+  const privacy = compiledFilters.privacy;
+  const nativeSets = {params: compiledParams.rules, "embed-params": dnr.compileEmbedParams(), links: dnr.compileLinks(unwrapUrl), gpc: privacy.gpc, referrer: privacy.referrer,
+    beacons: privacy.beacons, cookies: privacy.cookies, bounce: privacy.bounce, surrogates: dnr.compileSurrogates(), ...compiledFilters.rulesets};
+  const bank = dynamicBank.partition(nativeSets, compiledFilters.overflowSets, {maxRegex: optimizeRegex ? 0 : dynamicBank.MAX_REGEX});
+  // Every retained overflow rule is now guaranteed (dynamic or static).
+  // Fold its represented source rows into the existing accounting rather
+  // than mislabeling them as conditional shared-pool coverage.
+  for (const st of Object.values(compiledFilters.stats)) {
+    if (!st.overflow) continue;
+    const r = st.coverage, p = st.overflow.coverage;
+    for (const key of ["enforcedRows", "duplicateRows", "partialRows", "nativeRules"]) r[key] += p[key] || 0;
+    r.partialReasons = addCounts(r.partialReasons, p.partialReasons);
+    r.actions = addCounts(r.actions, p.actions);
+    for (const key of ["optionalRows", "optionalPartialRows", "optionalNativeRules"]) delete r[key];
+    st.rules += st.overflow.nativeRules;
+    st.converted += st.overflow.converted;
+    st.blockingRules += st.overflow.blockingRules;
+    delete st.overflow.coverage;
+    st.guaranteedOverflow = st.overflow;
+    delete st.overflow;
+  }
+  const scriptletRuntime = fs.readFileSync(path.join(SRC, "page-scriptlets.js"), "utf8").trim();
+  const scriptletMedia = fs.readFileSync(path.join(SRC, "core/scriptlets-media.js"), "utf8").trim();
+  // Only this checked-in MIT implementation is evaluated, in validation-only
+  // mode; no upstream text is executed at build or run time.
+  const validateScriptlet = Function('"use strict"; return (' + scriptletRuntime + ');')();
+  const scriptlets = scriptletCompiler.compileScriptlets(FILTER_LISTS.filter(f => filters?.[f.id] && (!f.kind || f.kind === "network"))
+    .map(f => ({id: f.id, text: filters[f.id].text})), {sites: scriptletSites,
+    validate: spec => validateScriptlet([spec], undefined, null, true)[0]});
+  const scriptletAsset = scriptletCompiler.renderSites(scriptlets.entries, {runtime: scriptletRuntime, media: scriptletMedia});
+  const registrations = scriptletAsset.registrations;
+  const scriptletBody = "/* Generated scope index; page scripts are only registered on these sites. */\nglobalThis.EGScriptletRegistrations = Object.freeze(" +
+    JSON.stringify(registrations) + ");\n";
   const coverage = buildCoverage(lists, filters, compiledFilters.stats, cosmeticData, compiledParams, {redistributable});
+  coverage.scriptlets = {sites: scriptlets.stats.sites, specs: scriptlets.stats.specs, rows: scriptlets.stats.rows,
+    supportedRows: scriptlets.stats.enabledRows + scriptlets.stats.duplicateRows, droppedRows: scriptlets.stats.droppedRows, controlRows: scriptlets.stats.controlRows};
+  coverage.capabilities.push("site-scoped-scriptlets", "guaranteed-dynamic-list-bank");
   const approvedNames = new Set(allowParameterQuarantine);
   coverage.parameters.reviewedQuarantined = coverage.parameters.quarantined.filter(name => approvedNames.has(name));
   // A reviewed one-name compatibility loss is not permission to omit a threat
@@ -1019,6 +1060,12 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
     fs.writeFileSync(path.join(chrome, "core/param-data.js"), parameterBody);
     fs.writeFileSync(path.join(chrome, "core/learned-urls.js"), learnedUrls.body);
     summary.cosmetics = cosmeticData.stats;
+    summary.scriptlets = scriptlets.stats;
+    if (registrations.length) {
+      const file = path.join(chrome, scriptletAsset.file);
+      fs.mkdirSync(path.dirname(file), {recursive: true});
+      fs.writeFileSync(file, scriptletAsset.source);
+    }
     summary.parameters = compiledParams.stats;
     const protocolBody = JSON.stringify({schema: 1, ...compiledFilters.protocols,
       compiler_sha256: crypto.createHash("sha256").update(fs.readFileSync(path.join(SRC, "core/tracking-protocols.js"))).digest("hex")}) + "\n";
@@ -1054,15 +1101,15 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
       summary.lists[kind] = {domains: compiled.domains, rules: compiled.rules.length, bytes, files: parts.length};
     }
     // Everything that is not a host list: small rulesets, one per popup category, each one file.
-    const privacy = compiledFilters.privacy;
     if (filters?.["adguard-clickthroughs"]) sourceCoverage.push(listCoverage.clickthroughCoverage(filters["adguard-clickthroughs"].text, privacy.bounce));
     for (const spec of FILTER_LISTS) {
       if (!filters?.[spec.id]) continue;
       const row = spec.id === "url-tracking" ? compiledParams.primaryCoverage : compiledFilters.stats[spec.id]?.coverage;
       if (row) sourceCoverage.push(listCoverage.validateRow({...row, id: spec.id, name: spec.name}));
     }
-    let extra = {params: compiledParams.rules, "embed-params": dnr.compileEmbedParams(), links: dnr.compileLinks(unwrapUrl), gpc: privacy.gpc, referrer: privacy.referrer,
-      beacons: privacy.beacons, cookies: privacy.cookies, bounce: privacy.bounce, surrogates: dnr.compileSurrogates(), ...compiledFilters.rulesets};
+    let extra = bank.statics;
+    fs.writeFileSync(path.join(chrome, "rules/dynamic-bank.json"), bank.body);
+    fs.writeFileSync(path.join(chrome, "rules/scriptlets-report.json"), JSON.stringify(scriptlets.stats, null, 2) + "\n");
     const optimization = optimizeRegex ? optimizeRulesets(extra, re2Python) : null;
     if (optimization) extra = optimization.rulesets;
     summary.filters = compiledFilters.stats;
@@ -1083,14 +1130,8 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
       resources.push({id: rid, enabled: false, path: `rules/${rid}.json`});
       summary.rulesets[rid] = rules.length;
     }
-    // Manifest order matters: the guaranteed bank is always ahead of
-    // opportunistic shared-pool sets. No safety or allow rule depends on them.
-    const optionalIds = Object.keys(compiledFilters.overflowSets);
-    for (const [rid, rules] of Object.entries(compiledFilters.overflowSets)) {
-      fs.writeFileSync(path.join(chrome, "rules", `${rid}.json`), JSON.stringify(rules));
-      resources.push({id: rid, enabled: true, path: `rules/${rid}.json`});
-      summary.rulesets[rid] = rules.length;
-    }
+    // No static ruleset depends on Chromium's revocable shared pool.
+    const optionalIds = [];
     summary.learned = {entries: (learned && learned.entries || []).length, sources: learned && learned.sources || [], off: Boolean(learned && learned.off)};
     if (resources.length > MAX_ENABLED_RULESETS) throw new Error(`${resources.length} rulesets exceed Chrome's limit of ${MAX_ENABLED_RULESETS} enabled rulesets`);
     chromeManifest.declarative_net_request.rule_resources = resources;
@@ -1110,12 +1151,15 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
     summary.staticRules = staticRules;
     summary.guaranteedStaticRules = guaranteedStaticRules;
     summary.optionalStaticRules = optionalStaticRules;
-    coverage.globalPool = {guaranteedStaticRules, optionalStaticRules, rulesets: optionalIds};
+    coverage.globalPool = {guaranteedStaticRules, optionalStaticRules: 0, rulesets: []};
+    coverage.dynamicBank = {rules: bank.meta.rules, regexRules: bank.meta.regexRules,
+      version: bank.meta.version, reservedForPolicy: 30000 - bank.meta.rules};
+    summary.dynamicBank = {...coverage.dynamicBank, categories: bank.counts};
     summary.regexRules = regexRules;
     summary.listCoverage = sourceCoverage;
     const table = listCoverage.formatCoverage(sourceCoverage);
-    fs.writeFileSync(path.join(chrome, "rules", "list-coverage.md"), table + `\nBuild total: ${staticRules} static slots = ${guaranteedStaticRules} / ${GUARANTEED_STATIC_RULES} guaranteed + ${optionalStaticRules} conditional on the shared pool; ${regexRules} regex slots / ${MAX_STATIC_REGEX_RULES} (reviewed ceiling ${FILTER_REGEX_CEILING}).${optimizeRegex ? " Source-touched native slot counts are before optional regex packing." : ""}\n`);
-    fs.writeFileSync(path.join(chrome, "rules", "list-coverage.json"), JSON.stringify({schema: 1, sources: sourceCoverage, staticRules, guaranteedStaticRules, optionalStaticRules, optionalIds, regexRules}, null, 2) + "\n");
+    fs.writeFileSync(path.join(chrome, "rules", "list-coverage.md"), table + `\nBuild total: ${staticRules} guaranteed static slots / ${GUARANTEED_STATIC_RULES}; ${bank.meta.rules} guaranteed safe dynamic list slots, ${30000 - bank.meta.rules} reserved for policy; zero shared-pool rules. Static/list regex slots: ${regexRules}/${bank.meta.regexRules} (combined reviewed ceiling ${FILTER_REGEX_CEILING}).${optimizeRegex ? " Source-touched native slot counts are before optional regex packing." : ""}\n`);
+    fs.writeFileSync(path.join(chrome, "rules", "list-coverage.json"), JSON.stringify({schema: 1, sources: sourceCoverage, staticRules, guaranteedStaticRules, optionalStaticRules, optionalIds, regexRules, dynamicBank: summary.dynamicBank}, null, 2) + "\n");
     let optimizationPlanBody = "", optimizationCertificateBody = "";
     summary.regexOptimization = {enabled: false, nativeChrome: false};
     if (optimization) {
@@ -1131,7 +1175,7 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
     }
     const sourceOf = (fid) => filters && filters[fid] ? filters[fid].source : null;
     meta.filters = {label: "URL filters", name: joinNames(FILTER_LISTS.filter((f) => sourceOf(f.id) && f.kind !== "domains").map((f) => f.name)),
-      rules: Object.keys(compiledFilters.rulesets).reduce((n, rid) => n + extra[rid].length, extra.params.length), optionalRules: optionalStaticRules, domains: 0,
+      rules: Object.keys(compiledFilters.rulesets).reduce((n, rid) => n + extra[rid].length + (bank.counts[rid] || 0), extra.params.length), optionalRules: 0, domains: 0,
       sources: FILTER_LISTS.filter((f) => sourceOf(f.id)).map((f) => ({name: f.name, url: f.url, license: f.license.name, version: sourceOf(f.id).version,
         sha256: sourceOf(f.id).sha256 || null, last_modified: sourceOf(f.id).last_modified || null})),
       published_at: null, updated_at: Math.min(...FILTER_LISTS.map((f) => (sourceOf(f.id) || {}).fetched_at || Infinity)) || null};
@@ -1161,21 +1205,27 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
     hash.update(cosmeticBody);
     hash.update(parameterBody);
     hash.update(protocolBody);
+    hash.update(bank.body);
+    hash.update(JSON.stringify(bank.meta));
+    hash.update(scriptletRuntime);
+    hash.update(scriptletMedia);
+    hash.update(scriptletBody);
+    hash.update(scriptletAsset.source);
     hash.update(optimizationPlanBody);
     hash.update(optimizationCertificateBody);
     for (const f of new Set([...SHARED, ...CHROME_ONLY, ...CHROME_WORKER, "background-chrome.js", "manifest.chrome.json"])) hash.update(fs.readFileSync(path.join(SRC, f)));
     const buildId = hash.digest("hex").slice(0, 32);
     fs.writeFileSync(path.join(chrome, "rules", "build.json"), JSON.stringify({build: buildId, built_at: Math.floor(Date.now() / 1000), coverage,
-      cosmetics: cosmeticData.stats, parameters: compiledParams.stats,
+      cosmetics: cosmeticData.stats, parameters: compiledParams.stats, scriptlets: scriptlets.stats, dynamic_bank: bank.meta,
       tracking_protocols: compiledFilters.protocols.stats,
       regex_optimization: summary.regexOptimization,
       tracking_protocols_sha256: crypto.createHash("sha256").update(protocolBody).digest("hex"),
       parameter_policy_sha256: crypto.createHash("sha256").update(parameterBody).digest("hex"),
       psl_sha256: crypto.createHash("sha256").update(fs.readFileSync(path.join(SRC, "core/psl-data.js"))).digest("hex")}));
     summary.build = buildId;
-    const worker = [...CHROME_WORKER.map((f) => `// ---- ${f}\n${f === "core/param-data.js" ? parameterBody : f === "core/learned-urls.js" ? learnedUrls.body : fs.readFileSync(path.join(SRC, f), "utf8")}`),
+    const worker = [scriptletBody, ...CHROME_WORKER.map((f) => `// ---- ${f}\n${f === "core/param-data.js" ? parameterBody : f === "core/learned-urls.js" ? learnedUrls.body : fs.readFileSync(path.join(SRC, f), "utf8")}`),
       `// ---- vendor/autoconsent/autoconsent.cjs.js (MPL-2.0, unmodified, wrapped)\n${autoconsentWorker()}`,
-      `// ---- lists (generated)\nglobalThis.EGLists = Object.freeze(${JSON.stringify({extensionId: id, build: buildId, lists: meta, coverage: runtimeCoverage})});\n`,
+      `// ---- lists (generated)\nglobalThis.EGLists = Object.freeze(${JSON.stringify({extensionId: id, build: buildId, lists: meta, coverage: runtimeCoverage, dynamicBank: bank.meta})});\n`,
       `// ---- background-chrome.js\n${fs.readFileSync(path.join(SRC, "background-chrome.js"), "utf8")}`].join("\n");
     fs.writeFileSync(path.join(chrome, "background.js"), worker);
     fs.writeFileSync(path.join(chrome, "manifest.json"), JSON.stringify(chromeManifest, null, 2) + "\n");
@@ -1267,7 +1317,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     }
     console.log(`  rulesets: ${Object.entries(summary.rulesets).map(([k, v]) => `${k} ${v}`).join(", ")}`);
     console.log(`  learned addresses: ${summary.learned.entries}${summary.learned.off ? " (learned feeds switched off)" : ""}, off until promoted`);
-    console.log(`  ${summary.guaranteedStaticRules} guaranteed-bank static rules of ${GUARANTEED_STATIC_RULES}, ${summary.optionalStaticRules} optional shared-pool rules, ${summary.regexRules} regex rules of ${MAX_STATIC_REGEX_RULES}`);
+    console.log(`  ${summary.guaranteedStaticRules} guaranteed static, ${summary.dynamicBank.rules} guaranteed dynamic list rules, ${summary.dynamicBank.reservedForPolicy} dynamic slots reserved for policy, zero shared-pool rules; ${summary.regexRules} static / ${summary.dynamicBank.regexRules} dynamic list regex rules`);
+    console.log(`  +js: ${summary.scriptlets.enabledRows + summary.scriptlets.duplicateRows}/${summary.scriptlets.rows} represented, ${summary.scriptlets.controlRows} exception controls, ${summary.scriptlets.droppedRows} dropped; ${summary.scriptlets.specs} specs on ${summary.scriptlets.sites} sites (rules/scriptlets-report.json)`);
     if (summary.regexOptimization.enabled) console.log(`  regex optimization: ${summary.regexOptimization.saved} slots saved; complete pinned RE2 audit; native Chrome NOT COVERED`);
     console.log(`Firefox: ${path.join(summary.out, "firefox")}`);
   } catch (error) {
