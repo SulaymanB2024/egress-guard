@@ -8,7 +8,7 @@ import struct
 import sys
 import time
 
-from . import native_host
+from . import native_host, protection_bridge
 from .bounded_json import loads
 from .paths import data_dir
 from learn import ingest
@@ -22,6 +22,13 @@ def handle_request(request):
         return {"schema": 1, "ok": False, "error": "unsupported-request"}
     if set(request) == {"schema", "command"} and request["command"] == "capabilities":
         return {"schema": 1, "ok": True, "product": "egress-guard", "transport": "native", "learning": True}
+    if set(request) == {"schema", "command"} and request["command"] == "protection-state":
+        return {"schema": 1, "ok": True, **protection_bridge.protection_state()}
+    if set(request) == {"schema", "command", "host"} and request["command"] == "refusal-reason":
+        try:
+            return {"schema": 1, "ok": True, **protection_bridge.refusal_reason(request["host"])}
+        except (OSError, ValueError, TypeError):
+            return {"schema": 1, "ok": False, "error": "decision-unavailable"}
     if set(request) != {"schema", "command", "batch"} or request["command"] != "ingest":
         return {"schema": 1, "ok": False, "error": "unsupported-request"}
     try:
