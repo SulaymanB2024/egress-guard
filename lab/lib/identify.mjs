@@ -78,6 +78,8 @@ const RULES = [
   ["browser name", /^brand$/, (v) => /^(?:google chrome|chromium)$|not.{0,3}a.{0,3}brand/i.test(v)],
   // A video-ad player's publisher account.
   ["account id", /^cid$/, (v, {host}) => /(?:^|\.)connatix\.com$/.test(host || "") && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(v)],
+  // The name of the build of that player everyone is being served.
+  ["variant name", /^abid$/, (v, {host}) => /(?:^|\.)connatix\.com$/.test(host || "") && /^[a-z]{1,3}(?:-[a-z0-9]{2,6}){3,}$/.test(v)],
   // The list of experiments a page asks about, and a TV listing's programme number.
   ["feature list", /^experiment_?names$/, (v) => /^[A-Za-z0-9_\-]+(?:[;,][A-Za-z0-9_\-]+)+$/.test(v)],
   ["programme id", /^program$/, (v) => /^(?:EP|SH|MV|SP)\d{10,12}$/.test(v)],
@@ -90,6 +92,8 @@ const RULES = [
     (v) => /^(?:(?:id|productid|categoryid|contentlocale):(?:eq|neq):[A-Za-z0-9_\-]+(?:,[A-Za-z0-9_\-]+)*|[a-z_]+:(?:eq|neq):(?:true|false))$/i.test(v)],
   ["section list", /^(?:(?:filtered)?stats|include|contenttype)$/, (v) => /^[A-Za-z]+(?:, ?[A-Za-z]+)+$/.test(v)],
   ["sort order", /^sort$/, (v) => /^[a-z_]+:(?:asc|desc|a|d)\d?(?:,[a-z_]+:(?:asc|desc|a|d)\d?)*$/i.test(v)],
+  // Where a feedback form's settings sit relative to its frame: a folder path.
+  ["file path", /^domainslistrelativepath$/, (v) => /^(?:\.\.\|)+[\w\-.]+(?:\/[\w\-.]+)*$/.test(v)],
   // A shop's font address: the shop's own domain in base64 and a signature for that one file.
   ["font signature", /^h1$/, (v, context) => shopifyFont(context) && /^[a-z0-9.\-]+\.[a-z]{2,}$/i.test(Buffer.from(v, "base64").toString("latin1"))],
   ["font signature", /^hmac$/, (v, context) => shopifyFont(context) && /^[a-f0-9]{64}$/i.test(v)],

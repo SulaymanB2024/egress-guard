@@ -158,6 +158,9 @@
     {domains: ["foxvideo-fts.akamaized.net"], names: ["device_id", "vcid2"], path: "", types: ["xmlhttprequest"]},
     // A radio player embedded elsewhere names the listener's install in every lookup. TuneIn itself is not touched.
     {domains: ["tunein.com"], names: ["serial"], path: "", types: ["xmlhttprequest"], elsewhere: ["tunein.com"]},
+    // A help centre's search stylesheet from Coveo carries a key that differs from browser to browser; the file is the
+    // same without it.
+    {domains: ["static.cloud.coveo.com"], names: ["c"], path: "/searchui/", types: ["stylesheet"]},
     // Product descriptions a shop fetches from Syndigo carry the shopper's id and visit id; the content comes without
     {domains: ["content.syndigo.com"], names: ["u", "visitid"], path: "", types: ["xmlhttprequest"]},
     // An audio narration player's frame address carries the listener's token

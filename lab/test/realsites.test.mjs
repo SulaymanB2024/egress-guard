@@ -285,6 +285,8 @@ test("values every visitor sends alike are not identifiers, but an id under the 
   assert.deepEqual(queryNames("https://clips.example/api/v1/stream?program=EP062700993567"), []);
   assert.deepEqual(queryNames("https://cds.connatix.com/p/1/connatix.player.js?cid=b582666c-87a2-4193-8dad-2c835c276570"), []);
   assert.deepEqual(queryNames("https://t.example/p.js?cid=b582666c-87a2-4193-8dad-2c835c276570"), ["cid"], "only on that player's own host");
+  assert.deepEqual(queryNames("https://capi.connatix.com/core/pls?abid=m-jwx61-mng-pen-s2s-fp2"), []);
+  assert.deepEqual(queryNames("https://capi.connatix.com/core/pls?abid=a8Fj29dkLq0Zx"), ["abid"]);
   assert.deepEqual(queryNames("https://d1.stream.example/hls/master.m3u8?ads._fw_site_page=https%253A%252F%252Fwww.station.example%252FNews9a&ads.flag=%252Bsltp%252Bemcr%252Bslcb%252Bsbid-fbad%252Baeti%252Bslif-"), [], "encoded twice");
   assert.deepEqual(bodyNames(JSON.stringify({data: {"conversation/realtime-notifications": [{conversation_id: "sp_AbC12345_no$post9"}]}})), []);
   assert.deepEqual(queryNames("https://ab.example/v3/experiment_variants?user_id=00000000-0000-4000-8000-00000000000a"), ["user_id"]);
@@ -300,6 +302,9 @@ test("values every visitor sends alike are not identifiers, but an id under the 
   assert.deepEqual(queryNames("https://t.example/p?kit=6xK3dSBYKcSVTLCoeQqfX1RY&search=a8Fj29dkLq0Zx", "Image"), ["kit", "search"]);
   assert.deepEqual(bodyNames(JSON.stringify({filters: "user:a8Fj29dkLq0Zx"}), {path: "/collect"}), ["filters"]);
   assert.deepEqual(bodyNames(JSON.stringify({title: "Ceasefire talks resume in Cairo, 2026 | BBC News", client_hints: {brands: [{brand: "Not)A;Brand99"}]}, visit_id: "a8Fj29dkLq0Zx"})), ["visit_id"]);
+  const form = "https://forms.example/md-form/website/1.2.0/index.html?domainsListRelativePath=";
+  assert.deepEqual(queryNames(`${form}${encodeURIComponent("..|..|..|wdcus/115384/onsite")}`), []);
+  assert.deepEqual(queryNames(`${form}a8Fj29dkLq0Zx`), ["domainsListRelativePath"]);
   const font = `inter/inter_n4.woff2?h1=${Buffer.from("store.example.com").toString("base64").replace(/=+$/, "")}&hmac=${"5a6b6a5f6ffa6a23".repeat(4)}`;
   assert.deepEqual(queryNames(`https://fonts.shopifycdn.com/${font}`), []);
   assert.deepEqual(queryNames(`https://t.example/${font}`), ["h1", "hmac"], "only on that font host");
