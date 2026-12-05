@@ -110,7 +110,7 @@ function writeTable(out, record) {
   const rows = [], arms = ["chrome", "standard-before", "standard-after"];
   const fields = ["status", "ads", "placeholders", "overlays", "text", "main_text", "nav", "search", "sign_in", "cart", "bottom"];
   const safe = v => String(v ?? "").replace(/[\t\r\n]/g, " ");
-  rows.push(["site", "page", "url", ...arms.flatMap(a => fields.map(f => `${a}_${f}`)), "content_check"].join("\t"));
+  rows.push(["site", "page", "url", ...arms.flatMap(a => fields.map(f => `${a}_${f}`)), "content_check", "visual_review"].join("\t"));
   for (const s of record.sites) for (const type of ["home", "detail"]) {
     const p = s[type];
     const data = arms.flatMap(a => {
@@ -122,7 +122,8 @@ function writeTable(out, record) {
       const policyPending = d.settledPolicy?.observed && (!d.settledPolicy.ready || d.settledPolicy.pending);
       return [c.visualIssue || (policyPending ? "cosmetic policy pending" : d.bottomReached ? "ok" : "scroll incomplete"), d.ad, d.placeholder, d.overlay, t.composedText ?? t.text, t.mainText, t.nav, t.search, t.signIn, t.cart, d.bottomReached ? "yes" : "no"];
     });
-    rows.push([new URL(s.home.url).hostname, type, p.url || "", ...data, contentCheck(p.configs)].map(safe).join("\t"));
+    const review = arms.flatMap(a => (p.configs[a]?.reviewNotes || []).map(n => `${a}: ${n}`)).join("; ");
+    rows.push([new URL(s.home.url).hostname, type, p.url || "", ...data, contentCheck(p.configs), review].map(safe).join("\t"));
   }
   fs.writeFileSync(path.join(out, "per-page.tsv"), rows.join("\n") + "\n", {mode: 0o600});
   const report = path.join(out, "audit.json"), tmp = `${report}.tmp`;
