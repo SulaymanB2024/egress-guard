@@ -1,14 +1,16 @@
 """The native learning host reads only private state and a bounded local socket."""
+import io
 import json
 import os
 from pathlib import Path
 import socket
+import struct
 import tempfile
 import threading
 import unittest
 from unittest.mock import patch
 
-from egress_guard import learning_host, protection_bridge as bridge
+from egress_guard import learning_host, native_host, protection_bridge as bridge
 
 
 class ProtectionBridgeTests(unittest.TestCase):
@@ -99,6 +101,26 @@ class ProtectionBridgeTests(unittest.TestCase):
         path.chmod(0o666)
         with self.assertRaises(ValueError):
             bridge.refusal_reason('blocked.example', self.directory)
+
+    def test_framed_protection_request_requires_registered_origin(self):
+        self.write(self.record)
+        env = {'EGRESS_GUARD_DATA': str(self.directory / 'registration'),
+               'EGRESS_LEARN_DB': str(self.directory / 'learn/learn.sqlite3')}
+        with patch.object(native_host.Path, 'home', return_value=self.directory), patch.dict(os.environ, env):
+            origin = native_host.extension_origin('a' * 32)
+            native_host.register('a' * 32, learning=True)
+            body = json.dumps({'schema': 1, 'command': 'protection-state'}).encode()
+            frame = struct.pack('=I', len(body)) + body
+            incoming = io.BytesIO(frame)
+            with self.assertRaises(ValueError):
+                learning_host.serve(native_host.extension_origin('b' * 32), incoming=incoming, outgoing=io.BytesIO())
+            self.assertEqual(incoming.tell(), 0)
+            reply = io.BytesIO()
+            with patch.object(bridge, '_mac_state', return_value=self.directory), patch.object(bridge, '_mac_clock', self.clock):
+                self.assertEqual(learning_host.serve(origin, incoming=io.BytesIO(frame), outgoing=reply), 0)
+            result = json.loads(reply.getvalue()[4:])
+            self.assertEqual(result['state'], 'FULL')
+            self.assertTrue(result['ok'])
 
     def test_new_native_commands_do_not_accept_paths_or_extra_fields(self):
         for request in ({'schema': 1, 'command': 'protection-state', 'path': '/tmp/other'},
