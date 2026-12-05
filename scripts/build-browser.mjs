@@ -995,7 +995,8 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
   const privacy = compiledFilters.privacy;
   const nativeSets = {params: compiledParams.rules, "embed-params": dnr.compileEmbedParams(), links: dnr.compileLinks(unwrapUrl), gpc: privacy.gpc, referrer: privacy.referrer,
     beacons: privacy.beacons, cookies: privacy.cookies, bounce: privacy.bounce, surrogates: dnr.compileSurrogates(), ...compiledFilters.rulesets};
-  const bank = dynamicBank.partition(nativeSets, compiledFilters.overflowSets, {maxRegex: optimizeRegex ? 0 : dynamicBank.MAX_REGEX});
+  const bank = dynamicBank.partition(nativeSets, compiledFilters.overflowSets, {maxRegex: optimizeRegex ? 0 : dynamicBank.MAX_REGEX,
+    protectedPrefixes: {easyprivacy: dnr.compileHand("measurement").length}});
   // Every retained overflow rule is now guaranteed (dynamic or static).
   // Fold its represented source rows into the existing accounting rather
   // than mislabeling them as conditional shared-pool coverage.

@@ -12,7 +12,7 @@ const compact = rule => SAFE.has(rule.action.type) &&
   !rule.condition.responseHeaders && !rule.condition.excludedResponseHeaders &&
   Buffer.byteLength(JSON.stringify(rule)) <= 8192;
 
-function partition(staticSets, deferredSets, {maxRules = MAX_RULES, maxRegex = MAX_REGEX} = {}) {
+function partition(staticSets, deferredSets, {maxRules = MAX_RULES, maxRegex = MAX_REGEX, protectedPrefixes = {}} = {}) {
   if (!Number.isInteger(maxRules) || maxRules < 0 || maxRules > MAX_RULES ||
       !Number.isInteger(maxRegex) || maxRegex < 0 || maxRegex > MAX_REGEX) throw Error("Invalid guaranteed list-bank budget");
   const statics = Object.fromEntries(Object.entries(staticSets).map(([id, rules]) => [id, [...rules]]));
@@ -42,7 +42,7 @@ function partition(staticSets, deferredSets, {maxRules = MAX_RULES, maxRegex = M
   // Move imported exceptions before additional imported blocks.
   for (const category of IMP) {
     const rules = statics[category] || [];
-    statics[category] = rules.filter(rule => !place(rule, category));
+    statics[category] = rules.filter((rule, index) => index < (protectedPrefixes[category] || 0) || !place(rule, category));
   }
   // Ranges avoid a per-rule name map in the cold service worker.
   const ranges = [];
