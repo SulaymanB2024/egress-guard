@@ -31,7 +31,7 @@
   const essentialHref = /\/(?:login|log-in|signin|sign-in|register|account|checkout|cart|basket|search|subscribe|subscription|donate|privacy|privacy-choices|consent)(?:[/?#]|$)/i;
   // Only the reviewed MSN component pairs use this discovery lane. The rest
   // of the document, and every other site, keep the existing light-DOM work.
-  const SHADOW_TAGS = ["entry-point", "me-stripe-tile", "cs-responsive-feed-layout", "views-native-ad"];
+  const SHADOW_TAGS = ["entry-point", "me-stripe-tile", "cs-responsive-feed-layout", "cs-responsive-infopane", "views-native-ad", "above-river-block"];
   const MAX_SHADOW_ROOTS = 128, MAX_SHADOW_NODES = 20000, MAX_SHADOW_ROOT_NODES = 2048, MAX_SHADOW_DEPTH = 24;
   const UI = "data-eg-page-ui";
   const CSS = `
@@ -61,6 +61,7 @@
   let genericStyle = null, genericWanted = Boolean(generic), genericPaused = false;
   let styleTarget = null, styleWork = Promise.resolve(), styleError = null, styleQueued = 0;
   const records = new Map();           // node -> record
+  const automaticRows = new WeakMap(); // only rows actually created for automatic hide records
   let revealed = new WeakSet();        // shown by the user for this page load
   const protectedHits = new Set();     // rule ids that matched protected structure
   const overbroad = new Set();         // rule ids matching more than MAX_PER_RULE elements
@@ -69,7 +70,8 @@
     (!r.program || (procedural && procedural.validProgram(r.program)));
   const genericCounts = new Map(), reviewedCounts = new Map(), genericLimits = new Set();
   let genericVisited = 0;
-  const shadowRules = new Map(), shadowRoots = new Map(), shadowDirty = new Set(), shadowQueued = new Set(), shadowCounts = new Map();
+  const shadowRules = new Map(), shadowOnlyRules = new Set(), shadowRoots = new Map(), shadowDirty = new Set(), shadowPins = new Map();
+  const shadowQueued = new Map(), shadowReviewQueued = new Map(), shadowScheduled = new Set(), shadowCounts = new Map();
   let shadowVisited = 0;
   let pick = null, toast = null;
   const documentId = root.crypto && typeof root.crypto.randomUUID === "function" ? root.crypto.randomUUID() : `doc-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -102,7 +104,7 @@
   };
 
   /** Never hide page structure, media, forms or editors, or anything containing them or focus. */
-  function safe(node, adShell = false, automatic = false) {
+  function safe(node, adShell = false, automatic = false, reviewed = false) {
     if (!node.isConnected || !node.parentElement || inUi(node)) return false;
     if (PROTECTED_TAGS.has(node.localName) || protectedRole(node) || editable(node) || essentialLink(node) || (automatic && (unknownComponent(node) || node.assignedSlot))) return false;
     if (document.activeElement && document.activeElement !== document.body && node.contains(document.activeElement)) return false;
@@ -121,6 +123,7 @@
       // A verified ad-only shell may contain a dedicated ad frame or its
       // dismiss button. Arbitrary iframes, players, checkout and login controls
       // retain exactly the same protection as manual rules.
+      if (adShell && reviewed && ownedAutomaticRow(child, node)) continue;
       if (adShell && generic && (generic.adFrame(child) || generic.adClose(child))) continue;
       if (PROTECTED_INSIDE.has(child.localName) || protectedRole(child) || editable(child) || essentialLink(child) || (automatic && unknownComponent(child))) return false;
       const children = child.children;
@@ -188,6 +191,7 @@
       for (let depth = 0; branch && branch.parentElement !== node && depth < MAX_SLOT_ANCESTORS; depth++) branch = branch.parentElement;
       if (!branch || branch.parentElement !== node || node.children.length > MAX_SLOT_WALK) return false;
       for (const c of node.children) {
+        if (reviewed && ownedAutomaticRow(c, node)) continue;
         if (c === branch || SLOT_INERT.has(c.localName) || generic.slotMarker(c) || generic.adClose(c)) continue;
         if (c.children.length || !generic.slotLabel(smallText(c, 100, 8))) return false;
       }
@@ -205,6 +209,7 @@
         continue;
       }
       if (c.nodeType !== 1 || SLOT_INERT.has(c.localName)) continue;
+      if (reviewed && ownedAutomaticRow(c, node)) continue;
       if (generic.adFrame(c) || generic.adClose(c)) continue;
       if (c.localName === "iframe" || c.localName === "frame" || PROTECTED_TAGS.has(c.localName) ||
           SLOT_NON_AD_CONTENT.has(c.localName) || protectedRole(c) || editable(c) || unknownComponent(c) || materialBackground(c.style?.getPropertyValue("background-image")) ||
@@ -219,6 +224,15 @@
 
   function ownsDisplay(record) {
     return record.node.style.getPropertyValue("display") === "none" && record.node.style.getPropertyPriority("display") === "important";
+  }
+
+  // A reviewed empty reservation may already contain our reversible review
+  // row for a child. Ignore ONLY the owned row, never its underlying DOM,
+  // a manual row, a user-revealed record or a page-supplied lookalike.
+  function ownedAutomaticRow(row, shell) {
+    const record = automaticRows.get(row);
+    return Boolean(record && records.get(record.node) === record && record.placeholder === row && record.hidden && ownsDisplay(record) &&
+      row.parentElement === record.node.parentElement && shell.contains(record.node));
   }
 
   function setHidden(record, hidden) {
@@ -248,13 +262,14 @@
   function release(record) {
     if (records.get(record.node) !== record) return;
     restoreDisplay(record);
-    if (record.placeholder) record.placeholder.remove();
+    if (record.placeholder) { automaticRows.delete(record.placeholder); record.placeholder.remove(); }
     records.delete(record.node);
     if (record.reviewed && record.source === "scoped" && !record.shadow) {
       const count = (reviewedCounts.get(record.ruleId) || 1) - 1;
       if (count > 0) reviewedCounts.set(record.ruleId, count); else reviewedCounts.delete(record.ruleId);
     }
     if (record.shadow) {
+      pinShadowDependencies(record.shadow.dependencies, -1);
       const count = (shadowCounts.get(record.ruleId) || 1) - 1;
       if (count > 0) shadowCounts.set(record.ruleId, count); else shadowCounts.delete(record.ruleId);
     }
@@ -274,7 +289,10 @@
         seed: rule.seed || null, shadow: rule.shadow || null, hidden: false, display: "", priority: ""};
       records.set(node, record);
       if (record.reviewed && record.source === "scoped" && !record.shadow) reviewedCounts.set(record.ruleId, (reviewedCounts.get(record.ruleId) || 0) + 1);
-      if (record.shadow) shadowCounts.set(record.ruleId, (shadowCounts.get(record.ruleId) || 0) + 1);
+      if (record.shadow) {
+        pinShadowDependencies(record.shadow.dependencies, 1);
+        shadowCounts.set(record.ruleId, (shadowCounts.get(record.ruleId) || 0) + 1);
+      }
       if (record.source === "generic") genericCounts.set(record.ruleId, (genericCounts.get(record.ruleId) || 0) + 1);
       setHidden(record, true);
       return true;
@@ -292,6 +310,7 @@
     shadow.append(row);
     node.before(placeholder);
     records.set(node, record);
+    if (["generic", "scoped", "native", "model"].includes(record.source)) automaticRows.set(placeholder, record);
     if (record.source === "generic") genericCounts.set(record.ruleId, (genericCounts.get(record.ruleId) || 0) + 1);
     setHidden(record, true);
     return true;
@@ -316,7 +335,7 @@
     if (!generic) return false;
     const reviewed = Boolean(rule && generic.reviewedSlot?.(root.location?.hostname || site, rule.selector));
     if (!(reviewed || generic.slotMarker(anchor)) || revealed.has(anchor)) return false;
-    let target = adOnlyShell(anchor, anchor, reviewed) && safe(anchor, true, true) && shellAppearance(anchor).clear ? anchor : null;
+    let target = adOnlyShell(anchor, anchor, reviewed) && safe(anchor, true, true, reviewed) && shellAppearance(anchor).clear ? anchor : null;
     // An imported rule stays bound to its validated target; following a known
     // ad frame into a reservation is discovery, not an expansion of that rule.
     if (!rule) for (let p = anchor.parentElement, i = 0; p && i < MAX_SLOT_ANCESTORS; p = p.parentElement, i++) {
@@ -368,29 +387,82 @@
     }
     return false;
   }
-  function clearShadowDiscovery() { shadowRoots.clear(); shadowDirty.clear(); shadowQueued.clear(); }
+  function clearShadowQueues() { shadowQueued.clear(); shadowReviewQueued.clear(); shadowScheduled.clear(); }
+  function clearShadowDiscovery() { shadowRoots.clear(); shadowDirty.clear(); clearShadowQueues(); shadowPins.clear(); }
+  function removeShadowScope(scope) {
+    shadowRoots.delete(scope); shadowDirty.delete(scope); shadowQueued.delete(scope); shadowReviewQueued.delete(scope); shadowScheduled.delete(scope);
+  }
   function pruneShadowRoots() {
-    for (const scope of shadowRoots.keys()) if (!liveShadow(scope)) { shadowRoots.delete(scope); shadowDirty.delete(scope); }
+    for (const scope of shadowRoots.keys()) if (!liveShadow(scope)) removeShadowScope(scope);
   }
   function shadowCharge(count = 1) {
     if (shadowVisited + count > MAX_SHADOW_NODES) { genericLimits.add("shadow-nodes"); return false; }
     shadowVisited += count; return true;
   }
+  function shadowDepth(scope) {
+    let depth = 0;
+    for (; scope?.host; scope = treeRoot(scope.host)) if (++depth > MAX_SHADOW_DEPTH || !liveShadow(scope)) return 0;
+    return depth;
+  }
+  function enqueueShadow(scope, depth) {
+    if (shadowScheduled.has(scope)) return;
+    shadowScheduled.add(scope);
+    const queue = shadowRules.has(scope.host.localName) ? shadowReviewQueued : shadowQueued;
+    queue.set(scope, {kind: "shadow", scope, depth, stack: [{node: scope, at: 0}], visited: 0, ruleAt: 0, matches: null, at: 0});
+  }
+  const discoveryOnly = scope => !shadowPins.has(scope) && !shadowRules.has(scope.host.localName);
+  function reserveShadowCapacity(missing, required) {
+    const excess = missing - (MAX_SHADOW_ROOTS - shadowRoots.size);
+    if (excess <= 0) return true;
+    genericLimits.add("shadow-roots");
+    const evict = [];
+    for (const scope of shadowRoots.keys()) {
+      if (discoveryOnly(scope) && !required.has(scope)) evict.push(scope);
+      if (evict.length === excess) break;
+    }
+    if (evict.length !== excess) return false;
+    for (const scope of evict) removeShadowScope(scope);
+    return true;
+  }
   function registerShadow(host, depth, schedule = true) {
     const scope = openRoot(host);
     if (!shadowOn() || !liveShadow(scope)) return false;
-    if (depth === undefined) depth = (shadowRoots.get(treeRoot(host)) || 0) + 1;
-    if (depth > MAX_SHADOW_DEPTH) { genericLimits.add("shadow-depth"); return false; }
+    if (depth === undefined) depth = shadowDepth(scope);
+    if (!depth || depth > MAX_SHADOW_DEPTH) { genericLimits.add("shadow-depth"); return false; }
     const fresh = !shadowRoots.has(scope);
     if (fresh) {
-      if (shadowRoots.size >= MAX_SHADOW_ROOTS) { genericLimits.add("shadow-roots"); return false; }
+      if (shadowRoots.size >= MAX_SHADOW_ROOTS) {
+        genericLimits.add("shadow-roots");
+        if (!shadowRules.has(host.localName) || !reserveShadowCapacity(1, new Set([scope]))) return false;
+      }
       shadowRoots.set(scope, depth);
     }
-    if ((fresh || schedule) && !shadowQueued.has(scope)) {
-      shadowQueued.add(scope);
-      tasks.push({kind: "shadow", scope, depth, stack: [{node: scope, at: 0}], visited: 0, ruleAt: 0, matches: null, at: 0});
-    }
+    if (fresh || schedule) enqueueShadow(scope, depth);
     return true;
+  }
+  // A reviewed match may depend on nested open roots or a composed ancestor
+  // outside its own query root. Verify first, then reserve all observation
+  // dependencies atomically; never hide when any cannot be watched. Pin them
+  // only for the lifetime of the corresponding reversible hide record.
+  function reserveShadowDependencies(dependencies) {
+    const missing = [];
+    for (const scope of dependencies) {
+      if (!liveShadow(scope)) return false;
+      if (!shadowRoots.has(scope)) {
+        const depth = shadowDepth(scope);
+        if (!depth) { genericLimits.add("shadow-depth"); return false; }
+        missing.push([scope, depth]);
+      }
+    }
+    if (!reserveShadowCapacity(missing.length, dependencies)) return false;
+    for (const [scope, depth] of missing) { shadowRoots.set(scope, depth); enqueueShadow(scope, depth); }
+    return true;
+  }
+  function pinShadowDependencies(dependencies, delta) {
+    for (const scope of dependencies || []) {
+      const count = (shadowPins.get(scope) || 0) + delta;
+      if (count > 0) shadowPins.set(scope, count); else shadowPins.delete(scope);
+    }
   }
   function dirtyShadow(scope) {
     if (!shadowOn()) return;
@@ -430,14 +502,16 @@
     }
     return !essentialText.test(text.trim().replace(/\s+/g, " "));
   }
-  function shadowSafe(node, empty) {
+  function shadowSafe(node, empty, dependencies) {
     if (!node?.isConnected || !node.parentNode || inUi(node) || shadowFocused(node)) return false;
+    const depend = c => { const scope = treeRoot(c); if (scope?.host) dependencies.add(scope); };
+    depend(node);
     const parents = shadowParents(node), seenParents = new Set();
     while (parents.length) {
       const parent = parents.pop();
       if (seenParents.has(parent) || parent === document.body || parent === document.documentElement) continue;
       if (seenParents.size >= MAX_GENERIC_DEPTH || !shadowCharge() || PROTECTED_CONTEXT.has(parent.localName) || editable(parent) || linkLike(parent) || contextRole(parent)) return false;
-      seenParents.add(parent); parents.push(...shadowParents(parent));
+      seenParents.add(parent); depend(parent); parents.push(...shadowParents(parent));
     }
     // Inspect both light content and accessible open roots, including assigned
     // slot nodes. Unknown custom/closed components are not proof of emptiness
@@ -467,7 +541,8 @@
       if (linkLike(c)) { if (empty || c.getAttribute("role") === "button") return false; links.push(c); }
       const scope = openRoot(c);
       if (c.localName.includes("-") && !scope) return false;
-      if (scope && !registerShadow(c, undefined, false)) return false; // cannot monitor unknown roots
+      depend(c);
+      if (scope) dependencies.add(scope);
       const lists = [c.childNodes || []];
       if (scope) lists.push(scope.childNodes || []);
       if (c.localName === "slot" && c.assignedNodes) { try { lists.push(c.assignedNodes()); } catch { return false; } }
@@ -478,22 +553,28 @@
     }
     return links.every(shadowLinkSafe) && (!empty || !label.trim() || generic.slotLabel(label));
   }
+  function shadowBranches(parent) {
+    // Do not depend on computed visibility: an inactive or lazy-loaded
+    // sibling is not proof that it is an ad. Allow only inert/blank nodes.
+    const list = parent.childNodes || [], branches = [];
+    if (list.length > MAX_SLOT_WALK || !shadowCharge(list.length)) return null;
+    for (const child of list) {
+      if (child.nodeType === 1) { if (!SLOT_INERT.has(child.localName)) branches.push(child); }
+      else if (child.nodeType === 3) {
+        if (child.length > 2048) return null;
+        const value = String(child.data ?? child.textContent ?? "");
+        if (value.length > 2048 || value.trim()) return null;
+      } else if (child.nodeType !== 8) return null;
+    }
+    return branches;
+  }
   function soleTileBranch(scope, inner) {
     // Allow inert stylesheet/template siblings, but no other rendered branch
     // or slotted light content when projecting to the component host.
-    const inert = node => {
-      if (node.nodeType === 1) return SLOT_INERT.has(node.localName);
-      if (node.nodeType !== 3) return true;
-      if (node.length > 2048) return false;
-      const text = String(node.data ?? node.textContent ?? "");
-      return text.length <= 2048 && !text.trim();
+    const only = (parent, branch) => {
+      const children = shadowBranches(parent);
+      return children && (branch ? children.length === 1 && children[0] === branch : !children.length);
     };
-    function only(parent, branch) {
-      const list = parent.childNodes || [];
-      if (list.length > MAX_SLOT_WALK || !shadowCharge(list.length)) return false;
-      for (const child of list) if (child !== branch && !inert(child)) return false;
-      return true;
-    }
     if (!only(scope.host, null)) return false;
     for (let branch = inner, depth = 0; branch?.parentNode && depth < MAX_SHADOW_DEPTH; depth++) {
       const parent = branch.parentNode;
@@ -504,16 +585,32 @@
     }
     return false;
   }
+  function soleRiverBranch(scope, inner) {
+    if (inner.localName !== "div" || inner.parentNode !== scope || !soleTileBranch(scope, inner)) return false;
+    const parts = shadowBranches(inner);
+    if (!parts || parts.length !== 2) return false;
+    const [heading, view] = parts;
+    if (!heading.matches("h2.heading.c4") || smallText(heading, 100, 8) !== "Sponsored Content" || !view.matches("views-native-ad.fetched")) return false;
+    const viewRoot = openRoot(view), light = shadowBranches(view), contents = viewRoot && shadowBranches(viewRoot);
+    if (!light || light.length || !contents || contents.length !== 1 || !contents[0].matches("div.native-ad-container")) return false;
+    const cards = shadowBranches(contents[0]);
+    return Boolean(cards && cards.length && cards.every(c => c.localName === "responsive-views-ad-card" && openRoot(c)));
+  }
   function shadowTarget(scope, inner, rule, info) {
     if (!inner?.isConnected || treeRoot(inner) !== scope || !liveShadow(scope)) return null;
+    const accept = (node, empty, appearance = false) => {
+      const dependencies = new Set([scope]);
+      return shadowSafe(node, empty, dependencies) && (!appearance || shellAppearance(node).clear) && reserveShadowDependencies(dependencies) ? {node, dependencies} : null;
+    };
+    if (info.structure === "river") return soleRiverBranch(scope, inner) ? accept(scope.host, false) : null;
     if (info.paid) {
-      if (info.collapseHost && soleTileBranch(scope, inner) && shadowSafe(scope.host, false)) return scope.host;
-      return shadowSafe(inner, false) ? inner : null;
+      if (info.collapseHost && soleTileBranch(scope, inner)) { const target = accept(scope.host, false); if (target) return target; }
+      return accept(inner, false);
     }
     if (rule.selector === "#displayAdCard" || rule.selector === 'cs-responsive-card[id^="nativead"]') {
       if (inner.localName !== "cs-responsive-card" || !openRoot(inner)) return null;
     } else if (!SLOT_CONTAINERS.has(inner.localName)) return null;
-    return shadowSafe(inner, true) && shellAppearance(inner).clear ? inner : null;
+    return accept(inner, true, true);
   }
   function shadowEntry(scope, rule) {
     return rule && shadowOn() && rule.source === "scoped" && liveShadow(scope) &&
@@ -524,7 +621,12 @@
     if (!entry || selector !== rule.selector || record.parent !== record.node.parentNode || !ownsDisplay(record)) return false;
     try {
       const matched = rule.program ? procedural.matchProgram(record.seed, rule.program) : inner.matches(rule.selector) ? inner : null;
-      return matched === inner && shadowTarget(scope, inner, rule, entry.info) === record.node;
+      const target = matched === inner && shadowTarget(scope, inner, rule, entry.info);
+      if (!target || target.node !== record.node) return false;
+      pinShadowDependencies(target.dependencies, 1);
+      pinShadowDependencies(record.shadow.dependencies, -1);
+      record.shadow.dependencies = target.dependencies;
+      return true;
     } catch { return false; }
   }
   function hideShadowMatch(scope, rule, info, {node: inner, seed}) {
@@ -533,8 +635,9 @@
     try {
       if (rule.program ? procedural.matchProgram(seed, rule.program) !== inner : !inner.matches(rule.selector)) return;
     } catch { return; }
-    const node = shadowTarget(scope, inner, rule, info);
-    if (!node) { protectedHits.add(rule.id); return; }
+    const target = shadowTarget(scope, inner, rule, info);
+    if (!target) { protectedHits.add(rule.id); return; }
+    const {node, dependencies} = target;
     const parents = shadowParents(node), seen = new Set();
     while (parents.length) {
       const p = parents.pop();
@@ -542,7 +645,7 @@
       if (seen.size >= MAX_GENERIC_DEPTH || !shadowCharge() || records.get(p)?.hidden) return;
       seen.add(p); parents.push(...shadowParents(p));
     }
-    hide(node, {...rule, seed: seed || inner, silent: true, shadow: {scope, inner, selector: rule.selector}});
+    hide(node, {...rule, seed: seed || inner, silent: true, shadow: {scope, inner, selector: rule.selector, dependencies}});
   }
 
   function shadowTask(task) {
@@ -596,12 +699,15 @@
     // they apply at this address. Without them (an older worker or a test), they are found in the page's data.
     if (Array.isArray(hostScoped)) scoped = importedPolicy && importedPolicy.scoped ? hostScoped : [];
     else scoped = generic && generic.scopedRules ? generic.scopedRules(host, undefined, 200, currentHref(), importedPolicy || undefined) : [];
-    shadowRules.clear();
+    shadowRules.clear(); shadowOnlyRules.clear();
     if (importedPolicy?.scoped && generic?.isShadowSite?.(host)) for (const tag of SHADOW_TAGS) {
       const entries = [];
       for (const rule of scoped) {
         const info = generic.shadowRule(host, tag, rule.selector);
-        if (info && Boolean(rule.program) === info.paid) entries.push({rule, info});
+        if (info && Boolean(rule.program) === info.paid) {
+          entries.push({rule, info});
+          if (info.shadowOnly) shadowOnlyRules.add(rule.id);
+        }
       }
       if (entries.length) shadowRules.set(tag, entries);
     }
@@ -612,7 +718,7 @@
     if (lastHref === currentHref()) return false;
     lastHref = currentHref(); invalidateCandidates(); refreshImported();
     for (const record of [...records.values()]) if (record.source === "native" || record.source === "model") release(record);
-    tasks = []; taskAt = 0; fullScan = true; dirtyRoots.clear(); shadowDirty.clear(); shadowQueued.clear();
+    tasks = []; taskAt = 0; fullScan = true; dirtyRoots.clear(); shadowDirty.clear(); clearShadowQueues();
     enqueue(document, true);
     return true;
   }
@@ -640,7 +746,7 @@
     const complete = fullScan, scopes = complete ? [document] : [...dirtyRoots].filter((n) => n.isConnected);
     const lightScan = scopes.length || !shadowDirty.size;
     fullScan = false; dirtyRoots.clear();
-    shadowQueued.clear(); shadowVisited = 0;
+    clearShadowQueues(); shadowVisited = 0;
     if (shadowOn()) pruneShadowRoots();
     const live = new Map(activeRules().map((r) => [r.id, r]));
     // Checking records is bounded and separate from finding new matches. Workload never restores them en masse.
@@ -656,7 +762,7 @@
     }
     // Site-only procedural work follows CSS/token discovery, sharing the same
     // yielded queue instead of adding a load-time observer or polling loop.
-    if (lightScan) for (const rule of live.values()) if (rule.source === "scoped" && rule.program) tasks.push({kind: "rule", scope: document, rule});
+    if (lightScan) for (const rule of live.values()) if (rule.source === "scoped" && rule.program && !shadowOnlyRules.has(rule.id)) tasks.push({kind: "rule", scope: document, rule});
     if (shadowOn()) for (const scope of complete ? shadowRoots.keys() : shadowDirty) {
       if (liveShadow(scope)) registerShadow(scope.host, shadowRoots.get(scope));
     }
@@ -705,9 +811,18 @@
     timer = null;
     if (paused) return;
     if (observer) observer.disconnect();
-    if (taskAt >= tasks.length) { tasks = []; taskAt = 0; prepareTasks(); }
+    if (taskAt >= tasks.length && !shadowReviewQueued.size && !shadowQueued.size) { tasks = []; taskAt = 0; prepareTasks(); }
     const started = Date.now();
-    for (let count = 0; taskAt < tasks.length && count < MAX_TASKS_PER_TURN && Date.now() - started < 12; count++) {
+    for (let count = 0; (taskAt < tasks.length || shadowReviewQueued.size || shadowQueued.size) && count < MAX_TASKS_PER_TURN && Date.now() - started < 12; count++) {
+      // Revalidate existing records first. Then prioritize newly found exact
+      // reviewed roots over remaining light/discovery work, in the same time-
+      // sliced scan. Discovery agendas are maps capped with the live roots.
+      const agenda = tasks[taskAt]?.kind === "record" ? null : shadowReviewQueued.size ? shadowReviewQueued : taskAt >= tasks.length ? shadowQueued : null;
+      if (agenda) {
+        const [scope, task] = agenda.entries().next().value;
+        if (shadowTask(task)) agenda.delete(scope); else break;
+        continue;
+      }
       const task = tasks[taskAt++];
       if (task.kind === "record") {
         const {record, rule} = task;
@@ -721,12 +836,10 @@
           if (rule.source === "scoped" && rule.program) return procedural && procedural.matchProgram(record.seed || record.node, rule.program) === record.node;
           try { return record.node.matches(rule.selector); } catch { return false; }
         };
-        if (!validShell || !safe(record.node, record.silent, record.source !== "user") || (record.placeholder && record.placeholder.parentElement !== record.node.parentElement) ||
+        if (!validShell || !safe(record.node, record.silent, record.source !== "user", record.reviewed) || (record.placeholder && record.placeholder.parentElement !== record.node.parentElement) ||
             (slotRecord ? !collapseOn() : semanticRecord ? record.stale || fingerprint(record.node) !== record.fingerprint : !stillMatches())) release(record);
       } else if (task.kind === "generic") {
         if (!genericTask(task)) { taskAt--; break; }
-      } else if (task.kind === "shadow") {
-        if (!shadowTask(task)) { taskAt--; break; }
       } else if (task.kind === "native") {
         if (semanticMuted || !genericWanted || genericPaused || sensitivePage()) continue;
         for (const node of collectCards(task.scope, true)) {
@@ -777,7 +890,7 @@
       }
     }
     observe();
-    if (taskAt < tasks.length || fullScan || dirtyRoots.size || shadowDirty.size) timer = setTimeout(scan, 32);
+    if (taskAt < tasks.length || shadowReviewQueued.size || shadowQueued.size || fullScan || dirtyRoots.size || shadowDirty.size) timer = setTimeout(scan, 32);
   }
 
   function attrNames() {
@@ -816,7 +929,7 @@
     protectedHits.clear();
     applyGeneric(); // Recovery broadcasts retry a previously rejected stylesheet operation.
     if (!observer && (rules.length || scoped.length || indexedOn() || collapseOn() || shadowOn() || semantic) && typeof root.MutationObserver === "function") observer = new root.MutationObserver(onMutations);
-    tasks = []; taskAt = 0; fullScan = true; dirtyRoots.clear(); shadowDirty.clear(); shadowQueued.clear();
+    tasks = []; taskAt = 0; fullScan = true; dirtyRoots.clear(); shadowDirty.clear(); clearShadowQueues();
     clearTimeout(timer); timer = null;
     scan();
     return status();
@@ -905,7 +1018,7 @@
         reasons: importedPolicy ? [...importedPolicy.reasons] : [], limits: [...genericLimits], visited: genericVisited,
         ...(shadowRules.size ? {shadowRoots: shadowRoots.size, shadowVisited} : {})},
       semantic: {available: Boolean(semantic), hidden: values.filter((r) => r.hidden && (r.source === "native" || r.source === "model")).length, paused: semanticMuted, documentId, domGeneration},
-      workPending: taskAt < tasks.length || fullScan || dirtyRoots.size > 0 || shadowDirty.size > 0,
+      workPending: taskAt < tasks.length || shadowReviewQueued.size > 0 || shadowQueued.size > 0 || fullScan || dirtyRoots.size > 0 || shadowDirty.size > 0,
     };
   }
 

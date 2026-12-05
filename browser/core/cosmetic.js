@@ -57,6 +57,8 @@
     ["cnn.com", ".ad-slot-header__wrapper"], ["cnn.com", ".ad-slot__ad-wrapper"],
     ["cnn.com", ".container__ads"], ["cnn.com", ".stack__ads"], ["cnn.com", ".zone__ads"],
     ["cnn.com", ".ad-slot-top"],
+    // Keep the imported BBC selector's exact identity for source exceptions.
+    ["bbc.com", '[data-component="advertisement-block"]'],
     ["foxnews.com", ".vendor-unit"],
     ["usatoday.com", ".gnt_tb.gnt_tbb"], ["usatoday.com", ".gnt_tb.gnt_tbr"],
     ["usatoday.com", ".gnt_x__c.gnt_x__bvd"], ["usatoday.com", ".gnt_x__c.gnt_x__lbl.gnt_x__st"],
@@ -72,25 +74,29 @@
     ["epicurious.com", 'div[class^="AdsSpacer-"]'], ["bonappetit.com", 'div[class^="AdsSpacer-"]'],
     ["epicurious.com", "div.ad.ad--hero.should-hold-space"], ["bonappetit.com", "div.ad.ad--hero.should-hold-space"],
     ["epicurious.com", "div.ad.ad--mid-content.should-hold-space"],
+    ["bonappetit.com", "div.ad-stickymidcontent"], ["buzzfeed.com", "div.js-ad-placement.ad-inline"],
   ]);
   // MSN's measured open components contain ads that a document-origin CSS
   // sheet cannot reach. Admit only these observed root/selector pairs, not
   // arbitrary imported rules inside every component on every site.
   const MSN_PAID_TILE = ".me-stripe-tile-content:has(.me-stripe-title-subtitle:has-text(/^ad$/i))";
+  const MSN_PAID_RIVER = "h2.heading.c4:has-text(/^Sponsored Content$/):has(+ views-native-ad.fetched):upward(1)";
   const REVIEWED_SHADOW = Object.freeze([
     ["cs-responsive-feed-layout", "#displayAdCard", false],
     ["cs-responsive-feed-layout", 'cs-responsive-card[id^="nativead"]', false],
+    ["cs-responsive-infopane", 'cs-responsive-card[id^="nativead"]', false],
     ["entry-point", "div.ad-banner-wrapper", false],
     ["views-native-ad", ".native-ad-container", false],
     ["me-stripe-tile", MSN_PAID_TILE, true],
+    ["above-river-block", MSN_PAID_RIVER, true, "river"],
   ]);
-  const reviewedSiteRules = () => [...REVIEWED_SITE_SLOTS.map(([host, selector]) => `${host}##${selector}`), `msn.com#?#${MSN_PAID_TILE}`].join("\n");
+  const reviewedSiteRules = () => [...REVIEWED_SITE_SLOTS.map(([host, selector]) => `${host}##${selector}`), `msn.com#?#${MSN_PAID_TILE}`, `msn.com#?#${MSN_PAID_RIVER}`].join("\n");
   const reviewedSlot = (host, selector) => REVIEWED_SITE_SLOTS.some(([scope, s]) => s === selector && matchesScope(host, scope));
   const isShadowSite = host => matchesScope(host, "msn.com");
   function shadowRule(host, shadowHostTag, selector) {
     if (!isShadowSite(host)) return null;
     const entry = REVIEWED_SHADOW.find(([tag, s]) => tag === shadowHostTag && s === selector);
-    return entry ? {paid: entry[2], collapseHost: entry[2]} : null;
+    return entry ? {paid: entry[2], collapseHost: entry[2], ...(entry[3] ? {structure: entry[3], shadowOnly: true} : {})} : null;
   }
 
   // Only a real URL hostname, or a GPT-owned id on a not-yet-loaded frame, can
