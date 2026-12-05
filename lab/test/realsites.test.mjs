@@ -279,6 +279,7 @@ test("values every visitor sends alike are not identifiers, but an id under the 
   assert.deepEqual(queryNames("https://w.apps.example/js/eggbox/1/script_f56d77f513b1c0d63489594aad566c97.js?v=1&sign=f56d77f513b1c0d63489594aad566c97"), []);
   assert.deepEqual(queryNames("https://w.apps.example/js/a.js?sign=f56d77f513b1c0d63489594aad566c97"), ["sign"]);
   assert.deepEqual(queryNames("https://reviews.example/data/reviews.json?filter=productid%3Aeq%3A4000282374&filter_reviews=contentlocale%3Aeq%3Aen_CA%2Cfr_CA%2Cen_US&filteredstats=Reviews%2C+questions%2C+answers&sort=relevancy%3Aa1&contentlocale=en_CA%2Cfr_CA%2Cen_US"), []);
+  assert.deepEqual(queryNames("https://reviews.example/data/reviews.json?filter=HasMedia%3Aeq%3Atrue&filter=isratingsonly%3Aeq%3Afalse"), []);
   assert.deepEqual(queryNames("https://ab.example/v3/experiment_variants?user_id=00000000-0000-4000-8000-000000000000"), []);
   assert.deepEqual(queryNames("https://ab.example/v3/experiment_variants?experiment_names=hp_video_lifestyle%3Bhp_client_crash_monitor%3BRT-15"), []);
   assert.deepEqual(queryNames("https://clips.example/api/v1/stream?program=EP062700993567"), []);
@@ -299,6 +300,10 @@ test("values every visitor sends alike are not identifiers, but an id under the 
   assert.deepEqual(queryNames("https://t.example/p?kit=6xK3dSBYKcSVTLCoeQqfX1RY&search=a8Fj29dkLq0Zx", "Image"), ["kit", "search"]);
   assert.deepEqual(bodyNames(JSON.stringify({filters: "user:a8Fj29dkLq0Zx"}), {path: "/collect"}), ["filters"]);
   assert.deepEqual(bodyNames(JSON.stringify({title: "Ceasefire talks resume in Cairo, 2026 | BBC News", client_hints: {brands: [{brand: "Not)A;Brand99"}]}, visit_id: "a8Fj29dkLq0Zx"})), ["visit_id"]);
+  const font = `inter/inter_n4.woff2?h1=${Buffer.from("store.example.com").toString("base64").replace(/=+$/, "")}&hmac=${"5a6b6a5f6ffa6a23".repeat(4)}`;
+  assert.deepEqual(queryNames(`https://fonts.shopifycdn.com/${font}`), []);
+  assert.deepEqual(queryNames(`https://t.example/${font}`), ["h1", "hmac"], "only on that font host");
+  assert.deepEqual(queryNames("https://fonts.shopifycdn.com/inter/inter_n4.woff2?h1=a8Fj29dkLq0Zx"), ["h1"], "not a shop's domain");
 });
 
 test("a visit goes on to two content pages of the same site, not to sign-in, cart or legal pages", () => {

@@ -17,6 +17,7 @@ const FACETS = /^[A-Za-z_]\w*:[\w\-]{1,32}(?: (?:AND|OR|NOT) [A-Za-z_]\w*:[\w\-]
 const SEARCH_API = /^\/1\/indexes\//;
 const FEATURES = /^~?[A-Za-z][\w.\-~]*(?:\|[a-z]+)*(?:,~?[A-Za-z][\w.\-~]*(?:\|[a-z]+)*)+$/;
 const words = (v) => v.split(/\s+/).length >= 3 && (v.match(/\p{L}{2,}/gu) || []).length >= 2;
+const shopifyFont = ({host, path}) => host === "fonts.shopifycdn.com" && /\.woff2?$/.test(path || "");
 
 const RULES = [
   ["font list", /^(?:family|families|fonts?)$/, (v) => /[ :|]/.test(v) && FONT_NAMES.test(v)],
@@ -86,9 +87,12 @@ const RULES = [
   // filter on anything about a person (an author, a user) is still counted.
   ["language list", /^(?:content)?locales?$/, (v) => /^[a-z]{2}[_-][A-Za-z]{2}(?:,[a-z]{2}[_-][A-Za-z]{2})+$/.test(v)],
   ["search filter", /^filter(?:_(?:reviews|questions|answers|reviewcomments|comments))?$/,
-    (v) => /^(?:id|productid|categoryid|contentlocale|isratingsonly):(?:eq|neq):[A-Za-z0-9_\-]+(?:,[A-Za-z0-9_\-]+)*$/i.test(v)],
+    (v) => /^(?:(?:id|productid|categoryid|contentlocale):(?:eq|neq):[A-Za-z0-9_\-]+(?:,[A-Za-z0-9_\-]+)*|[a-z_]+:(?:eq|neq):(?:true|false))$/i.test(v)],
   ["section list", /^(?:(?:filtered)?stats|include|contenttype)$/, (v) => /^[A-Za-z]+(?:, ?[A-Za-z]+)+$/.test(v)],
   ["sort order", /^sort$/, (v) => /^[a-z_]+:(?:asc|desc|a|d)\d?(?:,[a-z_]+:(?:asc|desc|a|d)\d?)*$/i.test(v)],
+  // A shop's font address: the shop's own domain in base64 and a signature for that one file.
+  ["font signature", /^h1$/, (v, context) => shopifyFont(context) && /^[a-z0-9.\-]+\.[a-z]{2,}$/i.test(Buffer.from(v, "base64").toString("latin1"))],
+  ["font signature", /^hmac$/, (v, context) => shopifyFont(context) && /^[a-f0-9]{64}$/i.test(v)],
 ];
 
 /** Why `value`, sent as `name` (a query name or a body key path), is the same for every visitor, or null. */
