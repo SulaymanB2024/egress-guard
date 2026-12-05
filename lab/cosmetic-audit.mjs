@@ -12,6 +12,7 @@ import {registerHooks, createRequire} from "node:module";
 import {DEFAULT_CHROME, sleep, removeProfile, withInspection} from "./cosmetic/cdp.mjs";
 import {reference} from "./cosmetic/reference.mjs";
 import {detailLinks, installProbe} from "./cosmetic/dom.mjs";
+import {arms, comparison, lossFlags} from "./cosmetic/metrics.mjs";
 import {FILTER_LISTS, readCachedFilter} from "../scripts/build-browser.mjs";
 const require = createRequire(import.meta.url);
 const {siteOf} = require("../browser/core/hosts.js");
@@ -92,48 +93,34 @@ function args(argv) {
 }
 
 function contentCheck(configs) {
-  const usable = c => c && !c.error && !c.refused && !c.auditError && c.audit;
-  const a = configs.chrome, b = configs["standard-before"], c = configs["standard-after"];
-  if (![a, b, c].every(usable)) return "not comparable";
-  const view = x => x.audit.settledTop || x.audit.bottom || x.audit.top;
-  const [plain, before, after] = [a, b, c].map(view), flags = [];
-  // News feeds and lazy-loaded cards change between visits. These are manual
-  // review triggers, not assertions that cosmetics caused any difference.
-  const textOf = v => v.composedText ?? v.text;
-  if (textOf(plain) > 500 && textOf(after) < .8 * textOf(plain)) flags.push("text below Chrome");
-  if (plain.mainText > 500 && after.mainText < .7 * plain.mainText) flags.push("main text below Chrome");
-  if (plain.nav >= 5 && after.nav < .8 * plain.nav) flags.push("navigation count lower");
-  if (plain.headings >= 3 && after.headings < .6 * plain.headings) flags.push("headings count lower");
-  for (const key of ["nav", "search", "signIn", "cart"]) if (Math.max(plain[key], before[key]) > 0 && after[key] === 0) flags.push(`${key} absent`);
-  if ([a,b,c].some(x => x.visualIssue)) flags.push("visual comparison incomplete");
-  if (![a, b, c].every(x => x.audit.bottomReached)) flags.push("scroll incomplete");
-  return flags.join(", ") || "no automatic loss flag";
+  return lossFlags(configs).join(", ") || "no automatic loss flag";
 }
-function writeTable(out, record) {
-  const rows = [], arms = ["chrome", "standard-before", "standard-after"];
-  const fields = ["status", "ads", "placeholders", "overlays", "text", "main_text", "nav", "search", "sign_in", "cart", "bottom"];
+export function writeTable(out, record) {
+  const rows = [];
+  const fields = ["status", "ads", "placeholders", "overlays", "text", "composed_text", "main_text", "nav", "search", "sign_in", "cart", "bottom"];
   const safe = v => String(v ?? "").replace(/[\t\r\n]/g, " ");
-  rows.push(["site", "page", "url", ...arms.flatMap(a => fields.map(f => `${a}_${f}`)), "content_check", "visual_review"].join("\t"));
+  rows.push(["site", "page", "url", "control_basis", ...arms.flatMap(a => fields.map(f => `${a}_${f}`)), "content_check", "visual_review"].join("\t"));
   for (const s of record.sites) for (const type of ["home", "detail"]) {
     const p = s[type];
-    const data = arms.flatMap(a => {
+    const {basis, metrics} = comparison(p.configs);
+    const data = arms.flatMap((a,i) => {
       const c = p.configs[a];
       if (!c) return [p.url ? "not measured" : "no public detail found", ...Array(fields.length - 1).fill("")];
       const bad = c.error || c.refused || c.auditError;
       if (bad) return [bad, ...Array(fields.length - 1).fill("")];
-      const d = c.audit, t = d.settledTop || d.bottom || d.top;
+      const d = c.audit, t = metrics[i];
       const policyPending = d.settledPolicy?.observed && (!d.settledPolicy.ready || d.settledPolicy.pending);
-      return [c.visualIssue || (policyPending ? "cosmetic policy pending" : d.bottomReached ? "ok" : "scroll incomplete"), d.ad, d.placeholder, d.overlay, t.composedText ?? t.text, t.mainText, t.nav, t.search, t.signIn, t.cart, d.bottomReached ? "yes" : "no"];
+      return [c.visualIssue || (policyPending ? "cosmetic policy pending" : d.bottomReached ? "ok" : "scroll incomplete"), d.ad, d.placeholder, d.overlay, t.text, t.composedText, t.mainText, t.nav, t.search, t.signIn, t.cart, d.bottomReached ? "yes" : "no"];
     });
     const review = arms.flatMap(a => (p.configs[a]?.reviewNotes || []).map(n => `${a}: ${n}`)).join("; ");
-    rows.push([new URL(s.home.url).hostname, type, p.url || "", ...data, contentCheck(p.configs), review].map(safe).join("\t"));
+    rows.push([new URL(s.home.url).hostname, type, p.url || "", basis, ...data, contentCheck(p.configs), review].map(safe).join("\t"));
   }
   fs.writeFileSync(path.join(out, "per-page.tsv"), rows.join("\n") + "\n", {mode: 0o600});
   const report = path.join(out, "audit.json"), tmp = `${report}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(record, null, 2) + "\n", {mode: 0o600}); fs.renameSync(tmp, report);
 }
 
-async function inspectPage(browser, page, failures, ref, shotBase, discover, contentContext, standard) {
+async function inspectPage(browser, page, failures, ref, shotBase, discover, contentContexts, standard, checkRestore) {
   const {frameTree} = await browser.cdp("Page.getFrameTree", {}, page);
   const {executionContextId} = await browser.cdp("Page.createIsolatedWorld", {frameId: frameTree.frame.id, worldName: "egress-cosmetic-audit"}, page);
   const evalPage = async expression => {
@@ -142,13 +129,16 @@ async function inspectPage(browser, page, failures, ref, shotBase, discover, con
     return r.result.value;
   };
   const href = await evalPage("location.href");
+  let contentContext = null;
   const policyState = async () => {
-    if (!standard || contentContext == null) return standard ? {observed: false} : null;
-    try {
-      const r = await browser.cdp("Runtime.evaluate", {contextId: contentContext, returnByValue: true,
+    if (!standard) return null;
+    const candidates = contentContext != null ? [contentContext] : (contentContexts || []).filter(c => c.frameId === frameTree.frame.id).map(c => c.id);
+    for (const id of candidates) try {
+      const r = await browser.cdp("Runtime.evaluate", {contextId: id, returnByValue: true,
         expression: "(()=>{const s=globalThis.__EGCosmetic?.status();return s?{observed:true,ready:!!s.site,on:!!s.generic?.on,pending:!!s.generic?.pending,workPending:!!s.workPending,hidden:s.hidden,error:s.generic?.error}: {observed:false}})()"}, page);
-      return r.result.value || {observed: false};
-    } catch { return {observed: false}; }
+      if (r.result?.value?.observed) { contentContext = id; return r.result.value; }
+    } catch {}
+    return {observed: false};
   };
   const initialPolicy = await policyState();
   const photo = async key => {
@@ -192,7 +182,23 @@ async function inspectPage(browser, page, failures, ref, shotBase, discover, con
   if (discover && !detail) detail = pickDetail(await evalPage(`(${detailLinks.toString()})()`), href, discover);
   await photo("top").catch(() => {});
   const summary = await evalPage("__egCosmeticAudit.summary()");
-  return {...summary, top, bottom, settledTop, bottomReached, scrolls, detail, initialPolicy, settledPolicy: await policyState()};
+  const settledPolicy = await policyState();
+  // A same-document diagnostic isolates automatic hiding from network/filter
+  // differences and changing news feeds. The saved counts above are on Standard.
+  // Use the companion's existing page-local switch in this disposable profile;
+  // no consent, sign-in, navigation, network policy or owner setting changes.
+  let cosmeticOff = null;
+  if (checkRestore && settledPolicy?.observed && settledPolicy.ready && settledPolicy.on && !settledTop.challenge && !settledTop.centerFrame?.covers && checkRestore(settledTop)) {
+    try {
+      await browser.cdp("Runtime.evaluate", {contextId: contentContext, expression: "globalThis.__EGCosmetic.setGeneric(false); true", returnByValue: true}, page);
+      let state;
+      for (let i = 0; i < 6; i++) { await sleep(180); state = await policyState(); if (state.observed && !state.on && !state.pending) break; }
+      if (state?.observed && !state.on && !state.pending) {
+        cosmeticOff = {policy: state, view: await scan()}; await photo("cosmetic-off").catch(() => {});
+      } else cosmeticOff = {unavailable: "Cosmetic switch did not settle"};
+    } catch { cosmeticOff = {unavailable: "Cosmetic switch diagnostic unavailable"}; }
+  }
+  return {...summary, top, bottom, settledTop, bottomReached, scrolls, detail, initialPolicy, settledPolicy, cosmeticOff};
 }
 
 async function run() {
@@ -235,7 +241,13 @@ async function run() {
     let c;
     try {
       const {result, audit, auditError} = await withInspection(loadRealSite, {chrome: opt.chrome, profile, url: p.url, extension: arm === "chrome" ? null : arm === "standard-after" ? afterBuild : build, level: arm === "chrome" ? null : "standard", settleMs: opt.settle},
-        (browser, page, failedRequests, contentContext) => inspectPage(browser, page, failedRequests, ref, shot, type === "home" ? s.category : null, contentContext, arm !== "chrome"));
+        (browser, page, failedRequests, contentContexts) => inspectPage(browser, page, failedRequests, ref, shot, type === "home" ? s.category : null, contentContexts, arm !== "chrome", arm === "standard-after" ? settled => {
+          const plain = p.configs.chrome?.audit?.settledTop;
+          // Prior screenshot concerns plus any large drop in comparable light
+          // text or a visibly counted control. Flagged pages get an extra shot.
+          return /(?:^|\.)(?:foxnews|weather|msn|yahoo|amazon)\.com$/.test(new URL(p.url).hostname) || !!plain &&
+            ((plain.text > 500 && settled.text < .8 * plain.text) || ["nav", "search", "signIn", "cart", "forms"].some(k=>plain[k] > (settled.lightControls?.[k] ?? settled[k])));
+        } : null));
       c = {status: result.status, finalHost: result.finalHost, refused: result.refused, loadMs: result.loadMs, view: result.view, audit, auditError};
       if (!c.refused && audit?.settledTop?.challenge) c.refused = "Visible bot-verification prompt";
       if (audit?.settledTop?.centerFrame?.covers && audit.settledTop.centerFrame.failed) c.visualIssue = "Failed frame covers the viewport";
