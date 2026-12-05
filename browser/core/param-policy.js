@@ -17,11 +17,34 @@
     let result = null, cells = 0;
     try {
       if (typeof data.disabled !== "boolean" || !Array.isArray(data.groups) || data.groups.length > 10000) throw Error("policy-shape");
+      // The build deliberately shares long equal arrays among groups. Validate
+      // and freeze each shared array once, not once per parameter group. Keep
+      // the original cell budget (even for reused arrays), the field-specific
+      // validator and a contents check so a changed input is never trusted.
+      const validated = new WeakMap();
+      const empty = Object.freeze([]);
       const list = (xs, re, max) => {
-        if (!Array.isArray(xs) || xs.length > max) throw Error("policy-array");
-        cells += xs.length;
-        if (cells > 200000 || xs.some((v) => typeof v !== "string" || !re.test(v))) throw Error("policy-value");
-        return Object.freeze([...new Set(xs)]);
+        if (!Array.isArray(xs)) throw Error("policy-array");
+        const length = xs.length;
+        if (length > max) throw Error("policy-array");
+        cells += length;
+        if (cells > 200000) throw Error("policy-value");
+        if (!length) return empty;
+        const prior = length >= 8 ? validated.get(xs)?.get(re) : null;
+        if (prior && prior.raw.length === length && prior.raw.every((v, i) => xs[i] === v) && xs.length === length) return prior.value;
+        const checked = [];
+        for (let i = 0; i < length; i++) {
+          const v = xs[i];
+          if (typeof v !== "string" || !re.test(v)) throw Error("policy-value");
+          checked.push(v);
+        }
+        if (xs.length !== length) throw Error("policy-array");
+        const value = Object.freeze([...new Set(checked)]);
+        if (length >= 8) {
+          if (!validated.has(xs)) validated.set(xs, new Map());
+          validated.get(xs).set(re, {raw: checked, value});
+        }
+        return value;
       };
       const globals = [], byHost = new Map();
       for (const raw of data.groups) {
@@ -56,8 +79,18 @@
       if (dot < 0) break;
       suffix = suffix.slice(dot + 1);
     }
+    const coverage = new Map();
     for (const group of groups) {
-      if (covers(h, group.exclude) || group.excludeLabels.some((label) => labels.has(label)) ||
+      // A single host often occurs in hundreds of global groups with the
+      // same immutable exclusions. Test that host boundary just once.
+      const exclusions = group.exclude;
+      let excluded;
+      if (exclusions.length < 8) excluded = covers(h, exclusions);
+      else {
+        if (!coverage.has(exclusions)) coverage.set(exclusions, covers(h, exclusions));
+        excluded = coverage.get(exclusions);
+      }
+      if (excluded || group.excludeLabels.some((label) => labels.has(label)) ||
         group.excludeLabelPrefixes.some((prefix) => [...labels].some((label) => label.startsWith(prefix)))) continue;
       for (const name of group.names) names.add(name);
     }
