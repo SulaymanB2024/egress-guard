@@ -122,19 +122,19 @@ button.row .line1, button.row .line2 { display: block; }
 .learning-status { margin-bottom: var(--s4); font-size: var(--t-caption); line-height: var(--lh-caption); }
 
 /* ---------- This page's answer (popup-summary.js) ---------- */
-[data-purpose="ads"]       { --p: var(--ads);         --p-tint: var(--ads-tint); }
-[data-purpose="tracking"]  { --p: var(--track);       --p-tint: var(--track-tint); }
-[data-purpose="recording"] { --p: var(--record);      --p-tint: var(--record-tint); }
-[data-purpose="threat"]    { --p: var(--unprotected); --p-tint: var(--threat-tint); }
+[data-purpose="ads"]       { --p: var(--ads);         --p-tint: var(--ads-tint);    --p-ink: var(--ads-ink); }
+[data-purpose="tracking"]  { --p: var(--track);       --p-tint: var(--track-tint);  --p-ink: var(--track-ink); }
+[data-purpose="recording"] { --p: var(--record);      --p-tint: var(--record-tint); --p-ink: var(--record-ink); }
+[data-purpose="threat"]    { --p: var(--unprotected); --p-tint: var(--threat-tint);  --p-ink: var(--unprotected); }
 .summary { display: flex; flex-direction: column; gap: var(--s3); }
 .summary .num { font-variant-numeric: tabular-nums; }
 .icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 
 /* The answer card: one number, the picture, one bar. */
-.answer-card { display: flex; flex-direction: column; gap: var(--s3); padding: var(--s3) var(--s4); border-radius: var(--r-card); background: var(--paper); }
+.answer-card { display: flex; flex-direction: column; gap: var(--s3); padding: var(--s3) var(--s4); border-radius: var(--r-card); background: var(--hero); box-shadow: var(--shadow-hero); }
 .answer-card.quiet { padding-block: var(--s4); }
 .answer-card.quiet .answer { flex-direction: row; align-items: center; gap: var(--s3); }
-.answer-card.quiet .icon { width: 24px; height: 24px; color: var(--protected); }
+.answer-card.quiet .icon { width: 24px; height: 24px; color: var(--accent-ink); }
 .answer-card.quiet .words.solo { font-size: var(--t-title); line-height: var(--lh-title); letter-spacing: -.01em; }
 .answer-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s3); }
 .answer { display: flex; flex-direction: column; gap: var(--s2); font-weight: var(--w-strong); }
@@ -153,7 +153,7 @@ button.row .line1, button.row .line2 { display: block; }
 
 /* The picture: this page inside its protection, the companies held outside it. */
 .orbit { position: relative; width: 96px; height: 96px; flex: none; }
-.orbit-ring { position: absolute; inset: 22px; border-radius: 50%; background: var(--protected-tint); box-shadow: inset 0 0 0 1.5px var(--protected); }
+.orbit-ring { position: absolute; inset: 22px; border-radius: 50%; background: var(--accent-tint); box-shadow: inset 0 0 0 1.5px var(--accent); }
 .orbit-page { position: absolute; left: 37px; top: 35px; width: 22px; height: 26px; border-radius: 4px; background: var(--raised);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 14%, transparent); display: flex; flex-direction: column; gap: var(--s1); padding: var(--s1); }
 .orbit-page i { display: block; height: 2px; border-radius: 1px; background: color-mix(in srgb, var(--ink) 22%, transparent); }
@@ -181,7 +181,7 @@ button.row .line1, button.row .line2 { display: block; }
 .company .who { display: flex; flex-direction: column; min-width: 0; }
 .company .name { font-weight: var(--w-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .purposes { display: flex; flex-wrap: wrap; gap: 0 var(--s3); font-size: var(--t-caption); line-height: var(--lh-caption); }
-.purpose { display: inline-flex; align-items: center; gap: var(--s1); color: var(--p); }
+.purpose { display: inline-flex; align-items: center; gap: var(--s1); color: var(--p-ink); }
 .purpose::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .company .count { color: var(--muted); }
 

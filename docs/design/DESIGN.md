@@ -83,22 +83,25 @@ Contrast is WCAG 2.x relative luminance, against `--paper` unless stated; also c
 
 | Token | Light | Ratio | Dark | Ratio | Role |
 |---|---|---|---|---|---|
-| `--paper` | `#f5f5f7` | — | `#18181a` | — | Page ground |
-| `--raised` | `#ffffff` | — | `#242426` | — | Controls, the popover body |
-| `--sunken` | `#eaeaed` | — | `#111113` | — | Segmented track, placeholder, skeleton |
-| `--ink` | `#202022` | 14.9 | `#ededee` | 15.2 | Text |
-| `--muted` | `#626269` | 5.6 | `#aaaab0` | 7.7 | Secondary text |
+| `--paper` | `#f6f7f9` | — | `#111214` | — | Control fills, hover; the companion's page ground is `--ground` (white) |
+| `--raised` | `#ffffff` | — | `#1a1b1e` | — | Controls, the popover body |
+| `--sunken` | `#eef0f3` | — | `#24262a` | — | Segmented track, placeholder, skeleton |
+| `--ink` | `#15171c` | 17.6 | `#f2f3f5` | 16.0 | Text |
+| `--muted` | `#5a606c` | 6.3 | `#a3a8b3` | 7.4 | Secondary text |
 | `--faint` | `#929299` | 2.8 | `#7c7c83` | 4.3 | Graphics only (non-current bars, ticks). Never text. |
-| `--line` | `#dddde2` | 1.2 | `#353539` | 1.5 | Decorative hairline between list rows; carries no meaning |
+| `--line` | `#e6e8ec` | 1.2 | `#2c2e33` | 1.4 | Decorative hairline between list rows; carries no meaning |
 | `--edge` | `#85858d` | 3.4 | `#777780` | 4.0 | Boundary of an interactive control (≥ 3:1) |
 | `--fill-primary` | `#242426` charcoal | on-primary 15.5 | `#ededee` | on-primary 15.2 | The single primary button; brand mark |
 | `--focus` | `#585860` | 6.5 | `#c7c7cd` | 10.5 | Focus ring |
 | `--select` | ink at 7% | ink on it 12.8 | ink at 8% | — | Hovered or selected row |
-| `--protected` | `#235843` | 7.6 | `#7fb89c` | 7.8 | State |
+| `--protected` | `#15803d` | 5.0 | `#4ade80` | 10.1 | State |
 | `--reduced` | `#82521d` | 6.1 | `#d6a25f` | 7.8 | State |
 | `--unprotected` | `#913f37` | 6.5 | `#e08a7f` | 6.8 | State |
 | `--threat` | = unprotected | | = unprotected | | State |
-| `--protected-tint` / `--reduced-tint` / `--threat-tint` | `#e3eee6` / `#f4ead9` / `#f5e6e2` | 1.1 | `#16271f` / `#2b2216` / `#2e1b18` | 1.1 | Callout ground only |
+| `--protected-tint` / `--reduced-tint` / `--threat-tint` | `#e8f7ee` / `#f4ead9` / `#f5e6e2` | 1.1 | `#10291c` / `#2b2216` / `#2e1b18` | 1.1 | Callout ground only |
+| `--accent` / `--accent-ink` | `#0a72ef` / `#0060d1` | 4.5 / 5.8 | `#4b9dff` / `#7ab6ff` | 6.3 / 8.3 | Companion only: what Egress Guard did (chart bars, the ring, cut lines); `-ink` when it is text |
+| `--ads` `--track` `--record` | `#ff8a1f` `#8b5cf6` `#f43f5e` | graphics | `#ffa04d` `#a78bfa` `#fb7185` | graphics | Purpose marks and bars; as text use `--ads-ink` `#c2410c`, `--track-ink` `#6d28d9`, `--record-ink` `#be123c` (5.2, 7.1, 6.3) |
+| `--ground` / `--card` / `--hero` | `#ffffff` / `#ffffff` / `#ffffff` | — | `#0e0f11` / `#18191c` / `#1e2024` | — | Companion page, cards (soft shadow), the popup's answer panel |
 
 All text pairs pass 4.5:1; all control boundaries and meaningful graphics pass 3:1. `--line` deliberately does not: a hairline between rows is decoration, never the only cue that something is interactive.
 
