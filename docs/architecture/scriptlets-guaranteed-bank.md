@@ -15,3 +15,23 @@
 **Release gate.** Current 733/733 browser units and native loopback/20k bank readback pass. Full parent→candidate unique script payload rises 781,726→825,698 bytes (+43,972; allowed +7,818 under work guardrails), so a quiet elapsed comparison is required and no CI/pass is asserted. The same-ID update fixture passed pre-update controls but its first CDP reload attempt timed out; corrected fixture must rerun. Required remaining: canonical real Chrome, all 105 card outcomes (35 × Chrome/Standard/Strict), fingerprint lab and pinned CreepJS with no new lies on unregistered pages, shared 60-site/hostile-site audit versus Chrome and uBOL Complete, protected-flow/playback controls. Cost: paired upper 95% bound ≤ +3 ms and width ≤ 5 ms on each clean/tracker page; elapsed results only at load ≤ half the cores, or use the qualified work gate. Proxy p99 ≤ 1 ms. No activation on inconclusive/broken gates.
 
 **Audit reproduction.** `tests/browser/scriptlet-ad-audit.mjs` uses the ads2 shared scanner (interface 68c7b3b or later), the frozen EasyList and 120 homepage/detail URLs, and a separately verified pinned uBOL Complete mode. `--hostile` selects 20 priority pages including Google Search. Incomplete transport, bot and access/consent walls are retained, not counted as zero ads; screenshots remain local.
+
+**Page-visible patch inventory (f17c0e36 packaged rules).** Scope below is the admitted scope, not a claim that a site's current scripts call the patched property. Protected hosts and paths, exceptions and disabled policy levels remain excluded. Existing independent scriptlets are not part of this delta.
+
+| Scope | Added page-visible patch targets |
+| --- | --- |
+| wunderground.com | `window.admiral`, `window.fetch` |
+| arstechnica.com, nypost.com | Own `document.createElement` descriptor |
+| games.dailymail.co.uk | `window.__INITIAL_STATE__`, nested `config`, `theme`, `ads`, `isAdBlockerEnabled` descriptors when the corresponding objects exist |
+| dailymotion.com | `window.__NATIVEADS_CANARY__` |
+| tasteofhome.com, techcrunch.com, apnews.com, aol.com | Own `document.getElementsByTagName` descriptor |
+| cbssports.com, usatoday.com, cnet.com | `window.admiral` |
+| foxnews.com | `window.admrlWpJsonP` |
+| nbcnews.com | Own `document.createElement` descriptor, `window.googletag` |
+| pcworld.com, weather.com | Own `document.getElementsByTagName` descriptor, `window.admiral` |
+| fandom.com | `window.RLCONF`, nested `wgAdShieldActive` descriptor when the object exists |
+| tumblr.com, www.msn.com | `window.fetch` |
+| fantasysports.yahoo.com, sports.yahoo.com | `window.__benjiAdblock` |
+| x.com | `window.fetch`, `XMLHttpRequest.prototype.open`, `XMLHttpRequest.prototype.response` and `responseText` getters |
+
+A transformed fetch response additionally carries own `url`, `type`, `redirected`, and `clone` descriptors on that response object (not the global Response prototype). No admitted site uses the generic JSON.parse/Response.json, media rewrite or DOM attribute/class hooks in this exact artifact. This is a static review of the generated site data and implementation; the native fingerprint gate is independent.
