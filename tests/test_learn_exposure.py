@@ -184,6 +184,49 @@ class ExposureTest(LearnCase):
         self.assertNotIn("<script>", page)
         self.assertTrue(exposure.summary(data)[0].startswith(f"exposure {DAY}: 2 tracking companies"))
 
+    def chrome_with(self, **profiles):
+        for name, path in profiles.items():
+            folder = self.chrome / name.replace("_", " ")
+            folder.mkdir()
+            (folder / "History").write_text("")
+            (folder / "Secure Preferences").write_text(json.dumps({"extensions": {"settings": {"id": {"path": path}}}}))
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_a_run_that_cannot_read_chrome_still_warns(self):
+        # macOS refuses the scheduled run other apps' data: the warning must not just disappear.
+        self.chrome_with(Profile_2="/x/Egress Guard/companion/chrome", Profile_5="/x/other")
+        self.observe(browser("news.example", "pixel.example"))
+        exposure.write(self.paths, self.compute())  # a run that can read keeps what it found
+        self.chrome.chmod(0)
+        self.addCleanup(self.chrome.chmod, 0o700)
+        data = self.compute()
+        reading = data["chrome_profiles"]
+        self.assertEqual((reading["unreadable"], reading["unmeasured"]), (True, ["Profile 5"]))
+        exposure.write(self.paths, data)
+        self.assertEqual(json.loads(self.paths.profiles.read_text())["unmeasured"], ["Profile 5"])
+        with mock.patch.object(store, "today", return_value=TODAY):
+            page = exposure.report_section(self.paths)
+        self.assertIn("could not read Chrome", page)
+        self.assertIn(f"on {reading['checked']}, these profiles were in use without the companion and are not measured: Profile 5", page)
+        self.paths.profiles.unlink()  # never read: say so rather than nothing
+        self.assertIn("cannot be named", "\n".join(exposure.summary(self.compute())))
+
+    def test_finding_no_profile_while_the_companion_reports_is_not_believed(self):
+        self.assertNotIn("unreadable", self.compute()["chrome_profiles"])  # nothing reported, nothing to doubt
+        self.observe(browser("news.example", "pixel.example"))
+        self.assertTrue(self.compute()["chrome_profiles"]["unreadable"])
+
+    def test_coverage_times_from_another_day_say_their_date(self):
+        row = browser("news.example", "pixel.example")
+        row["features"].update(first_ts_min=int(ts("2026-12-02", 23, 57)), last_ts_max=int(ts(DAY, 12, 47)))
+        self.observe(row)
+        self.ledger(["ordinary.example"])
+        data = self.compute()
+        self.assertEqual(data["latest"]["coverage"], {"state": "partial", "from": "Dec 2 23:57", "to": "Dec 3 12:47"})
+        exposure.write(self.paths, data)
+        with mock.patch.object(store, "today", return_value=TODAY):
+            self.assertIn("Chrome data only Dec 2 23:57–Dec 3 12:47", exposure.report_section(self.paths))
+
     @unittest.skipUnless(os.access("/usr/bin/python3", os.X_OK), "no system Python")
     def test_the_scheduled_interpreter_loads_every_step(self):
         # launchd runs /usr/bin/python3, usually older than the Python the tests run under. Steps import some modules

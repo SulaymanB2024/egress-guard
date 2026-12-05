@@ -95,6 +95,11 @@ class Paths:
     def out(self) -> Path:
         return self.learn_db.parent / "exposure.json"
 
+    @property
+    def profiles(self) -> Path:
+        """Chrome's profiles as read by the last run that could read them."""
+        return self.learn_db.parent / "chrome-profiles.json"
+
 
 # ---- who a party is ----------------------------------------------------------------------------------------------
 
@@ -380,24 +385,52 @@ def read_dns_blocks(dns_dir: Path, since: str, until: str) -> dict:
 
 def chrome_profiles(chrome_dir: Path, now: float, days: int = 7) -> dict:
     """Chrome profiles used in the last `days`, split by whether the companion is installed: only profiles with it are
-    measured. Profile folder names only."""
+    measured. Profile folder names only. "unreadable" when Chrome's folder is there and may not be read: macOS keeps
+    other apps' data from the scheduled run."""
+    unreadable = {"measured": [], "unmeasured": [], "unreadable": True}
+    try:
+        folders = sorted(n for n in os.listdir(chrome_dir) if n == "Default" or n.startswith("Profile "))
+    except FileNotFoundError:
+        return {"measured": [], "unmeasured": []}
+    except OSError:
+        return unreadable
     measured, unmeasured = [], []
-    for profile in sorted([chrome_dir / "Default", *chrome_dir.glob("Profile *")]):
+    for profile in (chrome_dir / name for name in folders):
         try:
             if now - (profile / "History").stat().st_mtime > days * 86400:
                 continue
-        except OSError:
+        except (FileNotFoundError, NotADirectoryError):
             continue
+        except OSError:
+            return unreadable
         found = False
         for name in ("Secure Preferences", "Preferences"):
             try:
                 settings = json.loads((profile / name).read_text(encoding="utf-8"))["extensions"]["settings"]
+            except PermissionError:
+                return unreadable
             except (OSError, ValueError, KeyError, TypeError):
                 continue
             found = found or any("egress guard/companion" in str(v.get("path", "")).lower() and not v.get("disable_reasons")
                                  for v in settings.values() if isinstance(v, dict))
         (measured if found else unmeasured).append(profile.name)
     return {"measured": measured, "unmeasured": unmeasured}
+
+
+def profile_reading(paths: Paths, companion_reported: bool) -> dict:
+    """This run's reading of Chrome's profiles. A run that cannot read them passes on the last reading one could, marked
+    "unreadable" and dated "checked": no profile listed must never look like no profile missed."""
+    reading = chrome_profiles(paths.chrome_dir, time.time())
+    nothing = not (reading["measured"] or reading["unmeasured"])
+    # The companion reported this week, so some profile was in use: finding none means the folder was not really read.
+    if not (reading.get("unreadable") or (nothing and companion_reported and os.path.isdir(paths.chrome_dir))):
+        return reading
+    try:
+        saved = json.loads(paths.profiles.read_text(encoding="utf-8"))
+        last = {"measured": list(saved["measured"]), "unmeasured": list(saved["unmeasured"]), "checked": saved["checked"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        last = {"measured": [], "unmeasured": [], "checked": None}
+    return {**last, "unreadable": True}
 
 
 def tracker_pause(guard_state: Path) -> float | None:
@@ -474,7 +507,7 @@ def system_day(passed: dict, chrome_rows: list, judge: Judge, refused: dict = {}
     return {"hosts": out, "allowed": allowed}
 
 
-def coverage(rows: list, window: tuple[float, float] | None, finished: bool) -> dict:
+def coverage(rows: list, window: tuple[float, float] | None, finished: bool, day: str) -> dict:
     """What the companion covered on a day: none, partial or full, and its first and last times."""
     firsts = [f.get("first_ts_min") for *_, f in rows if f.get("first_ts_min")]
     lasts = [f.get("last_ts_max") for *_, f in rows if f.get("last_ts_max")]
@@ -484,7 +517,15 @@ def coverage(rows: list, window: tuple[float, float] | None, finished: bool) -> 
     state = "full" if finished else "partial"
     if window and first and last and (first - window[0] > PARTIAL_GAP or window[1] - last > PARTIAL_GAP):
         state = "partial"
-    clock = lambda ts: datetime.fromtimestamp(ts).strftime("%H:%M") if ts else None  # noqa: E731
+    # A row can start before the day it is filed under; then both times say their date, or "23:57–12:47" reads backwards.
+    dated = any(day_of(ts) != day for ts in (first, last) if ts)
+
+    def clock(ts):
+        if not ts:
+            return None
+        at = datetime.fromtimestamp(ts)
+        return f"{at:%b} {at.day} {at:%H:%M}" if dated else f"{at:%H:%M}"
+
     return {"state": state, "from": clock(first), "to": clock(last)}
 
 
@@ -532,7 +573,7 @@ def compute(paths: Paths, last_day: str, days: int = WINDOW, *, today: str | Non
         refused = dns.get(day, {})
         chrome, apps = chrome_day(chrome_rows, judge, refused), apps_day(app_rows, judge)
         system = system_day(passed.get(day, {}), chrome_rows, judge, refused)
-        covered = coverage(chrome_rows, window.get(day), finished)
+        covered = coverage(chrome_rows, window.get(day), finished, day)
         chrome_parties = set(chrome["trackers"])
         app_parties = {names.registrable(host) for _, host in apps["trackers"]}
         apart = defaultdict(set)
@@ -585,7 +626,7 @@ def compute(paths: Paths, last_day: str, days: int = WINDOW, *, today: str | Non
     return {
         "schema": SCHEMA, "generated": datetime.now().astimezone().isoformat(timespec="seconds"),
         "day": last_day, "latest": per_day[last_day], "today": per_day.get(today) if today > last_day else None,
-        "chrome_profiles": chrome_profiles(paths.chrome_dir, time.time()),
+        "chrome_profiles": profile_reading(paths, any(browser.get(d) for d in read_days[-8:])),
         "trend": [{k: per_day[d][k] for k in ("day", "parties", "chrome", "apps", "unnamed")} | {"coverage": per_day[d]["coverage"]["state"]}
                   for d in window_days],
         "week": {"average": round(sum(d["parties"] for d in basis) / len(basis), 1) if basis else None,
@@ -614,12 +655,19 @@ def metric_rows(data: dict, per_day: list[dict]) -> list[tuple[str, str, float]]
     return rows
 
 
-def write(paths: Paths, data: dict) -> None:
-    paths.out.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    temp = paths.out.with_suffix(".tmp")
+def save(path: Path, data: dict) -> None:
+    """Private and whole: a reader never sees half a file."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    temp = path.with_suffix(".tmp")
     temp.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     temp.chmod(0o600)
-    temp.replace(paths.out)
+    temp.replace(path)
+
+
+def write(paths: Paths, data: dict) -> None:
+    save(paths.out, data)
+    if not data["chrome_profiles"].get("unreadable"):
+        save(paths.profiles, {**data["chrome_profiles"], "checked": data["generated"][:10]})
     db = store.connect(paths.learn_db)
     try:
         coverage_of = {t["day"]: t for t in data["trend"]}
@@ -632,6 +680,19 @@ def write(paths: Paths, data: dict) -> None:
 
 # ---- showing it -----------------------------------------------------------------------------------------------------
 
+def profile_note(reading: dict) -> str:
+    """What to say about Chrome profiles the number does not cover; empty when every profile in use has the companion."""
+    missed = ", ".join(reading["unmeasured"])
+    if not reading.get("unreadable"):
+        return f"Chrome profiles used this week without the companion are not measured: {missed}." if missed else ""
+    if not reading.get("checked"):
+        return ("This run could not read Chrome’s folder, so a profile in use without the companion is missing from the "
+                "number and cannot be named.")
+    found = (f"these profiles were in use without the companion and are not measured: {missed}" if missed
+             else "every profile in use had the companion")
+    return f"This run could not read Chrome’s folder. When it was last read, on {reading['checked']}, {found}."
+
+
 def summary(data: dict) -> list[str]:
     d = data["latest"]
     show = lambda v: "no data" if v is None else str(v)  # noqa: E731
@@ -639,9 +700,9 @@ def summary(data: dict) -> list[str]:
              f"(Chrome {show(d['chrome'])}, other apps {show(d['apps'])}; Chrome data {d['coverage']['state']}); "
              f"{show(d['unnamed'])} more were reached by software the proxy cannot name"
              + (f"; tracker blocking was paused until {d['paused_until']}" if d["paused_until"] else "")]
-    if data["chrome_profiles"]["unmeasured"]:
-        lines.append("exposure not measured: Chrome " + ", ".join(data["chrome_profiles"]["unmeasured"])
-                     + " (used this week, no companion)")
+    note = profile_note(data["chrome_profiles"])
+    if note:
+        lines.append("exposure not measured: " + note)
     if data["week"]["average"] is not None:
         lines.append(f"exposure week to {data['day']}: {data['week']['average']} a day on average, "
                      f"{data['week']['days_measured']} of 7 days measured, {data['week']['days_full']} of them fully")
@@ -726,9 +787,9 @@ def _section(data: dict) -> str:
     if beside:
         out.append(f"<h3>Beside the number, {e(d['day'])}</h3><div class=table><table><tr><th>Kind<th class=n>Count<th>Examples</tr>" + "".join(beside) + "</table></div>")
     cookie = d["chrome_by_cookie_only"]
-    unmeasured = data["chrome_profiles"]["unmeasured"]
+    profiles = profile_note(data["chrome_profiles"])
     out.append("<p class=muted>Chrome figures come from the companion; when local learning is not connected in the Mac app they are "
-               "missing, not zero." + (f" Chrome profiles used this week without the companion are not measured: {e(', '.join(unmeasured))}." if unmeasured else "") + (f" {cookie} of the Chrome companies are counted on an identifying cookie alone, which a profile "
+               "missing, not zero." + (f" {e(profiles)}" if profiles else "") + (f" {cookie} of the Chrome companies are counted on an identifying cookie alone, which a profile "
                "that blocks third-party cookies does not send." if cookie else "")
                + " For apps the proxy sees the connection, not the identifier inside it.</p>")
     return "".join(out)
