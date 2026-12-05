@@ -36,7 +36,7 @@ test("requests group by host, with third parties by registrable domain and ident
   assert.deepEqual(Object.keys(hosts).sort(), ["px.tracker.example", "static.news.example", "www.news.example"]);
   assert.equal(hosts["static.news.example"].third, false);
   assert.deepEqual(hosts["px.tracker.example"], {party: "tracker.example", third: true, attempted: 3, reached: 1, extension: 1, network: 1, cancelled: 0, failed: 0, pending: 0,
-    id: 2, idReached: 1, idExtension: 1, idNetwork: 0, idNames: {"query uid": 1}, idRequests: {"Image /p [query uid]": 1}, types: {Image: 2, Ping: 1}});
+    id: 2, idReached: 1, idExtension: 1, idNetwork: 0, idLate: 0, idNames: {"query uid": 1}, idRequests: {"Image /p [query uid]": 1}, types: {Image: 2, Ping: 1}});
 });
 
 test("the domain a site sends the visitor on to is its own", () => {
@@ -57,6 +57,15 @@ test("an inner link that leaves for another business is not the site's page", ()
 test("an identifier either the learned detector or the hand rules see is counted", () => {
   assert.deepEqual(queryNames("https://t.example/p?uid=a8Fj29dkLq0Zx"), ["uid"], "short random ids the model passes over");
   assert.deepEqual(queryNames("https://t.example/p?_ga=GA1.2.1234567890.1700000000"), ["_ga"], "an analytics id the rules pass over");
+});
+
+test("a request the extension blocked only after sending it counts as received", () => {
+  const url = "https://late.example/p?uid=a8Fj29dkLq0Zx", error = "net::ERR_BLOCKED_BY_CLIENT";
+  assert.equal(outcome({url, error, sent: true}), "reached");
+  assert.equal(outcome({url, error}), "extension", "never sent");
+  assert.equal(outcome({url, error: "net::ERR_NAME_NOT_RESOLVED", sent: true}), "network");
+  const h = byHost([{url, type: "Script", error, sent: true}, {url, type: "Script", error}], "page.example")["late.example"];
+  assert.deepEqual([h.attempted, h.reached, h.extension, h.idReached, h.idExtension, h.idLate], [2, 1, 1, 1, 1, 1]);
 });
 
 test("what made a request identifying is kept by name, never by value", () => {
@@ -94,7 +103,7 @@ test("the summary counts hosts, leaves out refused sites, and ranks unlisted par
   const r = realSummary(record);
   assert.equal(r.sites, 2);
   assert.deepEqual(r.refused, [{url: "https://c.example/", category: "news", why: "chrome: HTTP 403; standard: HTTP 403"}]);
-  assert.deepEqual(r.totals.chrome, {attempted: 3, extension: 0, network: 0, reached: 3, id: 4, idExtension: 0, idNetwork: 0, idReached: 4,
+  assert.deepEqual(r.totals.chrome, {attempted: 3, extension: 0, network: 0, reached: 3, id: 4, idExtension: 0, idNetwork: 0, idReached: 4, idLate: 0,
     hosts: 3, hostsReached: 3, extHosts: 0, netHosts: 0, idHosts: 3, idParties: 2, idTrackers: 2, idFunctional: 0, listedHosts: 1, listedExt: 0, listedNet: 0, listedReached: 1, malwareHosts: 0, malwareReached: 0});
   assert.equal(r.totals.standard.attempted, 904, "attempts include a retry loop the extension stopped");
   assert.equal(r.totals.standard.extension, 901);
