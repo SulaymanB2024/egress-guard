@@ -75,6 +75,13 @@ const RULES = [
   ["image size", /^(?:im|imwidth|crop|resize|rect|fit)$/, (v) => /[x*:,()=]/i.test(v) && TRANSFORM.test(v.replace(/\s+/g, ""))],
   ["feature list", /^features?$/, (v) => FEATURES.test(v)],
   ["browser name", /^brand$/, (v) => /^(?:google chrome|chromium)$|not.{0,3}a.{0,3}brand/i.test(v)],
+  // What a product-review widget asks for: the shop's languages, which product, which sections and in what order. A
+  // filter on anything about a person (an author, a user) is still counted.
+  ["language list", /^(?:content)?locales?$/, (v) => /^[a-z]{2}[_-][A-Za-z]{2}(?:,[a-z]{2}[_-][A-Za-z]{2})+$/.test(v)],
+  ["search filter", /^filter(?:_(?:reviews|questions|answers|reviewcomments|comments))?$/,
+    (v) => /^(?:id|productid|categoryid|contentlocale|isratingsonly):(?:eq|neq):[A-Za-z0-9_\-]+(?:,[A-Za-z0-9_\-]+)*$/i.test(v)],
+  ["section list", /^(?:(?:filtered)?stats|include|contenttype)$/, (v) => /^[A-Za-z]+(?:, ?[A-Za-z]+)+$/.test(v)],
+  ["sort order", /^sort$/, (v) => /^[a-z_]+:(?:asc|desc|a|d)\d?(?:,[a-z_]+:(?:asc|desc|a|d)\d?)*$/i.test(v)],
 ];
 
 /** Why `value`, sent as `name` (a query name or a body key path), is the same for every visitor, or null. */
