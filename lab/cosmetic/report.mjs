@@ -12,6 +12,8 @@ const complete = pages.filter(p => arms.every(a => qualified(p.configs[a])));
 const loaded = pages.filter(p => arms.every(a => usable(p.configs[a])));
 const sums = (rows, arm) => ["ad","placeholder","overlay"].map(k => rows.reduce((n,p)=>n+p.configs[arm].audit[k],0));
 const totalText = rows => arms.map((arm,i)=>`${names[i]}: ${sums(rows,arm).join(" / ")}`).join(" · ");
+const coverageText = arms.map((arm,i)=>`${names[i]}: ${pages.filter(p=>p.configs[arm]).length} attempted, ${pages.filter(p=>usable(p.configs[arm])).length} loaded, ${pages.filter(p=>qualified(p.configs[arm])).length} scrolled/qualified`).join(" · ");
+const zeroText = arms.map((arm,i)=>`${names[i]} ${complete.filter(p=>["ad","placeholder","overlay"].every(k=>p.configs[arm].audit[k]===0)).length}/${complete.length}`).join(" · ");
 const controls = p => `${comparison(p.configs).basis}: ${lossFlags(p.configs).join(", ") || "No automatic loss flag"}`;
 function cell(p, arm) {
   const c = p.configs[arm], hostname = new URL(p.site.home.url).hostname.replace(/^www\./,"");
@@ -34,6 +36,8 @@ const html = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Egress
 ${record.measurementNote ? `<p>${esc(record.measurementNote)}</p>` : ""}
 <p><b>Fully qualified:</b> ${complete.length}/${pages.length} pages across all three arms. ${esc(totalText(complete))}.</p>
 <p><b>Loaded in all three, including incomplete scrolls:</b> ${loaded.length}/${pages.length}. ${esc(totalText(loaded))}.</p>
+<p><b>Coverage:</b> ${esc(coverageText)}.</p>
+<p><b>Raw all-zero rows among qualified pages:</b> ${esc(zeroText)}. Manual review can identify additional reservations or protected editorial matches; see each row. This is not a universal zero-ads claim.</p>
 <p>Click either screenshot to inspect its full-size top/bottom view. Text/control flags are review triggers, not proof of causality. <a href="per-page.tsv">Download full table</a>.</p>
 <table><thead><tr><th>Site / page</th>${names.map(n=>`<th>${n}</th>`).join("")}<th>Content check</th></tr></thead><tbody>
 ${pages.map(p=>`<tr><td><b>${esc(new URL(p.site.home.url).hostname)}</b><br>${p.type}<br>${p.url?`<a href="${esc(p.url)}">${esc(new URL(p.url).pathname)}</a>`:"No public detail"}</td>${arms.map(a=>cell(p,a)).join("")}<td>${esc(controls(p))}</td></tr>`).join("")}
