@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reset site · Egress Guard</title>
+<link rel="stylesheet" href="ui.css">
+<link rel="stylesheet" href="site-reset.css">
+</head>
+<body>
+<header class="reset-brand"><span class="mark" aria-hidden="true"></span> Egress Guard</header>
+<main class="reset-page">
+  <h1 id="title">Reset site data and cache</h1>
+  <p id="status" role="status" aria-live="polite">Checking the site's open tabs and resource origins…</p>
+  <section id="scope" hidden>
+    <p class="site-name host" id="site"></p>
+    <h2 class="t-title" id="close-heading"></h2>
+    <p>You'll be signed out of this site. Its cookies, saved storage and service workers will be removed. Other sites' cookies and storage stay in place.</p>
+    <details class="reset-scope"><summary id="publisher-count"></summary><ul id="publisher-origins"></ul></details>
+    <h2 class="t-title">Clear cached files</h2>
+    <p>Chrome will evict HTTP cache entries from the origins seen in these tabs. Other sites using those origins may have to download files again.</p>
+    <details class="reset-scope"><summary id="cache-count"></summary><ul id="cache-origins"></ul></details>
+    <div class="reset-actions">
+      <button class="btn primary" id="confirm" type="button">Close tabs and reset site</button>
+      <button class="btn" id="cancel" type="button">Cancel</button>
+    </div>
+  </section>
+  <p id="error" class="inline-error" role="alert" hidden></p>
+  <div class="reset-actions" id="finished" hidden>
+    <a class="btn" id="reopen" hidden>Open site again</a>
+    <button class="btn" id="review" type="button" hidden>Review again</button>
+    <button class="btn quiet" id="done" type="button">Close</button>
+  </div>
+</main>
+<script src="site-reset.js"></script>
+</body>
+</html>
