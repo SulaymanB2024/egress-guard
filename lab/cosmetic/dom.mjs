@@ -103,7 +103,7 @@ export function installProbe({selectors, programs = [], hosts, party, failures, 
   const adLabel = /^(?:advertisements?|advertising|sponsored(?: content| links?| by)?|paid (?:advertisement|promotion|placement)|promoted)(?:\s*[·:–-])?$/i;
   const marker = /(?:^|[\s_-])(?:ads?(?:[\s_-]?(?:slot|unit|wrapper|wrap|container|box|placeholder|banner|label|block|rail|spacer|leaderboard|footer|sticky|interstitial))|advertisement(?:s)?|dfp[\s_-]?ad|gpt[\s_-]?ad)(?:$|[\s_-]|\d)/i;
   const known = /(?:^|[\s_-])(?:adsbygoogle|div-gpt-ad|google_ads_iframe|outbrain|taboola|trc_related_container)(?:$|[\s_-]|\d)/i;
-  const anti = /(?:disable|turn off|whitelist|allowlist|detect(?:ed)?)[\s\S]{0,90}(?:ad[ -]?block(?:er|ing)?)|ad[ -]?block(?:er|ing)?[\s\S]{0,90}(?:detect(?:ed)?|disable|turn off|whitelist|allowlist)/i;
+  const anti = /(?:disable|turn off|whitelist|allowlist|detect(?:ed)?)[\s\S]{0,90}(?:ad[ -]?block(?:er|ing)?)|ad[ -]?block(?:er|ing)?[\s\S]{0,90}(?:detect(?:ed)?|disable|turn off|whitelist|allowlist)|allow ads on fox news|you(?:['’]re| are) using an ad blocker/i;
   const rect = e => e.getBoundingClientRect();
   const disclosureOnly = e => e.matches('a.ad-choices,a.adchoices');
   function shown(e, inView = false) {
