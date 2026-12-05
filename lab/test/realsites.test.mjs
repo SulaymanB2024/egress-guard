@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {outcome, servesOn, byHost, realSummary, referenceLists, queryNames, cookieNames, bodyNames, redactPath, refusal, pickInner, sameOwner, blockedHere, loadCause, SAMPLE} from "../lib/realsites.mjs";
+import {prove} from "../lib/differential.mjs";
+import {readLayers} from "../lib/layers.mjs";
 import {realSection, realLead} from "../lib/report.mjs";
 
 test("the sample is dated, about two hundred sites, each a home page with a category", () => {
@@ -36,7 +38,7 @@ test("requests group by host, with third parties by registrable domain and ident
   assert.deepEqual(Object.keys(hosts).sort(), ["px.tracker.example", "static.news.example", "www.news.example"]);
   assert.equal(hosts["static.news.example"].third, false);
   assert.deepEqual(hosts["px.tracker.example"], {party: "tracker.example", third: true, attempted: 3, reached: 1, extension: 1, network: 1, cancelled: 0, failed: 0, pending: 0,
-    id: 2, idReached: 1, idExtension: 1, idNetwork: 0, idLate: 0, idNames: {"query uid": 1}, idRequests: {"Image /p [query uid]": 1}, types: {Image: 2, Ping: 1}});
+    late: 0, id: 2, idReached: 1, idExtension: 1, idNetwork: 0, idLate: 0, idNames: {"query uid": 1}, idRequests: {"Image /p [query uid]": 1}, types: {Image: 2, Ping: 1}});
 });
 
 test("the domain a site sends the visitor on to is its own", () => {
@@ -116,8 +118,8 @@ test("the summary counts hosts, leaves out refused sites, and ranks unlisted par
   const r = realSummary(record);
   assert.equal(r.sites, 2);
   assert.deepEqual(r.refused, [{url: "https://c.example/", category: "news", why: "chrome: HTTP 403; standard: HTTP 403"}]);
-  assert.deepEqual(r.totals.chrome, {attempted: 3, extension: 0, network: 0, reached: 3, id: 4, idExtension: 0, idNetwork: 0, idReached: 4, idLate: 0,
-    hosts: 3, hostsReached: 3, extHosts: 0, netHosts: 0, idHosts: 3, idParties: 2, idTrackers: 2, idFunctional: 0, listedHosts: 1, listedExt: 0, listedNet: 0, listedReached: 1, malwareHosts: 0, malwareReached: 0});
+  assert.deepEqual(r.totals.chrome, {attempted: 3, extension: 0, network: 0, reached: 3, late: 0, id: 4, idExtension: 0, idNetwork: 0, idReached: 4, idLate: 0,
+    provenTrackers: 0, provenFunctional: 0, unjudged: 0, hosts: 3, hostsReached: 3, extHosts: 0, netHosts: 0, idHosts: 3, idParties: 2, idTrackers: 2, idFunctional: 0, listedHosts: 1, listedExt: 0, listedNet: 0, listedReached: 1, malwareHosts: 0, malwareReached: 0});
   assert.equal(r.totals.standard.attempted, 904, "attempts include a retry loop the extension stopped");
   assert.equal(r.totals.standard.extension, 901);
   assert.equal(r.totals.standard.hosts, 5);
@@ -330,4 +332,41 @@ test("a site this Mac sends nowhere is named as this Mac's block, a refusal of h
   assert.match(loadCause(["the page did not load"], true), /^this Mac's own filter blocks the site/);
   assert.match(loadCause(["HTTP 402", "HTTP 402"], false), /^the site refuses headless browsers/);
   assert.match(loadCause(["the page did not load (net::ERR_TIMED_OUT)"], false), /second try/);
+});
+
+test("a second browser proves an identifier: repeated by the first on the revisit, different in the second", async () => {
+  const visit = (uid, nonce, stage) => [
+    {url: `https://px.t.example/p?uid=${uid}&nonce=${nonce}&family=Roboto%3A400%2C700&only=Zx81Qp77Lm`, type: "Image", responded: true, stage},
+    {url: `https://px.t.example/c`, type: "XHR", error: "net::ERR_BLOCKED_BY_CLIENT", stage, body: JSON.stringify({device: {id: `${uid}-body`}})},
+    {url: "https://px.c.example/j", type: "Script", responded: true, stage, header: `_sid=${uid}; theme=darkmode9`}];
+  const a = [...visit("a8Fj29dkLq0Zx", "n1q9w8e7r6", "home"), ...visit("a8Fj29dkLq0Zx", "m5t4y3u2i1", "revisit")];
+  const b = [...visit("Qm7Tz2LkV9pRx", "z0x9c8v7b6", "home"), ...visit("Qm7Tz2LkV9pRx", "p0o9i8u7y6", "revisit")]
+    .map((r) => ({...r, url: r.url.replace("&only=Zx81Qp77Lm", "")}));
+  const found = await prove(a, b, {outcome, redact: redactPath});
+  assert.deepEqual(found["px.t.example"].proven, ["query uid"], "not the font list both send, nor the per-load nonce");
+  assert.deepEqual(found["px.t.example"].unjudged, ["query only"], "the second browser never sent it");
+  assert.deepEqual(found["px.t.example"].samples, ["Image /p [query uid]"], "the body id was blocked before sending, and values are never kept");
+  assert.deepEqual(found["px.c.example"].proven, ["cookie _sid"]);
+  assert.ok(!JSON.stringify(found).includes("a8Fj29dkLq0Zx"));
+});
+
+test("with a second browser the report leads with what it proves, and names the network layers it ran under", () => {
+  const layers = {dnsFilter: "on", systemProxy: "on", vpn: "on", vpnBlockers: "off"};
+  const px = (proven) => host("px.example", {id: 2, idReached: 2, idNames: {"query uid": 2}, idRequests: {"Image /p [query uid]": 2},
+    proof: {proven, unjudged: proven.length ? [] : ["query sid"], samples: proven.length ? ["Image /p [query uid]"] : []}});
+  const rec = {started: "2026-12-05T10:00:00.000Z", sample: {date: "2026-12-05"}, sites: [{url: "https://a.example/", category: "news",
+    configs: {chrome: {proof: "compared", layers, hosts: {"p.px.example": px(["query uid"])}}, standard: {proof: "compared", layers, hosts: {"p.px.example": px([])}}}}]};
+  const r = realSummary(rec);
+  assert.deepEqual([r.compared, r.totals.chrome.provenTrackers, r.totals.standard.provenTrackers, r.totals.standard.unjudged, r.totals.standard.idTrackers], [1, 1, 0, 1, 1]);
+  assert.match(realLead(rec).title, /^On 1 real sites, Standard lets 0 trackers receive a value that follows this browser; plain Chrome, 1$/);
+  assert.match(realSection(rec), /DNS filter on, system proxy on, VPN on, VPN&#39;s own blockers off \(2\)/);
+  assert.match(realSection(rec), /Neutralised only: sent, then blocked at the response/);
+});
+
+test("the layers in front of Chrome are read as on or off, never as addresses", async () => {
+  const lookup = async (name) => [{address: name === "doubleclick.net" ? "0.0.0.0" : "93.184.216.34"}];
+  const exec = async (file, args) => /scutil/.test(file) ? "  HTTPSEnable : 1\n  HTTPSProxy : 127.0.0.1" : args[0] === "status" ? "Connected\n  Relay: x" : "Custom DNS: no\n  Block ads: false\n  Block trackers: true";
+  assert.deepEqual(await readLayers({lookup, exec}), {dnsFilter: "on", systemProxy: "on", vpn: "on", vpnBlockers: "on"});
+  assert.deepEqual(await readLayers({lookup: async () => { throw Object.assign(new Error("x"), {code: "EAI_AGAIN"}); }, exec: async () => null}),
+    {dnsFilter: "unknown", systemProxy: "unknown", vpn: "unknown", vpnBlockers: "unknown"});
 });
