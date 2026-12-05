@@ -29,7 +29,7 @@ function guard({host = "publisher.example", mode = "standard", io = null, comput
     location: {href: `https://${host}/page`, hostname: host}, history: {state: null, replaceState() {}},
     addEventListener() {}, getComputedStyle: computed || (() => ({display: "block", visibility: "visible", opacity: "1", filter: "none"})),
     ...(io ? {IntersectionObserver: io} : {})});
-  for (const f of ["browser/core/links.js", "browser/core/params.js", "browser/page-guard.js"]) vm.runInContext(read(f), ctx, {filename: f});
+  for (const f of ["browser/core/psl-data.js", "browser/core/hosts.js", "browser/core/links.js", "browser/core/params.js", "browser/page-guard.js"]) vm.runInContext(read(f), ctx, {filename: f});
   return {doc, ctx, sent, api: ctx.__EGPageGuard};
 }
 const link = (href, attrs = {}) => ({href, getAttribute: (n) => (n in attrs ? attrs[n] : null)});
@@ -55,6 +55,26 @@ test("click-time cleaning: a mail scanner's link is never touched, even behind t
   assert.equal(guard({host: "x.com"}).api.cleanHref(link("https://t.co/Ab", {"data-expanded-url": scanner})), null);
   const viaGoogle = "https://www.google.com/url?q=" + encodeURIComponent(scanner);
   assert.equal(guard({host: "www.google.com"}).api.cleanHref(link(viaGoogle)), scanner, "unwrapped down to the scanner, then left as it is");
+});
+
+test("click-time unknown decorations: cross-site token shapes only, preserved raw fields and signed/OAuth URLs", () => {
+  const {api} = guard({host: "www.publisher.example"});
+  const id = "4f9a1c7e2b8d";
+  const uuid = "936da01f-9abd-4d9d-80c7-02af85c822a8";
+  const target = "https://shop.example/p";
+  assert.equal(api.cleanHref(link(target + "?ref_uid=" + id + "&mode=grid&other=" + uuid + "&bare&name=hello%20world#frag")),
+    target + "?mode=grid&bare&name=hello%20world#frag");
+  assert.equal(api.cleanHref(link(target + "?random=AQj3F5saUV02X19bCb7V&category=winter-clothing-collection")), target + "?category=winter-clothing-collection");
+  assert.equal(api.cleanHref(link("https://shop.publisher.example/p?ref_uid=" + id)), null);
+  assert.equal(api.cleanHref(link(target + "?ref_uid=123456789012&short=abc123")), null);
+  for (const key of ["state", "code", "nonce", "signature", "sig", "token", "auth", "X-Amz-Date", "X-Goog-Credential", "Expires", "Policy", "Key-Pair-Id"]) {
+    assert.equal(api.cleanHref(link(target + "?" + key + "=" + uuid + "&ref_uid=" + id)), null, key);
+  }
+  assert.equal(api.cleanHref(link(target + "?session_id=" + uuid)), null);
+  assert.equal(api.cleanHref(link(target + "?id=" + uuid + "&si=" + id)), null, "a scope-specific name is not an unknown key elsewhere");
+  assert.equal(guard({host: "a.github.io"}).api.cleanHref(link("https://b.github.io/p?ref_uid=" + id)), "https://b.github.io/p");
+  assert.equal(api.cleanHref(link("https://auth0.com/a?ref_uid=" + id)), null);
+  assert.equal(api.cleanHref(link(target + "/checkout?ref_uid=" + id)), null);
 });
 
 test("placeholder: the host carries !important styles and all:initial; a click counts only when the button is visibly there", async () => {
