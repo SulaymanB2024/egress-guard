@@ -9,7 +9,7 @@
     const siteOf = (origin) => { try { return hosts.siteOf(new URL(origin).hostname); } catch { return null; } };
     const routeFor = (d, url, top) => api.routeFor(d, url, top || siteOf(d.initiator));
     function beforeRequest(d) {
-      if (d.method !== "POST" || !d.requestBody || !d.documentId || d.frameId !== 0 || getLearner()?.off || d.tabId < 0) return;
+      if (d.method !== "POST" || !d.requestBody || !d.documentId || d.frameId !== 0 || !isEnabled() || d.tabId < 0) return;
       let url;
       try { url = new URL(d.url); } catch { return; }
       const route = routeFor(d, url, topOf(d.tabId));
@@ -81,11 +81,11 @@
       }
       save(false);
     }
-    function mixedBody(route, top) {
+    function mixedField(route, top, name = "") {
       const state = getState();
-      const subject = api.mixedBody(state.collectors, route, top);
+      const subject = api.mixedField(state.collectors, route, top, name);
       if (!subject) return;
-      const decision = tiers.get(state.tiers, tiers.keyOf("collector-body", subject));
+      const decision = tiers.get(state.tiers, tiers.keyOf(name ? "collector" : "collector-body", subject));
       if (decision && !decision.undone) { decision.demoted = Date.now(); decision.tier = "T0"; }
       save(true);
       sync().catch(() => {});
@@ -97,12 +97,22 @@
       const route = routeFor(d, url, top);
       if (!route || !route.first && learner.ownSite(getLearner(), party, now)) return;
       const query = api.queryFields(url);
+      // A learned field can serve more than one purpose on the same route. A
+      // non-identifier or ambiguous occurrence during shadow vetoes that scope.
+      if (url.search && url.search.length <= 8192) {
+        const names = new Set(query.map(({name}) => name));
+        let scanned = 0;
+        for (const name of url.searchParams.keys()) {
+          if (++scanned > 32) break;
+          if (api.safeField(name) && !names.has(name)) mixedField(route, top, name);
+        }
+      }
       const capturedBody = body && body.url === d.url && body.documentId === d.documentId && now - body.at < 10000;
       const bodyFields = capturedBody ? body.fields : [];
       const bodySubject = api.siteSubject(api.subjectOf(route), top);
       const knownBody = capturedBody && api.lookup(getState().collectors, bodySubject);
       if (!query.length && !bodyFields.length) {
-        if (knownBody) mixedBody(route, top);
+        if (knownBody) mixedField(route, top);
         return;
       }
       if (inFlight >= 4) return;
@@ -116,7 +126,7 @@
         if (!matched || !isEnabled()) return;
         for (let i = 0; i < query.length; i++) if (matched.has(i)) record(route, query[i].name, top, d.documentId, party, d.tabId, now);
         if (bodyFields.some((_, i) => matched.has(i + query.length))) record(route, "", top, d.documentId, party, d.tabId, now);
-        else if (knownBody) mixedBody(route, top);
+        else if (knownBody) mixedField(route, top);
       }).catch(() => {}).finally(() => { inFlight--; });
     }
     function blocked(d, url, top, party, now) {

@@ -6,6 +6,10 @@
   const TTL = 2 * 60000, MAX_ORIGINS = 512;
   const DATA = {cookies: true, localStorage: true, indexedDB: true, serviceWorkers: true, cacheStorage: true, fileSystems: true};
   const WEB = ["http://*/*", "https://*/*"];
+  const sameList = (a, b) => Array.isArray(b) && a.length === b.length && a.every((item, i) => item === b[i]);
+  const sameScope = (a, b) => b && a.site === b.site && a.origin === b.origin && sameList(a.publisher, b.publisher) &&
+    sameList(a.cache, b.cache) && Array.isArray(b.documents) && a.documents.length === b.documents.length &&
+    a.documents.every((doc, i) => doc.id === b.documents[i].id && doc.documentId === b.documents[i].documentId && doc.origin === b.documents[i].origin);
   function webOrigin(value) {
     try {
       const url = new URL(value);
@@ -82,11 +86,16 @@
       const saved = (await C.storage.session.get(key))[key];
       if (!saved || saved.token !== message.token || saved.expires < Date.now()) return {error: "The reset review expired. Review the site again."};
       const scope = await snapshot(tabId);
-      if (JSON.stringify(scope) !== JSON.stringify(saved.scope)) return {error: "The site's open documents or resource origins changed. Review the new scope first."};
+      // Chrome storage serializes object properties in its own order. Compare the actual document and origin sets.
+      if (!sameScope(scope, saved.scope)) return {error: "The site's open documents or resource origins changed. Review the new scope first."};
       await C.storage.session.remove(key); // a confirmation cannot be replayed
       const ids = scope.documents.map((doc) => doc.id);
       let tabsClosed = false, siteCleared = false, cacheCleared = false;
       try {
+        const current = await Promise.all(ids.map((id) => C.tabs.get(id)));
+        if (current.some((tab, i) => !tab || tab.incognito || webOrigin(tab.url) !== scope.documents[i].origin || tab.pendingUrl && tab.pendingUrl !== tab.url)) {
+          throw new Error("A reviewed tab changed. Review the reset again.");
+        }
         await C.tabs.remove(ids);
         tabsClosed = true;
         if ((await siteTabs(scope.site)).length) throw new Error("A new tab opened on this site. Close it and review the reset again.");

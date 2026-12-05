@@ -43,6 +43,10 @@ test("only the reset confirmation page can plan or commit a scoped destructive a
   assert.match((await confirm(r,"forged")).error,/review expired/i);
   assert.deepEqual(env.calls,[]);
   const review = await plan(r), restarted = env.create();
+  // Chrome's storage can return object keys in a different order.
+  const sortKeys = value => Array.isArray(value) ? value.map(sortKeys) : value && typeof value === "object"
+    ? Object.fromEntries(Object.keys(value).sort().map(key => [key,sortKeys(value[key])])) : value;
+  env.saved["siteReset:9"] = sortKeys(env.saved["siteReset:9"]);
   assert.equal(review.tabs,2);
   assert.deepEqual(plain(review.publisher),["https://publisher.example","https://static.publisher.example","https://www.publisher.example"]);
   assert.deepEqual(plain(review.cache),["https://cdn.frame.example","https://collector.example","https://frame.example","https://publisher.example","https://static.publisher.example","https://www.publisher.example"]);
