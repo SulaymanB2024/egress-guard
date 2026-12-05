@@ -39,7 +39,7 @@ try {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = server.address().port, sites = path.join(scratch,"sites.txt"), out = path.join(scratch,"out");
   fs.writeFileSync(sites, `http://publisher.localhost:${port}/\nhttp://challenge.localhost:${port}/\n`);
-  const meta = await crawl({sites:[sites],limit:2,inner:false,settle:8000,timeout:20000,chrome:DEFAULT_CHROME,out,minutes:3,profiles:scratch});
+  const meta = await crawl({sites:[sites],limit:2,inner:false,settle:8000,timeout:20000,chrome:DEFAULT_CHROME,out,minutes:3,profiles:scratch,requireWitness:false});
   const shadow = fs.readFileSync(path.join(out,"shadow-endpoints.jsonl"),"utf8").split("\n").filter(Boolean).map(JSON.parse);
   // Print only fixture counts/statuses, never receiver values (even synthetic).
   console.log(JSON.stringify({status:meta.status, planned:meta.plannedTriplets, qualified:meta.qualifiedTriplets, homes:home,

@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {randomUUID} from "node:crypto";
+import {spawnSync} from "node:child_process";
 import {createRequire} from "node:module";
 import {fileURLToPath} from "node:url";
 import {launch, sleep, stockProfile, removeProfile, DEFAULT_CHROME} from "../../tests/browser/cdp.mjs";
@@ -298,11 +299,17 @@ export async function crawl(o) {
   if (fs.existsSync(path.join(out, "run.json"))) throw new Error("run already committed");
   const free = fs.statfsSync(out); if (free.bavail * free.bsize < 5e9) throw new Error("crawl storage below floor");
   const sites = readSites(o.sites).slice(0, o.limit || undefined);
+  const loopbackOnly = sites.every((url) => new URL(url).hostname.endsWith(".localhost"));
+  const witnessRequired = o.requireWitness !== false || !loopbackOnly;
+  // Re-check the existing local availability witness before each arm, not
+  // just when the nightly process started. No active network probes here.
+  const online = () => !witnessRequired || spawnSync("/usr/bin/python3", ["-B", "-m", "learn.id_nightly", "--availability-check"],
+    {cwd: root, stdio: "ignore", timeout: 6000}).status === 0;
   const matrix = sites.map((url) => matrixRow(siteOf(new URL(url).hostname), 0));
   const differential = createDifferentialRun({describe});
   const profiles = fs.mkdtempSync(path.join(o.profiles || os.tmpdir(), "eg-idcrawl-"));
   const started = new Date(), deadline = started.getTime() + o.minutes * 60000;
-  let cleaned = false, consentReady = false, fieldCount = 0;
+  let cleaned = false, consentReady = false, fieldCount = 0, witnessLost = false;
   const requestShapes = [];
   try {
     const extension = makeConsentExtension(root, path.join(profiles, "consent"));
@@ -316,6 +323,9 @@ export async function crawl(o) {
         if (Date.now() >= deadline - 20000 || fieldCount >= 250000) { primary.arms[arm] = "skipped_budget"; if (innerRow) innerRow.arms[arm] = "skipped_budget"; continue; }
         const previous = ARMS.slice(0, ARMS.indexOf(arm));
         if (previous.some((a) => primary.arms[a] !== "ok")) { primary.arms[arm] = "skipped_after_incomplete"; if (innerRow) innerRow.arms[arm] = "skipped_after_incomplete"; continue; }
+        if (witnessLost || !online()) {
+          witnessLost = true; primary.arms[arm] = "witness_unavailable"; if (innerRow) innerRow.arms[arm] = "witness_unavailable"; continue;
+        }
         const comparableInner = innerRow && previous.every((a) => innerRow.arms[a] === "ok") ? inner : null;
         let result;
         try {

@@ -101,6 +101,7 @@ class CrawlQualityTests(unittest.TestCase):
         write_run(self.dir / (day - datetime.timedelta(days=1)).isoformat(), [row()], [token()], [candidate])
         write_run(self.dir / day.isoformat(), [row()], [token()], [dict(candidate, maxUnrelatedSharedPublishers=4, crossSiteDay=False)])
         self.assertFalse(crawl.shadow_summary(self.dir, day)[0]["crossSiteRepeated"])
+
         write_run(self.dir / day.isoformat(), [row()], [token()], [candidate, dict(candidate, path="/private-name")])
         summary = crawl.shadow_summary(self.dir, day)
         self.assertEqual(len(summary), 1)
@@ -113,6 +114,18 @@ class CrawlQualityTests(unittest.TestCase):
         first["day"] = day.isoformat()
         (current / "run.json").write_text(json.dumps(first))
         self.assertFalse(crawl.shadow_summary(self.dir, day)[0]["crossSiteRepeated"])
+
+    def test_budget_reduces_capacity_without_dropping_scheduled_sites(self):
+        day = datetime.date.today()
+        roster = {f"site{i}.example": f"https://site{i}.example/" for i in range(25)}
+        state = {"pending": {}}
+        plan = crawl.make_plan(state, roster, day)
+        self.assertEqual(len(plan),25)
+        matrix = [row(site) if i < 6 else row(site,"skipped_budget") for i,site in enumerate(plan)]
+        crawl.finish_plan(state, plan, {"matrix": matrix})
+        self.assertEqual(state["capacity"],8)
+        self.assertEqual(len(state["pending"]),19)
+        self.assertEqual(len(crawl.make_plan(state, roster, day + datetime.timedelta(days=1))),8)
 
     def test_witness_missing_or_stale_never_online(self):
         layers = {k: {a: True for a in ("alive", "ready", "route_effective")} for k in ("dns", "proxy")}

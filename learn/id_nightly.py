@@ -251,7 +251,9 @@ def make_plan(state: dict, roster: dict[str, str], day: datetime.date, size: int
         raise ValueError("missed-slice queue full; retain for review")
     retry = sorted((p for p, detail in pending.items() if p in roster and detail["retry"]), key=lambda p: (pending[p]["since"], p))
     # Prioritize old misses but reserve capacity for the current rotating slice.
-    plan = list(dict.fromkeys(retry[:size // 2] + [p for p in scheduled if p in retry] + retry))[:size]
+    capacity = state.get("capacity", size)
+    capacity = min(size, max(5, capacity)) if type(capacity) is int else size
+    plan = list(dict.fromkeys(retry[:capacity // 2] + [p for p in scheduled if p in retry] + retry))[:capacity]
     return plan
 
 
@@ -260,14 +262,24 @@ def finish_plan(state: dict, planned: list[str], meta: dict | None) -> None:
         for p in planned:
             state["pending"][p]["reason"] = "unavailable"
         return
+    completed = 0
+    budget_limited = False
     for p in planned:
         cells = [r for r in meta["matrix"] if r["publisher"] == p]
         if cells and all(all(r["arms"].get(a) == "ok" for a in ARMS) for r in cells):
             state["pending"].pop(p, None)
+            completed += 1
         else:
             statuses = [s for r in cells for s in r["arms"].values()]
+            budget_limited |= any(s in {"skipped_budget", "capture_limited"} for s in statuses)
             refused = any(hard_refusal(s) for s in statuses)
             state["pending"][p].update(reason="refused" if refused else "incomplete", retry=not refused)
+    # Outages/refusals don't estimate browser capacity. A genuine budget hit
+    # reduces the next planned batch; a fully completed one can grow again.
+    if budget_limited:
+        state["capacity"] = min(SLICE, max(5, completed + 2))
+    elif planned and completed == len(planned):
+        state["capacity"] = min(SLICE, max(5, len(planned) + 3))
 
 
 def shipped_model(path: Path = MODEL_JS) -> dict | None:
@@ -320,13 +332,18 @@ def score_run(run: Path, model: dict | None, min_len: int = 10) -> dict:
 
     result.update(rows=len(rows), identifiers=sum(y), shadow_parties=len(shadow_parties), labelled_fields=all_labels,
                   status="partial" if planned != qualified else "ok")
+    if type(meta.get("labelled")) is not int or meta["labelled"] != all_labels:
+        result["status"] = "partial"  # an incomplete artifact can't silently refresh full quality
     if not rows:
         result["status"] = "partial"  # differential discovery, no classifier sample
         return result
     result["rule"] = prf([r["heur"] for r in rows])
-    if model and model.get("features") == meta.get("features") and all(isinstance(r.get("f"), list) for r in rows):
+    if model and model.get("features") == meta.get("features") and all(isinstance(r.get("f"), list)
+            and len(r["f"]) == len(model["features"]) and all(type(x) in (int, float) and math.isfinite(x) for x in r["f"]) for r in rows):
         from learn import id_model
         result["model"] = prf(id_model.predicted(rows, id_model.fitted_scores(model, rows), model["threshold"]))
+    elif model:
+        result["status"] = "partial"
     if any(v is None for who in ("rule", "model") for v in result.get(who, {}).values()) or any(
         result.get(who, {}).get("precision") == result.get(who, {}).get("recall") == 0 for who in ("rule", "model")):
         result["status"] = "partial"
@@ -435,6 +452,10 @@ def run_crawl(node, slice_file, out) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if argv == ["--availability-check"]:
+        return 0 if availability() == "online" else UNAVAILABLE
+    if argv:
+        return UNAVAILABLE
     day = datetime.date.today()
     root = store.learn_dir() / "idcrawl"
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -499,4 +520,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

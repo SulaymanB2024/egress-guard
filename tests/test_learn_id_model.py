@@ -95,7 +95,7 @@ class IdNightlyTest(unittest.TestCase):
             run = Path(d)
             (run / "run.json").write_text(json.dumps({"schema": 2, "runId": "7ca8e387-078c-40c0-9841-f8d001bf338b", "day": "2026-12-05", "features": ["a"], "rejectOnly": True,
                 "profilesRemoved": True, "matrix": [{"publisher": "p.example", "page": 0,
-                "arms": {"A1": "ok", "A2": "ok", "B1": "ok"}}], "qualifiedTriplets": 1, "plannedTriplets": 1}))
+                "arms": {"A1": "ok", "A2": "ok", "B1": "ok"}}], "qualifiedTriplets": 1, "plannedTriplets": 1, "labelled": 4}))
             for file in ("requests.jsonl", "shadow-endpoints.jsonl"):
                 (run / file).touch()
             base = {"len": 12, "third": True, "surface": "query", "key": "k", "site": "p.example", "page": 0}
