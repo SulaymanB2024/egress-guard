@@ -106,6 +106,13 @@ class CrawlQualityTests(unittest.TestCase):
         self.assertEqual(len(summary), 1)
         self.assertEqual(summary[0]["crossSiteDays"], 2)
         self.assertTrue(summary[0]["crossSiteRepeated"])
+        # Copying a previous run and changing its date is not fresh evidence.
+        prev = self.dir / (day - datetime.timedelta(days=1)).isoformat()
+        current = self.dir / day.isoformat()
+        first = json.loads((prev / "run.json").read_text())
+        first["day"] = day.isoformat()
+        (current / "run.json").write_text(json.dumps(first))
+        self.assertFalse(crawl.shadow_summary(self.dir, day)[0]["crossSiteRepeated"])
 
     def test_witness_missing_or_stale_never_online(self):
         layers = {k: {a: True for a in ("alive", "ready", "route_effective")} for k in ("dns", "proxy")}
@@ -133,6 +140,16 @@ class CrawlQualityTests(unittest.TestCase):
         self.assertEqual(state["steps"][step]["status"], "partial")
         self.assertEqual(state["steps"][step]["last_success_at"], last)
         self.assertEqual(state["steps"]["learn.domain_nightly"]["status"], "frozen")
+
+    def test_empty_legacy_health_is_not_a_valid_last_success(self):
+        file = self.dir / "health.json"; step = "learn.id_nightly"
+        run = health.RunHealth((step,), file); run.start(step); run.finish(step,0); run.complete()
+        with patch.object(health, "health_path", return_value=file):
+            crawl.reconcile_legacy_health(datetime.date.today().isoformat())
+            data = health.read_health(file)
+        self.assertEqual(data["status"], "degraded")
+        self.assertEqual(data["steps"][step]["status"], "unavailable")
+        self.assertIsNone(data["steps"][step]["last_success_at"])
 
 
 if __name__ == "__main__":

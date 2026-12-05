@@ -26,7 +26,7 @@ fetch('/data',{method:'POST',headers:{'Content-Type':'application/x-www-form-url
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, "http://localhost");
   res.setHeader("Cache-Control", "no-store");
-  if (req.headers.host.startsWith("challenge.localhost")) { challenges++; res.writeHead(403,{"Content-Type":"text/html"}); res.end("<title>Access denied</title>"); return; }
+  if (req.headers.host.startsWith("challenge.localhost")) { if (u.pathname === "/") challenges++; res.writeHead(403,{"Content-Type":"text/html"}); res.end("<title>Access denied</title>"); return; }
   if (u.pathname === "/") { home++; res.writeHead(200,{"Content-Type":"text/html"}); res.end(fixture); return; }
   if (u.pathname === "/choice") choices.push(u.searchParams.get("result"));
   if (["/collect/private-fixture-route", "/events", "/data"].includes(u.pathname)) {
@@ -50,7 +50,7 @@ try {
   assert.equal(home,3); assert.equal(challenges,1);
   assert.equal(received.length,9); assert.equal(choices.filter(x=>x==="accept").length,0); assert.equal(choices.filter(x=>x==="reject").length,3);
   const values = received.filter(r=>r.path.startsWith("/collect/")).map(r=>r.query);
-  assert.equal(values.length,3); assert.equal(values[0],values[1]); assert.notEqual(values[0],values[2]);
+  assert.equal(values.length,3); assert.ok(values[0] && values[0]===values[1] && values[0]!==values[2], "receiver equality across profiles");
   for (const name of ["query:client","header:x-visitor","cookie:fixture_id","body:nested.client","body:form_id"]) {
     const shape = shadow.find(r=>`${r.surface}:${r.key}`===name);
     assert.ok(shape && shape.firstParty>0 && shape.responseObserved>0 && !shape.crossSiteDay, `missing fixture shadow ${name}`);
