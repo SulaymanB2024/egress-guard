@@ -1,12 +1,15 @@
 #!/bin/bash
-# Chrome policies that cut tracking exposure and change nothing a page can read about this Chrome: no
-# user-agent, client-hint, header, WebRTC or JS-feature changes. Idempotent.
+# Legacy Recommended Chrome reporting/privacy policies, plus an explicit
+# generation-only mandatory candidate. The existing apply/revert path is unchanged.
 #
 #   chrome-policies.sh [apply]   write the policies to the com.google.Chrome user defaults
 #   chrome-policies.sh status    show what is set here
 #   chrome-policies.sh verify    read chrome://policy and the resulting prefs from a throwaway headless Chrome
 #   chrome-policies.sh profiles  read-only: which of your Chrome profiles override a policy with their own setting
-#   chrome-policies.sh mobileconfig > x.mobileconfig   Mandatory-level reporting policies, for the owner to install
+#   chrome-policies.sh mobileconfig > x.mobileconfig   Legacy reporting-only profile
+#   chrome-policies.sh mobileconfig --tier-a [Tier B options] --output x.mobileconfig   review-only mandatory candidate
+#   chrome-policies.sh extension-ids --output ids.txt  read-only installed ID snapshot, no names
+#   chrome-policies.sh proxy-fallback-pac              draft PAC, not installed or used
 #
 # Undo with chrome-policies-revert.sh. Why each policy is here, and why others are not: README.md.
 #
@@ -144,6 +147,20 @@ case "${1:-apply}" in
   status) status ;;
   verify) verify ;;
   profiles) profiles ;;
-  mobileconfig) mobileconfig ;;
-  *) sed -n '2,11p' "$0"; exit 64 ;;
+  mobileconfig)
+    shift
+    if [ "$#" -eq 0 ]; then mobileconfig; else python3 "$here/chrome-policy-profile.py" "$@"; fi ;;
+  extension-ids)
+    shift
+    python3 "$here/chrome-policy-profile.py" --list-extension-ids "$@" ;;
+  proxy-fallback-pac)
+    [ "$#" -eq 1 ] || { echo "proxy-fallback-pac takes no arguments" >&2; exit 64; }
+    cat <<'PAC'
+// Draft only. DIRECT increases availability but can bypass the proxy; not approved for installation.
+function FindProxyForURL(url, host) {
+  return "PROXY 127.0.0.1:17982; DIRECT";
+}
+PAC
+    ;;
+  *) sed -n '2,14p' "$0"; exit 64 ;;
 esac
