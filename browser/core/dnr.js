@@ -724,8 +724,9 @@
       // for s.youtube.com stands.
       ...["youtube.com", "youtube-nocookie.com"].flatMap((player) => ["api/stats/playback", "api/stats/watchtime", "youtubei/v1/video_stats"]
         .map((path) => ({urlFilter: `||${player}/${path}`, excludedTopDomains: ["youtube.com", "youtubekids.com", "google.com"], excludedRequestDomains: ["s.youtube.com"], resourceTypes: [...X, "image"]}))),
-      // The report behind Microsoft's sign-in prompt on other sites; the prompt itself stays
-      {urlFilter: "||edge-auth.microsoft.com/metric", domainType: "thirdParty", resourceTypes: X},
+      // The report behind Microsoft's sign-in prompt on other sites, sent from inside the prompt's own frame, so it goes
+      // by the page at the top; the prompt itself stays
+      {urlFilter: "||edge-auth.microsoft.com/metric", excludedTopDomains: ["microsoft.com", "live.com", "office.com"], resourceTypes: X},
       {urlFilter: "||spotify.com/gabo-receiver-service/", excludedTopDomains: ["spotify.com"], resourceTypes: X},
       // Firebase's per-install id, minted for analytics, remote config and push on sites that merely use them. Apps
       // hosted on Firebase's own domains keep it.
