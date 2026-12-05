@@ -104,7 +104,12 @@ test("new measured empty-only scopes retain exact exceptions and do not hide con
 test("shadow admission is exact to the reviewed site, component root and selector", () => {
   assert.ok(C.isShadowSite("www.msn.com"));
   assert.equal(C.isShadowSite("msn.com.example"), false);
-  assert.deepEqual(C.shadowRule("www.msn.com", "cs-responsive-feed-layout", "#displayAdCard"), {paid: false, collapseHost: false});
+  assert.deepEqual(C.shadowRule("www.msn.com", "cs-responsive-feed-layout", "#displayAdCard"), {paid: false, collapseHost: false, structure: "native-card"});
+  assert.equal(C.shadowRule("www.msn.com", "cs-feed-layout", 'cs-responsive-card[id^="nativead"]').structure, "native-card");
+  assert.equal(C.shadowRule("www.msn.com", "document", ".consumption-page-banner-wrapper").structure, "msn-banner");
+  assert.equal(C.shadowRule("msn.com.example", "document", ".consumption-page-banner-wrapper"), null);
+  assert.equal(C.shadowRule("www.rottentomatoes.com", "document", "aside.adColumn").structure, "rt-slot");
+  assert.equal(C.shadowRule("rottentomatoes.com.example", "document", "aside.adColumn"), null);
   assert.equal(C.shadowRule("www.msn.com", "unknown-component", "#displayAdCard"), null);
   assert.equal(C.shadowRule("another.example", "cs-responsive-feed-layout", "#displayAdCard"), null);
   assert.equal(C.shadowRule("www.msn.com", "me-stripe-tile", ".me-stripe-tile-content:has(a[href*=\"?\"] .me-stripe-title-subtitle)"), null);
@@ -123,6 +128,22 @@ test("measured repeated reservations are scoped, bounded, empty-only and reversi
   const unrelated = await page({host: "another.example", markup: repeated}); unrelated.t.flush();
   assert.equal(unrelated.hidden("blank-0"), false);
   await p.send({type: "restore-page"}); assert.equal(p.hidden("blank-31"), false);
+});
+
+test("a reviewed empty slot can collapse its exclusive reserved-height ancestor", async () => {
+  const data = compileCosmetics([C.reviewedSiteRules()]);
+  const p = await page({host:"www.epicurious.com", data, markup:'<div id="reserved" class="ad should-hold-space" style="min-height:100px"><div id="ad" class="ad__slot--mid-content">Advertisement</div></div><div id="mixed" style="min-height:100px"><div class="ad__slot--mid-content">Advertisement</div><a href="/signin">Sign in</a></div><div id="hero" class="ad should-hold-space" style="min-height:90px"><div class="ad__slot--hero"></div></div>'});
+  assert.equal(p.hidden("reserved"),true); assert.equal(p.hidden("mixed"),false); assert.equal(p.hidden("hero"),false);
+  const parent=p.doc.getElementById("reserved"), story=p.doc.createElement("h2"); story.textContent="New recipe"; parent.append(story);
+  mutate(p,parent,"childList",{addedNodes:[story]}); assert.equal(p.hidden("reserved"),false);
+  story.remove(); mutate(p,parent,"childList",{removedNodes:[story]}); assert.equal(p.hidden("reserved"),true);
+  const anchor=p.doc.getElementById("ad"); anchor.className="ordinary"; mutate(p,anchor,"attributes",{attributeName:"class"}); assert.equal(p.hidden("reserved"),false);
+  await p.send({type:"generic",on:false}); p.t.flush(); assert.equal(p.hidden("reserved"),false);
+});
+
+test("Bon Appetit retains the measured header-dependent outer spacing", async () => {
+  const p=await page({host:"www.bonappetit.com",markup:'<div id="outer" style="min-height:100px"><div id="slot" class="AdsSpacer-Fixture">Advertisement</div></div>'});
+  assert.equal(p.hidden("slot"),true);assert.equal(p.hidden("outer"),false);
 });
 
 test("imported selectors cannot hide links in navigation/header or named account, search and purchase controls", async () => {

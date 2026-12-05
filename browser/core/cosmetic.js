@@ -67,11 +67,14 @@
     ["msn.com", "#displayAdCard"], ["msn.com", 'cs-responsive-card[id^="nativead"]'],
     ["msn.com", "div.ad-banner-wrapper"], ["msn.com", ".native-ad-container"],
     ["msn.com", ".consumption-page-banner-wrapper"],
+    ["rottentomatoes.com", "div#header_and_leaderboard"], ["rottentomatoes.com", "aside.adColumn"],
+    ["yahoo.com", ".cls-ad-top-center"],
     // Repeated measured slots remain site-specific and empty-only. A CSS
     // descendant veto cannot establish that an arbitrary wrapper is empty.
-    ["foodnetwork.com", "div.slide-ad-wrapper"], ["foodnetwork.com", "#leaderboard-wrap"],
+    ["foodnetwork.com", "div.slide-ad-wrapper"], ["foodnetwork.com", "#leaderboard-wrap"], ["foodnetwork.com", "div.rr-ad-wrapper"],
     ["tasteofhome.com", "section.tp-display-ad"], ["tasteofhome.com", ".ad-container-wrapper"],
     ["epicurious.com", 'div[class^="AdsSpacer-"]'], ["bonappetit.com", 'div[class^="AdsSpacer-"]'],
+    ["epicurious.com", "div.ad__slot--mid-content"],
     ["epicurious.com", "div.ad.ad--hero.should-hold-space"], ["bonappetit.com", "div.ad.ad--hero.should-hold-space"],
     ["epicurious.com", "div.ad.ad--mid-content.should-hold-space"],
     ["bonappetit.com", "div.ad-stickymidcontent"], ["buzzfeed.com", "div.js-ad-placement.ad-inline"],
@@ -82,21 +85,24 @@
   const MSN_PAID_TILE = ".me-stripe-tile-content:has(.me-stripe-title-subtitle:has-text(/^ad$/i))";
   const MSN_PAID_RIVER = "h2.heading.c4:has-text(/^Sponsored Content$/):has(+ views-native-ad.fetched):upward(1)";
   const REVIEWED_SHADOW = Object.freeze([
-    ["cs-responsive-feed-layout", "#displayAdCard", false],
-    ["cs-responsive-feed-layout", 'cs-responsive-card[id^="nativead"]', false],
-    ["cs-responsive-infopane", 'cs-responsive-card[id^="nativead"]', false],
-    ["entry-point", "div.ad-banner-wrapper", false],
+    ["cs-responsive-feed-layout", "#displayAdCard", false, "native-card"],
+    ["cs-responsive-feed-layout", 'cs-responsive-card[id^="nativead"]', false, "native-card"],
+    ["cs-feed-layout", 'cs-responsive-card[id^="nativead"]', false, "native-card"],
+    ["cs-responsive-infopane", 'cs-responsive-card[id^="nativead"]', false, "native-card"],
+    ["entry-point", "div.ad-banner-wrapper", false, "msn-banner"],
+    ["document", ".consumption-page-banner-wrapper", false, "msn-banner"],
     ["views-native-ad", ".native-ad-container", false],
     ["me-stripe-tile", MSN_PAID_TILE, true],
     ["above-river-block", MSN_PAID_RIVER, true, "river"],
   ]);
   const reviewedSiteRules = () => [...REVIEWED_SITE_SLOTS.map(([host, selector]) => `${host}##${selector}`), `msn.com#?#${MSN_PAID_TILE}`, `msn.com#?#${MSN_PAID_RIVER}`].join("\n");
   const reviewedSlot = (host, selector) => REVIEWED_SITE_SLOTS.some(([scope, s]) => s === selector && matchesScope(host, scope));
-  const isShadowSite = host => matchesScope(host, "msn.com");
+  const isShadowSite = host => matchesScope(host, "msn.com") || matchesScope(host, "rottentomatoes.com");
   function shadowRule(host, shadowHostTag, selector) {
-    if (!isShadowSite(host)) return null;
+    if (matchesScope(host, "rottentomatoes.com")) return shadowHostTag === "document" && reviewedSlot(host, selector) ? {paid: false, structure: "rt-slot"} : null;
+    if (!matchesScope(host, "msn.com")) return null;
     const entry = REVIEWED_SHADOW.find(([tag, s]) => tag === shadowHostTag && s === selector);
-    return entry ? {paid: entry[2], collapseHost: entry[2], ...(entry[3] ? {structure: entry[3], shadowOnly: true} : {})} : null;
+    return entry ? {paid: entry[2], collapseHost: entry[2], ...(entry[3] ? {structure: entry[3]} : {}), ...(entry[3] === "river" ? {shadowOnly: true} : {})} : null;
   }
 
   // Only a real URL hostname, or a GPT-owned id on a not-yet-loaded frame, can
