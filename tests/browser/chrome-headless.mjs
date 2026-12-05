@@ -55,7 +55,7 @@ const cosmeticFixtureSource = {...FILTER_LISTS.find(spec => spec.id === "easylis
 const built = build({out: path.join(work, "dist"), lists, filters: {"adguard-clickthroughs": {text: "click.mail.test\n", source: bounceFixtureSource},
   easylist: {text: cosmeticText, source: cosmeticFixtureSource}}, learned: loadLearnedFeeds(path.join(here, "fixtures/learned"))});
 const ext = path.join(work, "dist", "chrome");
-console.log(`built in ${Date.now() - t0} ms: ${Object.entries(built.lists).map(([k, v]) => `${k} ${v.domains}`).join(", ")}`);
+console.log(`built ${built.build} in ${Date.now() - t0} ms: ${Object.entries(built.lists).map(([k, v]) => `${k} ${v.domains}`).join(", ")}`);
 
 // ---- fixture server ------------------------------------------------------------------
 const hits = [];
@@ -271,6 +271,12 @@ try {
   check("service worker started", Boolean(sw));
   check("service worker script initialised", await waitFor(async () => (await swEval("typeof __EGBackground")) === "object", 30000));
   await swEval("__EGBackground.ready.then(() => true)");
+  const commissioning = await swEval("__EGBackground.protection.ready");
+  const commissioningRules = await swEval("chrome.declarativeNetRequest.getEnabledRulesets()");
+  const commissioningBadge = await swEval("chrome.action.getBadgeText({})");
+  check("Mac protection never reported: emergency off, normal badge", commissioning.state === "UNKNOWN" &&
+    commissioning.witnessSeenAt === undefined && commissioning.emergency === false && commissioning.badgeRed === false &&
+    !commissioningRules.includes("emergency") && commissioningBadge !== "!");
   // Browser-side transport fixture. The actual native process/store is exercised by test_learning_host.py.
   // The HTTP impostor below identifies as Egress Guard throughout; it must receive zero learning posts.
   await swEval(`(() => {
@@ -850,6 +856,13 @@ try {
     await click(pop, "#mac-protection-continue");
     await until(pop, "document.getElementById('mac-protection-continue').hidden", "degraded continuation acknowledged");
     check("Mac protection: Continue degraded leaves the targeted fallback on", (await swEval("chrome.declarativeNetRequest.getEnabledRulesets()")).includes("emergency"));
+    await swEval("__nativeAvailable = false");
+    const missing = await setProtection("UNKNOWN", 122000);
+    check("Mac protection after valid reading: missing witness keeps emergency and red badge",
+      missing.state === "UNKNOWN" && Number.isFinite(missing.witnessSeenAt) && missing.emergency === true &&
+      missing.badgeRed === true && (await swEval("chrome.declarativeNetRequest.getEnabledRulesets()")).includes("emergency") &&
+      (await swEval("chrome.action.getBadgeText({})")) === "!");
+    await swEval("__nativeAvailable = true");
     const recovered = await setProtection("FULL", 0);
     await swEval("Date.now = __nativeRealNow");
     await until(pop, "document.getElementById('mac-protection').hidden", "Mac protection restored");
