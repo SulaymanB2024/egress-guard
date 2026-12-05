@@ -68,13 +68,23 @@ body { background: var(--paper); }
 .mark-tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .mark-tile[data-kind="letters"], .mark-tile[data-kind="own"] { background: var(--sunken); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 8%, transparent); }
 
-.reach { position: relative; width: 240px; height: 240px; margin-top: var(--s2); }
+.reach-wrap { width: 240px; margin: var(--s2) 0 0;
+  --reach-open: color-mix(in srgb, var(--ink) 62%, transparent); --reach-cut: color-mix(in srgb, var(--ink) 38%, transparent); }
+.reach { position: relative; width: 240px; height: 240px; }
+.reach-key { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s1) var(--s4); margin-top: var(--s3);
+  color: var(--muted); font-size: var(--t-caption); line-height: var(--lh-caption); }
+.reach-key span { display: inline-flex; align-items: center; gap: var(--s2); }
+.reach-key span[hidden] { display: none; }
+.reach-key span::before { content: ""; flex: none; width: 24px; height: 12px; }
+.reach-key [data-k="open"]::before { background: repeating-linear-gradient(90deg, var(--reach-open) 0 4px, transparent 4px 8px) left center / 24px 2px no-repeat; }
+.reach-key [data-k="cut"]::before { background: linear-gradient(var(--protected), var(--protected)) right center / 3px 12px no-repeat,
+  linear-gradient(var(--reach-cut), var(--reach-cut)) left center / 18px 2px no-repeat; }
 .reach-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .reach-ring { fill: var(--protected-tint); stroke: var(--protected); stroke-width: 1.5; }
-.reach-lines line { stroke-width: 1.5; stroke-linecap: round; }
-.reach-lines line.open { stroke: var(--muted); stroke-dasharray: 3 4; }
-.reach-lines line.cut { stroke: color-mix(in srgb, var(--ink) 25%, transparent); }
-.reach-lines line.stop { stroke: var(--protected); stroke-width: 2.5; }
+.reach-lines line { stroke-width: 2; stroke-linecap: round; }
+.reach-lines line.open { stroke: var(--reach-open); stroke-dasharray: 4 4; }
+.reach-lines line.cut { stroke: var(--reach-cut); }
+.reach-lines line.stop { stroke: var(--protected); stroke-width: 3; }
 .reach-you { position: absolute; left: 100px; top: 100px; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
   background: var(--raised); color: var(--ink); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 14%, transparent); font-size: var(--t-caption); font-weight: var(--w-strong); }
 .reach-mark { position: absolute; left: 104px; top: 104px; transform: rotate(var(--a)) translate(96px) rotate(calc(-1 * var(--a))); }
@@ -85,7 +95,7 @@ body { background: var(--paper); }
 .learning { margin-top: var(--s1); }
 .flow { display: flex; gap: var(--s1); margin-top: var(--s4); }
 .step { flex: var(--share) 1 0; min-width: 88px; display: flex; flex-direction: column; gap: 2px; }
-.step::before { content: ""; display: block; height: 8px; margin-bottom: var(--s2); border-radius: 4px; background: var(--sunken); }
+.step::before { content: ""; display: block; height: 8px; margin-bottom: var(--s2); border-radius: 4px; background: color-mix(in srgb, var(--ink) 22%, transparent); }
 .step[data-step="stripped"]::before { background: color-mix(in srgb, var(--protected) 45%, var(--raised)); }
 .step[data-step="blocked"]::before { background: var(--protected); }
 .step .n { font-size: var(--t-headline); line-height: var(--lh-headline); font-weight: var(--w-strong); letter-spacing: -.02em; }
@@ -98,7 +108,7 @@ body { background: var(--paper); }
 .lab-bars li { display: grid; grid-template-columns: 128px minmax(0, 1fr) 24px; align-items: center; gap: var(--s3); }
 .lab-bars .label { color: var(--muted); font-size: var(--t-caption); line-height: var(--lh-caption); }
 .lab-bars .track { height: 12px; }
-.lab-bars i { display: block; width: var(--w); height: 100%; border-radius: 6px; background: var(--sunken); }
+.lab-bars i { display: block; width: var(--w); height: 100%; border-radius: 6px; background: color-mix(in srgb, var(--ink) 30%, transparent); }
 .lab-bars [data-bar="guard"] i { background: var(--protected); }
 .lab-bars [data-bar="guard"] .label, .lab-bars [data-bar="guard"] .n { color: var(--ink); font-weight: var(--w-strong); }
 .lab-bars .n { text-align: right; }
@@ -137,7 +147,7 @@ body { background: var(--paper); }
   .cleanup .facts { grid-template-columns: 1fr; }
   .following { grid-template-columns: 1fr; gap: var(--s2); }
   .following-text { display: contents; }
-  .following .reach { order: 3; justify-self: center; margin: var(--s3) 0; }
+  .following .reach-wrap { order: 3; justify-self: center; margin: var(--s3) 0; }
   .following .parties { order: 4; margin-top: 0; }
   .lab-bars li { grid-template-columns: 112px minmax(0, 1fr) 24px; }
 }

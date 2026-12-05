@@ -90,8 +90,11 @@
     page.append(el("i"), el("i"), el("i"));
     const ring = el("span", "orbit-ring");
     fig.append(ring, page);
-    const shown = listed.length > RING ? listed.slice(0, RING - 1) : listed.slice(0, RING);
-    const slots = shown.length + (listed.length > RING ? 1 : 0);
+    // Only marks that still read at ring size go round the page; "+N" stands for everyone else.
+    const marks = root.EGMarks, legible = listed.filter((c) => marks && marks.small(c.name));
+    const shown = legible.length >= listed.length ? legible.slice(0, listed.length > RING ? RING - 1 : RING) : legible.slice(0, RING - 1);
+    const rest = listed.length - shown.length;
+    const slots = shown.length + (rest ? 1 : 0);
     const step = 360 / Math.max(slots, 1);
     const start = slots === 1 ? -45 : -90;
     shown.forEach((c, i) => {
@@ -100,8 +103,8 @@
       m.style.setProperty("--a", `${start + i * step}deg`);
       fig.append(m);
     });
-    if (listed.length > RING) {
-      const more = el("span", "mark-tile orbit-mark more", `+${listed.length - shown.length}`);
+    if (rest) {
+      const more = el("span", "mark-tile orbit-mark more", `+${rest}`);
       more.style.setProperty("--a", `${start + shown.length * step}deg`);
       fig.append(more);
     }
