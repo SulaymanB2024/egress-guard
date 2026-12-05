@@ -2,10 +2,12 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
+const fs = require("node:fs");
 const C = require("../../browser/core/collector-learning.js");
 const D = require("../../browser/core/decorations.js");
 const T = require("../../browser/core/tiers.js");
 const L = require("../../browser/core/learner.js");
+const H = require("../../browser/core/hosts.js");
 const ID = "555bc373-e114-4551-a4c2-0dbc88c95267", ID2 = "c14d00c1-734b-4995-9ba0-c09cb4d66e87";
 const EPOCH = Date.UTC(2026, 11, 5);
 const detail = (site, extra = {}) => ({initiator: `https://${site}`, frameId: 0, documentId: "doc", method: "GET", type: "image", documentLifecycle: "active", ...extra});
@@ -120,4 +122,35 @@ test("storage-proven decorations qualify across distinct destinations with diffe
   assert.equal(rules[0].condition.domainType,"thirdParty");
   assert.ok(!rules[2].action.redirect.transform.queryTransform.removeParams.includes("ref_uid"),"other learned rules must not strip it outside its source scope");
   assert.ok(!JSON.stringify(state).includes(ID));
+});
+
+test("a native strip that wakes the worker is available for site-local repair", async () => {
+  const context = {URL};
+  vm.runInNewContext(fs.readFileSync(require.resolve("../../browser/worker/collector-learning.js"), "utf8"), context);
+  const site = "news.example", url = receiver(`/collect?visitor_id=${ID}&keep=1`);
+  const request = detail(site, {tabId: 7, url: url.href, redirectUrl: receiver("/collect?keep=1").href});
+  const route = C.routeFor(request, url, site);
+  const subject = C.siteSubject(C.subjectOf(route, "visitor_id"), site), key = T.keyOf("collector", subject);
+  let state = null, onRedirect, resolveReady;
+  const ready = new Promise((resolve) => { resolveReady = resolve; });
+  const interventions = [];
+  context.EGWorkerCollectorLearning.create({
+    chrome: {webRequest: {onBeforeRedirect: {addListener: (listener) => { onRedirect = listener; }}}},
+    api: C, learner: L, tiers: T, hosts: H, getState: () => state, ready,
+    isEnabled: () => Boolean(state), topOf: () => site,
+    fired: (decision, publisher, _tab, _party, now) => T.fire(state.tiers, decision, publisher, now),
+    intervention: (...args) => interventions.push(args),
+  });
+  onRedirect(request);
+  assert.equal(interventions.length, 0);
+  state = {collectors: C.createState(), tiers: T.createState()};
+  T.propose(state.tiers, {kind: "collector", subject, max: "T1", now: EPOCH});
+  T.fire(state.tiers, key, site, EPOCH);
+  T.tick(state.tiers, EPOCH + 8 * T.DAY);
+  resolveReady();
+  await ready;
+  assert.equal(interventions.length, 1);
+  assert.equal(T.get(state.tiers, key).hits.T1, 1);
+  assert.deepEqual(T.breakage(state.tiers, {site}).map((change) => change.key), [key]);
+  assert.equal(T.tierOn(T.get(state.tiers, key), site), "T0");
 });

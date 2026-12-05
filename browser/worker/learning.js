@@ -167,7 +167,7 @@
     }
     const collector = collectorApi && root.EGWorkerCollectorLearning && root.EGWorkerCollectorLearning.create({
       chrome: C, api: collectorApi, learner: learnerApi, tiers: tiersApi, decorations: decoApi, fp: fpApi, hosts,
-      getState: () => learning, getLearner: () => learnerState, isEnabled: learningOn, topOf: (tabId) => tabTop.get(tabId),
+      getState: () => learning, getLearner: () => learnerState, ready: learnerLoaded, isEnabled: learningOn, topOf: (tabId) => tabTop.get(tabId),
       propose, fired, save: saveLearner, sync, intervention: rememberIntervention,
     });
     function learnRecord(top, party, type, cookie, ids, url, now) {
@@ -313,7 +313,17 @@
         saveAggSoon();
       }
       if (!tiersApi || !learning) return;
-      const changes = tiersApi.breakage(learning.tiers, {site, keys, signal});
+      const now = Date.now();
+      const changes = tiersApi.breakage(learning.tiers, {site, keys, signal, now});
+      if (!keys && collectorApi && (signal === "pause" || signal === "relax")) {
+        // A site-wide repair may follow a native redirect while the worker was waking.
+        // Each collector decision has a single publisher scope; lift remaining active
+        // decisions on that publisher even if one intervention's accounting was missed.
+        const scoped = Object.entries(learning.tiers.decisions).filter(([, d]) =>
+          collectorApi.KINDS.includes(d.kind) && tiersApi.tierOn(d, site) !== "T0" &&
+          collectorApi.lookup(learning.collectors, d.subject)?.site === site).map(([key]) => key);
+        changes.push(...tiersApi.breakage(learning.tiers, {site, keys: scoped, signal, now}));
+      }
       if (!changes.length) return;
       saveLearner(true);
       const acting = changes.some((c) => c.action === "demote" ? c.from !== "T0" : c.tier !== "T0");

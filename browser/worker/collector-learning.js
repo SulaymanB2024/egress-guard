@@ -2,7 +2,7 @@
  * request headers, or profile-wide storage scan. The observer correlates only likely reporting requests. */
 (function (root) {
   "use strict";
-  function create({chrome: C, api, learner, tiers, decorations, fp, hosts, getState, getLearner, isEnabled, topOf, propose, fired, save, sync, intervention}) {
+  function create({chrome: C, api, learner, tiers, decorations, fp, hosts, getState, getLearner, ready, isEnabled, topOf, propose, fired, save, sync, intervention}) {
     const pendingBodies = new Map(), documentBudget = new Map(), recentCookies = new Map();
     const MAX_PENDING = 64, MAX_DOCUMENTS = 256, MAX_PROBES = 4, RECENT_COOKIE_MS = 5000;
     let inFlight = 0;
@@ -157,7 +157,10 @@
         intervention(top, d.tabId, url.hostname, now);
       }
     }
-    if (C.webRequest?.onBeforeRedirect) C.webRequest.onBeforeRedirect.addListener(redirect, {urls: ["http://*/*", "https://*/*"]});
+    if (C.webRequest?.onBeforeRedirect) C.webRequest.onBeforeRedirect.addListener((d) => {
+      if (getState()) redirect(d);
+      else ready.then(() => redirect(d)).catch(() => {});
+    }, {urls: ["http://*/*", "https://*/*"]});
     if (C.webRequest?.onErrorOccurred) C.webRequest.onErrorOccurred.addListener((d) => pendingBodies.delete(d.requestId), {urls: ["http://*/*", "https://*/*"], types: ["ping", "xmlhttprequest"]});
 
     // A source cookie can prove a link decoration even when it carries a different ID on each destination.

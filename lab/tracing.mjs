@@ -279,7 +279,7 @@ async function learnedCases(dir, level) {
     const checkReports = (expectQuery, expectBody) => {
       const rows = hits.filter(h => [endpoints.image,endpoints.fetch,endpoints.beacon].includes(h.path));
       assert.equal(rows.length,3, "query stripping must preserve all three requests");
-      assert.equal(rows.filter(h => h.fields.length>0).length, expectQuery, "query identity receiver count");
+      assert.equal(rows.filter(h => h.fields.length>0).length, expectQuery, `query identity receiver count (${rows.map(h => `${h.path}=${h.fields.length}`).join(", ")})`);
       assert(rows.every(h=>h.kept), "ordinary query values disappeared");
       assert(rows.some(h=>h.path===endpoints.fetch && h.method==="POST" && h.bodyPreserved), "keepalive method or body changed");
       assert.equal(hits.filter(h=>h.path===endpoints.body && h.fields.length).length,expectBody, "body identity receiver count");
