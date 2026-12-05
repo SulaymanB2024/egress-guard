@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const P = require("../../browser/core/protection-state.js");
 
-function browser({granted = true, initial = {}, starts = 1000000} = {}) {
+function browser({granted = true, initial = {}, starts = 1000000, lifetime = 70} = {}) {
   const clock = {now: starts};
   const event = () => ({addListener(fn) { this.fn = fn; }});
   const data = structuredClone(initial), calls = [], changes = [];
@@ -13,7 +13,7 @@ function browser({granted = true, initial = {}, starts = 1000000} = {}) {
       onStartup: event(), sendNativeMessage: async (host, request) => {
         calls.push({host, request});
         if (unavailable) throw new Error("No local host");
-        return {schema: 1, ok: true, state, observed_at: clock.now / 1000, expires_at: clock.now / 1000 + 70};
+        return {schema: 1, ok: true, state, observed_at: clock.now / 1000, expires_at: clock.now / 1000 + lifetime};
       }},
     permissions: {contains: async () => granted, onAdded: event(), onRemoved: event()},
     storage: {session: {get: async key => ({[key]: structuredClone(data[key])}), set: async items => Object.assign(data, structuredClone(items))}},
@@ -83,4 +83,14 @@ test("missing native permission, failed read, and expired receipt all report UNK
   for (const update of [{expires_at: 1000}, {observed_at: 1001}, {expires_at: 1121}, {state: "BAD"}]) {
     assert.equal(P.receipt({schema: 1, ok: true, state: "FULL", observed_at: 1000, expires_at: 1070, ...update}, 1000000, 0).state, "UNKNOWN");
   }
+});
+
+
+test("expiry before the next minute invalidates cached FULL without an early native poll", async () => {
+  const b = browser({lifetime: 30}), p = b.start();
+  assert.equal((await p.ready).state, "FULL");
+  b.clock.now += 30001;
+  assert.equal((await p.poll()).state, "UNKNOWN");
+  assert.equal(b.calls.length, 1);
+  assert.equal(b.enabled(), true);
 });
