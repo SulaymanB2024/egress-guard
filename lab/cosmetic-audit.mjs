@@ -110,7 +110,7 @@ function contentCheck(configs) {
 }
 export function writeTable(out, record) {
   const rows = [];
-  const fields = ["status", "ads", "placeholders", "overlays", "placement_ads", "placement_gaps", "placement_overlays", "text", "composed_text", "main_text", "nav", "search", "sign_in", "cart", "bottom", "dismissed_prompt"];
+  const fields = ["status", "ads", "placeholders", "overlays", "placement_ads", "placement_gaps", "placement_overlays", "text", "composed_text", "main_text", "nav", "search", "sign_in", "cart", "bottom", "dismissed_prompt", "final_path"];
   const safe = v => String(v ?? "").replace(/[\t\r\n]/g, " ");
   rows.push(["site", "page", "url", "control_basis", "after_artifact", "round1_comparable", "round1_status", "matched_sample", ...arms.flatMap(a => fields.map(f => `${a}_${f}`)), "content_check", "visual_review"].join("\t"));
   for (const s of record.sites) for (const type of ["home", "detail"]) {
@@ -123,7 +123,7 @@ export function writeTable(out, record) {
       if (bad) return [bad, ...Array(fields.length - 1).fill("")];
       const d = c.audit, t = metrics[i];
       const policyPending = d.settledPolicy?.observed && (!d.settledPolicy.ready || d.settledPolicy.pending);
-      return [c.visualIssue || (policyPending ? "cosmetic policy pending" : d.bottomReached ? "ok" : d.sampleComplete ? `sampled ${d.screenLimit} screens` : "scroll incomplete"), d.ad, d.placeholder, d.overlay, d.placements?.ad, d.placements?.placeholder, d.placements?.overlay, t.text, t.composedText, t.mainText, t.nav, t.search, t.signIn, t.cart, d.bottomReached ? "yes" : "no", d.consent || ""];
+      return [c.visualIssue || (policyPending ? "cosmetic policy pending" : d.bottomReached ? "ok" : d.sampleComplete ? `sampled ${d.screenLimit} screens` : "scroll incomplete"), d.ad, d.placeholder, d.overlay, d.placements?.ad, d.placements?.placeholder, d.placements?.overlay, t.text, t.composedText, t.mainText, t.nav, t.search, t.signIn, t.cart, d.bottomReached ? "yes" : "no", d.consent || "", c.finalPath || ""];
     });
     const review = arms.flatMap(a => (p.configs[a]?.reviewNotes || []).map(n => `${a}: ${n}`)).join("; ");
     rows.push([new URL(s.home.url).hostname, type, p.url || "", basis, p.configs["standard-after"] && !p.configs["standard-after"].excluded ? p.configs["standard-after"].buildId || record.builds.after?.buildId : "", p.priorComparable == null ? "" : p.priorComparable ? "yes" : "no", p.priorStatus?.join(" / ") || "", matchedSample(p.configs) ? "yes" : "no", ...data, contentCheck(p.configs), review].map(safe).join("\t"));

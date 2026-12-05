@@ -34,7 +34,7 @@ function cell(p, arm) {
   if(!usable(c)) return `<td class="unknown">${esc(c?.error||c?.refused||c?.auditError||(p.url?"Not measured":"No public detail found"))}${review}<div class="shots">${images}</div></td>`;
   const a = c.audit, v = comparison(p.configs).metrics[arms.indexOf(arm)];
   const off = a.cosmeticOff?.view, offFile = `shots/${prefix}-cosmetic-off.jpg`;
-  const dismissal = a.consent ? `<div><small>Dismissed: ${esc(a.consent)}</small></div>` : "";
+  const dismissal = (a.consent ? `<div><small>Dismissed: ${esc(a.consent)}</small></div>` : "") + (c.reviewedCanonicalRoute ? `<div><small>Reviewed canonical path ${esc(c.finalPath)}</small></div>` : "");
   const diagnostic = off ? `<div><small>Cosmetics off only: ${off.composedText ?? off.text} text · nav ${off.nav} · search ${off.search} · sign-in ${off.signIn} · cart ${off.cart}${fs.existsSync(path.join(dir,offFile))?` · <a href="${esc(offFile)}">screenshot</a>`:""}</small></div>` : "";
   return `<td><b>${a.ad} / ${a.placeholder} / ${a.overlay}</b>${a.placements?`<br><small>Placement evidence ${a.placements.ad} / ${a.placements.placeholder} / ${a.placements.overlay}</small>`:""}<br><small>${v.comparedText} text · ${v.mainText??"–"} main · nav ${v.nav??"–"} · search ${v.search??"–"} · sign-in ${v.signIn??"–"} · cart ${v.cart??"–"}</small>${qualified(c)?"":'<br><small class="unknown">'+esc(c.visualIssue||(a.sampleComplete?`Sampled ${a.screenLimit} screens` : "Scroll or selector coverage incomplete"))+'</small>'}${review}${dismissal}${diagnostic}<div class="shots">${images}</div></td>`;
 }

@@ -39,6 +39,10 @@ test('matched bounded samples require the same screen count and ready companion 
   assert.equal(matchedSample({...configs, 'standard-after':{...a, visualIssue:'Consent prompt'}}), false);
   assert.equal(matchedSample({...configs, 'standard-after':{audit:{...a.audit, settledPolicy:{observed:false}}}}), false);
   assert.equal(matchedSample({...configs, 'standard-after':{...a, sameRoute:false}}), false);
+  const canonical={...a,sameRoute:false,finalHost:'example.com',finalPath:'/canonical-recipe',queryPreserved:true,reviewedCanonicalRoute:true};
+  const redirected={chrome:canonical,'standard-before':canonical,'standard-after':canonical};
+  assert.equal(matchedSample(redirected),true);
+  assert.equal(matchedSample({...redirected,'standard-after':{...canonical,finalPath:'/another-recipe'}}),false);
   assert.equal(matchedSample({'standard-before':a, 'standard-after':a}, ['standard-before','standard-after']), true);
 });
 
