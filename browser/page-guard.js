@@ -51,7 +51,10 @@
       const r = links.unwrap(href, {from: root.location.hostname});
       if (r.url) href = r.url;
     }
-    if (!links.scannerOf(href)) href = params.clean(href).url;
+    if (!links.scannerOf(href)) {
+      href = params.cleanUnknownCrossSite(href, root.location.hostname, root.EGHosts?.siteOf);
+      href = params.clean(href).url;
+    }
     return href !== link.href ? href : null;
   }
 

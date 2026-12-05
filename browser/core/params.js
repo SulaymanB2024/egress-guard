@@ -81,6 +81,18 @@
     "midToken", "midSig", "nl", "user_id", "segment_id", "code", "state", "token", "session", "session_id", "nonce", "id_token", "access_token",
     "oauth_token", "oauth_verifier", "SAMLRequest", "SAMLResponse", "RelayState", "client_id", "redirect_uri", "q", "page", "p", "query", "search"]);
 
+  // Shared compatibility exceptions for unknown click decorations and learned decoration names.
+  const DECORATION_FUNCTIONAL = new Set(["code", "state", "nonce", "token", "id_token", "access_token", "refresh_token", "session_state", "samlresponse",
+    "samlrequest", "relaystate", "ticket", "oobcode", "apikey", "api_key", "key", "sig", "signature", "hmac", "hash", "auth", "authuser",
+    "session", "sessionid", "session_id", "sid", "csrf", "csrf_token", "xsrf", "otp", "reset", "reset_token", "verify", "verification",
+    "confirmation_token", "invite", "invitation", "redirect", "redirect_uri", "redirect_url", "return", "returnto", "return_to", "returnurl",
+    "next", "continue", "continueurl", "url", "u", "dest", "destination", "target", "q", "query", "search", "s", "id", "p", "page",
+    "v", "ver", "version", "lang", "locale", "hl", "ref", "sku", "item", "product", "variant", "cart", "order", "orderid", "payment",
+    "payment_intent", "payment_intent_client_secret", "setup_intent", "client_secret", "checkout", "invoice", "amount", "currency",
+    "t", "ts", "time", "timestamp", "date", "w", "h", "width", "height", "format", "size", "file", "path", "doc", "docid", "share",
+    "list", "index", "start", "offset", "limit", "sort", "filter", "tab", "view", "mode", "theme", "client_id", "clientid", "scope",
+    "response_type", "response_mode", "prompt", "login_hint", "domain_hint", "acr_values", "code_challenge", "code_verifier", "jwt", "expires", "policy", "key-pair-id"]);
+
   // Hosts where no parameter is ever removed: sign-in, payment, cloud consoles and advertiser / affiliate / email-platform
   // consoles, where campaign and ad ids are the page's own data and every parameter may be part of a signed flow. Each
   // also covers its subdomains. The navigation rules carry these as excludedRequestDomains; clean() checks them too.
@@ -180,6 +192,51 @@
     return url.search.slice(1).split("&").some((part) => SENSITIVE_SET.has(decodeKey(part.split("=", 1)[0]).toLowerCase()));
   }
 
+  // Unknown click-time values must be token-like, not words, dates, URLs or short counters.
+  // A short, mixed 12+ hex identifier is also a recognized shape; longer hex and UUIDs need no entropy guess.
+  function unknownToken(value) {
+    if (/^[a-f0-9]{12,}$/i.test(value) && /[0-9]/.test(value) && /[a-f]/i.test(value)) return true;
+    if (/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)) return true;
+    if (value.length <= 16 || value.length > 512 || !/^[A-Za-z0-9+/_=-]+$/.test(value)) return false;
+    // Pure alphabetic words/slugs and numeric IDs are not enough evidence.
+    if ((!/[0-9]/.test(value) && !/[A-Z]/.test(value)) || /^[0-9]+$/.test(value)) return false;
+    const counts = new Map();
+    for (const c of value) counts.set(c, (counts.get(c) || 0) + 1);
+    let entropy = 0;
+    for (const n of counts.values()) { const p = n / value.length; entropy -= p * Math.log2(p); }
+    return entropy >= 3.5;
+  }
+
+  /** Only the existing click-time cleaner calls this; do not infer a cross-site relation without valid PSL sites.
+   * Preserve the raw spelling, order and encoding of every retained query field. Signed links keep the entire query.
+   */
+  function cleanUnknownCrossSite(href, fromHost, siteOf) {
+    if (typeof siteOf !== "function") return href;
+    let url;
+    try { url = new URL(href); } catch { return href; }
+    const from = siteOf(fromHost), to = siteOf(url.hostname);
+    if (!from || !to || from === to || !/^https?:$/.test(url.protocol) || excluded(url.hostname) || preservedUrl(url) ||
+        url.search.length < 2 || url.search.length > 8192) return href;
+    const fields = url.search.slice(1).split("&");
+    if (fields.length > 64) return href;
+    const signed = /^(?:x-amz-|x-goog-|expires$|policy$|key-pair-id$|auth$)/i;
+    if (fields.some(part => signed.test(decodeKey(part.split("=", 1)[0])))) return href;
+    const known = namesFor(url.hostname);
+    const kept = fields.filter(part => {
+      const eq = part.indexOf("=");
+      if (eq < 1) return true;
+      const key = decodeKey(part.slice(0, eq)), lower = key.toLowerCase();
+      if (!/^[A-Za-z0-9_.~-]{2,64}$/.test(key) || DECORATION_FUNCTIONAL.has(lower) ||
+          KEPT.some(k => k.toLowerCase() === lower) || known.has(key) ||
+          SCOPED.some(scope => scope.params.some(k => k.toLowerCase() === lower)) ||
+          /(?:auth|session|password|csrf|xsrf|token|signature|credential|captcha|consent|opt.?out|gdpr|privacy|payment|checkout|cart|order|email|phone|login|sso|jwt|secret)/i.test(key)) return true;
+      return !unknownToken(decodeKey(part.slice(eq + 1)));
+    });
+    if (kept.length === fields.length) return href;
+    url.search = kept.length ? "?" + kept.join("&") : "";
+    return url.href;
+  }
+
   /**
    * Remove tracking parameters (and Amazon's /ref= path segment) from an http(s) address. Every other parameter keeps
    * its exact spelling, order and encoding. Returns {url, removed: [names]}; a non-http(s) or unparsable input comes
@@ -219,7 +276,7 @@
 
   const api = Object.freeze({GLOBAL, SCOPED, KEPT, PATH_RULES, AMAZON, GOOGLE, EXCLUDED_HOSTS, PRESERVE_PATH, PRESERVE_REGEX,
     AUTH_PATH, AUTH_REGEX, SENSITIVE_KEYS, SENSITIVE_QUERY_REGEX, PRESERVE_URL_REGEXES, BARE_QUERY_PART_REGEX,
-    namesFor, clean, excluded, preservedPath, preservedUrl});
+    namesFor, clean, cleanUnknownCrossSite, DECORATION_FUNCTIONAL, excluded, preservedPath, preservedUrl});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.EGParams = api;
 })(globalThis);

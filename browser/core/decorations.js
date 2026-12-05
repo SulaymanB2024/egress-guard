@@ -28,23 +28,14 @@
   const STALE_DAYS = 30, DAY = 86400000;
   const NAME = /^[A-Za-z0-9_.~!$'()*+\[\]:@-]{2,64}$/;
   // Parameters a page or a sign-in flow needs, whatever their values look like.
-  const FUNCTIONAL = new Set(["code", "state", "nonce", "token", "id_token", "access_token", "refresh_token", "session_state", "samlresponse",
-    "samlrequest", "relaystate", "ticket", "oobcode", "apikey", "api_key", "key", "sig", "signature", "hmac", "hash", "auth", "authuser",
-    "session", "sessionid", "session_id", "sid", "csrf", "csrf_token", "xsrf", "otp", "reset", "reset_token", "verify", "verification",
-    "confirmation_token", "invite", "invitation", "redirect", "redirect_uri", "redirect_url", "return", "returnto", "return_to", "returnurl",
-    "next", "continue", "continueurl", "url", "u", "dest", "destination", "target", "q", "query", "search", "s", "id", "p", "page",
-    "v", "ver", "version", "lang", "locale", "hl", "ref", "sku", "item", "product", "variant", "cart", "order", "orderid", "payment",
-    "payment_intent", "payment_intent_client_secret", "setup_intent", "client_secret", "checkout", "invoice", "amount", "currency",
-    "t", "ts", "time", "timestamp", "date", "w", "h", "width", "height", "format", "size", "file", "path", "doc", "docid", "share",
-    "list", "index", "start", "offset", "limit", "sort", "filter", "tab", "view", "mode", "theme", "client_id", "clientid", "scope",
-    "response_type", "response_mode", "prompt", "login_hint", "domain_hint", "acr_values", "code_challenge", "code_verifier", "jwt"]);
+  const FUNCTIONAL = params.DECORATION_FUNCTIONAL;
   const KEPT = new Set((params ? params.KEPT : []).map((n) => n.toLowerCase()));
   const STRIPPED = new Set((params ? [...params.GLOBAL, ...params.SCOPED.flatMap((s) => s.params)] : []).map((n) => n.toLowerCase()));
 
   function eligibleName(name) {
     if (typeof name !== "string" || !NAME.test(name)) return false;
     const lower = name.toLowerCase();
-    return !Object.prototype.hasOwnProperty.call(Object.prototype, name) && !FUNCTIONAL.has(lower) && !KEPT.has(lower) && !STRIPPED.has(lower);
+    return !Object.prototype.hasOwnProperty.call(Object.prototype, name) && !FUNCTIONAL.has(lower) && !/^(?:x-amz-|x-goog-)/i.test(lower) && !KEPT.has(lower) && !STRIPPED.has(lower);
   }
 
   function createState() { return {schema: 1, names: {}}; }
