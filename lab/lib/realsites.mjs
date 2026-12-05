@@ -385,7 +385,8 @@ const hostName = (url) => { try { return new URL(url).hostname.replace(/^www\./,
 
 /** The function a review gives for a party receiving an identifier on `siteUrl` through `samples` (request lines as
  *  byHost keeps them), or null: then it counts as a tracker. A review may be limited to some sites (`on`, host names)
- *  and to some request paths (`paths`, regular expressions): the same party's other requests are tracking. */
+ *  to some request paths (`paths`, regular expressions) and to some identifiers (`names`, as the record writes them:
+ *  "query traceid"): the same party's other requests, or other identifiers on these, are tracking. */
 export function servesOn(review, siteUrl, samples = []) {
   // A request whose only identifiers are a bot vendor's cookies is that vendor's bot or fraud check, on any host.
   const other = samples.filter((line) => !botOnly(line));
@@ -394,11 +395,12 @@ export function servesOn(review, siteUrl, samples = []) {
   if (!review || review.verdict !== "leave") return null;
   if (review.on && !review.on.includes(hostName(siteUrl))) return null;
   // A party that does more than one named thing lists the others, each with its own paths, under `also`.
-  const functions = [review, ...(review.also || [])].filter((f) => SERVES.includes(f.serves)).map((f) => ({serves: f.serves, paths: f.paths?.map((p) => new RegExp(p))}));
+  const functions = [review, ...(review.also || [])].filter((f) => SERVES.includes(f.serves)).map((f) => ({serves: f.serves, paths: f.paths?.map((p) => new RegExp(p)), names: f.names}));
+  const named = (line) => (/\[(.*)\]$/.exec(line)?.[1] || "").split(", ");
   if (!functions.length) return null;
   const used = new Set();
   for (const line of samples) {
-    const f = functions.find((x) => !x.paths || x.paths.some((re) => re.test(line.split(" ")[1] || "")));
+    const f = functions.find((x) => (!x.paths || x.paths.some((re) => re.test(line.split(" ")[1] || ""))) && (!x.names || named(line).every((n) => x.names.includes(n))));
     if (!f) return null;
     used.add(f.serves);
   }
@@ -511,5 +513,5 @@ export function realSummary(record, {base = "chrome", product = "standard", top 
 
 /** The review of identifier-receiving parties (lab/data/real-sites-id-hosts.json) as {party: review}. */
 export function loadReviews(file = new URL("../data/real-sites-id-hosts.json", import.meta.url)) {
-  try { return Object.fromEntries((JSON.parse(fs.readFileSync(file, "utf8")).parties || []).map(({party, verdict, reason, serves, on, paths, also}) => [party, {verdict, reason, serves, on, paths, also}])); } catch { return {}; }
+  try { return Object.fromEntries((JSON.parse(fs.readFileSync(file, "utf8")).parties || []).map(({party, verdict, reason, serves, on, paths, names, also}) => [party, {verdict, reason, serves, on, paths, names, also}])); } catch { return {}; }
 }

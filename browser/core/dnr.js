@@ -154,6 +154,10 @@
     {domains: ["youtube.com", "youtube-nocookie.com"], names: ["si"], path: "/embed*", types: ["sub_frame"]},
     {domains: ["open.spotify.com"], names: ["si"], path: "/embed*", types: ["sub_frame"]},
     {domains: ["amagi.tv"], names: ["ads.did", "ads.rdid", "did", "rdid"], path: "", types: ["xmlhttprequest"]},
+    // Fox's live streams carry the same per-browser id twice, once for the ad server
+    {domains: ["foxvideo-fts.akamaized.net"], names: ["device_id", "vcid2"], path: "", types: ["xmlhttprequest"]},
+    // A radio player embedded elsewhere names the listener's install in every lookup. TuneIn itself is not touched.
+    {domains: ["tunein.com"], names: ["serial"], path: "", types: ["xmlhttprequest"], elsewhere: ["tunein.com"]},
     // Product descriptions a shop fetches from Syndigo carry the shopper's id and visit id; the content comes without
     {domains: ["content.syndigo.com"], names: ["u", "visitid"], path: "", types: ["xmlhttprequest"]},
     // An audio narration player's frame address carries the listener's token

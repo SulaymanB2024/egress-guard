@@ -30,7 +30,7 @@ const RULES = [
   // What a related-content or recommendation request says about the page it is on.
   ["page text", /^(?:page_?description|search)$/, (v) => words(v)],
   // A comment service's thread: the id of the article, which everyone reading it sends (OpenWeb, Viafoura, Disqus).
-  ["comment thread", /^conversation_ids?$/, (v) => /^sp_[A-Za-z0-9]{8}_[\w\-:.]+$/.test(v)],
+  ["comment thread", /^conversation_ids?$/, (v) => /^sp_[A-Za-z0-9]{8}_[\w\-:.$]+$/.test(v)],
   ["comment thread", /^container_id$/, (v, {path}) => /\/livecomments\//.test(path || "")],
   ["comment thread", /^(?:t_i|thread:ident)$/, (v, {path}) => /^\/(?:api\/3\.0\/threads\/|embed\/comments\/)/.test(path || "")],
   // Which videos a page asks YouTube's data service about.
@@ -63,7 +63,7 @@ const RULES = [
   // What a stitched-in-ad video stream says about itself: the publisher's accounts and profiles, the browser, and the
   // viewer's address, which the server sees anyway.
   ["account id", /^(?:_fw_)?nielsen_app_id$/, (v) => /^P[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}$/i.test(v)],
-  ["account id", /^prof$/, (v) => /^\d+:[A-Za-z]\w*$/.test(v)],
+  ["account id", /^prof(?:ile)?$/, (v) => /^\d+:[A-Za-z]\w*$/.test(v)],
   ["feature list", /^flag$/, (v) => /^(?:[+\-][a-z]{2,10})+[+\-]?$/i.test(v)],
   ["browser name", /^_fw_h_user_agent$/, (v) => /^mozilla(?:\/|%2f)/i.test(v)],
   ["viewer address", /^vip$/, (v) => /^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7})$/i.test(v)],
@@ -75,6 +75,11 @@ const RULES = [
   ["image size", /^(?:im|imwidth|crop|resize|rect|fit)$/, (v) => /[x*:,()=]/i.test(v) && TRANSFORM.test(v.replace(/\s+/g, ""))],
   ["feature list", /^features?$/, (v) => FEATURES.test(v)],
   ["browser name", /^brand$/, (v) => /^(?:google chrome|chromium)$|not.{0,3}a.{0,3}brand/i.test(v)],
+  // A video-ad player's publisher account.
+  ["account id", /^cid$/, (v, {host}) => /(?:^|\.)connatix\.com$/.test(host || "") && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(v)],
+  // The list of experiments a page asks about, and a TV listing's programme number.
+  ["feature list", /^experiment_?names$/, (v) => /^[A-Za-z0-9_\-]+(?:[;,][A-Za-z0-9_\-]+)+$/.test(v)],
+  ["programme id", /^program$/, (v) => /^(?:EP|SH|MV|SP)\d{10,12}$/.test(v)],
   // An id of all zeros (the companion sends one where a service insists on an id) is the same for everyone.
   ["empty id", /./, (v) => /^0{8}-0{4}-[04]0{3}-[089ab0]0{3}-0{12}$/i.test(v)],
   // What a product-review widget asks for: the shop's languages, which product, which sections and in what order. A
@@ -90,6 +95,9 @@ const RULES = [
 export function constantValue(name, value, context = {}) {
   const key = String(name || "").replace(/\[\]/g, "").split(".").at(-1).toLowerCase();
   const v = String(value ?? "").trim();
-  for (const [why, names, fits] of RULES) if (names.test(key) && fits(v, context)) return why;
+  // Some players encode a value twice; the shapes are judged on either form.
+  let once = v;
+  if (/%[0-9a-f]{2}/i.test(v)) { try { once = decodeURIComponent(v); } catch {} }
+  for (const [why, names, fits] of RULES) if (names.test(key) && (fits(v, context) || (once !== v && fits(once, context)))) return why;
   return null;
 }
