@@ -163,7 +163,8 @@
     // A source cookie can prove a link decoration even when it carries a different ID on each destination.
     // The navigating document may already be gone; only use cookies actually applicable to the sender's origin and store.
     async function navigation(d, url, to, now) {
-      if (!isEnabled() || !decorations || !d.initiator || !url.search || !C.cookies?.getAll) return;
+      if (!isEnabled() || !decorations || !d.initiator || !url.search || !C.cookies?.getAll ||
+          root.EGParams?.preservedUrl(url) || root.EGParams?.excluded(url.hostname)) return;
       const from = siteOf(d.initiator);
       if (!from || learner.related(from, to) || !learner.learnable(from) || !learner.learnable(to)) return;
       const fields = api.queryFields(url).filter(({name}) => decorations.eligibleName(name));

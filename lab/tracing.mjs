@@ -37,7 +37,7 @@ const pageScripts = (site, kind) => {
   const id = uid(), asset = receiverURL("/avatar", `?visitor_id=${id}&keep=1`);
   if (kind === "link") {
     const dest = fixture.destination, decoration = fixture.id;
-    return `<script>document.cookie='visitor_marker=${decoration}; path=/; Secure'; setTimeout(()=>location.href=${esc(`https://${dest}/landing?ref_uid=${decoration}&state=keep`)},200)</script>`;
+    return `<script>document.cookie='visitor_marker=${decoration}; path=/; Secure'; setTimeout(()=>location.href=${esc(`https://${dest}/landing?ref_uid=${decoration}&${fixture.protected?"state=keep":"keep=1"}`)},200)</script>`;
   }
   if (kind === "identity") {
     const keys = ["advertising_token", "euid", "ats_envelope"], values = keys.map(token);
@@ -78,7 +78,7 @@ const server = await startServer({certDir: path.join(scratch, "certs"), handle: 
   if (["/learn","/identity","/link","/mixed","/mixed-query"].includes(url.pathname)) return html(res, `<!doctype html><title>Local learner control</title>${pageScripts(url.hostname, url.pathname.slice(1))}`);
   const body = req.method === "POST" ? await readBody(req, 4096) : "";
   if (url.pathname === "/landing") {
-    hits.push({host: url.hostname, path: url.pathname, id: url.searchParams.has("ref_uid"), kept: url.searchParams.get("state") === "keep"});
+    hits.push({host: url.hostname, path: url.pathname, id: url.searchParams.has("ref_uid"), kept: url.searchParams.get("keep") === "1" || url.searchParams.get("state") === "keep"});
     return html(res, "<script>window.done=true</script>");
   }
   const isCollector = url.hostname === collector || [endpoints.beacon, endpoints.body, endpoints.mixed, endpoints.mixedQuery].includes(url.pathname);
@@ -232,6 +232,9 @@ async function cacheCases(dir, candidate, level = "standard") {
 async function learnedCases(dir, level) {
   return arm(dir, level, async (a) => {
     phase = "learning";
+    await a.sw(`globalThis.__reportRedirectStages=[];chrome.webRequest.onBeforeRedirect.addListener(d=>{
+      const path=new URL(d.url).pathname;if(['/a/pixel','/b/collect','/k7/e'].includes(path))__reportRedirectStages.push({path,status:d.statusLine,ip:!!d.ip,fromCache:d.fromCache});
+    },{urls:['http://*/*','https://*/*']});true`);
     const page = await a.newTab();
     const state = () => a.sw("__EGBackground.learning.state()");
     const tierRows = async kind => Object.values((await state()).tiers.decisions).filter(d => d.kind === kind);
@@ -284,14 +287,18 @@ async function learnedCases(dir, level) {
     assert((await tierRows("collector-body")).every(d=>d.tier==="T0"), "body block promoted too early");
     assert.equal((await state()).tiers.decisions["param:ref_uid"].tier,"T1");
     hits.length=0;await learnPage(publishers[0]);checkReports(0,1);
+    const queryRows=(await tierRows("collector")).filter(d=>d.subject.endsWith(`@${publishers[0]}`) && [endpoints.image,endpoints.fetch,endpoints.beacon].some(p=>d.subject.includes(p)));
+    assert(queryRows.length===3 && queryRows.every(d=>(d.hits.T1||0)>0),`native strip accounting missing: ${JSON.stringify(await a.sw("__reportRedirectStages"))}`);
     hits.length=0;await learnPage(publishers[0],"identity");
     assert.equal(hits.filter(h=>h.path===endpoints.envelope && h.fields.length).length,0,"advertising envelopes escaped T1");
     assert.equal(hits.filter(h=>h.path===endpoints.envelope&&h.kept).length,3,"envelope controls missing");
+    console.log(`PASS ${level}: T1 removes 3 report IDs and 3 advertising envelopes; methods, ordinary fields and functional controls reach`);
     // Retain the ordinary request on an unseen publisher and learn it in its own shadow period.
     hits.length=0;await learnPage(unknown);checkReports(3,1);
     for(const site of publishers)await learnPage(site);
     await a.sw("__EGBackground.learning.age(8).then(()=>__EGBackground.learning.tick())");
     hits.length=0;await learnPage(publishers[0]);checkReports(0,0);
+    console.log(`PASS ${level}: body-only report blocked after two clean shadow weeks`);
     fixture={mixed:true};hits.length=0;await learnPage(publishers[0],"mixed");assert(hits.some(h=>h.path===endpoints.mixed),"mixed-use beacon must not be blocked");
     fixture={mixed:true};hits.length=0;await learnPage(publishers[0],"mixed-query");assert(hits.some(h=>h.path===endpoints.mixedQuery&&h.fields.includes("visitor_id")),"an uncorroborated query use must veto stripping");
     fixture={destination:"landing-final.test",id:uid()};hits.length=0;await a.cdp("Page.navigate",{url:`https://${publishers[0]}/link`},page.sessionId);
@@ -302,13 +309,27 @@ async function learnedCases(dir, level) {
       assert(await waitFor(()=>a.evaluate(page.sessionId,`location.hostname===${esc(destination)}&&window.done===true`),15000));
       assert.deepEqual(hits.filter(h=>h.path==="/landing").map(h=>[h.id,h.kept]),[[true,true]],"unobserved sources and same-site links must keep their ordinary fields");
     }
+    fixture={destination:"landing-oauth.test",id:uid(),protected:true};hits.length=0;
+    await a.cdp("Page.navigate",{url:`https://${publishers[0]}/link`},page.sessionId);
+    assert(await waitFor(()=>a.evaluate(page.sessionId,"location.hostname==='landing-oauth.test'&&window.done===true"),15000));
+    assert.deepEqual(hits.filter(h=>h.path==="/landing").map(h=>[h.id,h.kept]),[[true,true]],"protected OAuth query must remain intact");
     await learnPage(publishers[0]);
     await a.stopWorker();hits.length=0;
     await a.evaluate(page.sessionId,`new Promise(resolve=>{const im=new Image();im.onload=im.onerror=resolve;im.src=${esc(receiverURL(endpoints.image))}+'?keep=1&visitor_id='+localStorage.getItem('analytics_visitor')})`);
     assert.deepEqual(hits.filter(h=>h.path===endpoints.image).map(h=>[h.fields.length,h.kept]),[[0,true]],"first native matching request after worker stops leaked");
-    // Wake and allow the learned body endpoint from the trusted popup path, then check that it can reach the receiver again.
+    // Wake and use the existing repair flow. After a recent real block, Pause lifts
+    // the implicated decisions on this site even when the user resumes.
+    hits.length=0;await learnPage(publishers[0]);checkReports(0,0);
     const bodyDecision=(await tierRows("collector-body")).find(d=>d.subject.includes(`${publishers[0]}${endpoints.body}`));
     assert(bodyDecision && bodyDecision.tier==="T2");
+    const tabId=await a.tabId(page),tabUrl=`https://${publishers[0]}/learn`;
+    const pause=await a.sw(`__EGBackground.handle(${esc({type:"pause-site",tabId,tabUrl})},${a.popup})`);
+    assert(pause.ok);
+    await waitRows("recent report block did not enter site-local repair",s=>s.tiers.decisions[`collector-body:${bodyDecision.subject}`]?.off.includes(publishers[0]));
+    hits.length=0;await learnPage(publishers[0]);checkReports(3,1);
+    const resume=await a.sw(`__EGBackground.handle(${esc({type:"resume-site",tabId,tabUrl})},${a.popup})`);assert(resume.ok);
+    hits.length=0;await learnPage(publishers[0]);checkReports(3,1);
+    // Allow continues to be an explicit, durable decision on this exact scope.
     const reply=await a.sw(`__EGBackground.handle(${esc({type:"learned-undo",kind:bodyDecision.kind,subject:bodyDecision.subject,tabUrl:`https://${publishers[0]}/learn`})},${a.popup})`);
     assert(reply.ok);hits.length=0;await learnPage(publishers[0]);assert.equal(hits.filter(h=>h.path===endpoints.body&&h.fields.length).length,1,"Allow must restore the report");
     if(shots&&level==="standard"){
