@@ -54,15 +54,27 @@ Rollback planning for any approved future install: export needed local companion
 - The new `browser/core/webrequest*.js` is **synthetic fixture only** and absent from the standard build. The dedicated `lab/managed/` opt-in derivative retains the original DNR rules and replaces one exact synthetic request-stage rule in the managed arm. Adds a pre-admitted synthetic late URI and one exact first-party JSON POST leaf (known opaque marker). HMAC-SHA-256 uses an ephemeral 32-byte lab key and domain-separated endpoint/key-path/value encoding; exact admitted string only, bounds raw input/chunks/leaf, no file reads, no lookup/network/storage/telemetry from the decision, no raw stored values, no shared runtime key. Only reason counts leave it. The browser necessarily presents transient raw bytes to the handler: this is retention minimization, not a guarantee of memory zeroization. The lab key/hash are disposable, not a production cryptographic key store. Unknown/malformed/oversized bodies receive no extra block; DNR remains responsible for existing protections. No real-site body listeners or inferred labels.
 - A synthetic wrong-leaf/wrong-value/wrong-path request and ordinary script must arrive. An unknown late script must arrive even when its response is refused. Pre-only same-decision control transfers between DNR and managed code; verify zero actual receiver requests and a synchronous decision reason, not simply a page error. Full 35-case suite uses existing canonical journey/receiver oracle (plain, DNR/managed Standard and Strict); null/timeout outcomes aren't wins. Test uses one baseline build, test-only signed ID in a networkless disposable Linux container, no Mac profiles or policy writes.
 
+The **fixture acceptance target**, not measured browser results, is:
+
+| Receiver requests with synthetic identifier | Plain | DNR | Managed fixture |
+|---|---:|---:|---:|
+| Same pre-request decision | 1 | 0 | 0 |
+| Known late route | 1 | 1 | 0 |
+| Unseen late sibling | 1 | 1 | 1 |
+| Exact admitted POST leaf | 1 | 1 | 0 |
+| Each matched ordinary/wrong-value/wrong-leaf/other-path control | 1 | 1 | 1 |
+
+On the unknown late sibling, the DNR response-stage block should still prevent script execution in both companion arms; the request nevertheless reaches the receiver. No case is credited from an expected value.
+
 ## 4. Measurement status and acceptance
 
 | Check | Evidence as of this ADR |
 |---|---|
 | Source and official policy gate | Verified upstream; Chrome 158 on owner Mac not tested |
-| Unit tests (local, no browser) | **11/11** new focused tests; Node crypto cross-check; synthetic index 31,001 decisions, no DNR quota API touched |
+| Unit tests (local, no browser) | **679/679** full browser unit suite (serial, including **11/11** new focused tests); Node crypto cross-check; synthetic index 31,001 decisions, no DNR quota API touched |
 | Native signed policy install + receiver fixtures | **Pending** isolated Linux slot/runtime; Docker/desktop stopped at authoring |
 | Exact 35 case parity, Standard & Strict | **Pending**; no native result, no card improvement credited |
-| Paired elapsed page loads | **Not qualified**: host 1m load repeatedly > 4 on 8 cores; no measured median/CI to claim; prototype narrow dispatch isn't proof of full browser interception cost |
+| Paired elapsed page loads | **Not qualified**: host 1m load repeatedly > 4 on 8 cores; no measured median/CI to claim. The measure worker confirmed its publisher-main-thread work gate does not cover synchronous extension-worker/network wait. Prototype narrow dispatch isn't proof of full browser interception cost. |
 | Proxy decisions p99 ≤1 ms | No proxy changes / no new proxy operation; not a fresh proxy benchmark or performance claim |
 
 The native test must pass controls and the exact case-by-case card, then a paired clean/tracker-heavy study must complete with 95% upper cost bound ≤ +3 ms and interval width ≤ 5 ms **on each page**, with valid host load throughout (or a qualified load-invariant gate that includes extension worker/dispatch work for synchronous requests). The fixture-only filter does not exercise a broad matcher on real cost-page routes; its timing cannot qualify a production-wide listener. Proxy changes, if any in Path A, must independently keep decision p99 ≤1 ms. See [isolated harness](../../lab/managed/README.md). If any control or cost gate is unresolved, do not merge/activate the managed runtime. Full cross-profile permission/easing/exception behavior, compatibility, worker cold/wake costs and actual known tracker endpoint admission are further work. No public/site data is gathered in this experiment.

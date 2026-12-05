@@ -59,12 +59,15 @@ export async function openArm({chrome, profile, server, variant=null}) {
     });
     async function visit(url,{until=()=>true,timeout=30000}={}) {
       inflight.clear();
+      // Do not treat a previous navigation's resolved promise or timing as
+      // the newly requested visit, including consecutive same-URL loads.
+      const previous=await browser.evaluate(page,"performance.timeOrigin").catch(()=>null);
       const nav=await browser.cdp("Page.navigate",{url},page);
       const end=Date.now()+timeout;
       let lastHref="",since=Date.now();
       while(Date.now()<end) {
-        const state=await browser.evaluate(page,"({href:location.href,ready:typeof window.__labDone==='object',complete:document.readyState==='complete'})").catch(()=>null);
-        if(state) {
+        const state=await browser.evaluate(page,"({href:location.href,origin:performance.timeOrigin,ready:typeof window.__labDone==='object',complete:document.readyState==='complete'})").catch(()=>null);
+        if(state&&state.origin!==previous) {
           if(state.href!==lastHref){lastHref=state.href;since=Date.now();}
           if(state.ready&&until(state.href)) {
             const done=await browser.evaluate(page,"Promise.race([window.__labDone,new Promise(r=>setTimeout(()=>r({timeout:true}),15000))])").catch(()=>null);

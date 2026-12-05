@@ -4,6 +4,7 @@ import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import {execFileSync} from "node:child_process";
 import {startServer,send} from "../lib/server.mjs";
 import {handleSite,handleFallback} from "../lib/site.mjs";
 import {createSuite} from "../suite/engine.mjs";
@@ -45,6 +46,10 @@ function cardComparison(a,b) {
 }
 async function main() {
   const opt=options(process.argv.slice(2));isolated();
+  const packageManifest=JSON.parse(fs.readFileSync(path.join(opt.baseline,"manifest.json"),"utf8"));
+  const browserMajor=Number((execFileSync(chrome,["--version"],{encoding:"utf8",timeout:15000}).match(/\b(\d+)\./)||[])[1]);
+  if(!Number.isInteger(browserMajor) || browserMajor<Number(String(packageManifest.minimum_chrome_version||"0").split(".")[0]))
+    throw Error("isolated Chromium is below the baseline's minimum version");
   const scratch=fs.mkdtempSync("/tmp/eg-managed-");
   const identity=testIdentity(),fixture=fixtureConfig(),extra=extraFixtures(fixture.marker),suite=createSuite(TESTS);
   if(suite.cases.length!==35)throw Error("card size changed; update exact comparator with measure owner");
