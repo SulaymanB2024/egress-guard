@@ -14,7 +14,7 @@
     try { const u = new URL(href); return !/^https?:$/.test(u.protocol) || !!(u.username || u.password) || sensitive.test(u.pathname) || /^(?:mail|webmail|banking|account|accounts|auth|login)\./i.test(u.hostname); } catch { return true; }
   }
   function marker(n) {
-    return attrs.some(k => n.hasAttribute(k)) || slot.test(`${n.getAttribute("id") || ""} ${(n.getAttribute("class") || "").slice(0, 512)}`) || n.localName === "ins" && /adsbygoogle/.test(n.getAttribute("class") || "");
+    return attrs.some(k => n.hasAttribute(k)) || slot.test(`${(n.getAttribute("id") || "").slice(0, 256)} ${(n.getAttribute("class") || "").slice(0, 512)}`) || n.localName === "ins" && /adsbygoogle/.test(n.getAttribute("class") || "");
   }
   function protection(n, {ancestor = false} = {}) {
     const t = n.localName || "", role = n.getAttribute("role") || "";
@@ -44,9 +44,11 @@
   }
   function inspect(n, {maxNodes = 72, base = n?.ownerDocument?.location?.href || ""} = {}) {
     const f = {disclosureText: false, disclosureAsset: false, slotMarker: false, adFrame: false, adClick: false, adResource: false, externalFrame: false, media: false, link: false};
-    let protectedReason = "", nodes = 0, textLength = 0, paragraphLength = 0, links = 0;
+    let protectedReason = "", nodes = 0, textLength = 0, paragraphLength = 0, links = 0, dedicatedMarker = false;
     if (!n || n.nodeType !== 1 || !n.isConnected || !n.parentElement || sensitivePage(base)) return {f, safe: false, reason: "context", nodes};
     if (!safeTag.test(n.localName)) protectedReason = "target";
+    const tree = n.getRootNode?.();
+    if (tree && tree !== n.ownerDocument) protectedReason ||= "shadow-context";
     const focus = n.ownerDocument.activeElement;
     if (focus && focus !== n.ownerDocument.body && n.contains(focus)) protectedReason ||= "focus";
     for (let p = n.parentElement, depth = 0; p && p.localName !== "body"; p = p.parentElement) {
@@ -60,6 +62,7 @@
       const t = e.localName;
       if (t === "script" || t === "style" || t === "template" || t === "noscript") continue;
       if (marker(e)) f.slotMarker = true;
+      if (attrs.some(k => e.hasAttribute(k)) || /^(?:div-gpt-ad|gpt-ad|google_ads_iframe)(?:[-_]|$)/i.test((e.getAttribute("id") || "").slice(0, 256))) dedicatedMarker = true;
       // A short leaf's exact text or a short disclosure assembled from spans;
       // count direct text once rather than repeatedly reading a subtree.
       let own = "";
@@ -86,12 +89,18 @@
       for (let i = e.children.length - 1; i >= 0; i--) walk.push(e.children[i]);
     }
     if (textLength > 1200 || paragraphLength > 320 || links > 6) protectedReason ||= "editorial-or-large";
-    return {f, safe: !protectedReason, reason: protectedReason || null, nodes, textLength: Math.min(textLength, 2000), links: Math.min(links, 20)};
+    const labelOnly = smallText(n, 100, maxNodes);
+    // A separately corroborated, truly empty ad reservation has only its
+    // exact disclosure (or an aria label) and no link/media/frame/controls.
+    // Do not confuse a "short" editorial paragraph or unloaded image with it.
+    f.emptyBox = labelOnly !== null && (!labelOnly.trim() || M.disclosure(labelOnly)) && !f.link && !f.media && !f.externalFrame && !f.adFrame;
+    const firstParty = dedicatedMarker && M.hasDisclosure(f) && f.link && f.media && links <= 3;
+    return {f, safe: !protectedReason, authorized: !protectedReason && (M.corroborated(f) || firstParty), reason: protectedReason || null, nodes, textLength: Math.min(textLength, 2000), links: Math.min(links, 20)};
   }
   // Only the live current structure can authorize a candidate, regardless of a
   // previously observed score, CSS selector, or page mutation. CSS/generated
   // labels help shadow discovery, but alone cannot pass this static guard.
-  function authorize(n) { const r = inspect(n); return r.safe && M.corroborated(r.f); }
+  function authorize(n) { return inspect(n).authorized === true; }
   const api = Object.freeze({inspect, authorize, marker, sensitivePage});
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.EGAdModelDOM = api;
 })(globalThis);

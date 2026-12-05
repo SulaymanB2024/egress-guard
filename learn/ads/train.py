@@ -82,8 +82,9 @@ def split_sites(rows):
     names = sorted({r["group"] for r in rows}, key=lambda s: hashlib.sha256(("adlearn-site-v1/" + s).encode()).digest())
     if len(names) < 5:
         raise ValueError("need at least five distinct sites for a true grouped split")
-    n = max(1, len(names) // 5)
-    return {"test": names[:n], "dev": names[n:2*n], "train": names[2*n:]}
+    n_dev = max(1, len(names) // 5)
+    n_test = min(max(3, len(names) // 5), len(names) - n_dev - 3)
+    return {"test": names[:n_test], "dev": names[n_test:n_test+n_dev], "train": names[n_test+n_dev:]}
 
 
 def vector(f):
@@ -97,8 +98,10 @@ def sigmoid(z):
 def heuristic(f):
     disclosure = any(f[k] for k in FEATURES[:3])
     supply = any(f[k] for k in ("adFrame", "adClick", "adResource"))
-    if disclosure and supply or f["slotMarker"] and (f["adFrame"] or f["adClick"]):
+    if disclosure and supply or f["slotMarker"] and (f["adFrame"] or f["adClick"]) or f["slotMarker"] and disclosure and f["emptyBox"] and not (f["link"] or f["media"] or f["externalFrame"]):
         return .99
+    if disclosure and f["slotMarker"] and f["link"] and f["media"]:
+        return .90
     if disclosure and f["peerCard"] and f["link"]:
         return .82
     if f["slotMarker"] and (f["iabSize"] or f["adResource"]):

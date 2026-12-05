@@ -99,7 +99,7 @@ async function visit(o, url, arm, ref, photoDir, sampleId) {
       const eligible=selected.filter(r=>r.guard).map(r=>r.id);
       // Candidate crops for a HUMAN review, never programmatic visual labels.
       // Bounded to the small guarded set and retained locally only.
-      for(const id of eligible.slice(0,24)){
+      for(const id of [...eligible,...selected.filter(r=>!r.guard).map(r=>r.id)].slice(0,24)){
         const b=before.rows.find(r=>r.id===id)?.b;
         if(!b||b.x<0||b.y<0||b.w<1||b.h<1)continue;
         try{const r=await cdp("Page.captureScreenshot",{format:"jpeg",quality:70,captureBeyondViewport:true,clip:{x:b.x,y:b.y,width:b.w,height:b.h,scale:1}},session); if(r.data)fs.writeFileSync(path.join(photoDir,`${snapshot}-${id}.jpg`),Buffer.from(r.data,"base64"),{mode:0o600});}catch{}
@@ -109,7 +109,7 @@ async function visit(o, url, arm, ref, photoDir, sampleId) {
       await capture("after"); restored=await run("__adLearnLab.undo()");
     }
     const day=localDay();
-    const rows=before.rows.map(r=>({...r,id:`${snapshot}:${r.id}`,localId:r.id,group:siteOf(final.hostname),host:final.hostname,kind:"public",arm,day,snapshot,page:sha(final.origin+final.pathname).slice(0,24),referenceMeasured:!before.coverage.truncated&&before.coverage.queryErrors===0,layoutVerified:outcome?.collapses?.some(c=>c.id===r.id&&c.verified)===true&&JSON.stringify(controlsBefore)===JSON.stringify(controlsAfter)&&restored?.visible===restored?.total&&restored?.total===outcome?.applied?.length,reviewImage:fs.existsSync(path.join(photoDir,`${snapshot}-${r.id}.jpg`))?`shots/${snapshot}-${r.id}.jpg`:null}));
+    const rows=before.rows.map(r=>({...r,id:`${snapshot}:${r.id}`,localId:r.id,group:siteOf(final.hostname),host:final.hostname,kind:"public",arm,day,snapshot,page:sha(final.origin+final.pathname).slice(0,24),referenceMeasured:!r.shadow&&!before.coverage.truncated&&before.coverage.queryErrors===0&&before.rows.length>0,layoutVerified:outcome?.collapses?.some(c=>c.id===r.id&&c.verified)===true&&JSON.stringify(controlsBefore)===JSON.stringify(controlsAfter)&&restored?.visible===restored?.total&&restored?.total===outcome?.applied?.length,reviewImage:fs.existsSync(path.join(photoDir,`${snapshot}-${r.id}.jpg`))?`shots/${snapshot}-${r.id}.jpg`:null}));
     return {status:"ok",http:main.status,loaded,host:final.hostname,group:siteOf(final.hostname),snapshot,day,rows,metrics:before.metrics,coverage:before.coverage,ocr,trial:o.phase==="trial"?{selected,applied:outcome.applied,rejected:outcome.rejected,collapses:outcome.collapses,after:after.metrics,afterCoverage:after.coverage,controlsBefore,controlsAfter,restored}:null};
   } catch(error){ return {status:"unavailable",reason:String(error?.message||"browser error").slice(0,160)}; }
   finally {await browser.close();await removeProfile(profile);}

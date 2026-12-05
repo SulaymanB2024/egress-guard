@@ -37,10 +37,11 @@
   // A score is a ranking; the independent semantic/structural gate is separate.
   // A lone disclosure, a size, or a third-party iframe never authorizes removal.
   function corroborated(f) {
-    return (hasDisclosure(f) && supply(f)) || (f?.slotMarker === true && Boolean(f.adFrame || f.adClick));
+    return (hasDisclosure(f) && supply(f)) || (f?.slotMarker === true && Boolean(f.adFrame || f.adClick)) ||
+      (f?.slotMarker === true && hasDisclosure(f) && f.emptyBox === true && !f.link && !f.media && !f.externalFrame);
   }
   function heuristic(f) {
-    return corroborated(f) ? 0.99 : hasDisclosure(f) && f?.peerCard && f?.link ? 0.82 : f?.slotMarker && (f.iabSize || f.adResource) ? 0.8 : supply(f) && f?.iabSize ? 0.72 : 0.1;
+    return corroborated(f) ? 0.99 : hasDisclosure(f) && f?.slotMarker && f?.link && f?.media ? 0.90 : hasDisclosure(f) && f?.peerCard && f?.link ? 0.82 : f?.slotMarker && (f.iabSize || f.adResource) ? 0.8 : supply(f) && f?.iabSize ? 0.72 : 0.1;
   }
   function validModel(m) {
     return m?.schema === 1 && m.features?.length === FEATURES.length && FEATURES.every((k, i) => m.features[i] === k) &&

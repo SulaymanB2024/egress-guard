@@ -17,7 +17,7 @@ export function installAdProbe({selectors = [], adHosts = [], failures = [], max
     return false;
   }
   function stableSelector(e) {
-    if (!/^(?:div|section|aside|li|figure|td)$/.test(e.localName)) return null;
+    if (!/^(?:div|section|aside|li|figure|td)$/.test(e.localName) || e.getRootNode() !== document) return null;
     const tag = e.localName;
     // Restrict retained identity to semantic, short public tokens rather than
     // arbitrary IDs/attributes that could contain an identifier.
@@ -73,9 +73,18 @@ export function installAdProbe({selectors = [], adHosts = [], failures = [], max
     else unsupported++;
   }
   function scan() {
-    const all = []; const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_ELEMENT);
-    for (let e = walker.currentNode; e && all.length < maxNodes; e = walker.nextNode()) all.push(e);
-    const truncated = Boolean(walker.nextNode());
+    const all = [], scopes = [document]; let truncated = false, shadowLimited = false;
+    for (let i = 0; i < scopes.length; i++) {
+      const scope = scopes[i], start = scope === document ? document.documentElement : scope;
+      const walker = document.createTreeWalker(start, NodeFilter.SHOW_ELEMENT);
+      let e = scope === document ? walker.currentNode : walker.nextNode();
+      for (; e && all.length < maxNodes; e = walker.nextNode()) {
+        all.push(e);
+        if (e.shadowRoot) { if (scopes.length < 33) scopes.push(e.shadowRoot); else shadowLimited = true; }
+      }
+      if (e) { truncated = true; break; }
+    }
+    truncated ||= shadowLimited;
     const ref = new Set(); let queryErrors = 0;
     for (let i = 0; i < complex.length; i += 64) { try { for (const e of document.querySelectorAll(complex.slice(i,i+64).join(","))) ref.add(e); } catch { queryErrors++; } }
     for (const e of all) if (simple.has(`#${e.id}`) || [...e.classList].some(c => simple.has(`.${c}`)) || onListHost(e)) ref.add(e);
@@ -116,14 +125,14 @@ export function installAdProbe({selectors = [], adHosts = [], failures = [], max
         if (n.localName === "iframe" && shown(n)) { if (blocked.has(key(n.getAttribute("src")))) failedFrame = true; else liveMedia = true; }
       }
       f.disclosureGenerated = generatedLabel; f.iabSize = iab(b); f.peerCard = peer(e); f.shortText = result.textLength <= 160;
-      f.emptyBox = !liveMedia && !f.link && result.textLength <= 27;
+      f.emptyBox = result.reason !== "budget" && !liveMedia && !f.link && result.textLength <= 27;
       const known = listMatch || M.hasDisclosure(f) || f.slotMarker && (f.adFrame || failedFrame || f.iabSize);
       const control = /^(?:nav|form|video|article|main|header|footer)$/.test(e.localName) && !listMatch && !M.hasDisclosure(f);
       let weak = null, provenance = "unknown";
       if (control) { weak = 0; provenance = "protected-control"; }
       else if (listMatch && !control) { weak = 1; provenance = "easylist-css-or-host"; }
       else if (M.hasDisclosure(f) && (M.supply(f) || (f.peerCard && f.link))) { weak = 1; provenance = "disclosure-corroborated"; }
-      const record = {id: ids.get(e) || ++sequence, f, weak, provenance, listMatch, known, guard: result.safe && M.corroborated(result.f), reason: result.reason, b,
+      const record = {id: ids.get(e) || ++sequence, f, weak, provenance, listMatch, known, guard: result.authorized === true, shadow: e.getRootNode() !== document, reason: result.reason, b,
         gap: known && f.emptyBox, visible: true, selector: stableSelector(e), smallAssets: M.hasDisclosure(f) ? [] : smallAssets, priority: pri};
       ids.set(e, record.id); targets.set(record.id, e);
       // Prevent nested duplicates. Prefer a high-evidence narrow shell with a
@@ -143,18 +152,18 @@ export function installAdProbe({selectors = [], adHosts = [], failures = [], max
       for (const r of rr) r.allMatchesObserved = count === rr.length && !truncated && candidates.length <= maxCandidates;
     }
     return {rows, metrics: {visibleAds: chosen.filter(([,r]) => !r.gap).length, gapLike: chosen.filter(([,r]) => r.gap).length,
-      gapArea: chosen.filter(([,r]) => r.gap).reduce((sum,[,r]) => sum+r.b.w*r.b.h,0), candidateCount: rows.length}, coverage: {nodes: all.length, candidates: candidates.length, truncated: truncated || candidates.length > maxCandidates, unsupported, queryErrors}};
+      gapArea: chosen.filter(([,r]) => r.gap).reduce((sum,[,r]) => sum+r.b.w*r.b.h,0), candidateCount: rows.length}, coverage: {nodes: all.length, shadowRoots: scopes.length-1, candidates: candidates.length, truncated: truncated || candidates.length > maxCandidates, unsupported, queryErrors}};
   }
   let controls = [];
   function controlSnapshot(initial = false) {
-    const target = 'nav,header,footer,main,article p,article h1,article h2,form,input,select,textarea,button,video,audio,[role="navigation"],[role="search"],[role="main"],[role="dialog"]';
+    const target = 'nav,header,footer,main,article p,article h1,article h2,main p,main h1,main h2,[role="main"] p,[role="main"] h1,[role="main"] h2,form,input,select,textarea,button,video,audio,[role="navigation"],[role="search"],[role="main"],[role="dialog"]';
     if (initial) controls = [...document.querySelectorAll(target)].slice(0, 3000).filter(shown);
     const counts = {total: controls.length, visible: controls.filter(shown).length, nav: 0, forms: 0, video: 0, articleText: 0};
     for (const e of controls) if (shown(e)) {
       if (e.matches('nav,[role="navigation"]')) counts.nav++;
       if (e.matches('form,input,select,textarea,button,[role="search"]')) counts.forms++;
       if (e.matches('video,audio')) counts.video++;
-      if (e.matches('article p,article h1,article h2')) counts.articleText += (e.innerText || "").length;
+      if (e.matches('article p,article h1,article h2,main p,main h1,main h2,[role="main"] p,[role="main"] h1,[role="main"] h2')) counts.articleText += (e.innerText || "").length;
     }
     return counts;
   }

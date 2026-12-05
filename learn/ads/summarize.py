@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 def ok(p):
-    return p and p["status"] == "ok" and p.get("loaded") is True and p.get("coverage", {}).get("truncated") is False and p.get("coverage", {}).get("queryErrors") == 0
+    return p and p["status"] == "ok" and p.get("loaded") is True and p.get("coverage", {}).get("truncated") is False and p.get("coverage", {}).get("queryErrors") == 0 and p.get("metrics", {}).get("candidateCount", 0) > 0
 
 
 def main():
@@ -33,7 +33,8 @@ def main():
             for arm, result in (("chrome", a), ("standard", b)):
                 totals[f"{arm}Reference"] += result["metrics"]["visibleAds"]
                 totals[f"{arm}Gaps"] += result["metrics"]["gapLike"]
-        print(f"{i}\t{view(a)}\t{view(b)}\t{'compared' if good else 'not comparable'}")
+        host = (a or {}).get("host") or (b or {}).get("host") or "unavailable"
+        print(f"{i} {host}\t{view(a)}\t{view(b)}\t{'compared' if good else 'not comparable'}")
     print(f"Comparable pairs {valid}/{len(pairs)}: {dict(totals)}")
     ocr = Counter()
     for p in collection["pages"]:

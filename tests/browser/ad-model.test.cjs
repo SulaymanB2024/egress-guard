@@ -30,6 +30,7 @@ test('model ranking resists malformed model data and is separate from corroborat
   for (const f of [features('disclosureText'),features('iabSize'),features('slotMarker'),features('externalFrame'),features('peerCard','media','link')]) assert.equal(M.corroborated(f),false);
   assert.equal(M.corroborated(features('disclosureText','adClick')),true);
   assert.equal(M.corroborated(features('slotMarker','adFrame')),true);
+  assert.equal(M.corroborated(features('slotMarker','disclosureText','emptyBox')),true);
 });
 
 // Minimal DOM shape, deliberately not a browser/layout substitute. Native
@@ -49,6 +50,10 @@ const ad = (...extra) => element('div',{'class':'placement-card'},element('span'
 
 test('candidate gate permits corroborated small ad shell but not ordinary cards or unknown frames', () => {
   assert.equal(D.authorize(mount(ad())),true);
+  assert.equal(D.authorize(mount(element('div',{'class':'ad-slot'},element('span',{},'Advertisement')))),true);
+  assert.equal(D.authorize(mount(element('div',{'class':'ad-slot'},element('span',{},'Advertisement'),element('div',{},'Keep this editorial text')))),false);
+  assert.equal(D.authorize(mount(element('div',{'class':'ad-slot'},element('span',{},'Advertisement'),element('img',{src:'/editorial.jpg'})))),false);
+  assert.equal(D.authorize(mount(element('div',{'data-ad-slot':'native-ad'},element('span',{},'Sponsored'),element('a',{href:'/brand'},'Paid card'),element('img',{src:'/brand.png'})))),true);
   assert.equal(D.authorize(mount(element('div',{},element('span',{},'Sponsored'),element('a',{href:'/articles/sponsor-research'},'Editorial story')))),false);
   assert.equal(D.authorize(mount(element('div',{'class':'ad-slot'},element('iframe',{src:'https://googleads.g.doubleclick.net/pagead/ads'})))),true);
   assert.equal(D.authorize(mount(ad(element('iframe',{src:'https://video.example/watch'})))),false);
