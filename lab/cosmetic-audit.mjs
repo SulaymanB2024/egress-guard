@@ -133,7 +133,7 @@ export function writeTable(out, record) {
   fs.writeFileSync(tmp, JSON.stringify(record, null, 2) + "\n", {mode: 0o600}); fs.renameSync(tmp, report);
 }
 
-async function inspectPage(browser, page, failures, ref, shotBase, discover, contentContexts, standard, checkRestore, screens) {
+export async function inspectPage(browser, page, failures, ref, shotBase, discover, contentContexts, standard, checkRestore, screens) {
   const {frameTree} = await browser.cdp("Page.getFrameTree", {}, page);
   const {executionContextId} = await browser.cdp("Page.createIsolatedWorld", {frameId: frameTree.frame.id, worldName: "egress-cosmetic-audit"}, page);
   const evalPage = async expression => {

@@ -28,7 +28,7 @@ function resourceKey(url) {
 // browser uses its normal headless identity. Only layout-relevant network
 // failures and the main document response are observed. A renderer can be
 // ready while an unrelated advertisement delays the page load event.
-export async function openAuditSession({chrome, profile, extension, level, settleMs, timeout = 60000}) {
+export async function openAuditSession({chrome, profile, extension, level, settleMs, timeout = 60000, setup = setUpCompanion}) {
   stockProfile(profile);
   const browser = stockLaunch({bin: chrome, profile, args: ["--window-size=1440,900", "--lang=en-US"], timeout});
   let active = null, reusable = true;
@@ -66,7 +66,7 @@ export async function openAuditSession({chrome, profile, extension, level, settl
   on("Runtime.executionContextsCleared", (_, session) => current(session)?.contexts.clear());
   try {
     await cdp("Browser.getVersion");
-    if (extension) await setUpCompanion(browser, extension, level, []);
+    if (extension) await setup(browser, extension, level, []);
   } catch (error) { await browser.close(); throw error; }
 
   return {close: browser.close, reusable: () => reusable && browser.child.exitCode === null && browser.child.signalCode === null, async visit(url, inspect, waitMs = settleMs) {
