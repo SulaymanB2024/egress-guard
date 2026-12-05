@@ -43,7 +43,7 @@
   function eligibleName(name) {
     if (typeof name !== "string" || !NAME.test(name)) return false;
     const lower = name.toLowerCase();
-    return !FUNCTIONAL.has(lower) && !KEPT.has(lower) && !STRIPPED.has(lower);
+    return !Object.prototype.hasOwnProperty.call(Object.prototype, name) && !FUNCTIONAL.has(lower) && !KEPT.has(lower) && !STRIPPED.has(lower);
   }
 
   function createState() { return {schema: 1, names: {}}; }

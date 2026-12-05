@@ -81,6 +81,8 @@ test("cross-site correlation creates site-scoped shadow decisions, never inherit
   assert.ok(!JSON.stringify(s).includes(ID));
   T.breakage(tiers, {site: sites[0], now: EPOCH + 8 * T.DAY, keys: [T.keyOf(decisions[0].kind, decisions[0].subject)]});
   assert.equal(compile().length, 4);
+  C.mixedField(s, route, sites[1], "visitor_id");
+  assert.equal(compile().length, 2, "ambiguous use only removes that publisher's decision");
 });
 
 test("an opaque same-origin beacon needs three separate documents, and body-only blocking waits two weeks with a mixed-use veto", () => {
@@ -101,7 +103,7 @@ test("an opaque same-origin beacon needs three separate documents, and body-only
   const compile = () => C.compile(s, T.enforced(tiers, row.kind), {firstId: 830000, priority: 1});
   assert.deepEqual(compile().map(x => x.condition.urlFilter), [`|https://${site}/k7/e|`, `|https://${site}/k7/e?`]);
   assert.ok(compile().every(x => x.action.type === "block" && x.condition.resourceTypes[0] === "ping"));
-  C.mixedBody(s, route, site);
+  C.mixedField(s, route, site);
   assert.deepEqual(compile(), []);
 });
 

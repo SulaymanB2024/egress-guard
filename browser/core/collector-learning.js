@@ -151,7 +151,7 @@
   function validEntry(subject, entry) {
     if (!entry || !KINDS.includes(entry.kind) || !entry.route || !Number.isFinite(entry.seen) || !entry.sites || Array.isArray(entry.sites)) return false;
     const {route, kind, name} = entry;
-    if (kind === "collector" && !safeField(name) || kind === "collector-body" && name !== "") return false;
+    if (kind === "collector" && !safeField(name) || kind === "collector-body" && (name !== "" || route.method !== "post")) return false;
     let url;
     try { url = new URL(route.origin + route.path); } catch { return false; }
     if (url.origin !== route.origin || url.pathname !== route.path || subjectOf(route, name) !== subject) return false;
@@ -196,10 +196,10 @@
     return ready(entry) ? Object.entries(entry.sites).filter(([, e]) => !e.mixed && e.docs.length)
       .map(([where]) => ({subject: siteSubject(subject, where), kind, site: where})) : [];
   }
-  /** A previously correlated route also carried an uncorroborated body. Its whole-body block is unsafe
-   * on that publisher. Keep the veto even if it later sends the advertising identity again. */
-  function mixedBody(state, route, site) {
-    const subject = subjectOf(route);
+  /** A previously correlated route also used this field or body for uncorroborated data on this publisher.
+   * Keep the veto even if a later observation sends the advertising identity again. */
+  function mixedField(state, route, site, name = "") {
+    const subject = subjectOf(route, name);
     const evidence = state.entries[subject]?.sites[site];
     if (!evidence || evidence.mixed) return null;
     evidence.mixed = true;
@@ -241,6 +241,6 @@
     return rules;
   }
 
-  const api = Object.freeze({KINDS, BODY_URLS, MAX_DECISIONS, safeField, safeStorageName, routeFor, queryFields, bodyFields, matchInDocument, subjectOf, siteSubject, lookup, createState, validState, observe, mixedBody, prune, compile});
+  const api = Object.freeze({KINDS, BODY_URLS, MAX_DECISIONS, safeField, safeStorageName, routeFor, queryFields, bodyFields, matchInDocument, subjectOf, siteSubject, lookup, createState, validState, observe, mixedField, prune, compile});
   if (node) module.exports = api; else root.EGCollectorLearning = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

@@ -1,0 +1,304 @@
+#!/usr/bin/env node
+// Receiver qualification of the six residual mechanisms using the actual companion's reset action and
+// observed, shadowed learning. The original 35-case fresh-profile card stays unchanged.
+// node lab/tracing.mjs --before DIR --extension DIR [--shots DIR] [--chrome PATH]
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import {fileURLToPath} from "node:url";
+import {launch, attachWorker, waitForBackground, waitFor, sleep, stockProfile, removeProfile, DEFAULT_CHROME} from "../tests/browser/cdp.mjs";
+import {startServer, html, gif, send, readBody} from "./lib/server.mjs";
+import {createSuite} from "./suite/engine.mjs";
+import {TESTS} from "./suite/tests.mjs";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const args = process.argv.slice(2), opt = (name, fallback) => args.includes(name) ? args[args.indexOf(name) + 1] : fallback;
+const before = opt("--before"), extension = opt("--extension"), shots = opt("--shots"), chrome = opt("--chrome", DEFAULT_CHROME);
+assert(before && extension, "supply the two exact unpacked Chrome directories");
+const only = opt("--only", "all");
+const scratch = path.join(root, ".cache", "tracing");
+fs.mkdirSync(scratch, {recursive: true});
+if (shots) fs.mkdirSync(shots, {recursive: true});
+const suite = createSuite(TESTS.filter((t) => ["etag", "http-cache"].includes(t.id)));
+const publishers = ["tracing-a.test", "tracing-b.test", "tracing-c.test"];
+const collector = "measurement-receiver.test";
+const unknown = "tracing-other.test", outside = "unrelated-control.test";
+const ID_COOKIE = "site_state", ID_STORE = "visitor_marker";
+const GA_ID = "1234567890.1700000000";
+const endpoints = {image: "/a/pixel", fetch: "/b/collect", beacon: "/k7/e", body: "/q4/b", mixed: "/q4/m", envelope: "/id/collect"};
+const hits = [];
+let phase = "", fixture = null;
+const token = () => crypto.randomBytes(48).toString("base64url");
+const uid = () => crypto.randomUUID();
+const receiverURL = (route, query) => `https://${collector}${route}${query || ""}`;
+const esc = (v) => JSON.stringify(v);
+const pageScripts = (site, kind) => {
+  const id = uid(), asset = receiverURL("/avatar", `?visitor_id=${id}&keep=1`);
+  if (kind === "link") {
+    const dest = fixture.destination, decoration = fixture.id;
+    return `<script>document.cookie='visitor_marker=${decoration}; path=/; Secure'; setTimeout(()=>location.href=${esc(`https://${dest}/landing?ref_uid=${decoration}&state=keep`)},200)</script>`;
+  }
+  if (kind === "identity") {
+    const keys = ["advertising_token", "euid", "ats_envelope"], values = keys.map(token);
+    return `<script>
+const keys=${esc(keys)}, values=${esc(values)};
+const store=['uid2','euid','ats'];
+for(let i=0;i<keys.length;i++)localStorage.setItem(store[i],JSON.stringify({[keys[i]]:values[i], refresh_token:'keep-session'}));
+async function reports(){ for(let i=0;i<keys.length;i++) {await new Promise(resolve=>{const im=new Image();im.onload=im.onerror=resolve;im.src=${esc(receiverURL(endpoints.envelope))}+'?keep=1&'+keys[i]+'='+encodeURIComponent(values[i]);});await new Promise(r=>setTimeout(r,130));} window.done=true; }
+reports();</script>`;
+  }
+  if (kind === "mixed") return `<script>localStorage.setItem('analytics_visitor',${esc(id)});navigator.sendBeacon(${esc(endpoints.mixed)},${esc(fixture.mixed ? JSON.stringify({event: "functional"}) : JSON.stringify({visitor_id: id}))});setTimeout(()=>window.done=true,150);</script>`;
+  return `<script>
+const id=${esc(id)}, wait=ms=>new Promise(r=>setTimeout(r,ms));
+localStorage.setItem('analytics_visitor',id);
+document.cookie='_ga=GA1.1.${GA_ID};path=/;max-age=63072000;Secure';
+async function run(){
+ await new Promise(resolve=>{const im=new Image();im.onload=im.onerror=resolve;im.src=${esc(receiverURL(endpoints.image, `?visitor_id=${id}&keep=1`))};});await wait(200);
+ await fetch(${esc(receiverURL(endpoints.fetch, `?keep=1&visitor_id=${id}`))},{method:'POST',body:'functional=keep',keepalive:true,mode:'no-cors'}).catch(()=>{});await wait(200);
+ navigator.sendBeacon('${endpoints.beacon}?d=${GA_ID}&keep=1','{}');await wait(200);
+ navigator.sendBeacon('${endpoints.body}',JSON.stringify({visitor_id:id}));await wait(200);
+ // Functional controls use the same identifier-like value but an ordinary resource, sign-in, checkout or adjacent endpoint.
+ await new Promise(resolve=>{const im=new Image();im.onload=im.onerror=resolve;im.src=${esc(asset)};});
+ await fetch('/checkout?state='+id,{method:'POST',body:'keep=1'});await fetch('/login?state='+id,{method:'POST',body:'keep=1'});
+ await fetch('/video?visitor_id='+id);await fetch('/comments?visitor_id='+id);navigator.sendBeacon('/k7/ex?d=0987654321.1700000001','{}');
+ window.done=true;
+}run();</script>`;
+};
+const server = await startServer({certDir: path.join(scratch, "certs"), handle: async (req, res, url) => {
+  if (url.pathname === "/seed") return html(res, `<script>document.cookie='${ID_COOKIE}=keep; path=/; Secure';localStorage.setItem('${ID_STORE}','keep');window.done=true;</script>`);
+  if (phase === "cache" && suite.handle(req, res, url)) return;
+  if (url.pathname === "/learn" || url.pathname === "/identity" || url.pathname === "/link" || url.pathname === "/mixed") return html(res, `<!doctype html><title>Local learner control</title>${pageScripts(url.hostname, url.pathname.slice(1))}`);
+  const body = req.method === "POST" ? await readBody(req, 4096) : "";
+  if (url.pathname === "/landing") {
+    hits.push({host: url.hostname, path: url.pathname, id: url.searchParams.has("ref_uid"), kept: url.searchParams.get("state") === "keep"});
+    return html(res, "<script>window.done=true</script>");
+  }
+  const isCollector = url.hostname === collector || [endpoints.beacon, endpoints.body, endpoints.mixed].includes(url.pathname);
+  if (isCollector || ["/avatar", "/checkout", "/login", "/video", "/comments", "/k7/ex"].includes(url.pathname)) {
+    const fields = ["visitor_id", "d", "advertising_token", "euid", "ats_envelope"].filter(name => url.searchParams.has(name) || body.includes(`"${name}"`));
+    hits.push({host: url.hostname, path: url.pathname, method: req.method, fields, kept: url.searchParams.get("keep") === "1", bodyPreserved: body === "functional=keep"});
+    if (url.pathname.endsWith("/pixel") || url.pathname === "/avatar" || url.pathname === endpoints.envelope) return gif(res);
+    return send(res, 200, "text/plain", "ok", {"access-control-allow-origin": "*"});
+  }
+  if (url.pathname === "/favicon.ico") return gif(res);
+  return html(res, "<script>window.done=true</script>");
+}});
+
+async function arm(dir, level, fn) {
+  const profile = fs.mkdtempSync(path.join(scratch, "profile-"));
+  stockProfile(profile);
+  const browser = launch({bin: chrome, profile, args: ["--no-proxy-server", `--host-resolver-rules=MAP * 127.0.0.1:${server.port}`, `--ignore-certificate-errors-spki-list=${server.spki}`], timeout: 30000});
+  const {cdp, evaluate} = browser;
+  let worker;
+  try {
+    const {id} = await cdp("Extensions.loadUnpacked", {path: dir});
+    async function sw(expression) {
+      if (!worker) {
+        worker = await attachWorker(cdp, id, {tries: 150});
+        assert(worker, "companion worker did not start");
+        await waitForBackground(browser, worker.sessionId);
+      }
+      return evaluate(worker.sessionId, expression);
+    }
+    const popup = `{id: chrome.runtime.id, url: 'chrome-extension://' + chrome.runtime.id + '/popup.html'}`;
+    if (level === "strict") assert((await sw(`__EGBackground.handle({type:'set-default-mode',mode:'strict'},${popup})`)).ok);
+    async function newTab(url = "about:blank") {
+      const {targetId} = await cdp("Target.createTarget", {url: "about:blank"});
+      const {sessionId} = await cdp("Target.attachToTarget", {targetId, flatten: true});
+      await cdp("Page.enable", {}, sessionId);
+      if (url !== "about:blank") await cdp("Page.navigate", {url}, sessionId);
+      return {targetId, sessionId};
+    }
+    async function navigate(tab, url, done = "window.done === true") {
+      await cdp("Page.navigate", {url}, tab.sessionId);
+      assert(await waitFor(async () => (await evaluate(tab.sessionId, `location.hostname === ${esc(new URL(url).hostname)} && (${done})`)), 15000), `fixture page did not finish: ${new URL(url).pathname}`);
+      await sleep(80);
+    }
+    async function tabId(tab) {
+      const url = await evaluate(tab.sessionId, "location.href");
+      assert(await waitFor(() => sw(`chrome.tabs.query({}).then(t=>t.some(x=>x.url===${esc(url)}))`), 10000));
+      return sw(`chrome.tabs.query({}).then(t=>t.find(x=>x.url===${esc(url)}).id)`);
+    }
+    async function screenshot(tab, name, width) {
+      if (!shots) return;
+      await cdp("Emulation.setDeviceMetricsOverride", {width, height: 900, deviceScaleFactor: 1, mobile: false}, tab.sessionId);
+      await sleep(150);
+      const {data} = await cdp("Page.captureScreenshot", {format: "png", captureBeyondViewport: false}, tab.sessionId);
+      fs.writeFileSync(path.join(shots, `${name}-${width}.png`), Buffer.from(data, "base64"));
+    }
+    async function stopWorker() {
+      if (worker) { await cdp("Target.detachFromTarget", {sessionId: worker.sessionId}).catch(()=>{}); worker = null; }
+      const target = (await cdp("Target.getTargets")).targetInfos.find(t => t.type === "service_worker" && t.url.includes(id));
+      assert(target);
+      await cdp("Target.closeTarget", {targetId: target.targetId});
+      assert(await waitFor(async () => !(await cdp("Target.getTargets")).targetInfos.some(t => t.type === "service_worker" && t.url.includes(id)), 10000), "worker did not stop");
+    }
+    return await fn({cdp, evaluate, sw, popup, id, newTab, navigate, tabId, screenshot, stopWorker});
+  } finally { await browser.close(); await removeProfile(profile); }
+}
+
+async function popupShot(a, target, name) {
+  if (!shots) return;
+  const id = await a.tabId(target), pop = await a.newTab(`chrome-extension://${a.id}/popup.html?tab=${id}`);
+  assert(await waitFor(() => a.evaluate(pop.sessionId, "document.getElementById('advanced-toggle') && document.readyState==='complete'"), 10000));
+  await sleep(300);
+  await a.evaluate(pop.sessionId, "document.getElementById('advanced-toggle').click();document.getElementById('tab-blocked').click();document.getElementById('tools-group').scrollIntoView({block:'start'})");
+  for (const width of [390, 1440]) await a.screenshot(pop, `${name}-tools`, width);
+  await a.cdp("Target.closeTarget", {targetId: pop.targetId});
+}
+
+async function cacheCases(dir, candidate, level = "standard") {
+  return arm(dir, level, async (a) => {
+    phase = "cache";
+    const other = await a.newTab(), resource = await a.newTab();
+    await a.navigate(other, `https://${outside}/seed`);
+    await a.navigate(resource, "https://cdn.widgetly.test/seed");
+    if (!candidate) {
+      // The API tells us the removal cause but cannot say whether a person initiated a whole-site clear.
+      // The companion itself removes known advertising cookies on ordinary visits.
+      await a.sw(`globalThis.__cookieRemovalCauses=[];chrome.cookies.onChanged.addListener(c=>{if(c.removed&&["_ga","${ID_COOKIE}"].includes(c.cookie.name))__cookieRemovalCauses.push({name:c.cookie.name,cause:c.cause})});true`);
+      for(let i=0;i<3;i++){
+        await a.evaluate(other.sessionId, `document.cookie='_ga=GA1.1.123456789${i}.1700000000;path=/;max-age=63072000;Secure'`);
+        assert(await waitFor(()=>a.sw(`__cookieRemovalCauses.filter(x=>x.name==='_ga').length>=${i+1}`),5000),"known tracking-cookie cleanup not observed");
+      }
+    }
+    const outcomes = [];
+    for (const c of suite.cases.filter(x => x.journey === "respawn")) {
+      suite.begin(c);
+      const first = suite.journey(c)[0];
+      const page = await a.newTab(), extra = await a.newTab();
+      await a.navigate(extra, "https://site-a.test/seed");
+      suite.step(0, first.site);
+      await a.navigate(page, first.visit, "Boolean(window.__labDone) && document.readyState==='complete'");
+      await a.evaluate(page.sessionId, "window.__labDone"); await sleep(250);
+      if (c.test.id === "etag" && level === "standard") await popupShot(a, page, candidate ? "after" : "before");
+      let readPage = page;
+      if (candidate) {
+        const id = await a.tabId(page);
+        const confirm = await a.newTab(`chrome-extension://${a.id}/site-reset.html?tab=${id}`);
+        assert(await waitFor(() => a.evaluate(confirm.sessionId, "!document.getElementById('scope').hidden || !document.getElementById('error').hidden"), 15000), "reset did not return a plan");
+        const error = await a.evaluate(confirm.sessionId, "document.getElementById('error').hidden ? null : document.getElementById('error').textContent");
+        assert.equal(error, null, "scope planning failed");
+        assert(await a.evaluate(confirm.sessionId, "document.getElementById('close-heading').textContent.includes('2 site tabs') && document.getElementById('cache-origins').textContent.includes('cdn.widgetly.test')"), "plan missed required tabs or resource origin");
+        if (c.test.id === "etag" && level === "standard") for (const width of [390,1440]) await a.screenshot(confirm, "reset-confirm", width);
+        await a.evaluate(confirm.sessionId, "document.getElementById('confirm').click()");
+        assert(await waitFor(() => a.evaluate(confirm.sessionId, "!document.getElementById('finished').hidden"), 20000), "reset did not finish");
+        const result = await a.evaluate(confirm.sessionId, "({error:document.getElementById('error').hidden?null:document.getElementById('error').textContent,status:document.getElementById('status').textContent})");
+        assert(result.error === null && result.status.includes("was reset"), `reset was incomplete: ${result.error || result.status}`);
+        const targets = (await a.cdp("Target.getTargets")).targetInfos;
+        assert(!targets.some(x => [page.targetId, extra.targetId].includes(x.targetId)), "reviewed site tabs must be closed");
+        for (const control of [other, resource]) assert(await a.evaluate(control.sessionId, `document.cookie.includes('${ID_COOKIE}=keep') && localStorage.getItem('${ID_STORE}')==='keep'`), "unrelated site state must survive");
+        if (c.test.id === "etag" && level === "standard") await a.screenshot(confirm, "reset-complete", 390);
+        await a.cdp("Target.closeTarget", {targetId: confirm.targetId});
+        readPage = await a.newTab();
+      } else {
+        await a.cdp("Storage.clearDataForOrigin", {origin: "https://site-a.test", storageTypes: "cookies,local_storage,indexeddb,cache_storage,service_workers"}, page.sessionId);
+      }
+      suite.step(1, first.site);
+      await a.navigate(readPage, first.visit, "Boolean(window.__labDone) && document.readyState==='complete'");
+      await a.evaluate(readPage.sessionId, "window.__labDone"); await sleep(250);
+      const outcome = suite.finish(); outcomes.push(outcome.tracked);
+      if (candidate) assert(await a.evaluate(readPage.sessionId, `!document.cookie.includes('${ID_COOKIE}=keep') && localStorage.getItem('${ID_STORE}')===null`), "publisher state survived the confirmed reset");
+      await a.cdp("Target.closeTarget", {targetId: readPage.targetId});
+      if (!candidate) await a.cdp("Target.closeTarget", {targetId: extra.targetId});
+    }
+    if (!candidate) {
+      const causes=await a.sw("__cookieRemovalCauses");
+      console.log("Cookie removal causes (synthetic profile)",JSON.stringify(causes.reduce((counts,row)=>{const key=row.name+":"+row.cause;counts[key]=(counts[key]||0)+1;return counts;},{})));
+    }
+    return outcomes;
+  });
+}
+
+async function learnedCases(dir, level) {
+  return arm(dir, level, async (a) => {
+    phase = "learning";
+    const page = await a.newTab();
+    const state = () => a.sw("__EGBackground.learning.state()");
+    const tierRows = async kind => Object.values((await state()).tiers.decisions).filter(d => d.kind === kind);
+    const waitRows = async (label, predicate) => {
+      if (!await waitFor(async () => predicate(await state()), 12000)) {
+        const s = await state();
+        console.log("Qualification state", Object.values(s.tiers.decisions).map(d=>({kind:d.kind,subject:d.subject,tier:d.tier,hits:d.hits})), Object.keys(s.collectors?.entries || {}));
+        assert.fail(label);
+      }
+    };
+    const learnPage = async (site, kind = "learn") => a.navigate(page, `https://${site}/${kind}`);
+    const checkReports = (expectQuery, expectBody) => {
+      const rows = hits.filter(h => [endpoints.image,endpoints.fetch,endpoints.beacon].includes(h.path));
+      assert.equal(rows.length,3, "query stripping must preserve all three requests");
+      assert.equal(rows.filter(h => h.fields.length>0).length, expectQuery, "query identity receiver count");
+      assert(rows.every(h=>h.kept), "ordinary query values disappeared");
+      assert(rows.some(h=>h.path===endpoints.fetch && h.method==="POST" && h.bodyPreserved), "keepalive method or body changed");
+      assert.equal(hits.filter(h=>h.path===endpoints.body && h.fields.length).length,expectBody, "body identity receiver count");
+      for (const route of ["/avatar","/login","/checkout","/video","/comments","/k7/ex"]) assert(hits.some(h=>h.path===route), `functional control missing: ${route}`);
+      assert(hits.some(h=>h.path==="/k7/ex"&&h.fields.includes("d")), "neighboring endpoint query must be preserved");
+    };
+    // A fresh profile is allowed to see its first observation. No rule is injected by the fixture.
+    hits.length=0; await learnPage(publishers[0]); checkReports(3,1);
+    for (let i=0;i<3;i++) for (const site of publishers) await learnPage(site);
+    await waitRows("query and body observations did not propose publisher-scoped decisions", s=>Object.values(s.tiers.decisions).filter(d=>d.kind==="collector").length>=9 && Object.values(s.tiers.decisions).filter(d=>d.kind==="collector-body").length>=3);
+    assert((await tierRows("collector")).every(d=>d.tier==="T0"));
+    for(let i=0;i<2;i++) for(const site of publishers) await learnPage(site,"identity");
+    await waitRows("advertising envelope evidence did not enter shadow", s=>Object.values(s.tiers.decisions).filter(d=>d.kind==="collector"&&d.subject.includes(endpoints.envelope)).length>=9);
+    for(let i=0;i<4;i++){fixture={mixed:false};await learnPage(publishers[0],"mixed");}
+    await waitRows("body-only mixed route did not enter shadow", s=>Object.values(s.tiers.decisions).some(d=>d.kind==="collector-body"&&d.subject.includes(endpoints.mixed)));
+    fixture={mixed:true};await learnPage(publishers[0],"mixed");
+    for(let i=0;i<4;i++){
+      const source=publishers[i%3], destination=["landing-one.test","landing-two.test","landing-three.test","landing-four.test"][i];
+      fixture={destination,id:uid()};
+      await a.cdp("Page.navigate",{url:`https://${source}/link`},page.sessionId);
+      assert(await waitFor(()=>a.evaluate(page.sessionId,`location.hostname===${esc(destination)}&&window.done===true`),15000));
+      await sleep(300);
+    }
+    await waitRows("storage-proven link decoration did not enter shadow",s=>Boolean(s.tiers.decisions["param:ref_uid"]));
+    assert.equal((await state()).tiers.decisions["param:ref_uid"].tier,"T0");
+    // All proposed decisions must fire while in shadow; retry on the original route if browser scheduling dropped an observation.
+    for(const site of publishers){await learnPage(site);await learnPage(site,"identity");}
+    fixture={destination:"landing-five.test",id:uid()};await a.cdp("Page.navigate",{url:`https://${publishers[0]}/link`},page.sessionId);
+    assert(await waitFor(()=>a.evaluate(page.sessionId,"location.hostname==='landing-five.test'&&window.done===true"),15000));await sleep(250);
+    await a.sw("__EGBackground.learning.age(8).then(()=>__EGBackground.learning.tick())");
+    assert((await tierRows("collector")).filter(d=>!d.subject.includes(endpoints.envelope)).every(d=>d.tier==="T1"), "query decisions did not earn T1");
+    assert((await tierRows("collector-body")).every(d=>d.tier==="T0"), "body block promoted too early");
+    assert.equal((await state()).tiers.decisions["param:ref_uid"].tier,"T1");
+    hits.length=0;await learnPage(publishers[0]);checkReports(0,1);
+    hits.length=0;await learnPage(publishers[0],"identity");
+    assert.equal(hits.filter(h=>h.path===endpoints.envelope && h.fields.length).length,0,"advertising envelopes escaped T1");
+    assert.equal(hits.filter(h=>h.path===endpoints.envelope&&h.kept).length,3,"envelope controls missing");
+    // Retain the ordinary request on an unseen publisher and learn it in its own shadow period.
+    hits.length=0;await learnPage(unknown);checkReports(3,1);
+    for(const site of publishers)await learnPage(site);
+    await a.sw("__EGBackground.learning.age(8).then(()=>__EGBackground.learning.tick())");
+    hits.length=0;await learnPage(publishers[0]);checkReports(0,0);
+    fixture={mixed:true};hits.length=0;await learnPage(publishers[0],"mixed");assert(hits.some(h=>h.path===endpoints.mixed),"mixed-use beacon must not be blocked");
+    fixture={destination:"landing-final.test",id:uid()};hits.length=0;await a.cdp("Page.navigate",{url:`https://${publishers[0]}/link`},page.sessionId);
+    assert(await waitFor(()=>a.evaluate(page.sessionId,"location.hostname==='landing-final.test'&&window.done===true"),15000));
+    assert.deepEqual(hits.filter(h=>h.path==="/landing").map(h=>[h.id,h.kept]),[[false,true]],"native learned link rule must strip before landing");
+    await learnPage(publishers[0]);
+    await a.stopWorker();hits.length=0;
+    await a.evaluate(page.sessionId,`new Promise(resolve=>{const im=new Image();im.onload=im.onerror=resolve;im.src=${esc(receiverURL(endpoints.image))}+'?keep=1&visitor_id='+localStorage.getItem('analytics_visitor')})`);
+    assert.deepEqual(hits.filter(h=>h.path===endpoints.image).map(h=>[h.fields.length,h.kept]),[[0,true]],"first native matching request after worker stops leaked");
+    // Wake and allow the learned body endpoint from the trusted popup path, then check that it can reach the receiver again.
+    const bodyDecision=(await tierRows("collector-body")).find(d=>d.subject.includes(`${publishers[0]}${endpoints.body}`));
+    assert(bodyDecision && bodyDecision.tier==="T2");
+    const reply=await a.sw(`__EGBackground.handle(${esc({type:"learned-undo",kind:bodyDecision.kind,subject:bodyDecision.subject,tabUrl:`https://${publishers[0]}/learn`})},${a.popup})`);
+    assert(reply.ok);hits.length=0;await learnPage(publishers[0]);assert.equal(hits.filter(h=>h.path===endpoints.body&&h.fields.length).length,1,"Allow must restore the report");
+    if(shots&&level==="standard"){
+      const id=await a.tabId(page), pop=await a.newTab(`chrome-extension://${a.id}/popup.html?tab=${id}`);
+      assert(await waitFor(()=>a.evaluate(pop.sessionId,"document.readyState==='complete'"),10000));await sleep(300);
+      await a.evaluate(pop.sessionId,"document.getElementById('advanced-toggle').click();document.getElementById('tab-learning').click();document.getElementById('learned').scrollIntoView({block:'start'})");
+      for(const width of [390,1440])await a.screenshot(pop,"learned-report",width);
+    }
+    console.log(`PASS ${level}: 3 query reporting receivers + unknown decoration + body-only report + 3 identity fields, native first match after worker stop, functional controls and Allow`);
+  });
+}
+
+try {
+  if(only==="all"||only==="cache") {
+    const a=await cacheCases(before,false),b=await cacheCases(extension,true);
+    assert.deepEqual(a,[true,true],"cookie-only baseline must reproduce both cache respawns");assert.deepEqual(b,[false,false],"confirmed reset must close both respawns");
+    console.log("PASS explicit site reset: 2/2 cookie-only respawns → 0/2; both unrelated cookie/storage controls retained");
+  }
+  if(only==="all"||only==="learning") for(const level of ["standard","strict"])await learnedCases(extension,level);
+} finally {await server.close();}
