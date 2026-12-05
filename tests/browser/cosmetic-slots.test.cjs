@@ -141,6 +141,11 @@ test("a reviewed empty slot can collapse its exclusive reserved-height ancestor"
   await p.send({type:"generic",on:false}); p.t.flush(); assert.equal(p.hidden("reserved"),false);
 });
 
+test("Bon Appetit retains the measured header-dependent outer spacing", async () => {
+  const p=await page({host:"www.bonappetit.com",markup:'<div id="outer" style="min-height:100px"><div id="slot" class="AdsSpacer-Fixture">Advertisement</div></div>'});
+  assert.equal(p.hidden("slot"),true);assert.equal(p.hidden("outer"),false);
+});
+
 test("imported selectors cannot hide links in navigation/header or named account, search and purchase controls", async () => {
   const data = compileCosmetics(["##.ambiguous", "nbcnews.com##.ambiguous"]);
   const p = await page({host: "www.nbcnews.com", data, markup: '<header><div class="ambiguous" id="header-links"><a href="/section">News</a></div></header><div role="navigation"><span class="ambiguous" id="nav-links">Sports</span></div><div class="ambiguous" id="login"><a href="/account/signin">Continue</a></div><div class="ambiguous" id="cart"><a role="button" aria-label="Add to cart">Buy</a></div><div class="ambiguous" id="search"><a href="/search?q=">Find</a></div><div class="ambiguous" id="ad">Paid placement</div>'});

@@ -274,3 +274,11 @@ test("the exact sponsored river wrapper collapses only with its verified single 
   const selector = C.reviewedSiteRules().split("\n").find(s => s.includes("h2.heading.c4")).replace("#?#", "#@?#");
   const q = await fixture({data: data(selector)}), exempt = river(q.doc); add(q, exempt.host); assert.equal(hidden(exempt.host), false);
 });
+
+test("the exclusive paid river's reserved parent collapses and restores before editorial siblings", async () => {
+  const p=await fixture(), d=p.doc, paid=river(d), outer=el(d,"div");
+  outer.style.setProperty("min-height","373px"); outer.append(paid.host); add(p,outer);
+  assert.equal(hidden(outer),true); assert.equal(hidden(paid.host),false);
+  const story=el(d,"h2",{text:"More stories"});outer.append(story);mutation(p,outer,"childList",{addedNodes:[story]});
+  assert.equal(hidden(outer),false);assert.equal(hidden(paid.host),true);assert.equal(hidden(story),false);
+});

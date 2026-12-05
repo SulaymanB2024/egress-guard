@@ -336,7 +336,7 @@
     if (!(reviewed || generic.slotMarker(anchor)) || revealed.has(anchor)) return false;
     let target = adOnlyShell(anchor, anchor, reviewed) && safe(anchor, true, true, reviewed) && shellAppearance(anchor).clear ? anchor : null;
     // Only known or reviewed ad-only shells may promote to reserved ancestors.
-    if (!rule || reviewed) for (let p = anchor.parentElement, i = 0; p && i < MAX_SLOT_ANCESTORS; p = p.parentElement, i++) {
+    if (!rule || reviewed && !generic.matchesScope(root.location?.hostname || site, "bonappetit.com")) for (let p = anchor.parentElement, i = 0; p && i < MAX_SLOT_ANCESTORS; p = p.parentElement, i++) {
       if (!adOnlyShell(p, anchor, reviewed) || !safe(p, true, true, reviewed) || revealed.has(p)) break;
       const appearance = shellAppearance(p, true);
       if (!appearance.clear) break;
@@ -661,7 +661,16 @@
       const units = wrapper && wrapper.matches(inner.localName === "aside" ? "div.adColumn__content" : "#top_leaderboard_wrapper.leaderboard_wrapper") && shadowBranches(wrapper);
       return units?.length && units.every(c => c.localName === "ad-unit" && openRoot(c)) ? accept(inner, true, true) : null;
     }
-    if (info.structure === "river") return soleRiverBranch(scope, inner) ? accept(scope.host, false) : null;
+    if (info.structure === "river") {
+      if (!soleRiverBranch(scope, inner)) return null;
+      const host = scope.host, parent = host.parentElement;
+      const branches = parent?.localName === "div" && shadowBranches(parent);
+      if (branches?.length === 1 && branches[0] === host) {
+        const outer = accept(parent, false, true);
+        if (outer) return outer;
+      }
+      return accept(host, false);
+    }
     if (info.structure === "native-card") {
       if (inner.localName !== "cs-responsive-card" || !openRoot(inner)) return null;
       return accept(inner, true, true) || (paidNativeCard(inner) ? accept(inner, false, true) : null);

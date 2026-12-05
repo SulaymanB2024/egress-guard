@@ -24,7 +24,7 @@ const html = `<!doctype html><title>MSN component fixture</title><h1 id="main">M
 // These ordinary open roots must not crowd out the measured ad roots.
 for(let i=0;i<132;i++){const e=document.createElement('div');document.getElementById('entry').before(e);e.attachShadow({mode:'open'}).innerHTML='<span>Editorial</span>';}
 const entry=document.getElementById("entry").attachShadow({mode:"open"});
-entry.innerHTML='<div id="banner" class="ad-banner-wrapper" role="banner"><div class="display-ads-container"><display-ads></display-ads></div><div class="ad-banner-placeholder shimmer"></div></div><cs-responsive-feed-layout id="feed"></cs-responsive-feed-layout><me-stripe-tile id="paid"></me-stripe-tile><me-stripe-tile id="organic"></me-stripe-tile><nav id="nav"><me-stripe-tile id="nav-tile"></me-stripe-tile></nav><views-native-ad id="native"></views-native-ad><above-river-block id="river"></above-river-block><above-river-block id="river-protected"></above-river-block>';
+entry.innerHTML='<div id="banner" class="ad-banner-wrapper" role="banner"><div class="display-ads-container"><display-ads></display-ads></div><div class="ad-banner-placeholder shimmer"></div></div><cs-responsive-feed-layout id="feed"></cs-responsive-feed-layout><me-stripe-tile id="paid"></me-stripe-tile><me-stripe-tile id="organic"></me-stripe-tile><nav id="nav"><me-stripe-tile id="nav-tile"></me-stripe-tile></nav><views-native-ad id="native"></views-native-ad><above-river-block id="river"></above-river-block><above-river-block id="river-protected"></above-river-block><div id="river-reserve" style="min-height:373px"><above-river-block id="river-outer"></above-river-block></div>';
 const displayLabel = host => host.attachShadow({mode:'open'}).innerHTML='<div class="displayAdContainer"><div class="displayAdWCContainer"></div><a class="adSlugDisabled" tabindex="-1"><span>Sponsored</span></a></div>';
 displayLabel(entry.getElementById('banner').querySelector('display-ads'));
 displayLabel(document.getElementById('article-banner').querySelector('display-ads'));
@@ -44,7 +44,7 @@ for(const id of ["paid","organic","nav-tile"]) {
  entry.getElementById(id).attachShadow({mode:"open"}).innerHTML='<div class="me-stripe-tile-content"><a href="/story"><span class="me-stripe-title-subtitle">'+label+'</span>Link</a></div>';
 }
 entry.getElementById("native").attachShadow({mode:"open"}).innerHTML='<div class="native-ad-container" id="native-slot">Advertisement</div>';
-for(const id of ['river','river-protected']) {
+for(const id of ['river','river-protected','river-outer']) {
  const r=entry.getElementById(id).attachShadow({mode:'open'});
  r.innerHTML='<div><h2 class="heading c4">Sponsored Content</h2><views-native-ad class="fetched"></views-native-ad>'+(id==='river-protected'?'<form><button>Account</button></form>':'')+'</div>';
  const view=r.querySelector('views-native-ad').attachShadow({mode:'open'});
@@ -70,12 +70,14 @@ try {
   const state=()=>browser.evaluate(page,`(()=>{const e=document.getElementById("entry")?.shadowRoot;if(!e)return null;const f=e.getElementById("feed").shadowRoot;
     const show=n=>!!n&&getComputedStyle(n).display!=="none";
     const tile=id=>{const t=e.getElementById(id);return show(t)&&show(t.shadowRoot.querySelector(".me-stripe-tile-content"));};
-    return {banner:show(e.getElementById("banner")),articleBanner:show(document.getElementById('article-banner')),display:show(f.getElementById("displayAdCard")),native:show(f.getElementById("nativead-river-1")),nativePaid:show(f.getElementById('nativead-paid')),protected:show(f.getElementById("nativead-river-protected")),closed:show(f.getElementById("nativead-river-closed")),paid:tile("paid"),organic:tile("organic"),nav:tile("nav-tile"),slot:show(e.getElementById("native").shadowRoot.getElementById("native-slot")),river:show(e.getElementById('river')),'river-protected':show(e.getElementById('river-protected')),main:show(document.getElementById("main"))};})()`);
+    return {banner:show(e.getElementById("banner")),articleBanner:show(document.getElementById('article-banner')),display:show(f.getElementById("displayAdCard")),native:show(f.getElementById("nativead-river-1")),nativePaid:show(f.getElementById('nativead-paid')),protected:show(f.getElementById("nativead-river-protected")),closed:show(f.getElementById("nativead-river-closed")),paid:tile("paid"),organic:tile("organic"),nav:tile("nav-tile"),slot:show(e.getElementById("native").shadowRoot.getElementById("native-slot")),river:show(e.getElementById('river')),riverOuter:show(e.getElementById('river-reserve')),riverInner:show(e.getElementById('river-outer')),'river-protected':show(e.getElementById('river-protected')),main:show(document.getElementById("main"))};})()`);
   async function until(pred,label,read=state){let last;const end=Date.now()+45000;while(Date.now()<end){last=await read().catch(()=>null);if(last&&pred(last)){console.log("PASS",label);return last;}await sleep(250);}const status=context!=null?await browser.cdp("Runtime.evaluate",{contextId:context,expression:"globalThis.__EGCosmetic?.status()",returnByValue:true},page).catch(()=>null):null;throw Error(label+": "+JSON.stringify(last)+"; cosmetic policy "+JSON.stringify(status?.result?.value||"unavailable"));}
   await browser.cdp("Page.navigate",{url:"https://www.msn.com/shadow-fixture"},page);
-  const found=await until(s=>["banner","articleBanner","display","native","nativePaid","paid","slot","river"].every(k=>s[k]===false),"reviewed MSN shadow and article ad slots hidden despite discovery saturation");
+  const found=await until(s=>["banner","articleBanner","display","native","nativePaid","paid","slot","river","riverOuter"].every(k=>s[k]===false),"reviewed MSN shadow and article ad slots hidden despite discovery saturation");
   for(const k of ["protected","closed","organic","nav","main","river-protected"])assert.equal(found[k],true,k);
   console.log("PASS protected, closed shadow, editorial, navigation and main content remain");
+  await browser.evaluate(page,`(()=>{const e=document.getElementById('entry').shadowRoot.getElementById('river-reserve');const h=document.createElement('h2');h.textContent='More stories';e.append(h)})()`);
+  await until(s=>s.riverOuter&&s.riverInner===false,"exclusive river reservation restores around an editorial sibling");
   const disclosure = `document.getElementById('entry').shadowRoot.getElementById('feed').shadowRoot.getElementById('displayAdCard').querySelector('display-ads').shadowRoot.querySelector('a')`;
   await browser.evaluate(page,`${disclosure}.setAttribute('tabindex','0')`);
   await until(s=>s.display,"focusable disclosure restores the card");
