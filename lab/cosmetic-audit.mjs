@@ -296,7 +296,7 @@ async function run() {
   };
   registerBuild(opt.phase, build);
   if (afterBuild) registerBuild("after", afterBuild);
-  const accessRefusal = c => c?.excluded === true || /^(?:HTTP (?:401|402|403|404|429)|Visible bot-verification|a bot challenge)/i.test(c?.refused || c?.visualIssue || "");
+  const accessRefusal = c => c?.excluded === true || /^(?:HTTP (?:401|402|403|404|429)|Visible bot-verification|a bot challenge|net::ERR_BLOCKED_BY_ADMINISTRATOR)/i.test(c?.refused || c?.visualIssue || "");
   if (seed && opt.skipRefused) for (let i = 0; i < record.sites.length; i++) for (const type of ["home", "detail"]) {
     const previous = seed.sites[i][type].configs, p = record.sites[i][type];
     if (arms.every(arm => accessRefusal(previous[arm]))) for (const arm of arms) {

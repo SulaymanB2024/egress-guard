@@ -81,7 +81,7 @@ export async function openAuditSession({chrome, profile, extension, level, settl
       await cdp("Runtime.enable", {}, page);
       const started = Date.now();
       const nav = await cdp("Page.navigate", {url}, page);
-      while (!a.ready && !a.error && !(a.status >= 400) && Date.now() - started < timeout) await sleep(200);
+      while (!nav.errorText && !a.ready && !a.error && !(a.status >= 400) && Date.now() - started < timeout) await sleep(200);
       const loadMs = a.ready ? Date.now() - started : null;
       if (a.status >= 400) return {status: a.status, loadMs, refused: `HTTP ${a.status}`};
       if (a.error || nav.errorText || !a.status || !a.ready) return {status: a.status, loadMs, refused: a.error || nav.errorText || "Document did not become interactive"};
