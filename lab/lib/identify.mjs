@@ -48,6 +48,13 @@ const RULES = [
   ["page element id", /^divid$/, (v, {path}) => /\/placements\/[^/]+\/embed\.js$/.test(path || "") && /^[A-Za-z][\w\-]{0,80}$/.test(v)],
   // Which show an embedded podcast player is to play.
   ["podcast id", /^p$/, (v, {host, path}) => host === "playlist.megaphone.fm" && path === "/" && /^[A-Z]{3,5}\d{8,12}$/.test(v)],
+  // Which build of a web app is asking (Next.js deployments, Google's build labels).
+  ["build id", /^dpl$/, (v, {path}) => /^\/_next\//.test(path || "") && /^[\w\-.]{6,80}$/.test(v)],
+  ["build id", /^bl$/, (v) => /^boq_[\w\-]+_\d{8}\.\d+_p\d+$/.test(v)],
+  // The address of a page, with nothing after its path: what the Referer would say.
+  ["page address", /^(?:url|page_?url|referrer|redirect_url|t_u|href)$/, (v) => /^https?:\/\/[^\s?#]+$/i.test(v)],
+  // Which playlist an embedded player is to play.
+  ["video id", /^list$/, (v, {path}) => /^\/embed\//.test(path || "") && /^(?:PL|UU|FL|RD|OL)[\w\-]{10,}$/.test(v)],
   ["image size", /^(?:im|imwidth|crop|resize|rect|fit)$/, (v) => /[x*:,()=]/i.test(v) && TRANSFORM.test(v.replace(/\s+/g, ""))],
   ["feature list", /^features?$/, (v) => FEATURES.test(v)],
   ["browser name", /^brand$/, (v) => /^(?:google chrome|chromium)$|not.{0,3}a.{0,3}brand/i.test(v)],

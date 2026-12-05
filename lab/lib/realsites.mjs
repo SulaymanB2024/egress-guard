@@ -316,7 +316,7 @@ export async function loadRealSite({chrome, profile, url, extension = null, leve
         if (chosen.length >= INNER_PAGES) break;
         const name = `inner${i + 1}`, seen = await visit(name, target);
         const landed = hostOf(seen.href);
-        if (!seen.out.refused && landed && !sameOwner(siteOf(landed) || landed, own)) { left.add(name); continue; }
+        if (landed && !sameOwner(siteOf(landed) || landed, own)) { left.add(name); continue; }
         chosen.push(target);
         pages.push(seen.out);
         await scroll();
@@ -378,12 +378,19 @@ export function referenceLists(hosts, feedsDir) {
 /** Why a third party may receive an identifier and still not be a tracker: a visitor would lose something real without
  *  it. A third party that receives one for any other reason, reviewed or not, counts as a tracker. */
 export const SERVES = Object.freeze(["bot or fraud check", "sign-in", "payment", "consent", "paywall", "the site's own company", "signed media", "video stream", "maps", "site chat", "accessibility tool"]);
+// Cookies bot and fraud vendors set for their checks: Cloudflare, DataDome, Akamai, HUMAN (PerimeterX) and Imperva.
+const BOT_COOKIE = /^cookie (?:__cf_bm|_cfuvid|cf_clearance|datadome|_abck|bm_sz|bm_sv|ak_bmsc|_px[\w]*|pxhd|incap_ses_\w+|visid_incap_\w+|nlbi_\w+)$/;
+const botOnly = (line) => { const names = /\[(.*)\]$/.exec(line)?.[1].split(", ") || []; return names.length > 0 && names.every((n) => BOT_COOKIE.test(n)); };
 const hostName = (url) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; } };
 
 /** The function a review gives for a party receiving an identifier on `siteUrl` through `samples` (request lines as
  *  byHost keeps them), or null: then it counts as a tracker. A review may be limited to some sites (`on`, host names)
  *  and to some request paths (`paths`, regular expressions): the same party's other requests are tracking. */
 export function servesOn(review, siteUrl, samples = []) {
+  // A request whose only identifiers are a bot vendor's cookies is that vendor's bot or fraud check, on any host.
+  const other = samples.filter((line) => !botOnly(line));
+  if (samples.length && !other.length) return "bot or fraud check";
+  samples = other;
   if (!review || review.verdict !== "leave" || !SERVES.includes(review.serves)) return null;
   if (review.on && !review.on.includes(hostName(siteUrl))) return null;
   if (review.paths) {

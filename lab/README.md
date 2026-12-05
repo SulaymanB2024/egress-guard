@@ -132,7 +132,8 @@ The report leads with one number: **trackers that received an identifier**, mean
 third party is a tracker unless its entry in `data/real-sites-id-hosts.json` names what a visitor would lose without it
 (a bot or fraud check, sign-in, payment, consent, a paywall, the site's own company, signed media, a live video stream, a map, an accessibility tool, the chat or
 shopping assistant the site offers), limited where
-needed to some sites and request paths. Functional services are listed separately, each with its reason. A request blocked only once its response arrived (a rule on response headers) had
+needed to some sites and request paths. A request whose only identifiers are a bot vendor's cookies (Cloudflare,
+DataDome, Akamai, HUMAN, Imperva) is that bot check. Functional services are listed separately, each with its reason. A request blocked only once its response arrived (a rule on response headers) had
 already been sent: it counts as received and is marked "delivered, then blocked". Reference-list
 hosts (HaGeZi Pro++ and Threat Intelligence Feeds as cached by this Mac), requests reaching a server and per-site rows
 follow. Each page also keeps health as counts (visible text, headings, links, images, sign-in, cart and subscribe

@@ -298,7 +298,7 @@ test("measurement: embedded players and bystander sites stop reporting; the serv
   assert.ok(hit("https://gue1-spclient.spotify.com/gabo-receiver-service/public/v3/events", "news.example"));
   assert.ok(!hit("https://www.youtube.com/youtubei/v1/log_event?alt=json", "youtube.com"));
   assert.ok(!hit("https://gue1-spclient.spotify.com/gabo-receiver-service/public/v3/events", "spotify.com"));
-  for (const url of ["https://www.youtube.com/api/stats/watchtime?cpn=x", "https://www.youtube.com/youtubei/v1/player", "https://gue1-spclient.spotify.com/metadata/4/episode/x"])
+  for (const url of ["https://www.youtube.com/youtubei/v1/player", "https://www.youtube.com/youtubei/v1/next", "https://gue1-spclient.spotify.com/metadata/4/episode/x"])
     assert.ok(!hit(url, "news.example"), `${url} is what playback needs`);
   assert.ok(hit("https://firebaseinstallations.googleapis.com/v1/projects/w/installations", "weather.example", "xmlhttprequest", "weather.example"));
   assert.ok(hit("https://firebaseremoteconfig.googleapis.com/v1/projects/w/namespaces/firebase:fetch", "weather.example", "xmlhttprequest", "weather.example"));
@@ -324,6 +324,26 @@ test("measurement: embedded players and bystander sites stop reporting; the serv
     assert.ok(!rule.condition.resourceTypes.includes("main_frame"));
     assert.ok(!rule.condition.regexFilter, "regex rules are scarce; this set needs none");
   }
+});
+
+test("embedded players on other sites: their frames' own requests go without cookies, and their playback reports stop", () => {
+  const rules = dnr.compilePrivacy({}).cookies;
+  const inFrame = (url, top, type = "xmlhttprequest") => strips(rules, {url, initiator: new URL(url).hostname, top, type});
+  assert.ok(inFrame("https://www.youtube.com/embed/establish_zw", "news.example"));
+  assert.ok(inFrame("https://www.youtube.com/s/player/x/base.js", "news.example", "script"));
+  assert.ok(inFrame("https://player.vimeo.com/video/1/outro", "saas.example"));
+  assert.ok(inFrame("https://open.spotify.com/embed-legacy/x", "news.example"));
+  assert.ok(!inFrame("https://www.youtube.com/youtubei/v1/player", "youtube.com"), "YouTube itself keeps its cookies");
+  assert.ok(!inFrame("https://www.youtube.com/embed/x", "docs.google.com", "sub_frame"), "so do Google's own pages");
+  assert.ok(!inFrame("https://accounts.google.com/o/oauth2/x", "news.example"), "signing in is untouched");
+  const hand = dnr.compileHand("measurement");
+  const hit = (url, top) => outcome(hand, {url, initiator: "youtube.com", top, type: "xmlhttprequest"}) === "block";
+  for (const path of ["api/stats/playback?cpn=x", "api/stats/watchtime?cpn=x", "youtubei/v1/video_stats"]) {
+    assert.ok(hit(`https://www.youtube.com/${path}`, "news.example"), path);
+    assert.ok(!hit(`https://www.youtube.com/${path}`, "youtube.com"), `${path} on YouTube keeps the watch history`);
+  }
+  assert.ok(hit("https://edge-auth.microsoft.com/metric", "news.example"));
+  assert.ok(!hit("https://edge-auth.microsoft.com/v0.5/signinprompt?uuid=x", "news.example"), "the sign-in prompt stays");
 });
 
 test("embedded players: a share id is cut from the frame's address, and only the share id", () => {
