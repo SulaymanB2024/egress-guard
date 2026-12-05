@@ -285,4 +285,6 @@ test("the exclusive paid river's reserved parent collapses and restores before e
   const mixed=attach(d,"div"), another=river(d), editorial=el(d,"h2",{text:"Editorial sibling"}), slot=el(d,"slot");
   mixed.host.append(another.host);mixed.root.append(slot,editorial);slot.assignedNodes=()=>[another.host];another.host.assignedSlot=slot;add(p,mixed.host);
   assert.equal(hidden(mixed.host),false);assert.equal(hidden(editorial),false);
+  const interactive=el(d,"div"), third=river(d);interactive.setAttribute("tabindex","0");interactive.append(third.host);add(p,interactive);
+  assert.equal(hidden(interactive),false);assert.equal(hidden(third.host),false);
 });

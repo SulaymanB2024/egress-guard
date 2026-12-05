@@ -530,10 +530,8 @@
       if (seenParents.size >= MAX_GENERIC_DEPTH || !shadowCharge() || PROTECTED_CONTEXT.has(parent.localName) || editable(parent) || linkLike(parent) || contextRole(parent)) return false;
       seenParents.add(parent); depend(parent); parents.push(...shadowParents(parent));
     }
-    // Inspect both light content and accessible open roots, including assigned
-    // slot nodes. Unknown custom/closed components are not proof of emptiness
-    // or safety. Exact paid leaves may be in a header, never hide the header,
-    // navigation, forms, focus, account/checkout links or other controls.
+    // Inspect light, open-shadow and slotted content. Unknown components,
+    // protected controls and essential links veto automatic hiding.
     const stack = [node], seen = new Set(), links = [];
     let label = "", textUnits = 0;
     while (stack.length) {
@@ -629,8 +627,7 @@
       parts.every(c => c.matches("div.display-ads-container,div.ad-banner-placeholder.shimmer"));
   }
   function paidNativeCard(node) {
-    // A native placement ID alone may also be reused by a feed. Require the
-    // card's own short disclosure before hiding a nonempty creative.
+    // Populated native cards require their own paid disclosure.
     const stack = [node]; let walked = 0;
     while (stack.length) {
       const c = stack.pop();
@@ -665,11 +662,13 @@
       if (!soleRiverBranch(scope, inner)) return null;
       const host = scope.host, parent = host.parentElement;
       const branches = parent?.localName === "div" && !openRoot(parent) && shadowBranches(parent);
+      const target = accept(host, false);
+      if (!target) return null;
       if (branches?.length === 1 && branches[0] === host) {
-        const outer = accept(parent, false, true);
-        if (outer) return outer;
+        if (protectedRole(parent) || parent.hasAttribute("tabindex") || parent.hasAttribute("aria-label") || shadowFocused(parent) || !shellAppearance(parent).clear) return null;
+        return {...target, node: parent};
       }
-      return accept(host, false);
+      return target;
     }
     if (info.structure === "native-card") {
       if (inner.localName !== "cs-responsive-card" || !openRoot(inner)) return null;
