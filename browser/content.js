@@ -382,11 +382,10 @@
     return scope?.mode === "open" && scope.host === host ? scope : null;
   };
   function lightWeatherSlot(node) {
-    if (node.localName !== "ad-slot" || openRoot(node) || root.customElements?.get?.("ad-slot")) return false;
-    // The isolated Chrome world's customElements registry can be absent.
-    // Native :defined still distinguishes a registered/possibly closed
-    // component from this publisher's ordinary light-DOM template element.
-    try { return !node.matches(":defined"); } catch { return false; }
+    // This is the measured Wunderground ad component, admitted only by an
+    // exact site rule and the separate light-DOM frame/fallback shape check.
+    return node.localName === "ad-slot" && !openRoot(node) &&
+      (node.matches("ad-slot.ad-empty") || node.matches("ad-slot.leaderboard.page-top"));
   }
   const liveShadow = scope => Boolean(scope?.host?.isConnected && openRoot(scope.host) === scope && !inUi(scope.host));
   const shadowParents = node => {
@@ -580,6 +579,13 @@
       }
       if (c.nodeType !== 1 || SLOT_INERT.has(c.localName)) continue;
       if ((empty || reviewedComponent) && (generic.adFrame(c) || generic.adClose(c))) continue;
+      // MSN's empty display creative contains disabled, non-navigating
+      // disclosure labels in the dedicated display-ads component. They are
+      // part of the confirmed reservation, and never a privacy/action link.
+      if (empty && c.localName === "a" && treeRoot(c)?.host?.localName === "display-ads" && c.matches("a.adSlugDisabled") &&
+          !c.getAttribute("href") && !c.hasAttribute("role") && !c.hasAttribute("contenteditable") && !c.hasAttribute("form") &&
+          [...c.children].every(n=>n.localName === "span" && !n.children.length && !protectedRole(n) && !editable(n) && !n.hasAttribute("tabindex")) &&
+          generic.slotLabel(smallText(c, 80, 8))) continue;
       // RT's open ad-unit template has an internal, non-navigating Hide
       // link. It is part of the verified empty ad shell, not a page control.
       if (empty && reviewedComponent && c.localName === "a" && treeRoot(c)?.host?.localName === "ad-unit" &&
@@ -587,9 +593,9 @@
         const href = (c.getAttribute("href") || "").trim(), rawLabel = c.getAttribute("aria-label") || c.getAttribute("title") || smallText(c, 40, 8);
         const label = typeof rawLabel === "string" && rawLabel.length <= 40 ? rawLabel.trim() : null;
         const closeLabel = label != null && /^(?:hide|close)(?: (?:this )?ad)?$/i.test(label);
-        if (/^(?:|#|javascript:void\(0\);?|javascript:;)$/i.test(href) &&
-            (!c.hasAttribute("role") || c.getAttribute("role") === "button" && / ad$/i.test(label || "")) &&
-            (closeLabel || label === "" && c.classList.contains("hide"))) continue;
+        const adInfo = label != null && /^(?:advertise with us|advertisement)$/i.test(label);
+        if ((!c.hasAttribute("role") || c.getAttribute("role") === "button" && / ad$/i.test(label || "")) &&
+            (adInfo || /^(?:|#|javascript:void\(0\);?|javascript:;)$/i.test(href) && (closeLabel || label === "" && c.matches("a.hide")))) continue;
       }
       const adBannerRole = allowBannerRole && c === node && roleTokens(c).every(r => r === "banner");
       if (PROTECTED_TAGS.has(c.localName) || PROTECTED_INSIDE.has(c.localName) || protectedRole(c) && !adBannerRole || editable(c) ||
@@ -687,7 +693,7 @@
   function paidNativeCard(node) {
     // A native placement ID alone may also be reused by a feed. Require the
     // card's own short disclosure before hiding a nonempty creative.
-    const stack = [openRoot(node)], seen = new Set();
+    const stack = [node], seen = new Set();
     while (stack.length) {
       const c = stack.pop();
       if (!c || seen.has(c)) continue;

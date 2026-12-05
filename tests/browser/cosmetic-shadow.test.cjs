@@ -92,7 +92,7 @@ test("native feed cards require an empty shell or the card's own paid disclosure
 });
 
 test("weather house-ad slots collapse without accepting a mixed forecast or navigation branch", async () => {
-  const p = await fixture({host: "www.wunderground.com", nativeSelectors:{":defined":n=>n.id==="registered"}}), d = p.doc;
+  const p = await fixture({host: "www.wunderground.com"}), d = p.doc;
   let resizes = 0; p.ctx.Event = class { constructor(type) { this.type = type; } }; p.ctx.dispatchEvent = e => { if(e.type === "resize") resizes++; };
   const makeSlot = () => {
     const slot = el(d, "ad-slot", {cls: "leaderboard ad-empty"}), frame = el(d, "div", {cls: "ad-slot-frame"}), fallback = el(d, "div", {cls: "house-ad-fallback"});
@@ -100,8 +100,8 @@ test("weather house-ad slots collapse without accepting a mixed forecast or navi
     const offer = el(d, "a", {cls: "house-ad", href: "https://partner.example/offer"}); offer.append(el(d, "img")); fallback.append(offer);
     slot.append(frame, fallback); return slot;
   };
-  const slot = makeSlot(), second = makeSlot(), mixed = makeSlot(), registered = makeSlot(); mixed.append(el(d, "div", {text: "Forecast"})); registered.id="registered";
-  add(p, slot, second, mixed, registered); assert.equal(hidden(slot), true); assert.equal(hidden(second), true); assert.equal(hidden(mixed), false); assert.equal(hidden(registered),false);
+  const slot = makeSlot(), second = makeSlot(), mixed = makeSlot(), unknown = el(d,"ad-slot",{cls:"ad-empty",text:"Forecast"}); mixed.append(el(d, "div", {text: "Forecast"}));
+  add(p, slot, second, mixed, unknown); assert.equal(hidden(slot), true); assert.equal(hidden(second), true); assert.equal(hidden(mixed), false); assert.equal(hidden(unknown),false);
   assert.equal(resizes, 1, "one layout notification for a batch of collapsed slots");
   slot.className = "leaderboard page-top"; mutation(p, slot, "attributes", {attributeName:"class"});
   assert.equal(hidden(slot), true, "the reserved top slot may lose its ad-empty state during hydration");
@@ -137,6 +137,13 @@ test("the measured MSN ad banner role permits only its own empty shimmer and dis
   entry.root.append(banner); add(p,entry.host); assert.equal(hidden(banner),true);
   const control=el(d,"a",{href:"/signin",text:"Sign in"}); banner.append(control); mutation(p,banner,"childList",{addedNodes:[control]});
   assert.equal(hidden(banner),false);
+});
+
+test("disabled Sponsored labels inside display-ads do not keep an empty native reservation", async () => {
+  const p=await fixture(), d=p.doc, feed=attach(d,"cs-responsive-feed-layout"), c=card(d,"displayAdCard","open",""), display=attach(d,"display-ads");
+  const label=el(d,"a",{cls:"adSlug adSlugDisabled"});label.append(el(d,"span",{text:"Sponsored"}));display.root.append(label);c.append(display.host);feed.root.append(c);
+  add(p,feed.host);assert.equal(hidden(c),true);
+  label.setAttribute("href","/privacy");mutation(p,label,"attributes",{attributeName:"href"});assert.equal(hidden(c),false);
 });
 
 test("pinned empty shadow ad records observe style-only changes", async () => {
