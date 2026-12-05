@@ -320,7 +320,8 @@
     if (D.testMatchOutcome) {
       try {
         const outcome = await D.testMatchOutcome({url: `https://${host}/`, type: "main_frame"});
-        return outcome.matchedRules.some((m) => listKind(m.rulesetId) === "threats");
+        return outcome.matchedRules.some((m) => listKind(m.rulesetId) === "threats" ||
+          (m.rulesetId === root.EGProtectionState.RULESET && m.ruleId < root.EGProtectionState.TELEMETRY_RULE_ID));
       } catch { /* fall through to the packaged list */ }
     }
     if (!threatNames) {
@@ -349,6 +350,7 @@
       return pol.allowIds.has(rule.ruleId) ? null : {list: "user", ruleId: pol.sources[rule.ruleId] || null};
     }
     if (rule.rulesetId === "_session") return null;
+    if (rule.rulesetId === root.EGProtectionState.RULESET) return {list: rule.ruleId >= root.EGProtectionState.TELEMETRY_RULE_ID ? "trackers" : "threats"};
     const list = dnr.categoryOf(rule.rulesetId);
     return list ? {list} : null;
   }
@@ -403,8 +405,8 @@
     if (details && details.reason === "install" && C.tabs && C.tabs.create) C.tabs.create({url: `${OWN}welcome.html`}).catch(() => {});
   });
   if (C.declarativeNetRequest.onRuleMatchedDebug) C.declarativeNetRequest.onRuleMatchedDebug.addListener((info) => { onMatched(info).catch(() => {}); });
-  if (C.declarativeNetRequest.setExtensionActionOptions) C.declarativeNetRequest.setExtensionActionOptions({displayActionCountAsBadgeText: true}).catch(() => {});
-  if (C.action && C.action.setBadgeBackgroundColor) C.action.setBadgeBackgroundColor({color: "#19382e"}).catch(() => {});
+  const protection = root.EGProtectionState.create(C);
+  protection.ready.catch(() => {});
 
   // Navigation events only prewarm named policy; they are not a network barrier.
   // The already-installed preparation hold handles requests that arrive first.
@@ -483,19 +485,15 @@
   });
 
   // ---- refused by the proxy ------------------------------------------------------
-  // A local answer from the guard on its reserved name: the blocked site itself is never contacted, and only the
-  // system proxy answers it (without it the name does not resolve and nothing happens).
-  const WHY = "http://egress-guard.invalid/why?host=";
+  // Native messaging reads the system guard’s private decision socket. No web origin exposes this lookup.
   /** A top-level load the proxy refused: replace Chrome's bare error with refused.html, naming the layer and list. */
   async function explainRefusal(details) {
     if (details.frameId !== 0 || details.error !== "net::ERR_TUNNEL_CONNECTION_FAILED") return;
     if (!/^https?:/.test(details.url || "")) return;
     const host = hosts.hostOfUrl(details.url);
     if (!host) return;
-    const reply = await fetch(WHY + encodeURIComponent(host), {cache: "no-store", credentials: "omit"});
-    if (!reply.ok) return;
-    const why = await reply.json();
-    if (!why || why.blocked !== true || why.host !== host) return;
+    const why = await root.EGProtectionState.refusalReason(C, host);
+    if (!why) return;
     // The tab may have moved on while we asked; only replace the failed load itself.
     const tab = await C.tabs.get(details.tabId).catch(() => null);
     if (tab && tab.url && tab.url !== details.url && tab.pendingUrl !== details.url) return;
@@ -522,5 +520,5 @@
   const learningHooks = Object.freeze({tick: (now) => learningTick(now), flush: () => flushTelemetry(), loaded: () => learnerLoaded.then(() => true),
     state: () => JSON.parse(JSON.stringify({tiers: learn.learning && learn.learning.tiers, decorations: learn.learning && learn.learning.decorations, fpCookies: learn.learning && learn.learning.fpCookies, collectors: learn.learning && learn.learning.collectors})),
     age: (days) => learnerLoaded.then(() => { if (tiersApi && learn.learning) tiersApi.age(learn.learning.tiers, days * 86400000); return true; })});
-  root.__EGBackground = Object.freeze({store, ready, handle, sync, onMatched, tabLog: (tabId) => blocked.log(tabId), learning: learningHooks, continues, reloadIfRebuilt, onCookie, copyClean, cleanLink, counts, get sources() { return pol.sources; }, get pauses() { return {...pauses}; }, get policy() { return {...policy}; }, get grants() { return pol.grants.map(clone); }});
+  root.__EGBackground = Object.freeze({store, ready, handle, sync, protection, onMatched, tabLog: (tabId) => blocked.log(tabId), learning: learningHooks, continues, reloadIfRebuilt, onCookie, copyClean, cleanLink, counts, get sources() { return pol.sources; }, get pauses() { return {...pauses}; }, get policy() { return {...policy}; }, get grants() { return pol.grants.map(clone); }});
 })(globalThis);
