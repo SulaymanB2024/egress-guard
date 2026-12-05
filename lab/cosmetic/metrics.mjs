@@ -1,0 +1,36 @@
+// Keep original (light DOM) counts separate from newer composed-tree counts
+// when comparing frozen measurements from the same sample.
+export const arms = ["chrome", "standard-before", "standard-after"];
+export const usable = c => !!(c && !c.error && !c.refused && !c.auditError && c.audit);
+export const view = c => c.audit.settledTop || c.audit.bottom || c.audit.top;
+export const qualified = c => usable(c) && !c.visualIssue && c.audit.bottomReached && !c.audit.nodeLimit && !c.audit.proceduralOverflow &&
+  !(c.audit.settledPolicy?.observed && (!c.audit.settledPolicy.ready || c.audit.settledPolicy.pending));
+const controlKeys = ["mainText", "nav", "search", "signIn", "cart", "headings", "forms", "articles"];
+
+export function comparison(configs) {
+  const values = arms.map(a => usable(configs[a]) ? view(configs[a]) : null);
+  const composed = values.filter(Boolean).every(v => v.composedText != null);
+  const metrics = values.map(v => {
+    if (!v) return null;
+    const controls = composed || v.composedText == null ? v : v.lightControls || {};
+    return {text: v.text, composedText: v.composedText, comparedText: composed ? v.composedText : v.text,
+      ...Object.fromEntries(controlKeys.map(k => [k, controls[k] ?? null]))};
+  });
+  return {basis: composed ? "composed" : "light DOM", metrics};
+}
+
+export function lossFlags(configs) {
+  const {metrics} = comparison(configs);
+  if (!metrics.every(Boolean)) return ["not comparable"];
+  const [plain, before, after] = metrics, flags = [];
+  const lower = (k, floor, ratio) => plain[k] != null && after[k] != null && plain[k] >= floor && after[k] < ratio * plain[k];
+  if (lower("comparedText", 500, .8)) flags.push("text below Chrome");
+  if (lower("mainText", 500, .7)) flags.push("main text below Chrome");
+  if (lower("nav", 5, .8)) flags.push("navigation count lower");
+  if (lower("headings", 3, .6)) flags.push("headings count lower");
+  for (const k of ["nav", "search", "signIn", "cart", "forms"]) if (Math.max(plain[k] ?? 0, before[k] ?? 0) > 0 && after[k] === 0) flags.push(k + " absent");
+  if (controlKeys.some(k => metrics.some(v => v[k] == null))) flags.push("control metric method differs");
+  if (arms.some(a => configs[a].visualIssue)) flags.push("visual comparison incomplete");
+  if (arms.some(a => !configs[a].audit.bottomReached)) flags.push("scroll incomplete");
+  return flags;
+}
