@@ -309,6 +309,8 @@ test("measurement: embedded players and bystander sites stop reporting; the serv
   assert.ok(hit("https://api.surveysparrow.com/api/internal/spotcheck/widget/x/properties", "sports.example", "xmlhttprequest", "sports.example"));
   assert.ok(!hit("https://forms.surveysparrow.com/s/form", "sports.example", "sub_frame", "sports.example"), "a form a site embeds stays");
   assert.ok(hit("https://featureassets.org/v1/initialize?k=client-x", "design.example", "xmlhttprequest", "design.example"));
+  assert.ok(!hit("https://featureassets.org/v1/initialize?k=client-x", "bloomberg.com", "xmlhttprequest", "bloomberg.com"), "the lists' exception on bloomberg.com stands");
+  assert.ok(!hit("https://s.youtube.com/api/stats/playback?cpn=x", "news.example"), "so does the one for s.youtube.com");
   assert.ok(hit("https://prodregistryv2.org/v1/rgstr?k=client-x&sid=y", "design.example", "xmlhttprequest", "design.example"));
   assert.ok(hit("https://l7ox5un97g.execute-api.us-west-2.amazonaws.com/sqs/send/q", "deals.example", "xmlhttprequest", "deals.example"));
   assert.ok(!hit("https://other.execute-api.us-west-2.amazonaws.com/sqs/send/q", "deals.example", "xmlhttprequest", "deals.example"), "other sites' APIs are not guessed at");
