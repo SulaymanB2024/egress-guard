@@ -12,6 +12,19 @@ node tests/browser/fingerprint-lab.mjs \
 
 The default experiment is two fresh profiles in each of two arms, two local sites, two reload rounds, and six execution realms: top document, same-origin frame, cross-origin frame, dedicated worker, shared worker and service worker. The baseline has no companion; protected profiles load the supplied artifact. `--profiles 1` is an explicitly incomplete fresh-profile comparison; `--profiles 1–3` and `--rounds 2–4` bound the direct harness. The output file must be new. The packaged `fingerprint` profile uses the default experiment and registers its small summary in Diagnostics.
 
+### Receiver and live-demo checks
+
+The first-party probe above cannot give credit for a third-party tracker that never loads. The separate [network qualification](architecture/fingerprint-privacy.md) runs documented marketing endpoints against an owned TLS receiver using synthetic messages and companion builds. `--require-covered` is a release assertion for the candidate rules, not a claim that arbitrary first-party fingerprinting is prevented:
+
+```sh
+node tests/browser/fingerprint-network.mjs --before /built/before/chrome \
+  --extension /built/after/chrome --require-covered
+node tests/browser/fingerprint-demo.mjs --extension /built/after/chrome \
+  --proxy http://127.0.0.1:17982
+```
+
+The second command visits the owner's public demo in disposable headless profiles and compares only its aggregate estimates and displayed-reading equality counts. `--brave /path/to/existing/Brave` adds the native browser as a comparison, without altering settings. Off-origin page requests are denied; it is not a sign-in or fraud-check test. Both commands keep the owner profile untouched, and neither exports a device fingerprint.
+
 ## Probe catalog
 
 | Family | Measurements | Realms |
