@@ -75,6 +75,31 @@ first visit comes back on a later one, or when the data it wanted arrives. A vis
 page sent has had its response (at most 5 s), so a beacon or keepalive fetch the tracker hears after the page is done
 still counts.
 
+**Site boundaries (Dec 5, 2026 audit).** The card already navigates to `site-a.test` and `site-b.test`, with
+unlisted third parties under `widgetly.test` and `partnerly.test`. Listed variants keep their real tracker hostnames
+so the actual filters match. The host resolver maps sockets to the lab's loopback port; the URLs retain those
+separate registrable domains. All 35 current cases have valid registrable hosts, and all 11 cross-site journeys
+have different publisher sites and distinct third parties. First-party analytics and CNAME controls deliberately
+share a registrable domain with their publisher. The two `respawn` cache cases deliberately revisit the same
+publisher after clearing site data so they measure same-site re-identification.
+
+No fixture hostname migration was necessary. The two latest complete retained card runs before this audit
+(`ef6fd4f`, Dec 4 23:14 UTC; `a16d3a1`, Dec 5 15:51 UTC) already used these boundaries:
+
+| Configuration | Cases tracked, Dec 4 | Cases tracked, Dec 5 | Changed verdicts |
+| --- | ---: | ---: | ---: |
+| Chrome | 26/35 | 26/35 | 0 |
+| Standard | 6/35 | 6/35 | 0 |
+| Strict | 4/35 | 4/35 | 0 |
+
+These are case-by-case comparisons of the retained runs, with the fixture URLs unchanged. The site-boundary
+regression test in `test/site-boundaries.test.mjs` covers every declared journey and checks Chrome's receiver-side
+Fetch Metadata, SameSite cookies and cache partitioning on the existing hosts. Both tests passed in Chrome
+158.0.8127.108: the third-party requests reported `Sec-Fetch-Site: cross-site`, while the CNAME-shaped alias
+reported `same-site`; first-party `SameSite=Lax` and `None` cookies were both received, while only `None` was
+received as a third party. The cache resource fetched on the first A visit, was reused on the second A visit,
+and fetched again on B.
+
 **Shield.** The `shield` configurations apply `browser/core/shield.js` through the DevTools protocol, the channel the
 companion would use through `chrome.debugger`: Chrome itself then reports the values in every frame, worker and request
 header, so there is nothing patched for a page to catch. Client hints keep only major versions; the screen is a real
@@ -168,7 +193,9 @@ On **both pages**, every selected interval must meet its upper bound and width l
 | `JSHeapUsedSize` (retained bytes) | +512 KiB | 512 KiB |
 
 The study also measures packaged and enabled static rules, dynamic rules, session rules, regex counts, and the
-bytes of declared and registered content-script JS and CSS. At the start and end of measured loads, packaged and
+bytes of declared and registered content-script JS and CSS. The payload counts each distinct referenced asset
+once, with the sum across all declarations recorded separately (several site registrations can share one asset).
+At the start and end of measured loads, packaged and
 active rule counts, packaged and active regex counts, and total payload bytes each allow 1% growth from the parent
 (rounded up), capped respectively at 500 rules, 10 regexes and 16 KiB. These are conservative structural guardrails;
 the counts and heap are not conversions to page-load milliseconds. Larger structural changes need the qualifying
