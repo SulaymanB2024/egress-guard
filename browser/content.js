@@ -561,8 +561,8 @@
       if (empty && (generic.adFrame(c) || generic.adClose(c))) continue;
       // Exact, disabled MSN labels within the display-ad component.
       if (empty && c.localName === "a" && treeRoot(c)?.host?.localName === "display-ads" && c.matches("a.adSlugDisabled") &&
-          !c.getAttribute("href") && !c.hasAttribute("role") && !editable(c) && !c.hasAttribute("form") && !essentialLink(c) && !c.hasAttribute("tabindex") &&
-          [...c.children].every(n=>n.localName === "span" && !n.children.length && !n.hasAttribute("role") && !n.hasAttribute("aria-label") && !editable(n) && !n.hasAttribute("tabindex")) &&
+          !c.hasAttribute("href") && !c.hasAttribute("role") && !editable(c) && !c.hasAttribute("form") && !essentialLink(c) && !c.hasAttribute("tabindex") &&
+          c.children.length <= 1 && [...c.children].every(n=>n.localName === "span" && !n.children.length && !n.hasAttribute("role") && !n.hasAttribute("aria-label") && !editable(n) && !n.hasAttribute("tabindex")) &&
           generic.slotLabel(smallText(c, 80, 8))) continue;
       const adBannerRole = allowBannerRole && c === node && roleTokens(c).every(r => r === "banner");
       if (PROTECTED_TAGS.has(c.localName) || PROTECTED_INSIDE.has(c.localName) || protectedRole(c) && !adBannerRole || editable(c) ||
@@ -803,10 +803,10 @@
     if (!observer || paused || !document.documentElement) return;
     const options = {childList: true, subtree: true, characterData: true, attributes: true,
       attributeFilter: [...new Set(["class", "id", "hidden", "role", "contenteditable", "aria-label", "title", "href", "type", "autocomplete"].concat(collapseOn() ? ["src", "data-src", "data-ad-slot", "data-ad-unit", "data-google-query-id"] : [], attrNames()))]};
-    if (shadowOn()) options.attributeFilter = [...new Set([...options.attributeFilter, "slot", "name", "title", "src", "data-src"])];
+    if (shadowOn()) options.attributeFilter = [...new Set([...options.attributeFilter, "slot", "name", "title", "src", "data-src", "form", "tabindex"])];
     observer.observe(document.documentElement, options);
     if (shadowOn()) for (const scope of shadowRoots.keys()) if (liveShadow(scope)) observer.observe(scope, shadowPins.has(scope) ?
-      {...options, attributeFilter: [...new Set([...options.attributeFilter, "style", "form", "tabindex"])]} : options);
+      {...options, attributeFilter: [...options.attributeFilter, "style"]} : options);
     // Watch style-only changes on known collapsed shells, not every animated
     // element of an otherwise clean page.
     for (const record of records.values()) if (record.silent && record.node.isConnected) observer.observe(record.node, {attributes: true, subtree: true, attributeFilter: ["style", "form", "tabindex"]});
@@ -962,6 +962,9 @@
         while (task.matchAt < task.matches.length && (!reviewed || (processed < REVIEWED_PER_TASK && (processed === 0 || Date.now() - started < 12)))) {
           const {node, seed} = task.matches[task.matchAt++]; processed++;
           if (revealed.has(node)) continue;
+          // Reviewed batches yield; an old query is not permission to hide a
+          // node whose selector or content changed in the meantime.
+          if (reviewed) { try { if (!node.isConnected || !node.matches(rule.selector)) continue; } catch { continue; } }
           const existing = records.get(node);
           if (existing) {
             // The slot may have remained hidden while its formerly mixed
@@ -969,9 +972,6 @@
             if (reviewed && existing.silent && existing.reviewed && !existing.shadow) collapseSlot(node, rule);
             continue;
           }
-          // Reviewed batches yield; an old query is not permission to hide a
-          // node whose selector or content changed in the meantime.
-          if (reviewed) { try { if (!node.isConnected || !node.matches(rule.selector)) continue; } catch { continue; } }
           const selected = seed ? {...rule, seed} : rule;
           const composed = composedSlots.get(rule.id);
           if (composed) { hideShadowMatch(document, rule, composed.info, {node, seed: seed || node}); continue; }
@@ -1016,7 +1016,7 @@
       if (watchedShadow || shadowOn()) for (const record of records.values()) if (record.shadow &&
         (!record.node.isConnected || composedContains(record.node, target) ||
           (m.type === "attributes" && composedContains(target, record.node)) ||
-          [...(m.addedNodes || []), ...(m.removedNodes || [])].some(n => composedContains(n, record.node)))) record.shadow.dirty = true;
+          [...(m.addedNodes || []), ...(m.removedNodes || [])].some(n => composedContains(n, record.node) || composedContains(record.node, n)))) record.shadow.dirty = true;
       // Preserve scoped/sibling/nth selectors by scanning the changed node's parent subtree.
       enqueue(target.parentElement || target);
     }

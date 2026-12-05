@@ -113,6 +113,8 @@ test("disabled Sponsored labels inside display-ads do not keep an empty native r
   add(p,feed.host);assert.equal(hidden(c),true);
   label.setAttribute("tabindex","0");mutation(p,label,"attributes",{attributeName:"tabindex"});assert.equal(hidden(c),false);
   label.removeAttribute("tabindex");mutation(p,label,"attributes",{attributeName:"tabindex"});assert.equal(hidden(c),true);
+  label.setAttribute("href","");mutation(p,label,"attributes",{attributeName:"href"});assert.equal(hidden(c),false);
+  label.removeAttribute("href");mutation(p,label,"attributes",{attributeName:"href"});assert.equal(hidden(c),true);
   label.setAttribute("href","/privacy");mutation(p,label,"attributes",{attributeName:"href"});assert.equal(hidden(c),false);
 });
 
@@ -124,6 +126,17 @@ test("pinned empty shadow ad records observe style-only changes", async () => {
   assert.equal(hidden(blank), true); assert.ok(options.get(blank.shadowRoot).attributeFilter.includes("style"));
   child.style.setProperty("background-image", "url(editorial.png)"); mutation(p, child, "attributes", {attributeName: "style"});
   assert.equal(hidden(blank), false);
+});
+
+test("a newly assigned checkout control restores a pinned shadow reservation", async () => {
+  const p = await fixture(), d = p.doc, view = attach(d, "views-native-ad");
+  const reservation = el(d, "div", {cls: "native-ad-container"}), slot = el(d, "slot");
+  slot.assignedNodes = () => []; reservation.append(slot); view.root.append(reservation); add(p, view.host);
+  assert.equal(hidden(reservation), true);
+  const checkout = el(d, "a", {href: "/checkout", text: "Checkout"});
+  checkout.assignedSlot = slot; slot.assignedNodes = () => [checkout]; view.host.append(checkout);
+  mutation(p, view.host, "childList", {addedNodes: [checkout]});
+  assert.equal(hidden(reservation), false);
 });
 
 test("paid shortcuts project only an exclusive, label-proven component and revalidate the original seed", async () => {
