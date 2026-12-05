@@ -198,6 +198,7 @@ export function installProbe({selectors, programs = [], hosts, party, failures})
       return controls;
     }
     const controls = controlCounts(nodes), light = nodes.filter(e => e.getRootNode() === document);
+    const localNav = nodes.filter(e => e.matches('nav a[href],[role="navigation"] a[href]') && shown(e)).length;
     const lightMain = light.find(e => e.matches('main,[role="main"],article') && shown(e));
     // Earlier baseline captures predate the composed-tree counters. Retain
     // a same-method light DOM count, rather than comparing unlike totals.
@@ -224,7 +225,7 @@ export function installProbe({selectors, programs = [], hosts, party, failures})
       if(modal&&r.width*r.height>=.12*innerWidth*innerHeight && botPrompt.test((p.innerText||"").slice(0,1200))) challenge=true;
     }
     return {text, composedText: text + shadowText, shadowText, mainText: main?.innerText.length || 0, ...controls,
-      lightControls: {...lightControls, mainText: lightMain?.innerText.length || 0}, centerFrame, challenge, y: Math.round(scrollY), height: document.scrollingElement?.scrollHeight || 0, viewport: innerHeight, scrollLocked: [body, document.documentElement].some(e => e && /^(hidden|clip)$/.test(getComputedStyle(e).overflowY))};
+      lightControls: {...lightControls, mainText: lightMain?.innerText.length || 0}, localNav, centerFrame, challenge, y: Math.round(scrollY), height: document.scrollingElement?.scrollHeight || 0, viewport: innerHeight, scrollLocked: [body, document.documentElement].some(e => e && /^(hidden|clip)$/.test(getComputedStyle(e).overflowY))};
   }
   function summary() {
     const buckets = {ad: 0, placeholder: 0, overlay: 0};

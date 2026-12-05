@@ -246,10 +246,11 @@ async function run() {
       const {result, audit, auditError} = await withInspection(loadRealSite, {chrome: opt.chrome, profile, url: p.url, extension: arm === "chrome" ? null : arm === "standard-after" ? afterBuild : build, level: arm === "chrome" ? null : "standard", settleMs: opt.settle},
         (browser, page, failedRequests, contentContexts) => inspectPage(browser, page, failedRequests, ref, shot, type === "home" ? s.category : null, contentContexts, arm !== "chrome", arm === "standard-after" ? settled => {
           const plain = p.configs.chrome?.audit?.settledTop;
+          const before = p.configs["standard-before"]?.audit?.settledTop;
           // Prior screenshot concerns plus any large drop in comparable light
           // text or a visibly counted control. Flagged pages get an extra shot.
           return /(?:^|\.)(?:foxnews|weather|msn|yahoo|amazon)\.com$/.test(new URL(p.url).hostname) || !!plain &&
-            ((plain.text > 500 && settled.text < .8 * plain.text) || ["nav", "search", "signIn", "cart", "forms"].some(k=>plain[k] > (settled.lightControls?.[k] ?? settled[k])));
+            ((plain.text > 500 && settled.text < .8 * plain.text) || ["nav", "search", "signIn", "cart", "forms"].some(k=>Math.max(plain[k] || 0, before?.[k] || 0) > settled[k]));
         } : null));
       c = {status: result.status, finalHost: result.finalHost, refused: result.refused, loadMs: result.loadMs, view: result.view, audit, auditError};
       if (!c.refused && audit?.settledTop?.challenge) c.refused = "Visible bot-verification prompt";
