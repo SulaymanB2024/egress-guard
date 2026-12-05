@@ -364,7 +364,10 @@
     if (reviewed && (reviewedCounts.get(rule.id) || 0) >= MAX_REVIEWED_PER_RULE) { genericLimits.add("reviewed-slot-records"); return true; }
     const host = root.location?.hostname || site;
     const layoutResize = reviewed && rule.selector === "div.ad.should-hold-space" && ["epicurious.com", "bonappetit.com"].some(domain => generic.matchesScope(host, domain));
-    return hide(target, {...(rule || {id: `slot-${++nextSlot}`, source: "slot"}), silent: true, anchor, reviewed, layoutResize});
+    const previous = reviewed && target !== anchor ? records.get(anchor) : null;
+    const hidden = hide(target, {...(rule || {id: `slot-${++nextSlot}`, source: "slot"}), silent: true, anchor, reviewed, layoutResize});
+    if (hidden && previous?.silent && previous.reviewed && !previous.shadow) release(previous);
+    return hidden;
   }
 
   // Shadow work is deliberately separate from the generic and manual lanes.
@@ -383,7 +386,7 @@
     // The isolated Chrome world's customElements registry can be absent.
     // Native :defined still distinguishes a registered/possibly closed
     // component from this publisher's ordinary light-DOM template element.
-    try { return !node.matches(":defined"); } catch { return true; }
+    try { return !node.matches(":defined"); } catch { return false; }
   }
   const liveShadow = scope => Boolean(scope?.host?.isConnected && openRoot(scope.host) === scope && !inUi(scope.host));
   const shadowParents = node => {
@@ -1010,7 +1013,14 @@
         let processed = 0;
         while (task.matchAt < task.matches.length && (!reviewed || (processed < REVIEWED_PER_TASK && (processed === 0 || Date.now() - started < 12)))) {
           const {node, seed} = task.matches[task.matchAt++]; processed++;
-          if (records.has(node) || revealed.has(node)) continue;
+          if (revealed.has(node)) continue;
+          const existing = records.get(node);
+          if (existing) {
+            // The slot may have remained hidden while its formerly mixed
+            // parent lost the other content. Reconsider only reviewed shells.
+            if (reviewed && existing.silent && existing.reviewed && !existing.shadow) collapseSlot(node, rule);
+            continue;
+          }
           // Reviewed batches yield; an old query is not permission to hide a
           // node whose selector or content changed in the meantime.
           if (reviewed) { try { if (!node.isConnected || !node.matches(rule.selector)) continue; } catch { continue; } }

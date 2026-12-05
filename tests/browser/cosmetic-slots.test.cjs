@@ -132,6 +132,10 @@ test("a reviewed empty slot can collapse its exclusive reserved-height ancestor"
   const data = compileCosmetics([C.reviewedSiteRules()]);
   const p = await page({host:"www.epicurious.com", data, markup:'<div id="reserved" style="min-height:100px"><div id="ad" class="ad should-hold-space">Advertisement</div></div><div id="mixed" style="min-height:100px"><div class="ad should-hold-space">Advertisement</div><a href="/signin">Sign in</a></div>'});
   assert.equal(p.hidden("reserved"),true); assert.equal(p.hidden("mixed"),false);
+  const parent=p.doc.getElementById("reserved"), story=p.doc.createElement("h2"); story.textContent="New recipe"; parent.append(story);
+  mutate(p,parent,"childList",{addedNodes:[story]}); assert.equal(p.hidden("reserved"),false);
+  story.remove(); mutate(p,parent,"childList",{removedNodes:[story]}); assert.equal(p.hidden("reserved"),true);
+  const anchor=p.doc.getElementById("ad"); anchor.className="ordinary"; mutate(p,anchor,"attributes",{attributeName:"class"}); assert.equal(p.hidden("reserved"),false);
   await p.send({type:"generic",on:false}); p.t.flush(); assert.equal(p.hidden("reserved"),false);
 });
 
