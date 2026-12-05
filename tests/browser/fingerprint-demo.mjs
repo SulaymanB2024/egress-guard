@@ -3,6 +3,7 @@
 // denied; no sign-in interaction, profile data, raw reading or hash is retained.
 // This is not a bot/fraud-check test or a browser-wide routing audit.
 // node tests/browser/fingerprint-demo.mjs --extension /built/chrome [--proxy http://127.0.0.1:17982]
+//   [--brave '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser']
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -21,10 +22,11 @@ function options(args) {
   const seen = new Set();
   for (let i = 0; i < args.length; i++) {
     const key = args[i];
-    assert(["--chrome", "--extension", "--proxy"].includes(key) && !seen.has(key) && args[i + 1], `Unknown or incomplete option: ${key}`);
+    assert(["--chrome", "--extension", "--proxy", "--brave"].includes(key) && !seen.has(key) && args[i + 1], `Unknown or incomplete option: ${key}`);
     seen.add(key); out[key.slice(2)] = args[++i];
   }
   assert(out.extension && fs.existsSync(path.join(out.extension, "manifest.json")), "Supply the built Standard companion (--extension)");
+  if (out.brave) assert(fs.existsSync(out.brave), "Supply an existing Brave binary; do not install or alter it for the demo");
   if (out.proxy) {
     const proxy = new URL(out.proxy);
     assert(proxy.protocol === "http:" && proxy.hostname === "127.0.0.1" && !proxy.username && !proxy.password && proxy.port, "Only a local HTTP proxy is accepted");
@@ -37,11 +39,11 @@ async function run(opt) {
   const work = fs.mkdtempSync(path.join(cache, "fingerprint-demo-"));
   const key = crypto.randomBytes(32), privateRows = {}, output = {};
   try {
-    for (const arm of ["chrome", "standard"]) {
+    for (const arm of ["chrome", "standard", ...(opt.brave ? ["brave"] : [])]) {
       const profile = path.join(work, arm); fs.mkdirSync(profile); stockProfile(profile);
       let browser;
       try {
-        browser = launch({bin: opt.chrome, profile, detached: false, timeout: 90000, args: [
+        browser = launch({bin: arm === "brave" ? opt.brave : opt.chrome, profile, detached: false, timeout: 90000, args: [
           ...RENDER_FLAGS, ...(opt.proxy ? [`--proxy-server=${opt.proxy}`] : []), "--disable-quic", "--window-size=1440,900",
           "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
         ]});
@@ -99,25 +101,36 @@ async function run(opt) {
         assert(Number.isFinite(reading?.bits) && Number.isFinite(reading?.count) && Array.isArray(reading?.rows) && reading.rows.length > 0,
           `${arm}: aggregate readings unavailable`);
         privateRows[arm] = new Map(reading.rows.map(([label, value]) => [label, crypto.createHmac("sha256", key).update(String(value)).digest("hex")]));
-        output[arm] = {estimatedBits: reading.bits, printReadings: reading.count, tableReadings: reading.rows.length};
+        assert(privateRows[arm].size === reading.rows.length, `${arm}: duplicate visible reading labels`);
+        output[arm] = {qualification: "PASS", estimatedBits: reading.bits, printReadings: reading.count, tableReadings: reading.rows.length};
+      } catch (error) {
+        privateRows[arm]?.clear(); delete privateRows[arm];
+        const message = String(error.message || "");
+        output[arm] = {qualification: "INCOMPLETE", detail: message.startsWith(`${arm}:`) ? message : "Browser or navigation unavailable"};
       } finally {
         if (browser) await browser.close();
         await removeProfile(profile);
       }
     }
-    const a = privateRows.chrome, b = privateRows.standard;
-    const common = [...a.keys()].filter(label => b.has(label));
-    const result = {...output, comparison: {sameVisibleValues: common.filter(label => a.get(label) === b.get(label)).length,
-      differentVisibleValues: common.filter(label => a.get(label) !== b.get(label)).length,
-      chromeOnly: a.size - common.length, standardOnly: b.size - common.length}, scope: "fresh headless profiles; off-origin page HTTP(S) denied"};
+    function compare(arm) {
+      const a = privateRows.chrome, b = privateRows[arm];
+      if (!a || !b) return null;
+      const common = [...a.keys()].filter(label => b.has(label));
+      return {sameVisibleValues: common.filter(label => a.get(label) === b.get(label)).length,
+        differentVisibleValues: common.filter(label => a.get(label) !== b.get(label)).length,
+        chromeOnly: a.size - common.length, comparedOnly: b.size - common.length};
+    }
+    const result = {...output, comparison: compare("standard"), ...(opt.brave ? {nativeBraveComparison: compare("brave")} : {}),
+      scope: "fresh headless profiles; off-origin page HTTP(S) denied"};
     console.log(JSON.stringify(result));
+    return result.comparison ? 0 : 1;
   } finally {
-    key.fill(0); privateRows.chrome?.clear(); privateRows.standard?.clear();
+    key.fill(0); for (const rows of Object.values(privateRows)) rows.clear();
     fs.rmSync(work, {recursive: true, force: true});
   }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try { await run(options(process.argv.slice(2))); }
+  try { process.exitCode = await run(options(process.argv.slice(2))); }
   catch (error) { console.error(String(error.message || error)); process.exitCode = 1; }
 }
