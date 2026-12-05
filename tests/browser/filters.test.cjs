@@ -304,8 +304,6 @@ test("measurement: embedded players and bystander sites stop reporting; the serv
   assert.ok(hit("https://firebaseremoteconfig.googleapis.com/v1/projects/w/namespaces/firebase:fetch", "weather.example", "xmlhttprequest", "weather.example"));
   assert.ok(!hit("https://firebaseinstallations.googleapis.com/v1/projects/w/installations", "app.web.app", "xmlhttprequest", "app.web.app"));
   assert.ok(!hit("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword", "weather.example", "xmlhttprequest", "weather.example"), "Firebase sign-in is not touched");
-  assert.ok(hit("https://buzzfeed.com/v3/experiment_variants?user_id=x", "huffpost.example", "xmlhttprequest", "huffpost.example"));
-  assert.ok(!hit("https://www.buzzfeed.com/v3/experiment_variants?user_id=x", "buzzfeed.com"));
   assert.ok(hit("https://www.surveywriter.net/in/survey/a/b", "med.example", "script", "med.example"));
   assert.ok(!hit("https://www.surveywriter.net/in/survey/a/b", "surveywriter.net", "sub_frame"), "a survey opened on its own site works");
   assert.ok(hit("https://api.surveysparrow.com/api/internal/spotcheck/widget/x/properties", "sports.example", "xmlhttprequest", "sports.example"));
@@ -333,6 +331,19 @@ test("product content: the shopper's id and visit id are cut from the request, w
   assert.equal(act("https://content.syndigo.com/page/a/p1.json?siteid=a&pageid=p1"), "none");
   const cut = rules.filter((r) => r.condition.requestDomains.includes("content.syndigo.com"));
   for (const rule of cut) assert.deepEqual(rule.action.redirect.transform.queryTransform.removeParams, ["u", "visitid"]);
+});
+
+test("experiment lookups: HuffPost's question to its parent company goes under one id for everyone, and still goes", () => {
+  const rules = dnr.compileEmbedParams();
+  const act = (url, top = "huffpost.example") => outcome(rules, {url, initiator: top, top, type: "xmlhttprequest"});
+  assert.equal(act("https://abeagle-public.buzzfeed.com/v3/experiment_variants?experiment_names=a%2Cb&user_id=x9"), "redirect");
+  assert.equal(act("https://abeagle-public.buzzfeed.com/v3/experiment_variants?user_id=x9"), "redirect");
+  assert.equal(act("https://abeagle-public.buzzfeed.com/v3/experiment_variants?experiment_names=a"), "none");
+  for (const rule of rules.filter((r) => r.condition.requestDomains.includes("buzzfeed.com")))
+    assert.deepEqual(rule.action.redirect.transform.queryTransform, {addOrReplaceParams: [{key: "user_id", value: "00000000-0000-4000-8000-000000000000", replaceOnly: true}]});
+  assert.equal(act("https://abeagle-public.buzzfeed.com/v3/experiment_variants?user_id=x9", "buzzfeed.com"), "none", "BuzzFeed's own pages are not touched");
+  assert.equal(outcome(dnr.compileHand("measurement"), {url: "https://abeagle-public.buzzfeed.com/v3/experiment_variants?user_id=x9", initiator: "huffpost.example", top: "huffpost.example", type: "xmlhttprequest"}), "none");
+  for (const rule of rules) assert.ok(!rule.condition.urlFilter.startsWith("/") || /\*[?&]|\/[?&]/.test(rule.condition.urlFilter), `${rule.condition.urlFilter} matches the name wherever it stands in the query`);
 });
 
 test("embedded players on other sites: their frames' own requests go without cookies, and their playback reports stop", () => {

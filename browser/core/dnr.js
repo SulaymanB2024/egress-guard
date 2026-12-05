@@ -157,15 +157,20 @@
     // Product descriptions a shop fetches from Syndigo carry the shopper's id and visit id; the content comes without
     {domains: ["content.syndigo.com"], names: ["u", "visitid"], path: "", types: ["xmlhttprequest"]},
     // An audio narration player's frame address carries the listener's token
-    {domains: ["everlit.audio"], names: ["eut"], path: "/embeds/", types: ["sub_frame"]}]);
+    {domains: ["everlit.audio"], names: ["eut"], path: "/embeds/", types: ["sub_frame"]},
+    // HuffPost asks its parent company which experiments its reader is in, by visitor id. Blocked, or without an id, the
+    // question fails and articles lose their related stories, so everyone asks under the same id. BuzzFeed's own pages
+    // are not touched.
+    {domains: ["buzzfeed.com"], names: ["user_id"], path: "/v3/experiment_variants*", types: ["xmlhttprequest"], as: "00000000-0000-4000-8000-000000000000", elsewhere: ["buzzfeed.com"]}]);
   function compileEmbedParams({excludedHosts = params.EXCLUDED_HOSTS} = {}) {
     const out = [];
     for (const player of PLAYER_PARAMS) {
       for (const name of player.names) {
         for (const sep of ["?", "&"]) {
-          out.push({id: out.length + 1, priority: PRIORITY.params, action: {type: "redirect", redirect: {transform: {queryTransform: {removeParams: [...player.names]}}}},
+          const queryTransform = player.as ? {addOrReplaceParams: player.names.map((key) => ({key, value: player.as, replaceOnly: true}))} : {removeParams: [...player.names]};
+          out.push({id: out.length + 1, priority: PRIORITY.params, action: {type: "redirect", redirect: {transform: {queryTransform}}},
             condition: {urlFilter: `${player.path}${player.path.endsWith("/") ? "*" : ""}${sep}${name}=`, isUrlFilterCaseSensitive: true, resourceTypes: [...player.types], requestMethods: ["get"],
-              requestDomains: [...player.domains], excludedRequestDomains: [...excludedHosts].sort()}});
+              requestDomains: [...player.domains], excludedRequestDomains: [...excludedHosts].sort(), ...(player.elsewhere ? {excludedTopDomains: [...player.elsewhere]} : {})}});
         }
       }
     }
@@ -721,8 +726,6 @@
       // The report behind Microsoft's sign-in prompt on other sites; the prompt itself stays
       {urlFilter: "||edge-auth.microsoft.com/metric", domainType: "thirdParty", resourceTypes: X},
       {urlFilter: "||spotify.com/gabo-receiver-service/", excludedTopDomains: ["spotify.com"], resourceTypes: X},
-      // Experiment assignment keyed by a visitor id, asked of the parent company by its other sites
-      {urlFilter: "||buzzfeed.com/v3/experiment_variants", excludedTopDomains: ["buzzfeed.com"], resourceTypes: X},
       // Firebase's per-install id, minted for analytics, remote config and push on sites that merely use them. Apps
       // hosted on Firebase's own domains keep it.
       {urlFilter: "||firebaseinstallations.googleapis.com/", excludedTopDomains: ["web.app", "firebaseapp.com"], resourceTypes: X},
