@@ -89,6 +89,9 @@ test("a list too large for one Chrome ruleset file is split, and the manifest an
   try {
     const lists = loadLists(FEEDS, {allowSmall: true, allowMissing: true});
     lists.threats.names = Array.from({length: 30}, (_, i) => `bad${i}.example`);
+    lists.threats.emergencyNames = lists.threats.names.slice(0, 4);
+    lists.trackers.names.push("google-analytics.com");
+    lists.trackers.sources[0].entries++;
     lists.threats.sources = lists.threats.sources.map((source, i) => ({...source, entries: i === 0 ? lists.threats.names.length : 0, excludedAddresses: 0}));
     const summary = build({out, lists, chunk: 4, maxRulesetBytes: 600});
     assert.ok(summary.lists.threats.files > 1, JSON.stringify(summary.lists.threats));
@@ -100,6 +103,15 @@ test("a list too large for one Chrome ruleset file is split, and the manifest an
     const rulesOf = (id) => JSON.parse(fs.readFileSync(path.join(chrome, `rules/${id}.json`), "utf8"));
     assert.ok(rulesOf("easyprivacy").some((r) => r.condition.urlFilter === "||youtube.com/youtubei/v1/log_event"), "the hand-written measurement filters ship");
     assert.ok(ids.includes("embed-params") && rulesOf("embed-params").some((r) => r.condition.urlFilter === "/embed*?si="), "so does the embed share-id cut");
+    const emergency = cm.declarative_net_request.rule_resources.find(r => r.id === "emergency");
+    assert.equal(emergency.enabled, false);
+    const emergencyRules = JSON.parse(fs.readFileSync(path.join(chrome, emergency.path), "utf8"));
+    assert.equal(emergencyRules.length, 2);
+    assert.ok(emergencyRules.every(rule => !rule.condition.regexFilter));
+    assert.deepEqual(emergencyRules[0].condition.requestDomains, lists.threats.emergencyNames);
+    assert.ok(emergencyRules[0].condition.resourceTypes.includes("main_frame"));
+    assert.ok(emergencyRules[1].condition.requestDomains.includes("google-analytics.com"));
+    assert.ok(!emergencyRules[1].condition.resourceTypes.includes("main_frame"));
     const names = ids.filter((id) => /^threats/.test(id)).flatMap((id) => JSON.parse(fs.readFileSync(path.join(chrome, `rules/${id}.json`), "utf8")))
       .filter((r) => r.action.type === "block").flatMap((r) => r.condition.requestDomains);
     assert.equal(new Set(names).size, 30, "every name lands in exactly one part");
@@ -160,8 +172,8 @@ test("build emits Chrome and Firefox from shared sources; Chrome gets rulesets, 
     const worker = fs.readFileSync(path.join(chrome, "background.js"), "utf8");
     assert.doesNotMatch(worker, /importScripts/);
     assert.deepEqual(worker.match(/\bfetch\s*\([^)]*\)/g).map((call) => call.replace(/\s+/g, " ")), ["fetch(C.runtime.getURL(FILE)", 'fetch(ownUrl + "vendor/autoconsent/compact-rules.json")',
-      "fetch(OWN + file)", "fetch(OWN + file)", 'fetch(OWN + "rules/build.json", {cache: "no-store"})', "fetch(WHY + encodeURIComponent(host)"],
-      "the worker reads only its own packaged cosmetic, consent, threat, build and bounce rules, asks the local guard why it refused a page, and never sends learning aggregates over HTTP");
+      "fetch(OWN + file)", "fetch(OWN + file)", 'fetch(OWN + "rules/build.json", {cache: "no-store"})'],
+      "the worker reads only its own packaged cosmetic, consent, threat, build and bounce rules; guard messages use the native host");
     assert.doesNotMatch(worker, /fetch\s*\(\s*(?:LEARN_URL|HEALTH_URL)/, "aggregates never use a proxy-mediated HTTP identity check");
     assert.match(worker, /org\.egress_guard\.learning/, "learning uses the separate optional native receiver");
     const stamp = JSON.parse(fs.readFileSync(path.join(chrome, "rules/build.json"), "utf8"));
@@ -372,7 +384,7 @@ test("learned addresses: read from the learned-browser feeds, compiled to off-by
     const learnedSets = manifest.declarative_net_request.rule_resources.filter((r) => r.id.startsWith("learned-browser"));
     assert.deepEqual(learnedSets, [{id: "learned-browser-T1", enabled: false, path: "rules/learned-browser-T1.json"},
       {id: "learned-browser-T2", enabled: false, path: "rules/learned-browser-T2.json"}]);
-    assert.ok(manifest.declarative_net_request.rule_resources.filter((r) => !r.id.startsWith("learned-browser")).every((r) => r.enabled), "lists stay on");
+    assert.ok(manifest.declarative_net_request.rule_resources.filter((r) => !r.id.startsWith("learned-browser") && r.id !== "emergency").every((r) => r.enabled), "lists stay on");
     const worker = fs.readFileSync(path.join(chrome, "background.js"), "utf8");
     assert.ok(worker.includes(body.trim()), "the worker's index is the generated one");
     assert.equal(fs.readFileSync(path.join(chrome, "core/learned-urls.js"), "utf8"), body);

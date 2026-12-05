@@ -16,7 +16,7 @@ const fixture = JSON.parse(read("tests/browser/fixtures/publisher/rules.json"));
 const ID = dnr.extensionIdFromHex(crypto.createHash("sha256").update(Buffer.from(manifest.key, "base64")).digest("hex"));
 const EXT = `chrome-extension://${ID}/`;
 const START = Date.UTC(2026, 10, 20, 12, 0, 0);
-const WORKER = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/store.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/cookies.js", "core/dnr.js", "core/browser-privacy.js", "core/privacy-hardening.js", "core/weekly.js", "worker/imported-cosmetic.js", "worker/consent.js", "worker/blocked-log.js", "worker/copy-link.js", "worker/bounce.js", "worker/learning.js", "worker/policy.js", "worker/messages.js", "worker/scriptlets.js", "worker/easing.js", "background-chrome.js"];
+const WORKER = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/store.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/cookies.js", "core/dnr.js", "core/protection-state.js", "core/browser-privacy.js", "core/privacy-hardening.js", "core/weekly.js", "worker/imported-cosmetic.js", "worker/consent.js", "worker/blocked-log.js", "worker/copy-link.js", "worker/bounce.js", "worker/learning.js", "worker/policy.js", "worker/messages.js", "worker/scriptlets.js", "worker/easing.js", "background-chrome.js"];
 const event = () => { const fns = []; return {addListener: (fn) => fns.push(fn), fns, fire: (...a) => Promise.all(fns.map((f) => f(...a)))}; };
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(setImmediate); };
 
@@ -28,6 +28,7 @@ async function worker({stored = fixture, packed = false, extraLocal = {}, extraS
   tabs = [{id: 1, url: "https://publisher.example/article"}]} = {}) {
   const clock = {now};
   const reloads = [];
+  const nativeCalls = [];
   const local = {egressGuard: stored && JSON.parse(JSON.stringify(stored)), ...JSON.parse(JSON.stringify(extraLocal))};
   const session = JSON.parse(JSON.stringify(extraSession));
   const fail = (name, detail) => {
@@ -49,7 +50,14 @@ async function worker({stored = fixture, packed = false, extraLocal = {}, extraS
   const chrome = {
     // With use_dynamic_url, getURL returns the per-session origin; the extension's own pages still run at EXT.
     runtime: {id: ID, getURL: (p) => `chrome-extension://4f9e0c2a-dynamic-session/${p}`, onMessage: event(), onInstalled: event(),
+      sendNativeMessage: async (host, message) => {
+        nativeCalls.push({host, message});
+        if (!why) throw new Error("Native host unavailable");
+        if (message.command === "refusal-reason") return {schema: 1, ok: true, ...why(message.host)};
+        return {schema: 1, ok: true, state: "UNKNOWN", observed_at: null, expires_at: null};
+      },
       getManifest: () => ({...manifest, ...(packed ? {update_url: "https://clients2.google.com/service/update2/crx"} : {})}), reload: () => { reloads.push(clock.now); }},
+    permissions: {contains: async () => Boolean(why)},
     storage: {local: area(local, "local"), session: area(session, "session")},
     alarms: {create: (name, info) => alarms.set(name, info), clear: async (name) => alarms.delete(name), get: async (name) => alarms.get(name), onAlarm: event()},
     tabs: {created: [], reloaded: [], reload: async (id) => { chrome.tabs.reloaded.push(id); }, create: async (props) => { chrome.tabs.created.push(props); return {id: 99, ...props}; }, get: async (id) => ({id, url: tabUrl}), update: async (id, props) => { updates.push({id, ...props}); return {id}; }, onUpdated: event(), onRemoved: event(), sendMessage: async (tabId, msg) => { tabMessages.push({tabId, msg}); }, query: async () => JSON.parse(JSON.stringify(tabs))},
@@ -78,10 +86,6 @@ async function worker({stored = fixture, packed = false, extraLocal = {}, extraS
   const disk = {build: "0".repeat(32)};
   const fetch = async (url) => {
     fetched.push(url);
-    if (url.startsWith("http://egress-guard.invalid/why?host=")) {
-      if (!why) throw new TypeError("Failed to fetch");
-      return {ok: true, json: async () => why(decodeURIComponent(url.split("host=")[1]))};
-    }
     if (url === `${EXT}rules/build.json`) return {ok: true, json: async () => ({...disk})};
     if (url === `${EXT}rules/bounce.json`) return {ok: true, json: async () => bounceRules || dnr.compilePrivacy({bounceDomains}).bounce};
     if (url !== `${EXT}rules/threats.json`) throw new Error(`unexpected fetch ${url}`);
@@ -105,7 +109,7 @@ async function worker({stored = fixture, packed = false, extraLocal = {}, extraS
   const cont = (blocked = "https://login.bad.example/x?y=1", tabId = 4, shown = blocked, frameId = 0) => warning({type: "continue-once", url: shown}, blocked, tabId, frameId);
   const matched = (tabId, url, type, rulesetId, ruleId = 1) => chrome.declarativeNetRequest.onRuleMatchedDebug.fire({request: {tabId, url, type}, rule: {ruleId, rulesetId}});
   const unwrapPage = (msg, link, tabId = 6, frameId = 0) => { const url = `${EXT}unwrap.html#${link}`; return send(msg, {url, frameId, tab: {id: tabId, url}}); };
-  return {updates, disk, reloads, ctx, chrome, clock, faults, tabs, local, session, alarms, tabMessages, popup, page, warning, cont, matched, matchedInfo, fetched, api: ctx.__EGBackground, cookieCalls, browsingCalls, unwrapPage, send, dynamicUpdates,
+  return {updates, disk, reloads, ctx, chrome, clock, faults, tabs, local, session, alarms, tabMessages, popup, page, warning, cont, matched, matchedInfo, fetched, nativeCalls, api: ctx.__EGBackground, cookieCalls, browsingCalls, unwrapPage, send, dynamicUpdates,
     dynamic: () => dynamicRules, sessionRules: () => sessionRules};
 }
 
@@ -122,8 +126,7 @@ test("manifest (Chrome): MV3 service worker, DNR rulesets, minimal permissions, 
   assert.deepEqual(manifest.web_accessible_resources, [{resources: ["warning.html", "unwrap.html", "surrogates/*.js"], matches: ["<all_urls>"], use_dynamic_url: true}]);
   assert.match(manifest.content_security_policy.extension_pages, /script-src 'self'/);
   // The worker may read its own packaged files (the threat ruleset) and nothing else.
-  // And it may ask the local guard why the proxy refused a page (a reserved name only the system proxy answers).
-  assert.match(manifest.content_security_policy.extension_pages, /connect-src 'self' http:\/\/egress-guard\.invalid(;|$)/);
+  assert.match(manifest.content_security_policy.extension_pages, /connect-src 'self'(;|$)/);
   assert.match(manifest.content_security_policy.extension_pages, /frame-ancestors 'none'/);
   assert.equal(ID.length, 32);
   // Only GPC runs in the page world. Heavy content stays top-only; every frame gets lightweight meta hygiene.
@@ -1498,7 +1501,8 @@ test("a site the proxy refused gets our explanation in place of Chrome's tunnel 
   const shown = new URL(w.updates[0].url);
   assert.deepEqual(Object.fromEntries(shown.searchParams), {layer: "proxy", source: "tracker-feed", allow: "1", file: "~/guard/allow.txt"});
   assert.equal(shown.hash.slice(1), "https://ethn.io/incentives");
-  assert.ok(w.fetched.includes("http://egress-guard.invalid/why?host=ethn.io"));
+  assert.ok(w.nativeCalls.some(({host, message}) => host === "org.egress_guard.learning" && message.command === "refusal-reason" && message.host === "ethn.io"));
+  assert.ok(w.fetched.every(url => url.startsWith(EXT)));
 
   w = await worker({why: (host) => answers[host], tabUrl: "https://twitter.com/home"});
   await fail(w, "https://twitter.com/home");
