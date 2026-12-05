@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// Run separately from the real-sites lane, using its unchanged loader and Chrome setup.
-//   node lab/cosmetic-audit.mjs --out DIR --extension DIR/chrome --phase before
-//   node lab/cosmetic-audit.mjs --out DIR --extension DIR/chrome --phase after
+// Standalone visual audit using the same disposable Chrome setup as the lab.
 //   node lab/cosmetic-audit.mjs --out DIR --extension BEFORE/chrome --candidate AFTER/chrome
-// The before phase fixes the EasyList snapshot and exact detail URL; both phases are resumable.
+//   Add --seed-audit PRIOR/DIR to pin the public URLs and reference EasyList,
+//   --screens N for the matched viewport window, --skip-refused to retain prior
+//   all-arm access refusals, or --only-sites 1,2,... for a serialized batch.
+// Separate --phase before and --phase after runs are also resumable.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

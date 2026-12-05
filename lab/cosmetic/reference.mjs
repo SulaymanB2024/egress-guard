@@ -17,6 +17,9 @@ const REVIEWED = {
   "epicurious.com": ['div.ad.should-hold-space'],
   "bonappetit.com": ['div.ad.should-hold-space'],
   "npr.org": ['aside#ad-standard-wrap.ad-wrap'],
+  "foodnetwork.com": ['div.rr-ad-wrapper'],
+  "yahoo.com": ['.cls-ad-top-center', '.native-ad-item', 'li[data-test-locator="stream-related-ad-item"]', '.gemini-ad'],
+  "google.com": ['#tads[aria-label]', '#tadsb[aria-label]', 'div[data-text-ad]', 'div[data-is-ad="1"]', 'div[data-section-type="ads"]'],
 };
 
 export function reference(text) {

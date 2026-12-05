@@ -67,9 +67,10 @@
     ["msn.com", "#displayAdCard"], ["msn.com", 'cs-responsive-card[id^="nativead"]'],
     ["msn.com", "div.ad-banner-wrapper"], ["msn.com", ".native-ad-container"],
     ["msn.com", ".consumption-page-banner-wrapper"],
+    ["yahoo.com", ".cls-ad-top-center"],
     // Repeated measured slots remain site-specific and empty-only. A CSS
     // descendant veto cannot establish that an arbitrary wrapper is empty.
-    ["foodnetwork.com", "div.slide-ad-wrapper"], ["foodnetwork.com", "#leaderboard-wrap"],
+    ["foodnetwork.com", "div.slide-ad-wrapper"], ["foodnetwork.com", "#leaderboard-wrap"], ["foodnetwork.com", "div.rr-ad-wrapper"],
     ["tasteofhome.com", "section.tp-display-ad"], ["tasteofhome.com", ".ad-container-wrapper"],
     ["epicurious.com", 'div[class^="AdsSpacer-"]'], ["bonappetit.com", 'div[class^="AdsSpacer-"]'],
     ["epicurious.com", "div.ad.should-hold-space"], ["bonappetit.com", "div.ad.should-hold-space"],

@@ -106,7 +106,7 @@ export function installProbe({selectors, programs = [], hosts, party, failures, 
     if (tag === "IMG") return e.naturalWidth > 1;
     if (/^(IFRAME|EMBED|OBJECT)$/.test(tag)) return !failed.has(resource(e).key);
     if (/^(VIDEO|CANVAS|SVG)$/.test(tag)) return true;
-    const text = (e.innerText || "").trim().split(/\n+/).map(s => s.trim()).filter(s => s && !adLabel.test(s)).join(" ");
+    const text = (e.innerText || "").trim().split(/\n+/).map(s => s.trim()).filter(s => s && !adLabel.test(s) && !/^ad\s?choices$/i.test(s)).join(" ");
     if (text.length) return true;
     const media = e.querySelectorAll("img,iframe,video,canvas,svg,embed,object,button,input,select,textarea,a[href]");
     for (const m of media) {
@@ -114,7 +114,7 @@ export function installProbe({selectors, programs = [], hosts, party, failures, 
       if (!shown(m)) continue;
       if (m.tagName === "IMG" && m.naturalWidth <= 1) continue;
       if (/^(IFRAME|EMBED|OBJECT)$/.test(m.tagName) && failed.has(resource(m).key)) continue;
-      if (disclosureOnly(m)) continue;
+      if (disclosureOnly(m) || m.closest("a.ad-choices,a.adchoices")) continue;
       if (m.tagName === "A" && !(m.innerText || "").trim() && ![...m.querySelectorAll("img,svg")].some(image => shown(image) && (image.tagName !== "IMG" || image.naturalWidth > 1))) continue;
       return true;
     }
@@ -123,6 +123,10 @@ export function installProbe({selectors, programs = [], hosts, party, failures, 
     if (e.shadowRoot) for (const child of e.shadowRoot.children) {
       if (child.matches('style,script,link,template,noscript') || !shown(child)) continue;
       if (visibleContent(child, budget)) return true;
+    }
+    for (const child of e.querySelectorAll("*")) {
+      if (--budget.nodes < 0) return true;
+      if (child.shadowRoot && shown(child) && visibleContent(child, budget)) return true;
     }
     return /url\(/.test(getComputedStyle(e).backgroundImage);
   }
@@ -143,7 +147,8 @@ export function installProbe({selectors, programs = [], hosts, party, failures, 
     let key = identities.get(e);
     if (key == null) { key = ++next; identities.set(e, key); }
     const r = rect(e);
-    const placement = !disclosureOnly(e) && ([...sources].some(s => /^(?:reviewed placement |ad host resource|ad-slot marker|empty ad ancestor|anti-adblock overlay|fixed\/sticky ad)/.test(s)) ||
+    const placement = !disclosureOnly(e) && ([...sources].some(s => /^(?:reviewed placement |ad host resource|empty ad ancestor|anti-adblock overlay|fixed\/sticky ad)/.test(s)) ||
+      (sources.has("ad-slot marker") && !/^(?:A|SPAN|SMALL|LABEL|BUTTON)$/.test(e.tagName)) ||
       (sources.has("paid-placement label") && r.width >= 80 && r.height >= 50 && !/^(?:A|SPAN|SMALL|LABEL|BUTTON)$/.test(e.tagName)));
     const item = {type, placement, selector: signature(e), width: Math.round(r.width), height: Math.round(r.height), y: Math.round(scrollY + r.top),
       shadowHost: e.getRootNode()?.host ? signature(e.getRootNode().host) : null, evidence: [...sources].slice(0, 5)};
