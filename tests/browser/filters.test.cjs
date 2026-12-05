@@ -366,8 +366,10 @@ test("embedded players: a share id is cut from the frame's address, and only the
   assert.equal(act("https://www.youtube.com/watch?v=x&si=ab12"), "none", "pages are cleaned by the navigation rules, not these");
   assert.equal(act("https://www.youtube.com/embed/x?si=ab12", "main_frame"), "none");
   assert.equal(act("https://player.example/embed/x?si=ab12"), "none");
+  assert.equal(act("https://everlit.audio/embeds/artl_agLNU?eut=01a243bc&ui_title_intro=Listen"), "redirect");
+  assert.equal(act("https://everlit.audio/embeds/artl_agLNU?ui_title_intro=Listen"), "none");
   assert.deepEqual(rules.map((r) => r.id), rules.map((_, i) => i + 1));
-  for (const rule of rules.filter((r) => r.condition.resourceTypes.includes("sub_frame"))) assert.deepEqual(rule.action.redirect.transform.queryTransform.removeParams, ["si"]);
+  for (const rule of rules.filter((r) => r.condition.requestDomains.includes("youtube.com"))) assert.deepEqual(rule.action.redirect.transform.queryTransform.removeParams, ["si"]);
 });
 
 test("live TV with stitched-in ads: the device id is cut from the stream's address, and the stream stays", () => {

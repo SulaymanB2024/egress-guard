@@ -155,14 +155,16 @@
     {domains: ["open.spotify.com"], names: ["si"], path: "/embed*", types: ["sub_frame"]},
     {domains: ["amagi.tv"], names: ["ads.did", "ads.rdid", "did", "rdid"], path: "", types: ["xmlhttprequest"]},
     // Product descriptions a shop fetches from Syndigo carry the shopper's id and visit id; the content comes without
-    {domains: ["content.syndigo.com"], names: ["u", "visitid"], path: "", types: ["xmlhttprequest"]}]);
+    {domains: ["content.syndigo.com"], names: ["u", "visitid"], path: "", types: ["xmlhttprequest"]},
+    // An audio narration player's frame address carries the listener's token
+    {domains: ["everlit.audio"], names: ["eut"], path: "/embeds/", types: ["sub_frame"]}]);
   function compileEmbedParams({excludedHosts = params.EXCLUDED_HOSTS} = {}) {
     const out = [];
     for (const player of PLAYER_PARAMS) {
       for (const name of player.names) {
         for (const sep of ["?", "&"]) {
           out.push({id: out.length + 1, priority: PRIORITY.params, action: {type: "redirect", redirect: {transform: {queryTransform: {removeParams: [...player.names]}}}},
-            condition: {urlFilter: `${player.path}${sep}${name}=`, isUrlFilterCaseSensitive: true, resourceTypes: [...player.types], requestMethods: ["get"],
+            condition: {urlFilter: `${player.path}${player.path.endsWith("/") ? "*" : ""}${sep}${name}=`, isUrlFilterCaseSensitive: true, resourceTypes: [...player.types], requestMethods: ["get"],
               requestDomains: [...player.domains], excludedRequestDomains: [...excludedHosts].sort()}});
         }
       }
