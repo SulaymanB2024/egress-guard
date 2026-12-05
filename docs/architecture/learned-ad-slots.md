@@ -16,4 +16,8 @@ Weak labels train; unknowns are never negatives. Exact disclosures include split
 
 ## Qualification
 
-Pending first public corpus and interleaved functional/cost qualification. No model-enforced production rules.
+**First public corpus, Dec 5:** 12 fixed-sample homepages × stock Chrome and list-only Standard, under the same Mac network guard. Seven pairs had usable nonempty coverage; four refused both arms and MSN's initial light-DOM probe found no candidates (not a zero-ad result; subsequent extractor also discovers bounded open roots for shadow). In those seven independent renders the weak native-list/disclosure reference counted Chrome **7 ad-like units / 51 gap-like slots**, Standard **8 / 25**. Ad rotation and reference fallibility prohibit attributing those aggregate differences to the model.
+
+1,138 feature rows over seven registrable domains (three train, one dev, three untouched test). Dev chose the structural baseline @ .82: 4/21 weak positives, zero observed weak false positives, versus 2/21, 2/21 and 0/21 from the three regularized logistic fits. Held-out: 4/45 weak positives, 0/50 weak-control false positives, no unknown predictions; weak agreement is **not** independent precision (zero human labels). Initially four Standard shadow observations, two unmatched by the native EasyList reference, no guarded rule. Vision passed five generated pixel controls (three disclosure, two negative); 90 live crop attempts, 34 completed, no incremental hits, 56 unavailable: leave OCR opt-in, not the routine path. Raw captures, model candidates and T0 remain in local app data, not Git. T1 is empty.
+
+Controlled trial and remaining functional/cost gates pending. No model-enforced production rules.
