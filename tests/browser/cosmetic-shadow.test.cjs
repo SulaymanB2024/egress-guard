@@ -111,6 +111,8 @@ test("disabled Sponsored labels inside display-ads do not keep an empty native r
   const p=await fixture(), d=p.doc, feed=attach(d,"cs-responsive-feed-layout"), c=card(d,"displayAdCard","open",""), display=attach(d,"display-ads");
   const label=el(d,"a",{cls:"adSlug adSlugDisabled"});label.append(el(d,"span",{text:"Sponsored"}));display.root.append(label);c.append(display.host);feed.root.append(c);
   add(p,feed.host);assert.equal(hidden(c),true);
+  label.setAttribute("tabindex","0");mutation(p,label,"attributes",{attributeName:"tabindex"});assert.equal(hidden(c),false);
+  label.removeAttribute("tabindex");mutation(p,label,"attributes",{attributeName:"tabindex"});assert.equal(hidden(c),true);
   label.setAttribute("href","/privacy");mutation(p,label,"attributes",{attributeName:"href"});assert.equal(hidden(c),false);
 });
 

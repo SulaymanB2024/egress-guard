@@ -562,7 +562,7 @@
       // Exact, disabled MSN labels within the display-ad component.
       if (empty && c.localName === "a" && treeRoot(c)?.host?.localName === "display-ads" && c.matches("a.adSlugDisabled") &&
           !c.getAttribute("href") && !c.hasAttribute("role") && !editable(c) && !c.hasAttribute("form") && !essentialLink(c) && !c.hasAttribute("tabindex") &&
-          [...c.children].every(n=>n.localName === "span" && !n.children.length && !protectedRole(n) && !editable(n) && !n.hasAttribute("tabindex")) &&
+          [...c.children].every(n=>n.localName === "span" && !n.children.length && !n.hasAttribute("role") && !n.hasAttribute("aria-label") && !editable(n) && !n.hasAttribute("tabindex")) &&
           generic.slotLabel(smallText(c, 80, 8))) continue;
       const adBannerRole = allowBannerRole && c === node && roleTokens(c).every(r => r === "banner");
       if (PROTECTED_TAGS.has(c.localName) || PROTECTED_INSIDE.has(c.localName) || protectedRole(c) && !adBannerRole || editable(c) ||
@@ -806,10 +806,10 @@
     if (shadowOn()) options.attributeFilter = [...new Set([...options.attributeFilter, "slot", "name", "title", "src", "data-src"])];
     observer.observe(document.documentElement, options);
     if (shadowOn()) for (const scope of shadowRoots.keys()) if (liveShadow(scope)) observer.observe(scope, shadowPins.has(scope) ?
-      {...options, attributeFilter: [...new Set([...options.attributeFilter, "style", "form"])]} : options);
+      {...options, attributeFilter: [...new Set([...options.attributeFilter, "style", "form", "tabindex"])]} : options);
     // Watch style-only changes on known collapsed shells, not every animated
     // element of an otherwise clean page.
-    for (const record of records.values()) if (record.silent && record.node.isConnected) observer.observe(record.node, {attributes: true, subtree: true, attributeFilter: ["style", "form"]});
+    for (const record of records.values()) if (record.silent && record.node.isConnected) observer.observe(record.node, {attributes: true, subtree: true, attributeFilter: ["style", "form", "tabindex"]});
   }
   function enqueue(scope = document, complete = false) {
     if (complete || scope === document || dirtyRoots.size >= MAX_DIRTY_ROOTS) { fullScan = true; dirtyRoots.clear(); }
