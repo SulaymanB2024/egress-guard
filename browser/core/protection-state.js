@@ -4,6 +4,7 @@
   "use strict";
   const HOST = "org.egress_guard.learning";
   const KEY = "egressGuardProtection";
+  const SEEN_KEY = "egressGuardWitnessSeenAt";
   const ALARM = "eg-protection-state";
   const EXPIRY_ALARM = "eg-protection-expiry";
   const RULESET = "emergency";
@@ -45,13 +46,28 @@
     return fresh(next, now, changedAt) ? next : unknown();
   }
 
+  // Before commissioning, an absent witness is not an incident. After the
+  // first valid observation, loss of the witness is an alarm as before.
+  function wantsEmergency(record) {
+    return record.state !== "FULL" && (record.state !== "UNKNOWN" || Number.isFinite(record.witnessSeenAt));
+  }
+
   function create(C, {now = () => Date.now(), network = root.navigator?.connection} = {}) {
     const session = C.storage.session;
     const D = C.declarativeNetRequest;
     const packaged = (C.runtime.getManifest?.().declarative_net_request?.rule_resources || []).some(r => r.id === RULESET);
-    let record = null, networkAt = 0, queue = Promise.resolve();
+    let record = null, networkAt = 0, queue = Promise.resolve(), seenSaved = false;
 
     async function save() {
+      // Session storage retains the receipt across worker sleeps, but Chrome
+      // clears it on a browser restart or extension update. Persist only the
+      // commissioning marker in local storage, not the expiring observation.
+      if (!seenSaved && Number.isFinite(record.witnessSeenAt)) {
+        try {
+          await C.storage.local.set({[SEEN_KEY]: record.witnessSeenAt});
+          seenSaved = true;
+        } catch { /* the next save retries */ }
+      }
       try { await session.set({[KEY]: record}); } catch { /* the next alarm retries */ }
     }
 
@@ -67,7 +83,7 @@
         if (fresh(record, now(), networkAt)) await C.alarms.create(EXPIRY_ALARM, {when: record.expiresAt});
         else if (C.alarms.clear) await C.alarms.clear(EXPIRY_ALARM);
       } catch { /* periodic polling still checks expiry */ }
-      const desired = record.state !== "FULL";
+      const desired = wantsEmergency(record);
       try {
         if (!packaged) record.emergency = false;
         else {
@@ -106,6 +122,13 @@
           record = {schema: 1, ...unknown(), checkedAt: null, networkAt, incident: null, emergency: null, badgeRed: null};
           initial = true;
         }
+        try {
+          const persisted = (await C.storage.local.get(SEEN_KEY))[SEEN_KEY];
+          if (Number.isFinite(persisted)) {
+            record.witnessSeenAt = persisted;
+            seenSaved = true;
+          }
+        } catch { /* retain the session marker if present */ }
       }
       const previousState = record.state;
       const previousNetwork = record.networkAt;
@@ -122,9 +145,14 @@
         await save();
         if (previousState === "FULL" && record.state !== "FULL") await apply();
         const value = await nativeRequest(C, "protection-state");
-        update(receipt(value, now(), networkAt), now());
+        const receivedAt = now();
+        const next = receipt(value, receivedAt, networkAt);
+        if (fresh(next, receivedAt, networkAt) && !Number.isFinite(record.witnessSeenAt)) {
+          record.witnessSeenAt = receivedAt;
+        }
+        update(next, receivedAt);
       }
-      const desired = record.state !== "FULL";
+      const desired = wantsEmergency(record);
       if (initial || due || previousState !== record.state || (packaged && record.emergency !== desired) ||
           record.badgeRed !== (desired || record.emergency !== false)) await apply();
       else if (previousNetwork !== networkAt) { record.networkAt = networkAt; await save(); }
