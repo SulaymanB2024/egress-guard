@@ -26,7 +26,7 @@ for (const p of pages.filter(p=>p.priorComparable===false)) {
 function cell(p, arm) {
   const c = p.configs[arm], hostname = new URL(p.site.home.url).hostname.replace(/^www\./,"");
   const prefix = `${String(p.i+1).padStart(2,"0")}-${hostname}-${p.type}-${arm}`;
-  const images = ["initial","top","middle","bottom",...Array.from({length:7},(_,i)=>`scroll-${i+1}`)].map(pos => {
+  const images = ["initial","top","middle","bottom",...Array.from({length:7},(_,i)=>`scroll-${i+1}`),...Array.from({length:7},(_,i)=>`prompt-${i+1}`)].map(pos => {
     const f = `shots/${prefix}-${pos}.jpg`;
     return fs.existsSync(path.join(dir,f)) ? `<a href="${esc(f)}"><img loading="lazy" src="${esc(f)}" alt="${pos} screenshot"></a>` : "";
   }).join("");

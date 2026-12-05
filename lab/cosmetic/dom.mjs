@@ -29,6 +29,7 @@ export function rejectConsent() {
   const reject = /^(?:reject all(?: cookies)?|reject optional cookies|reject non[- ]essential cookies|decline all(?: cookies)?|only necessary(?: cookies)?|necessary cookies only|use (?:only )?necessary cookies|accept only (?:necessary|essential)(?: cookies)?)$/i;
   const dialog = '[role="dialog"],[aria-modal="true"],dialog,#onetrust-banner-sdk,[id*="cookie" i][role="region"]';
   const rtSite = /(?:^|\.)rottentomatoes\.com$/i.test(document.location?.hostname || "");
+  const nprSite = /(?:^|\.)npr\.org$/i.test(document.location?.hostname || "");
   const roots = [document];
   if (rtSite) {
     let visited = 0;
@@ -50,32 +51,33 @@ export function rejectConsent() {
   const close = /^(?:close|dismiss|[×✕x])$/i;
   const rtApp = message => rtSite && /Bring Rotten Tomatoes with You\s*&\s*Discover Something Fresh/i.test(message.replace(/\s+/g," ")) &&
     /Use the RT app on your phone to read reviews, see scores, and build watchlists anywhere\./i.test(message.replace(/\s+/g," "));
+  const nprNotice = message => nprSite && (/Choose your local station/i.test(message) || /Put your donation to work\./i.test(message) && /Donate Now/i.test(message));
   // This acknowledgement is sometimes a publisher div without dialog ARIA.
   // Find only a short visible panel containing the explicit applied notice.
   for (const button of buttons) if (close.test((button.innerText || button.getAttribute("aria-label") || button.getAttribute("title") || "").trim())) {
     for (let p = parent(button), depth = 0; p && depth < 7; p = parent(p), depth++) {
       const message = p.innerText || "";
       if (p === document.body || p === document.documentElement || message.length > 2600) break;
-      if (gpcApplied(message) || rtApp(message)) { panels.add(p); break; }
+      if (gpcApplied(message) || rtApp(message) || nprNotice(message)) { panels.add(p); break; }
     }
   }
   for (const panel of panels) {
     const message = (panel.innerText || "").slice(0, 4000);
     // The Conde Nast GPC notice acknowledges an already applied opt-out.
     // Its explicit Close control is an acknowledgement, with no consent grant.
-    const acknowledged = gpcApplied(message), appPrompt = rtApp(message);
-    if (!panel.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}) || (!acknowledged && !appPrompt && !/\b(?:cookie|cookies)\b/i.test(message))) continue;
+    const acknowledged = gpcApplied(message), appPrompt = rtApp(message), stationNotice = nprNotice(message);
+    if (!panel.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}) || (!acknowledged && !appPrompt && !stationNotice && !/\b(?:cookie|cookies)\b/i.test(message))) continue;
     if (/\b(?:verify (?:your|you are)|subscribe to continue|sign in to continue|payment required)\b/i.test(message)) continue;
     for (const e of appPrompt ? buttons.filter(e=>within(panel,e)) : panel.querySelectorAll(controls)) {
       const label = (e.innerText || e.value || e.getAttribute("aria-label") || e.getAttribute("title") || "").trim().replace(/\s+/g, " ");
-      if (!(reject.test(label) || ((acknowledged || appPrompt) && close.test(label))) || e.disabled || !e.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) continue;
+      if (!(reject.test(label) || ((acknowledged || appPrompt || stationNotice) && close.test(label))) || e.disabled || !e.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) continue;
       const r = e.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
       if (!(x >= 0 && y >= 0 && x < innerWidth && y < innerHeight)) continue;
       let hit = document.elementFromPoint(x, y);
       for (let depth = 0; depth < 8 && hit?.shadowRoot?.elementFromPoint; depth++) {
         const next = hit.shadowRoot.elementFromPoint(x,y); if (!next || next === hit) break; hit = next;
       }
-      if (within(e,hit)) return {x, y, label, kind: appPrompt ? "publisher app prompt" : acknowledged ? "GPC acknowledgement" : "cookie choice"};
+      if (within(e,hit)) return {x, y, label, kind: appPrompt ? "publisher app prompt" : stationNotice ? "publisher station/donation notice" : acknowledged ? "GPC acknowledgement" : "cookie choice"};
     }
   }
   return null;
@@ -349,6 +351,7 @@ export function installProbe({selectors, programs = [], hosts, party, failures, 
       const t = (p.innerText || "").slice(0, 2000);
       if (modal && /\b(?:GPC|Global Privacy Control) (?:detected|signal)\b/i.test(t) && /opt(?:ed)?[- ]out/i.test(t)) obstruction = "GPC confirmation prompt";
       if (modal && /Bring Rotten Tomatoes with You\s*&\s*Discover Something Fresh/i.test(t)) obstruction = "Publisher app prompt";
+      if (modal && /Choose your local station|Put your donation to work\./i.test(t)) obstruction = "Publisher station/donation notice";
       if(modal&&r.width*r.height>=.12*innerWidth*innerHeight) {
         if (botPrompt.test(t)) challenge=true;
         else if (anti.test(t)) obstruction = "Anti-adblock prompt";

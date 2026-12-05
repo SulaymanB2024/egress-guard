@@ -165,14 +165,16 @@ export async function inspectPage(browser, page, failures, ref, shotBase, discov
   const props = ref.forPage(href);
   await photo("initial").catch(() => {});
   const consentActions = [];
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const dismissPrompt = async () => {
     const consent = await evalPage(`(${rejectConsent.toString()})()`);
-    if (!consent || consentActions.some(c => c.label === consent.label && Math.abs(c.x - consent.x) < 4 && Math.abs(c.y - consent.y) < 4)) break;
+    if (!consent || consentActions.some(c => c.kind === consent.kind && c.label === consent.label && Math.abs(c.x - consent.x) < 4 && Math.abs(c.y - consent.y) < 4)) return false;
     await browser.cdp("Input.dispatchMouseEvent", {type: "mousePressed", x: consent.x, y: consent.y, button: "left", clickCount: 1}, page);
     await browser.cdp("Input.dispatchMouseEvent", {type: "mouseReleased", x: consent.x, y: consent.y, button: "left", clickCount: 1}, page);
     consentActions.push(consent);
     await sleep(1800);
-  }
+    return true;
+  };
+  for (let attempt = 0; attempt < 2; attempt++) if (!await dismissPrompt()) break;
   if (props.programs.length) {
     // Isolated, read-only measurement; evaluate the same frozen list program
     // even in plain Chrome or the pre-procedural Standard build.
@@ -196,7 +198,11 @@ export async function inspectPage(browser, page, failures, ref, shotBase, discov
     }
     await evalPage(`scrollBy(0, Math.max(200, Math.floor(innerHeight * .88)))`);
     await sleep(550);
-    const state = await scan();
+    let state = await scan();
+    if ((state.scrollLocked || state.obstruction) && consentActions.length < 3 && !state.challenge) {
+      await photo(`prompt-${scrolls + 1}`).catch(() => {});
+      if (await dismissPrompt()) state = await scan();
+    }
     if (captureScrolls) await photo(`scroll-${scrolls + 1}`).catch(() => {});
     if (scrolls === Math.floor((screens - 1) / 2)) await photo("middle").catch(() => {});
     if (state.y === prior.y && state.height === prior.height && state.y + state.viewport < state.height - 3) { prior = state; break; }
@@ -284,7 +290,7 @@ async function run() {
     else if (prior.priorComparable === true) p.priorStatus = arms.map(()=>"ok");
     else if (prior.priorComparable === false) p.priorStatus = ["Round-one comparison incomplete; original artifact archived"];
   }
-  record.measurementNote = `Normal headless Chrome, ${opt.warmArms ? "separate warm disposable profiles per arm, with a single active page" : "fresh test profile per site/arm, reused for home/detail"}. Up to ${opt.screens} viewport positions scanned; retained page candidates and independently marked placements. Visible reject/necessary-only cookie controls, already-applied GPC acknowledgements and the optional Rotten Tomatoes app promotion can be dismissed through their explicit controls; initial screenshots retain these prompts. ${opt.skipRefused ? "All-arm prior HTTP/access refusals retained as excluded rows." : "All listed URLs attempted."}`;
+  record.measurementNote = `Normal headless Chrome, ${opt.warmArms ? "separate warm disposable profiles per arm, with a single active page" : "fresh test profile per site/arm, reused for home/detail"}. Up to ${opt.screens} viewport positions scanned; retained page candidates and independently marked placements. Visible reject/necessary-only cookie controls, already-applied GPC acknowledgements and the measured optional RT app/NPR station or donation notices can be dismissed through their explicit controls; screenshots retain these prompts. ${opt.skipRefused ? "All-arm prior HTTP/access refusals retained as excluded rows." : "All listed URLs attempted."}`;
   delete record.stopped;
   const registerBuild = (arm, dir) => {
     const buildId = JSON.parse(fs.readFileSync(path.join(dir, "rules", "build.json"), "utf8")).build;

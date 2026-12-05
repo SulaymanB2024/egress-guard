@@ -58,6 +58,9 @@ test('the audit uses visible rejection or an applied GPC acknowledgement only', 
   const app = 'Bring Rotten Tomatoes with You & Discover Something Fresh\nUse the RT app on your phone to read reviews, see scores, and build watchlists anywhere.';
   assert.equal(resolve(app, '×', 'www.rottentomatoes.com').kind, 'publisher app prompt');
   assert.equal(resolve(app, '×', 'example.com'), null);
+  assert.equal(resolve('Choose your local station', '×', 'www.npr.org').kind, 'publisher station/donation notice');
+  assert.equal(resolve('Put your donation to work. Donate Now', '×', 'www.npr.org').kind, 'publisher station/donation notice');
+  assert.equal(resolve('Choose your local station', '×', 'example.com'), null);
   const panel={innerText:app,checkVisibility:()=>true,querySelectorAll:()=>[button]};
   const button={innerText:'×',parentElement:panel,checkVisibility:()=>true,getAttribute:()=>null,getBoundingClientRect:()=>({x:20,y:20,width:40,height:40})};
   const host={}, shadow={mode:'open',host,querySelectorAll:s=>s==='*'?[]:s.startsWith('button')?[button]:[panel],elementFromPoint:()=>button};
