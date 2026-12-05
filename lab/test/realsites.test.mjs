@@ -273,6 +273,8 @@ test("values every visitor sends alike are not identifiers, but an id under the 
   assert.deepEqual(queryNames("https://playlist.megaphone.fm/?p=FOXM5344109408&episodes=1"), []);
   assert.deepEqual(bodyNames(JSON.stringify({conversation_ids: ["sp_AbC12345_post-9Qm7Tz2"], metadata: {keywords: "Health Policy, Women 2026 Survey"}})), []);
   assert.deepEqual(queryNames("https://player.example/config?sfid=0010J00002BLrTtQAL"), []);
+  assert.deepEqual(queryNames("https://w.apps.example/js/eggbox/1/script_f56d77f513b1c0d63489594aad566c97.js?v=1&sign=f56d77f513b1c0d63489594aad566c97"), []);
+  assert.deepEqual(queryNames("https://w.apps.example/js/a.js?sign=f56d77f513b1c0d63489594aad566c97"), ["sign"]);
   assert.deepEqual(queryNames("https://capture.tour.example/_next/static/x/_buildManifest.js?dpl=dpl_8sHq2LkV9pRx4Wc8Nb1Hd6"), []);
   assert.deepEqual(queryNames("https://www.shop.example/_/App/data/batchexecute?bl=boq_shopping-uiserver_20261130.07_p0"), []);
   assert.deepEqual(queryNames("https://x.stream.example/playlist.m3u8?ads.url=https://www.station.example/sponsored/Local-Steals9a"), []);

@@ -153,7 +153,9 @@
   const PLAYER_PARAMS = Object.freeze([
     {domains: ["youtube.com", "youtube-nocookie.com"], names: ["si"], path: "/embed*", types: ["sub_frame"]},
     {domains: ["open.spotify.com"], names: ["si"], path: "/embed*", types: ["sub_frame"]},
-    {domains: ["amagi.tv"], names: ["ads.did", "ads.rdid", "did", "rdid"], path: "", types: ["xmlhttprequest"]}]);
+    {domains: ["amagi.tv"], names: ["ads.did", "ads.rdid", "did", "rdid"], path: "", types: ["xmlhttprequest"]},
+    // Product descriptions a shop fetches from Syndigo carry the shopper's id and visit id; the content comes without
+    {domains: ["content.syndigo.com"], names: ["u", "visitid"], path: "", types: ["xmlhttprequest"]}]);
   function compileEmbedParams({excludedHosts = params.EXCLUDED_HOSTS} = {}) {
     const out = [];
     for (const player of PLAYER_PARAMS) {

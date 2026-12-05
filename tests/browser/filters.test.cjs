@@ -326,6 +326,15 @@ test("measurement: embedded players and bystander sites stop reporting; the serv
   }
 });
 
+test("product content: the shopper's id and visit id are cut from the request, which still goes", () => {
+  const rules = dnr.compileEmbedParams();
+  const act = (url) => outcome(rules, {url, initiator: "shop.example", top: "shop.example", type: "xmlhttprequest"});
+  assert.equal(act("https://content.syndigo.com/page/a/p1.json?u=3D23F9B8-FF5A&siteid=a&visitid=E862971D"), "redirect");
+  assert.equal(act("https://content.syndigo.com/page/a/p1.json?siteid=a&pageid=p1"), "none");
+  const cut = rules.filter((r) => r.condition.requestDomains.includes("content.syndigo.com"));
+  for (const rule of cut) assert.deepEqual(rule.action.redirect.transform.queryTransform.removeParams, ["u", "visitid"]);
+});
+
 test("embedded players on other sites: their frames' own requests go without cookies, and their playback reports stop", () => {
   const rules = dnr.compilePrivacy({}).cookies;
   const inFrame = (url, top, type = "xmlhttprequest") => strips(rules, {url, initiator: new URL(url).hostname, top, type});
