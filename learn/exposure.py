@@ -739,7 +739,7 @@ def _section(data: dict) -> str:
     n = lambda v: "—" if v is None else f"{v:,}"  # noqa: E731
     d, week, today = data["latest"], data["week"], data["today"]
     cover = d["coverage"]
-    note = {"full": "Chrome covered all day", "none": "no Chrome data that day",
+    note = {"full": "Chrome covered all day", "none": "No Chrome data that day",
             "partial": f"Chrome data only {cover['from']}–{cover['to']}, so this is a floor"}[cover["state"]]
     if d["paused_until"]:
         note += f". Tracker blocking was paused until {d['paused_until']}"
