@@ -12,24 +12,29 @@ export function comparison(configs) {
   const composed = values.filter(Boolean).every(v => v.composedText != null);
   const metrics = values.map(v => {
     if (!v) return null;
-    const controls = composed || v.composedText == null ? v : v.lightControls || {};
+    // All audit versions traversed open roots for controls. Only the text,
+    // main selection and composed-ancestor navigation definitions changed.
+    const mainText = composed || v.composedText == null ? v.mainText : v.lightControls?.mainText;
+    const nav = composed || v.composedText == null ? v.nav : (v.localNav ?? v.nav);
     return {text: v.text, composedText: v.composedText, comparedText: composed ? v.composedText : v.text,
-      ...Object.fromEntries(controlKeys.map(k => [k, controls[k] ?? null]))};
+      ...Object.fromEntries(controlKeys.map(k => [k, (k === "mainText" ? mainText : k === "nav" ? nav : v[k]) ?? null]))};
   });
-  return {basis: composed ? "composed" : "light DOM", metrics};
+  return {basis: composed ? "composed" : "light text / open-root controls", metrics,
+    navigationMethodDiffers: !composed && values.some(v => v?.composedText != null && v.localNav == null && v.shadowText > 0)};
 }
 
 export function lossFlags(configs) {
-  const {metrics} = comparison(configs);
+  const {metrics, navigationMethodDiffers} = comparison(configs);
   if (!metrics.every(Boolean)) return ["not comparable"];
   const [plain, before, after] = metrics, flags = [];
   const lower = (k, floor, ratio) => plain[k] != null && after[k] != null && plain[k] >= floor && after[k] < ratio * plain[k];
   if (lower("comparedText", 500, .8)) flags.push("text below Chrome");
   if (lower("mainText", 500, .7)) flags.push("main text below Chrome");
-  if (lower("nav", 5, .8)) flags.push("navigation count lower");
+  if (!navigationMethodDiffers && lower("nav", 5, .8)) flags.push("navigation count lower");
   if (lower("headings", 3, .6)) flags.push("headings count lower");
   for (const k of ["nav", "search", "signIn", "cart", "forms"]) if (Math.max(plain[k] ?? 0, before[k] ?? 0) > 0 && after[k] === 0) flags.push(k + " absent");
   if (controlKeys.some(k => metrics.some(v => v[k] == null))) flags.push("control metric method differs");
+  if (navigationMethodDiffers) flags.push("navigation ancestor method differs");
   if (arms.some(a => configs[a].visualIssue)) flags.push("visual comparison incomplete");
   if (arms.some(a => !configs[a].audit.bottomReached)) flags.push("scroll incomplete");
   return flags;
