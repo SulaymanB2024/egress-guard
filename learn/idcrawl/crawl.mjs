@@ -12,6 +12,9 @@ import {fileURLToPath} from "node:url";
 import {launch, sleep, stockProfile, removeProfile, DEFAULT_CHROME} from "../../tests/browser/cdp.mjs";
 import {ARMS, BODY_LIMIT, MAX_FIELDS, createDifferentialRun, structuralPath} from "./differential.mjs";
 import {makeConsentExtension, enableRejectOnly} from "./consent.mjs";
+// Existing real-site scorer still imports these pure legacy helpers.
+// This nightly engine never uses them.
+export {tokensOf, label} from "./legacy.mjs";
 
 const require = createRequire(import.meta.url);
 const {siteOf, normalizeHost} = require("../../browser/core/hosts.js");
