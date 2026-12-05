@@ -23,11 +23,6 @@
     "rubiconproject.com", "pubmatic.com", "openx.net", "adform.net", "smartadserver.com", "bidswitch.net", "contextweb.com"]);
   const AD_FRAME_HOSTS = ["googleads.g.doubleclick.net", "securepubads.g.doubleclick.net", "ad.doubleclick.net",
     "tpc.googlesyndication.com", "pagead2.googlesyndication.com", "aax.amazon-adsystem.com", "s.amazon-adsystem.com", "ib.adnxs.com"];
-  // Measured repeated reservations (Food Network gallery, Taste of Home,
-  // Epicurious/Bon Appétit). Native CSS handles >25 identical empty slots
-  // without a per-element record; an explicit protected descendant vetoes it.
-  const GUARDED_RESERVATIONS = Object.freeze(["div.slide-ad-wrapper", "section.tp-display-ad", "div[class^=\"AdsSpacer-\"]", "div.ad.ad--hero.should-hold-space"]);
-  const RESERVATION_GUARD = ':not(:has(main,article,nav,header,footer,form,input,textarea,select,button,video,audio,dialog,iframe,frame,object,embed,a[href],h1,h2,h3,[role="navigation"],[role="search"],[contenteditable="true"]))';
   const GENERIC_SELECTORS = Object.freeze([
     // Google AdSense and Publisher Tag (GPT) slots.
     "ins.adsbygoogle",
@@ -48,16 +43,11 @@
     // Common ad-slot class names (also on EasyList's generic list for years).
     ".ad-slot", ".ad-slot-container", ".ad-container", ".ad-wrapper", ".ad-unit", ".adunit", ".ad-placeholder",
     ".ad-banner", ".dfp-ad", ".gpt-ad", ".advertisement", ".ad-label", ".ad__slot", ".ad-slot__label",
-    // Reserved wrappers, not general banners, players or content recommendations.
-    "div.ad-slot-header__wrapper", "div.ad-slot__ad-wrapper", "div.ad-slot-dynamic", "div.ad-slot-top", "div.ad-slot-bottom",
-    "div.ad-sticky-footer", "div.ad-sticky-slot", "div.ad-banner-wrapper", "div[data-ad-unit]",
-    ...GUARDED_RESERVATIONS,
   ]);
   const MAX_SELECTORS = 80;
 
   /** One stylesheet. Each selector is its own rule so a selector Chrome rejects cannot void the others. */
-  const cssSelectors = (selectors = GENERIC_SELECTORS) => selectors.slice(0, MAX_SELECTORS).map(s =>
-    GUARDED_RESERVATIONS.includes(s) ? s + RESERVATION_GUARD : s);
+  const cssSelectors = (selectors = GENERIC_SELECTORS) => selectors.slice(0, MAX_SELECTORS);
   function stylesheet(selectors = GENERIC_SELECTORS) { return cssSelectors(selectors).map((s) => `${s}{display:none!important}`).join("\n"); }
 
   // The real-site audit found these explicit, empty reservations after network
@@ -66,6 +56,7 @@
   const REVIEWED_SITE_SLOTS = Object.freeze([
     ["cnn.com", ".ad-slot-header__wrapper"], ["cnn.com", ".ad-slot__ad-wrapper"],
     ["cnn.com", ".container__ads"], ["cnn.com", ".stack__ads"], ["cnn.com", ".zone__ads"],
+    ["cnn.com", ".ad-slot-top"],
     ["foxnews.com", ".vendor-unit"],
     ["usatoday.com", ".gnt_tb.gnt_tbb"], ["usatoday.com", ".gnt_tb.gnt_tbr"],
     ["usatoday.com", ".gnt_x__c.gnt_x__bvd"], ["usatoday.com", ".gnt_x__c.gnt_x__lbl.gnt_x__st"],
@@ -74,6 +65,13 @@
     ["msn.com", "#displayAdCard"], ["msn.com", 'cs-responsive-card[id^="nativead"]'],
     ["msn.com", "div.ad-banner-wrapper"], ["msn.com", ".native-ad-container"],
     ["msn.com", ".consumption-page-banner-wrapper"],
+    // Repeated measured slots remain site-specific and empty-only. A CSS
+    // descendant veto cannot establish that an arbitrary wrapper is empty.
+    ["foodnetwork.com", "div.slide-ad-wrapper"], ["foodnetwork.com", "#leaderboard-wrap"],
+    ["tasteofhome.com", "section.tp-display-ad"], ["tasteofhome.com", ".ad-container-wrapper"],
+    ["epicurious.com", 'div[class^="AdsSpacer-"]'], ["bonappetit.com", 'div[class^="AdsSpacer-"]'],
+    ["epicurious.com", "div.ad.ad--hero.should-hold-space"], ["bonappetit.com", "div.ad.ad--hero.should-hold-space"],
+    ["epicurious.com", "div.ad.ad--mid-content.should-hold-space"],
   ]);
   // MSN's measured open components contain ads that a document-origin CSS
   // sheet cannot reach. Admit only these observed root/selector pairs, not
@@ -120,21 +118,34 @@
     return false;
   }
   const slotLabel = text => {
-    const label = String(text || "").trim();
+    const raw = String(text || "");
+    if (raw.length > 2048) return false;
+    const label = raw.trim();
     return label.length <= 100 && (/^(?:ad|ads|advertisements?|advertising|sponsored(?: content)?|sponsor message)(?:[\s:·-]+(?:ad|ads|advertisements?|advertising|sponsored(?: content)?|sponsor message))*$/i.test(label) ||
       /^advertisements?[\s:·–-]+scroll to continue(?: reading)?$/i.test(label));
   };
   function adClose(node) {
-    if (!node || node.localName !== "button" || node.getAttribute("type") === "submit" || node.hasAttribute("form") || node.hasAttribute("contenteditable") || node.hasAttribute("role")) return false;
+    if (!node || node.localName !== "button" || (node.getAttribute("type") || "").toLowerCase() === "submit" || node.hasAttribute("form") || node.hasAttribute("contenteditable") || node.hasAttribute("role") || node.shadowRoot) return false;
     // A close label is not permission to hide other controls inside it.
-    const stack = Array.from(node.children || []); let visited = 0;
+    const stack = [node]; let visited = 0, text = "";
     while (stack.length) {
       const c = stack.pop();
-      if (++visited > 16 || !["span", "svg", "g", "path", "use", "circle", "line", "rect"].includes(c.localName) || c.hasAttribute("contenteditable") || c.hasAttribute("tabindex")) return false;
-      stack.push(...c.children);
+      if (++visited > 32) return false;
+      if (c.nodeType === 3) {
+        if (c.length > 80 - text.length) return false;
+        text += c.data ?? c.textContent ?? "";
+        if (text.length > 80) return false;
+        continue;
+      }
+      if (c.nodeType !== 1) continue;
+      if (c !== node && (!["span", "svg", "g", "path", "use", "circle", "line", "rect"].includes(c.localName) || c.hasAttribute("contenteditable") || c.hasAttribute("tabindex") || c.shadowRoot ||
+          (c.hasAttribute("role") && !/^(?:none|presentation)$/.test(c.getAttribute("role"))))) return false;
+      const children = c.childNodes || [];
+      if (children.length + stack.length + visited > 32) return false;
+      for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
     }
-    const label = (node.getAttribute("aria-label") || node.getAttribute("title") || node.textContent || "").trim();
-    return label.length <= 40 && /^(?:close|dismiss)(?: (?:this )?ad(?:vertisement)?)?$/i.test(label);
+    const label = (node.getAttribute("aria-label") || node.getAttribute("title") || text).trim();
+    return label.length <= 40 && /^(?:close|dismiss) (?:this )?ad(?:vertisement)?$/i.test(label);
   }
 
   // Entity scopes are cosmetic syntax, not an assertion of common ownership and
