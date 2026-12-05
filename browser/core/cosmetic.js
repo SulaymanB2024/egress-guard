@@ -78,17 +78,6 @@
     ["epicurious.com", "div.ad.ad--mid-content.should-hold-space"],
     ["bonappetit.com", "div.ad-stickymidcontent"], ["buzzfeed.com", "div.js-ad-placement.ad-inline"],
   ]);
-  // These outer reservations have a measured ad-only component structure.
-  // Their children include house-ad creatives or open ad-unit components, so
-  // the empty light-DOM check alone cannot establish that they can collapse.
-  const COMPOSED_SLOTS = Object.freeze([
-    ["wunderground.com", "ad-slot.ad-empty", "weather-slot"],
-    ["wunderground.com", "ad-slot.leaderboard.page-top", "weather-slot"],
-    ["rottentomatoes.com", "div#header_and_leaderboard", "rt-leaderboard"],
-    ["rottentomatoes.com", "#top_leaderboard_wrapper.leaderboard_wrapper", "rt-unit-wrapper"],
-    ["rottentomatoes.com", "aside.adColumn", "rt-column"],
-    ["msn.com", ".consumption-page-banner-wrapper", "msn-banner"],
-  ]);
   // MSN's measured open components contain ads that a document-origin CSS
   // sheet cannot reach. Admit only these observed root/selector pairs, not
   // arbitrary imported rules inside every component on every site.
@@ -100,20 +89,16 @@
     ["cs-feed-layout", 'cs-responsive-card[id^="nativead"]', false, "native-card"],
     ["cs-responsive-infopane", 'cs-responsive-card[id^="nativead"]', false, "native-card"],
     ["entry-point", "div.ad-banner-wrapper", false, "msn-banner"],
+    ["document", ".consumption-page-banner-wrapper", false, "msn-banner"],
     ["views-native-ad", ".native-ad-container", false],
     ["me-stripe-tile", MSN_PAID_TILE, true],
     ["above-river-block", MSN_PAID_RIVER, true, "river"],
   ]);
-  const reviewedSiteRules = () => [...new Set([...REVIEWED_SITE_SLOTS, ...COMPOSED_SLOTS].map(([host, selector]) => `${host}##${selector}`)), `msn.com#?#${MSN_PAID_TILE}`, `msn.com#?#${MSN_PAID_RIVER}`].join("\n");
-  const reviewedSlot = (host, selector) => REVIEWED_SITE_SLOTS.some(([scope, s]) => s === selector && matchesScope(host, scope)) ||
-    COMPOSED_SLOTS.some(([scope, s]) => s === selector && matchesScope(host, scope));
-  const isShadowSite = host => matchesScope(host, "msn.com") || COMPOSED_SLOTS.some(([scope]) => matchesScope(host, scope));
+  const reviewedSiteRules = () => [...REVIEWED_SITE_SLOTS.map(([host, selector]) => `${host}##${selector}`), `msn.com#?#${MSN_PAID_TILE}`, `msn.com#?#${MSN_PAID_RIVER}`].join("\n");
+  const reviewedSlot = (host, selector) => REVIEWED_SITE_SLOTS.some(([scope, s]) => s === selector && matchesScope(host, scope));
+  const isShadowSite = host => matchesScope(host, "msn.com");
   function shadowRule(host, shadowHostTag, selector) {
-    if (shadowHostTag === "document") {
-      const entry = COMPOSED_SLOTS.find(([scope, s]) => s === selector && matchesScope(host, scope));
-      return entry ? {paid: false, structure: entry[2], shadowOnly: false} : null;
-    }
-    if (!matchesScope(host, "msn.com")) return null;
+    if (!isShadowSite(host)) return null;
     const entry = REVIEWED_SHADOW.find(([tag, s]) => tag === shadowHostTag && s === selector);
     return entry ? {paid: entry[2], collapseHost: entry[2], ...(entry[3] ? {structure: entry[3]} : {}), ...(entry[3] === "river" ? {shadowOnly: true} : {})} : null;
   }

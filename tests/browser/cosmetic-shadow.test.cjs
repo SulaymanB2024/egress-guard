@@ -91,38 +91,6 @@ test("native feed cards require an empty shell or the card's own paid disclosure
   mutation(p, paid.shadowRoot, "childList", {addedNodes: [login]}); assert.equal(hidden(paid), false);
 });
 
-test("weather house-ad slots collapse without accepting a mixed forecast or navigation branch", async () => {
-  const p = await fixture({host: "www.wunderground.com"}), d = p.doc;
-  let resizes = 0; p.ctx.Event = class { constructor(type) { this.type = type; } }; p.ctx.dispatchEvent = e => { if(e.type === "resize") resizes++; };
-  const makeSlot = () => {
-    const slot = el(d, "ad-slot", {cls: "leaderboard ad-empty"}), frame = el(d, "div", {cls: "ad-slot-frame"}), fallback = el(d, "div", {cls: "house-ad-fallback"});
-    frame.append(el(d, "div", {id: "WX_WindowShade", cls: "advertisement"}));
-    const offer = el(d, "a", {cls: "house-ad", href: "https://partner.example/offer"}); offer.append(el(d, "img")); fallback.append(offer);
-    slot.append(frame, fallback); return slot;
-  };
-  const slot = makeSlot(), second = makeSlot(), mixed = makeSlot(), unknown = el(d,"ad-slot",{cls:"ad-empty",text:"Forecast"}); mixed.append(el(d, "div", {text: "Forecast"}));
-  add(p, slot, second, mixed, unknown); assert.equal(hidden(slot), true); assert.equal(hidden(second), true); assert.equal(hidden(mixed), false); assert.equal(hidden(unknown),false);
-  assert.equal(resizes, 1, "one layout notification for a batch of collapsed slots");
-  slot.className = "leaderboard page-top"; mutation(p, slot, "attributes", {attributeName:"class"});
-  assert.equal(hidden(slot), true, "the reserved top slot may lose its ad-empty state during hydration");
-  const control = el(d, "a", {href: "/login", text: "Log in"}); slot.children[1].append(control);
-  mutation(p, slot.children[1], "childList", {addedNodes: [control]}); assert.equal(hidden(slot), false);
-});
-
-test("Rotten Tomatoes collapses only ad-unit reservations and observes their open roots", async () => {
-  const p = await fixture({host: "www.rottentomatoes.com"}), d = p.doc;
-  const slot = el(d, "div", {id: "header_and_leaderboard"}), wrap = el(d, "div", {id: "top_leaderboard_wrapper", cls: "leaderboard_wrapper"}), unit = attach(d, "ad-unit");
-  unit.root.append(el(d, "style"), el(d, "div", {text: "Advertisement"}), el(d, "a", {cls:"hide", href:"javascript:void(0)", text:"Hide Ad"})); wrap.append(unit.host); slot.append(wrap);
-  const rail = el(d, "aside", {cls: "adColumn"}), inner = el(d, "div", {cls: "adColumn__content"}), railUnit = attach(d, "ad-unit");
-  inner.append(railUnit.host); rail.append(inner, el(d, "div", {text: "Featured movies"}));
-  add(p, slot, rail); assert.equal(hidden(slot), true); assert.equal(hidden(rail), false);
-  const search = el(d, "input"); unit.root.append(search); mutation(p, unit.root, "childList", {addedNodes: [search]});
-  assert.equal(hidden(slot), false, "an acquired control releases the parent reservation");
-  search.remove(); mutation(p, unit.root, "childList", {removedNodes: [search]}); assert.equal(hidden(slot), true);
-  const story = el(d, "h2", {text: "Featured movie review"}); unit.root.append(story);
-  mutation(p, unit.root, "childList", {addedNodes: [story]}); assert.equal(hidden(slot), false, "an editorial heading releases the reservation");
-});
-
 test("a simple MSN banner keeps its prior empty-shell collapse and restores on content", async () => {
   const p = await fixture(), d = p.doc, banner = el(d, "div", {cls: "consumption-page-banner-wrapper", text: "Advertisement"});
   add(p, banner); assert.equal(hidden(banner), true);

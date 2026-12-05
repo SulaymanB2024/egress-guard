@@ -73,7 +73,6 @@
   const shadowRules = new Map(), composedSlots = new Map(), shadowOnlyRules = new Set(), shadowRoots = new Map(), shadowDirty = new Set(), shadowPins = new Map();
   const shadowQueued = new Map(), shadowReviewQueued = new Map(), shadowScheduled = new Set(), shadowCounts = new Map();
   let shadowVisited = 0, transientScheduled = 0;
-  let layoutTimer = null, layoutNotifications = 0;
   let pick = null, toast = null;
   const documentId = root.crypto && typeof root.crypto.randomUUID === "function" ? root.crypto.randomUUID() : `doc-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   let domGeneration = 0, nextCandidate = 0, semanticMuted = false;
@@ -242,7 +241,6 @@
       record.display = record.node.style.getPropertyValue("display");
       record.priority = record.node.style.getPropertyPriority("display");
       record.node.style.setProperty("display", "none", "important");
-      noticeLayout(record);
     } else {
       revealed.add(record.node);
       restoreDisplay(record);
@@ -259,15 +257,6 @@
     if (!ownsDisplay(record)) return;
     if (record.display) record.node.style.setProperty("display", record.display, record.priority);
     else record.node.style.removeProperty("display");
-    noticeLayout(record);
-  }
-
-  // The measured weather map and publisher sticky header calculate their
-  // layout at load/resize time. One coalesced normal resize notification
-  // after their verified reservation changes allows those widgets to refit.
-  function noticeLayout(record) {
-    if (!record.layoutResize || layoutTimer !== null || layoutNotifications >= 8 || typeof root.dispatchEvent !== "function" || typeof root.Event !== "function") return;
-    layoutTimer = setTimeout(() => { layoutTimer = null; layoutNotifications++; root.dispatchEvent(new root.Event("resize")); }, 100);
   }
 
   function release(record) {
@@ -296,7 +285,6 @@
       // Obvious empty ad slots do not need an injected review row replacing
       // the advertisement. They are still reversible via Restore or Pause.
       const record = {node, parent: rule.shadow ? node.parentNode : node.parentElement, placeholder: null, label: null, button: null, ruleId: rule.id,
-        layoutResize: Boolean(rule.layoutResize),
         source: rule.source || "slot", silent: true, anchor: rule.anchor || node, reviewed: Boolean(rule.reviewed),
         seed: rule.seed || null, shadow: rule.shadow || null, hidden: false, display: "", priority: ""};
       records.set(node, record);
@@ -362,10 +350,8 @@
     // Prefer the existing USER-origin sheet to DOM writes for its exact slots.
     if (coveredByCSS(target)) return true;
     if (reviewed && (reviewedCounts.get(rule.id) || 0) >= MAX_REVIEWED_PER_RULE) { genericLimits.add("reviewed-slot-records"); return true; }
-    const host = root.location?.hostname || site;
-    const layoutResize = reviewed && rule.selector === "div.ad.should-hold-space" && ["epicurious.com", "bonappetit.com"].some(domain => generic.matchesScope(host, domain));
     const previous = reviewed && target !== anchor ? records.get(anchor) : null;
-    const hidden = hide(target, {...(rule || {id: `slot-${++nextSlot}`, source: "slot"}), silent: true, anchor, reviewed, layoutResize});
+    const hidden = hide(target, {...(rule || {id: `slot-${++nextSlot}`, source: "slot"}), silent: true, anchor, reviewed});
     if (hidden && previous?.silent && previous.reviewed && !previous.shadow) release(previous);
     return hidden;
   }
@@ -381,12 +367,6 @@
     const scope = host?.shadowRoot;
     return scope?.mode === "open" && scope.host === host ? scope : null;
   };
-  function lightWeatherSlot(node) {
-    // This is the measured Wunderground ad component, admitted only by an
-    // exact site rule and the separate light-DOM frame/fallback shape check.
-    return node.localName === "ad-slot" && !openRoot(node) &&
-      (node.matches("ad-slot.ad-empty") || node.matches("ad-slot.leaderboard.page-top"));
-  }
   const liveShadow = scope => Boolean(scope?.host?.isConnected && openRoot(scope.host) === scope && !inUi(scope.host));
   const shadowParents = node => {
     const parent = node.parentElement || node.parentNode?.host || null;
@@ -546,7 +526,7 @@
     }
     return !essentialText.test(text.trim().replace(/\s+/g, " "));
   }
-  function shadowSafe(node, empty, dependencies, reviewedComponent = false, allowBannerRole = false) {
+  function shadowSafe(node, empty, dependencies, allowBannerRole = false) {
     if (!node?.isConnected || !node.parentNode || inUi(node) || shadowFocused(node)) return false;
     const depend = c => { const scope = treeRoot(c); if (scope?.host) dependencies.add(scope); };
     depend(node);
@@ -578,33 +558,19 @@
         continue;
       }
       if (c.nodeType !== 1 || SLOT_INERT.has(c.localName)) continue;
-      if ((empty || reviewedComponent) && (generic.adFrame(c) || generic.adClose(c))) continue;
-      // MSN's empty display creative contains disabled, non-navigating
-      // disclosure labels in the dedicated display-ads component. They are
-      // part of the confirmed reservation, and never a privacy/action link.
+      if (empty && (generic.adFrame(c) || generic.adClose(c))) continue;
+      // Exact, disabled MSN labels within the display-ad component.
       if (empty && c.localName === "a" && treeRoot(c)?.host?.localName === "display-ads" && c.matches("a.adSlugDisabled") &&
-          !c.getAttribute("href") && !c.hasAttribute("role") && !c.hasAttribute("contenteditable") && !c.hasAttribute("form") &&
+          !c.getAttribute("href") && !c.hasAttribute("role") && !editable(c) && !c.hasAttribute("form") && !essentialLink(c) && !c.hasAttribute("tabindex") &&
           [...c.children].every(n=>n.localName === "span" && !n.children.length && !protectedRole(n) && !editable(n) && !n.hasAttribute("tabindex")) &&
           generic.slotLabel(smallText(c, 80, 8))) continue;
-      // RT's open ad-unit template has an internal, non-navigating Hide
-      // link. It is part of the verified empty ad shell, not a page control.
-      if (empty && reviewedComponent && c.localName === "a" && treeRoot(c)?.host?.localName === "ad-unit" &&
-          !c.hasAttribute("form") && !c.hasAttribute("contenteditable") && !c.children.length && !essentialLink(c)) {
-        const href = (c.getAttribute("href") || "").trim(), rawLabel = c.getAttribute("aria-label") || c.getAttribute("title") || smallText(c, 40, 8);
-        const label = typeof rawLabel === "string" && rawLabel.length <= 40 ? rawLabel.trim() : null;
-        const closeLabel = label != null && /^(?:hide|close)(?: (?:this )?ad)?$/i.test(label);
-        const adInfo = label != null && /^(?:advertise with us|advertisement)$/i.test(label);
-        if ((!c.hasAttribute("role") || c.getAttribute("role") === "button" && / ad$/i.test(label || "")) &&
-            (adInfo || /^(?:|#|javascript:void\(0\);?|javascript:;)$/i.test(href) && (closeLabel || label === "" && c.matches("a.hide")))) continue;
-      }
       const adBannerRole = allowBannerRole && c === node && roleTokens(c).every(r => r === "banner");
       if (PROTECTED_TAGS.has(c.localName) || PROTECTED_INSIDE.has(c.localName) || protectedRole(c) && !adBannerRole || editable(c) ||
           c.localName === "frame" || (empty && (SLOT_NON_AD_CONTENT.has(c.localName) || materialBackground(c.style?.getPropertyValue("background-image")))) ||
-          (reviewedComponent && node.localName === "ad-slot" && /^(?:article|h[1-6])$/.test(c.localName)) ||
           /\b(?:sign[ -]?in|log[ -]?in|checkout|cart|search|navigation|menu)\b/i.test(c.getAttribute("aria-label") || "")) return false;
       if (linkLike(c)) { if (empty || c.getAttribute("role") === "button") return false; links.push(c); }
       const scope = openRoot(c);
-      if (c.localName.includes("-") && !scope && !(reviewedComponent && c === node && lightWeatherSlot(c))) return false;
+      if (c.localName.includes("-") && !scope) return false;
       depend(c);
       if (scope) dependencies.add(scope);
       const lists = [c.childNodes || []];
@@ -617,7 +583,7 @@
     }
     return links.every(shadowLinkSafe) && (!empty || !label.trim() || generic.slotLabel(label));
   }
-  function shadowBranches(parent, adLabels = false) {
+  function shadowBranches(parent) {
     // Do not depend on computed visibility: an inactive or lazy-loaded
     // sibling is not proof that it is an ad. Allow only inert/blank nodes.
     const list = parent.childNodes || [], branches = [];
@@ -627,7 +593,7 @@
       else if (child.nodeType === 3) {
         if (child.length > 2048) return null;
         const value = String(child.data ?? child.textContent ?? "");
-        if (value.length > 2048 || value.trim() && !(adLabels && generic.slotLabel(value))) return null;
+        if (value.length > 2048 || value.trim()) return null;
       } else if (child.nodeType !== 8) return null;
     }
     return branches;
@@ -660,34 +626,13 @@
     const cards = shadowBranches(contents[0]);
     return Boolean(cards && cards.length && cards.every(c => c.localName === "responsive-views-ad-card" && openRoot(c)));
   }
-  function composedSlotShape(node, structure) {
-    const parts = shadowBranches(node, true);
-    if (!parts?.length) return false;
-    if (structure === "weather-slot") {
-      // Weather Underground's empty slot can retain an explicitly marked
-      // house-ad fallback. Do not consume a forecast or location sibling.
-      if (!lightWeatherSlot(node) || !parts.some(c => c.matches("div.ad-slot-frame"))) return false;
-      return parts.every(c => {
-        const children = shadowBranches(c);
-        return children && (c.matches("div.ad-slot-frame") ? children.every(n => generic.slotMarker(n)) && adOnlyShell(c, c, true) :
-          c.matches("div.house-ad-fallback") && children.every(n => n.matches("a.house-ad")));
-      });
-    }
-    if (structure === "rt-leaderboard" || structure === "rt-column" || structure === "rt-unit-wrapper") {
-      const selector = structure === "rt-leaderboard" ? "#top_leaderboard_wrapper.leaderboard_wrapper" : "div.adColumn__content";
-      if (structure !== "rt-unit-wrapper" && (parts.length !== 1 || !parts[0].matches(selector))) return false;
-      const units = structure === "rt-unit-wrapper" ? parts : shadowBranches(parts[0], true);
-      return Boolean(units?.length && units.every(c => c.localName === "ad-unit" && openRoot(c)));
-    }
-    return false;
-  }
   function adBannerOnly(node) {
-    const parts = shadowBranches(node, true);
+    const parts = shadowBranches(node);
     if (!parts?.length) return false;
     if (node.matches("div.ad-banner-wrapper")) return parts.some(c => c.matches("div.display-ads-container")) &&
       parts.every(c => c.matches("div.display-ads-container,div.ad-banner-placeholder.shimmer"));
     if (!node.matches("div.consumption-page-banner-wrapper") || parts.length !== 1 || !parts[0].matches("div.consumption-page-banner-ad")) return false;
-    const units = shadowBranches(parts[0], true);
+    const units = shadowBranches(parts[0]);
     return Boolean(units?.length && units.every(c => c.localName === "display-ads" && openRoot(c)));
   }
   function paidNativeCard(node) {
@@ -716,18 +661,15 @@
   }
   function shadowTarget(scope, inner, rule, info) {
     if (!inner?.isConnected || treeRoot(inner) !== scope || (scope !== document && !liveShadow(scope))) return null;
-    const accept = (node, empty, appearance = false, reviewedComponent = false, allowBannerRole = false) => {
+    const accept = (node, empty, appearance = false, allowBannerRole = false) => {
       const dependencies = new Set(scope === document ? [] : [scope]);
-      return shadowSafe(node, empty, dependencies, reviewedComponent, allowBannerRole) && (!appearance || shellAppearance(node).clear) && reserveShadowDependencies(dependencies) ? {node, dependencies} : null;
+      return shadowSafe(node, empty, dependencies, allowBannerRole) && (!appearance || shellAppearance(node).clear) && reserveShadowDependencies(dependencies) ? {node, dependencies} : null;
     };
-    if (info.structure === "msn-banner") return accept(inner, true, true) || (adBannerOnly(inner) ? accept(inner, true, true, true, true) : null);
-    if (scope === document) {
-      return composedSlotShape(inner, info.structure) ? accept(inner, info.structure !== "weather-slot", true, true) : null;
-    }
+    if (info.structure === "msn-banner") return accept(inner, true, true) || (adBannerOnly(inner) ? accept(inner, true, true, true) : null);
     if (info.structure === "river") return soleRiverBranch(scope, inner) ? accept(scope.host, false) : null;
     if (info.structure === "native-card") {
       if (inner.localName !== "cs-responsive-card" || !openRoot(inner)) return null;
-      return accept(inner, true, true) || (paidNativeCard(inner) ? accept(inner, false, true, true) : null);
+      return accept(inner, true, true) || (paidNativeCard(inner) ? accept(inner, false, true) : null);
     }
     if (info.paid) {
       if (info.collapseHost && soleTileBranch(scope, inner)) { const target = accept(scope.host, false); if (target) return target; }
@@ -774,7 +716,7 @@
       if (seen.size >= MAX_GENERIC_DEPTH || !shadowCharge() || records.get(p)?.hidden) return;
       seen.add(p); parents.push(...shadowParents(p));
     }
-    hide(node, {...rule, seed: seed || inner, silent: true, layoutResize: info.structure === "weather-slot", shadow: {scope, inner, selector: rule.selector, dependencies}});
+    hide(node, {...rule, seed: seed || inner, silent: true, shadow: {scope, inner, selector: rule.selector, dependencies}});
   }
 
   function shadowTask(task) {
@@ -851,7 +793,7 @@
   }
   function noticeLocation() {
     if (lastHref === currentHref()) return false;
-    lastHref = currentHref(); layoutNotifications = 0; invalidateCandidates(); refreshImported();
+    lastHref = currentHref(); invalidateCandidates(); refreshImported();
     for (const record of [...records.values()]) if (record.source === "native" || record.source === "model") release(record);
     tasks = []; taskAt = 0; fullScan = true; dirtyRoots.clear(); shadowDirty.clear(); clearShadowQueues();
     enqueue(document, true);
