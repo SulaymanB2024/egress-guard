@@ -29,13 +29,21 @@
         <rect class="soft-line" x="144" y="134" width="176" height="8" rx="4"/>
         <rect class="soft-line" x="144" y="150" width="186" height="8" rx="4"/>
         <rect class="soft-block" x="144" y="174" width="192" height="80" rx="8"/>
-        <g class="wall"><rect x="108" y="72" width="4" height="196" rx="2"/><rect x="368" y="72" width="4" height="196" rx="2"/></g>
-        <g class="tracker ads"><line x1="56" y1="96" x2="100" y2="104"/><circle cx="40" cy="92" r="20"/><text x="40" y="97">G</text></g>
-        <g class="tracker tracking"><line x1="58" y1="170" x2="100" y2="170"/><circle cx="38" cy="170" r="20"/><text x="38" y="175">M</text></g>
-        <g class="tracker recording"><line x1="56" y1="242" x2="100" y2="234"/><circle cx="40" cy="248" r="20"/><text x="40" y="253">H</text></g>
-        <g class="tracker ads"><line x1="424" y1="100" x2="380" y2="108"/><circle cx="440" cy="96" r="20"/><text x="440" y="101">A</text></g>
-        <g class="tracker tracking"><line x1="422" y1="174" x2="380" y2="174"/><circle cx="442" cy="174" r="20"/><text x="442" y="179">T</text></g>
-        <g class="tracker ads"><line x1="424" y1="240" x2="380" y2="232"/><circle cx="440" cy="246" r="20"/><text x="440" y="251">C</text></g>
+        <defs>
+          <clipPath id="clip-0"><rect x="20" y="72" width="40" height="40" rx="10"/></clipPath>
+          <clipPath id="clip-1"><rect x="18" y="150" width="40" height="40" rx="10"/></clipPath>
+          <clipPath id="clip-2"><rect x="20" y="228" width="40" height="40" rx="10"/></clipPath>
+          <clipPath id="clip-3"><rect x="420" y="76" width="40" height="40" rx="10"/></clipPath>
+          <clipPath id="clip-4"><rect x="422" y="154" width="40" height="40" rx="10"/></clipPath>
+          <clipPath id="clip-5"><rect x="420" y="226" width="40" height="40" rx="10"/></clipPath>
+        </defs>
+        <g class="wall"><rect x="106" y="72" width="6" height="196" rx="3"/><rect x="368" y="72" width="6" height="196" rx="3"/></g>
+        <g class="tracker" data-company="Google" data-clip="clip-0"><line x1="56" y1="96" x2="100" y2="104"/><rect class="plate" x="20" y="72" width="40" height="40" rx="10"/><text x="40" y="97">G</text></g>
+        <g class="tracker" data-company="Meta" data-clip="clip-1"><line x1="58" y1="170" x2="100" y2="170"/><rect class="plate" x="18" y="150" width="40" height="40" rx="10"/><text x="38" y="175">M</text></g>
+        <g class="tracker" data-company="Microsoft" data-clip="clip-2"><line x1="56" y1="242" x2="100" y2="234"/><rect class="plate" x="20" y="228" width="40" height="40" rx="10"/><text x="40" y="253">M</text></g>
+        <g class="tracker" data-company="Amazon" data-clip="clip-3"><line x1="424" y1="100" x2="380" y2="108"/><rect class="plate" x="420" y="76" width="40" height="40" rx="10"/><text x="440" y="101">A</text></g>
+        <g class="tracker" data-company="TikTok" data-clip="clip-4"><line x1="422" y1="174" x2="380" y2="174"/><rect class="plate" x="422" y="154" width="40" height="40" rx="10"/><text x="442" y="179">T</text></g>
+        <g class="tracker" data-company="Criteo" data-clip="clip-5"><line x1="424" y1="240" x2="380" y2="232"/><rect class="plate" x="420" y="226" width="40" height="40" rx="10"/><text x="440" y="251">C</text></g>
       </svg>
     </figure>
   </section>
@@ -55,7 +63,7 @@
       </li>
       <li class="step" aria-labelledby="browse-h">
         <div class="step-art" aria-hidden="true">
-          <div class="mini-popup"><span class="mini-faces"><i data-purpose="ads"></i><i data-purpose="tracking"></i><i data-purpose="ads"></i><i data-purpose="recording"></i></span><span class="mini-line wide"></span><span class="mini-line"></span><span class="mini-line"></span></div>
+          <div class="mini-popup"><span class="mini-faces" id="mini-faces"></span><span class="mini-line wide"></span><span class="mini-line"></span><span class="mini-line"></span></div>
         </div>
         <div class="step-text">
           <h3 id="browse-h">Open it on any site</h3>
@@ -106,6 +114,8 @@
   </div>
 
 </main>
+<script src="core/marks.js"></script>
+<script src="core/companies.js"></script>
 <script src="welcome.js"></script>
 </body>
 </html>

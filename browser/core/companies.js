@@ -137,7 +137,31 @@
     return (words.length > 1 && /^[A-Z]/.test(words[1]) ? words[0][0] + words[1][0] : words[0][0] || "?").toUpperCase();
   }
 
-  const api = Object.freeze({LABEL, lookup, domainOf, group, byPurpose, initials});
+  /**
+   * A company's mark as a DOM node: its own site icon on a light plate when one is bundled (core/marks.js), otherwise
+   * its initials on a quiet tile. `c` is a group() entry or {name, domain}. Decorative: callers name the company in text.
+   */
+  function markNode(c, doc = root.document) {
+    const marks = root.EGMarks;
+    const node = doc.createElement("span");
+    node.className = "mark-tile";
+    node.setAttribute("aria-hidden", "true");
+    const src = marks && !c.own ? marks.get(c.name) : null;
+    if (src) {
+      const img = doc.createElement("img");
+      img.src = src;
+      img.alt = "";
+      img.decoding = "async";
+      node.append(img);
+      node.dataset.kind = "logo";
+    } else {
+      node.textContent = initials(c.name, c.domain);
+      node.dataset.kind = c.own ? "own" : "letters";
+    }
+    return node;
+  }
+
+  const api = Object.freeze({LABEL, lookup, domainOf, group, byPurpose, initials, markNode});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.EGCompanies = api;
 })(globalThis);

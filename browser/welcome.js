@@ -77,7 +77,27 @@
     if (!pinned && document.visibilityState === "visible") pinTimer = setTimeout(checkPinned, 1500);
   }
 
-  try { if (new URLSearchParams(root.location.search).get("d") === "b") document.documentElement.dataset.direction = "b"; } catch {}
+  // The pictures use each company's own mark where one is bundled; the letter stays as the fallback.
+  function drawMarks() {
+    const marks = root.EGMarks, co = root.EGCompanies;
+    if (!marks) return;
+    const NS = "http://www.w3.org/2000/svg";
+    for (const g of document.querySelectorAll(".art .tracker[data-company]")) {
+      const src = marks.get(g.dataset.company), plate = g.querySelector(".plate");
+      if (!src || !plate) continue;
+      const img = document.createElementNS(NS, "image");
+      for (const k of ["x", "y", "width", "height"]) img.setAttribute(k, plate.getAttribute(k));
+      img.setAttribute("href", src);
+      img.setAttribute("clip-path", `url(#${g.dataset.clip})`);
+      img.setAttribute("preserveAspectRatio", "xMidYMid slice");
+      g.querySelector("text").remove();
+      plate.before(img);
+      g.dataset.logo = "true";
+    }
+    const faces = $("mini-faces");
+    if (faces && co && co.markNode) faces.replaceChildren(...["Google", "Amazon", "Meta"].map((name) => co.markNode({name})));
+  }
+  drawMarks();
 
   async function init() {
     for (const button of $("level").querySelectorAll("button")) {
