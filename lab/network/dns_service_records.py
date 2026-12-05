@@ -395,8 +395,9 @@ def check_reload(server, candidate, blocked):
     for name, kind in cases:
         require(usable(ask(candidate, name, kind), name, kind), f"warm reload control {name}/{kind}")
     require(sum(count(server, case) for case in cases) == before, "reload controls did not use cache")
+    original_policy = blocked.read_text()
     replacement = blocked.with_suffix(".new")
-    replacement.write_text(blocked.read_text() + RELOAD + "\n")
+    replacement.write_text(original_policy + RELOAD + "\n")
     replacement.replace(blocked)
     start = time.monotonic()
     while time.monotonic() - start < 30:
@@ -422,7 +423,30 @@ def check_reload(server, candidate, blocked):
           f"fresh aliases 4/4 denied; previously cached aliases {covered}/4 denied.")
     if covered < len(warm):
         print("Cache policy recheck qualification OPEN: cached service or alias answers retained.")
-    return cases, covered == len(warm)
+
+    # Verify the reverse transition too. A compatibility exception must restore
+    # resolution on the selected synthetic name after the policy is relaxed.
+    replacement.write_text(original_policy)
+    replacement.replace(blocked)
+    started = time.monotonic()
+    while time.monotonic() - started < 30:
+        if usable(ask(candidate, RELOAD, A), RELOAD, A):
+            break
+        time.sleep(0.2)
+    else:
+        raise RuntimeError("relaxed requested name did not become usable")
+    restore_cases = [(RELOAD, kind) for kind in TYPES] + fresh
+    restored = 0
+    for case in restore_cases:
+        answer = ask(candidate, *case)
+        if usable(answer, *case):
+            restored += 1
+        else:
+            require(denied(answer, *case), f"unqualified relaxed response {case}")
+    print(f"Hot policy relaxation: {restored}/{len(restore_cases)} requested-name/fresh-alias cases usable.")
+    if restored < len(restore_cases):
+        print("Cache policy recheck qualification OPEN: stale denial after relaxation.")
+    return cases, covered == len(warm) and restored == len(restore_cases)
 
 
 def main():
