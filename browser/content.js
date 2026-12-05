@@ -31,7 +31,7 @@
   const essentialHref = /\/(?:login|log-in|signin|sign-in|register|account|checkout|cart|basket|search|subscribe|subscription|donate|privacy|privacy-choices|consent)(?:[/?#]|$)/i;
   // Only the reviewed MSN component pairs use this discovery lane. The rest
   // of the document, and every other site, keep the existing light-DOM work.
-  const SHADOW_TAGS = ["entry-point", "me-stripe-tile", "cs-responsive-feed-layout", "cs-responsive-infopane", "views-native-ad", "above-river-block"];
+  const SHADOW_TAGS = ["entry-point", "me-stripe-tile", "cs-responsive-feed-layout", "cs-feed-layout", "cs-responsive-infopane", "views-native-ad", "above-river-block"];
   const MAX_SHADOW_ROOTS = 128, MAX_SHADOW_NODES = 20000, MAX_SHADOW_ROOT_NODES = 2048, MAX_SHADOW_DEPTH = 24;
   const UI = "data-eg-page-ui";
   const CSS = `
@@ -70,7 +70,7 @@
     (!r.program || (procedural && procedural.validProgram(r.program)));
   const genericCounts = new Map(), reviewedCounts = new Map(), genericLimits = new Set();
   let genericVisited = 0;
-  const shadowRules = new Map(), shadowOnlyRules = new Set(), shadowRoots = new Map(), shadowDirty = new Set(), shadowPins = new Map();
+  const shadowRules = new Map(), composedSlots = new Map(), shadowOnlyRules = new Set(), shadowRoots = new Map(), shadowDirty = new Set(), shadowPins = new Map();
   const shadowQueued = new Map(), shadowReviewQueued = new Map(), shadowScheduled = new Set(), shadowCounts = new Map();
   let shadowVisited = 0;
   let pick = null, toast = null;
@@ -319,7 +319,7 @@
   const activeRules = () => rules.concat(genericWanted && !genericPaused ? scoped : []);
   const indexedOn = () => genericWanted && !genericPaused && indexed && indexed.policy.generic && indexed.rules.size > 0;
   const collapseOn = () => genericWanted && !genericPaused && importedPolicy && importedPolicy.generic;
-  const shadowOn = () => !paused && genericWanted && !genericPaused && shadowRules.size > 0;
+  const shadowOn = () => !paused && genericWanted && !genericPaused && (shadowRules.size > 0 || composedSlots.size > 0);
   let nextSlot = 0;
   const hiddenAncestor = node => {
     for (let p = node.parentElement, i = 0; p && i < 8; p = p.parentElement, i++) if (records.get(p)?.hidden) return true;
@@ -405,6 +405,7 @@
     return depth;
   }
   function enqueueShadow(scope, depth) {
+    if (!shadowRules.size) return; // document slots only watch verified dependencies
     if (shadowScheduled.has(scope)) return;
     shadowScheduled.add(scope);
     const queue = shadowRules.has(scope.host.localName) ? shadowReviewQueued : shadowQueued;
@@ -418,6 +419,14 @@
     const evict = [];
     for (const scope of shadowRoots.keys()) {
       if (discoveryOnly(scope) && !required.has(scope)) evict.push(scope);
+      if (evict.length === excess) break;
+    }
+    // A long feed can exhaust capacity with already-inspected organic tile
+    // roots. Retain live hide dependencies first, then discovery capacity.
+    // Completed, unpinned reviewed roots can be rediscovered on a later scan.
+    if (evict.length < excess) for (const scope of shadowRoots.keys()) {
+      if (!shadowPins.has(scope) && !required.has(scope) && !evict.includes(scope) &&
+          !shadowQueued.has(scope) && !shadowReviewQueued.has(scope) && !shadowDirty.has(scope)) evict.push(scope);
       if (evict.length === excess) break;
     }
     if (evict.length !== excess) return false;
@@ -466,6 +475,7 @@
   }
   function dirtyShadow(scope) {
     if (!shadowOn()) return;
+    for (const record of records.values()) if (record.shadow?.dependencies.has(scope)) record.shadow.dirty = true;
     // A mutation in an ad card's own root can change its enclosing feed
     // root's reservation. Recheck those registered ancestor roots too.
     for (let depth = 0; scope?.host && depth < MAX_SHADOW_DEPTH; depth++, scope = treeRoot(scope.host)) {
@@ -502,7 +512,7 @@
     }
     return !essentialText.test(text.trim().replace(/\s+/g, " "));
   }
-  function shadowSafe(node, empty, dependencies) {
+  function shadowSafe(node, empty, dependencies, reviewedComponent = false) {
     if (!node?.isConnected || !node.parentNode || inUi(node) || shadowFocused(node)) return false;
     const depend = c => { const scope = treeRoot(c); if (scope?.host) dependencies.add(scope); };
     depend(node);
@@ -534,13 +544,13 @@
         continue;
       }
       if (c.nodeType !== 1 || SLOT_INERT.has(c.localName)) continue;
-      if (empty && (generic.adFrame(c) || generic.adClose(c))) continue;
+      if ((empty || reviewedComponent) && (generic.adFrame(c) || generic.adClose(c))) continue;
       if (PROTECTED_TAGS.has(c.localName) || PROTECTED_INSIDE.has(c.localName) || protectedRole(c) || editable(c) ||
           c.localName === "frame" || (empty && (SLOT_NON_AD_CONTENT.has(c.localName) || materialBackground(c.style?.getPropertyValue("background-image")))) ||
           /\b(?:sign[ -]?in|log[ -]?in|checkout|cart|search|navigation|menu)\b/i.test(c.getAttribute("aria-label") || "")) return false;
       if (linkLike(c)) { if (empty || c.getAttribute("role") === "button") return false; links.push(c); }
       const scope = openRoot(c);
-      if (c.localName.includes("-") && !scope) return false;
+      if (c.localName.includes("-") && !scope && !(reviewedComponent && c === node && c.localName === "ad-slot")) return false;
       depend(c);
       if (scope) dependencies.add(scope);
       const lists = [c.childNodes || []];
@@ -596,13 +606,75 @@
     const cards = shadowBranches(contents[0]);
     return Boolean(cards && cards.length && cards.every(c => c.localName === "responsive-views-ad-card" && openRoot(c)));
   }
+  function composedSlotShape(node, structure) {
+    const parts = shadowBranches(node);
+    if (!parts?.length) return false;
+    if (structure === "weather-slot") {
+      // Weather Underground's empty slot can retain an explicitly marked
+      // house-ad fallback. Do not consume a forecast or location sibling.
+      if (node.localName !== "ad-slot" || openRoot(node) || !parts.some(c => c.matches("div.ad-slot-frame"))) return false;
+      return parts.every(c => {
+        const children = shadowBranches(c);
+        return children && (c.matches("div.ad-slot-frame") ? children.every(n => generic.slotMarker(n)) :
+          c.matches("div.house-ad-fallback") && children.every(n => n.matches("a.house-ad")));
+      });
+    }
+    if (structure === "rt-leaderboard" || structure === "rt-column") {
+      const selector = structure === "rt-leaderboard" ? "#top_leaderboard_wrapper.leaderboard_wrapper" : "div.adColumn__content";
+      if (parts.length !== 1 || !parts[0].matches(selector)) return false;
+      const units = shadowBranches(parts[0]);
+      return Boolean(units?.length && units.every(c => c.localName === "ad-unit" && openRoot(c)));
+    }
+    if (structure === "msn-banner") {
+      // A publisher's explicit display-ad component inside its own banner.
+      // An adjacent header, menu, article or unknown slot invalidates it.
+      let units = parts;
+      for (let depth = 0; depth < 3 && units?.length; depth++) {
+        if (units.every(c => c.localName === "display-ads" && openRoot(c))) return true;
+        if (units.length !== 1 || units[0].localName !== "div" || !(generic.slotMarker(units[0]) || units[0].matches(".consumption-page-banner-ad,.DisplayAdsWC,.display-ad-container,.display-ads-container"))) return false;
+        units = shadowBranches(units[0]);
+      }
+      return false;
+    }
+    return false;
+  }
+  function paidNativeCard(node) {
+    // A native placement ID alone may also be reused by a feed. Require the
+    // card's own short disclosure before hiding a nonempty creative.
+    const stack = [openRoot(node)], seen = new Set();
+    while (stack.length) {
+      const c = stack.pop();
+      if (!c || seen.has(c)) continue;
+      if (seen.size >= MAX_SLOT_WALK || !shadowCharge()) return false;
+      seen.add(c);
+      if (c.nodeType === 1 && !SLOT_INERT.has(c.localName)) {
+        const label = c.getAttribute("aria-label") || smallText(c, 65, 8);
+        const name = `${c.id || ""} ${c.getAttribute("class") || ""}`;
+        if (label && /^(?:sponsored(?: content)?|advertisement|ad|paid (?:placement|promotion))$/i.test(label.trim()) &&
+            /(?:attribution|sponsor|ad[-_]?label|disclosure|ad[-_]?badge)/i.test(name)) return true;
+      }
+      if (c.nodeType === 1 && SLOT_INERT.has(c.localName)) continue;
+      const lists = [c.childNodes || [], openRoot(c)?.childNodes || []];
+      for (const list of lists) {
+        if (list.length + stack.length + seen.size > MAX_SLOT_WALK) return false;
+        for (const child of list) stack.push(child);
+      }
+    }
+    return false;
+  }
   function shadowTarget(scope, inner, rule, info) {
-    if (!inner?.isConnected || treeRoot(inner) !== scope || !liveShadow(scope)) return null;
-    const accept = (node, empty, appearance = false) => {
-      const dependencies = new Set([scope]);
-      return shadowSafe(node, empty, dependencies) && (!appearance || shellAppearance(node).clear) && reserveShadowDependencies(dependencies) ? {node, dependencies} : null;
+    if (!inner?.isConnected || treeRoot(inner) !== scope || (scope !== document && !liveShadow(scope))) return null;
+    const accept = (node, empty, appearance = false, reviewedComponent = false) => {
+      const dependencies = new Set(scope === document ? [] : [scope]);
+      return shadowSafe(node, empty, dependencies, reviewedComponent) && (!appearance || shellAppearance(node).clear) && reserveShadowDependencies(dependencies) ? {node, dependencies} : null;
     };
+    if (scope === document) return composedSlotShape(inner, info.structure) ? accept(inner, false, true, true) : null;
     if (info.structure === "river") return soleRiverBranch(scope, inner) ? accept(scope.host, false) : null;
+    if (info.structure === "native-card") {
+      if (inner.localName !== "cs-responsive-card" || !openRoot(inner)) return null;
+      return accept(inner, true, true) || (paidNativeCard(inner) ? accept(inner, false, true, true) : null);
+    }
+    if (info.structure === "msn-banner") return accept(inner, true, true) || (composedSlotShape(inner, info.structure) ? accept(inner, false, true, true) : null);
     if (info.paid) {
       if (info.collapseHost && soleTileBranch(scope, inner)) { const target = accept(scope.host, false); if (target) return target; }
       return accept(inner, false);
@@ -613,8 +685,9 @@
     return accept(inner, true, true);
   }
   function shadowEntry(scope, rule) {
-    return rule && shadowOn() && rule.source === "scoped" && liveShadow(scope) &&
-      shadowRules.get(scope.host.localName)?.find(entry => entry.rule.id === rule.id && entry.rule.selector === rule.selector);
+    if (!rule || !shadowOn() || rule.source !== "scoped") return null;
+    if (scope === document) return composedSlots.get(rule.id);
+    return liveShadow(scope) && shadowRules.get(scope.host.localName)?.find(entry => entry.rule.id === rule.id && entry.rule.selector === rule.selector);
   }
   function validShadowRecord(record, rule) {
     const {scope, inner, selector} = record.shadow, entry = shadowEntry(scope, rule);
@@ -626,12 +699,14 @@
       pinShadowDependencies(target.dependencies, 1);
       pinShadowDependencies(record.shadow.dependencies, -1);
       record.shadow.dependencies = target.dependencies;
+      record.shadow.dirty = false;
       return true;
     } catch { return false; }
   }
   function hideShadowMatch(scope, rule, info, {node: inner, seed}) {
     if (records.has(inner) || revealed.has(inner) || records.has(scope.host) || revealed.has(scope.host)) return;
-    if ((shadowCounts.get(rule.id) || 0) >= MAX_PER_RULE) { genericLimits.add("shadow-rule-records"); return; }
+    const limit = info.structure === "native-card" || scope === document ? MAX_REVIEWED_PER_RULE : MAX_PER_RULE;
+    if ((shadowCounts.get(rule.id) || 0) >= limit) { genericLimits.add("shadow-rule-records"); return; }
     try {
       if (rule.program ? procedural.matchProgram(seed, rule.program) !== inner : !inner.matches(rule.selector)) return;
     } catch { return; }
@@ -679,7 +754,8 @@
           if (rule.program) result = procedural.queryProgram(scope, rule.program, MAX_PER_RULE);
           else {
             const nodes = scope.querySelectorAll(rule.selector);
-            result = {overflow: nodes.length > MAX_PER_RULE, matches: nodes.length > MAX_PER_RULE ? [] : Array.from(nodes, node => ({node, seed: node}))};
+            const limit = info.structure === "native-card" ? MAX_REVIEWED_PER_RULE : MAX_PER_RULE;
+            result = {overflow: nodes.length > limit, matches: nodes.length > limit ? [] : Array.from(nodes, node => ({node, seed: node}))};
           }
         } catch { result = {overflow: true, matches: []}; }
         if (result.overflow) { overbroad.add(rule.id); genericLimits.add("shadow-rule-matches"); }
@@ -692,6 +768,7 @@
     return task.ruleAt === entries.length;
   }
   function refreshImported() {
+    for (const record of records.values()) if (record.shadow) record.shadow.dirty = true;
     const host = root.location && root.location.hostname || site;
     indexed = generic && generic.genericIndex ? generic.genericIndex(host, currentHref()) : null;
     importedPolicy = indexed ? indexed.policy : null;
@@ -699,7 +776,11 @@
     // they apply at this address. Without them (an older worker or a test), they are found in the page's data.
     if (Array.isArray(hostScoped)) scoped = importedPolicy && importedPolicy.scoped ? hostScoped : [];
     else scoped = generic && generic.scopedRules ? generic.scopedRules(host, undefined, 200, currentHref(), importedPolicy || undefined) : [];
-    shadowRules.clear(); shadowOnlyRules.clear();
+    shadowRules.clear(); composedSlots.clear(); shadowOnlyRules.clear();
+    if (importedPolicy?.scoped && generic?.isShadowSite?.(host)) for (const rule of scoped) {
+      const info = generic.shadowRule(host, "document", rule.selector);
+      if (info && !rule.program) composedSlots.set(rule.id, {rule, info});
+    }
     if (importedPolicy?.scoped && generic?.isShadowSite?.(host)) for (const tag of SHADOW_TAGS) {
       const entries = [];
       for (const rule of scoped) {
@@ -750,7 +831,14 @@
     if (shadowOn()) pruneShadowRoots();
     const live = new Map(activeRules().map((r) => [r.id, r]));
     // Checking records is bounded and separate from finding new matches. Workload never restores them en masse.
-    for (const record of records.values()) tasks.push({kind: "record", record, rule: live.get(record.ruleId) || (indexedOn() ? indexed.rules.get(record.ruleId) : null)});
+    for (const record of records.values()) {
+      const rule = live.get(record.ruleId) || (indexedOn() ? indexed.rules.get(record.ruleId) : null);
+      // Unchanged composed reservations have pinned observation dependencies.
+      // Rescanning every one on an unrelated feed update exhausts the bounded
+      // shadow budget and can restore perfectly valid hidden slots.
+      if (record.shadow && !record.shadow.dirty && rule && record.node.isConnected && record.parent === record.node.parentNode && ownsDisplay(record)) continue;
+      tasks.push({kind: "record", record, rule});
+    }
     // :has() can change an ancestor outside the mutation's immediate subtree.
     // Schedule each applicable relational rule once for the document, within the
     // same bounded task queue, rather than missing the changed outer container.
@@ -770,7 +858,7 @@
   }
   function genericTask(task) {
     if ((!indexedOn() && !collapseOn() && !shadowOn()) || !task.stack.length || (task.scope !== document && !task.scope.isConnected)) return true;
-    const discoverShadow = shadowOn();
+    const discoverShadow = shadowOn() && shadowRules.size > 0;
     let consumed = 0, slotChecks = 0;
     const started = Date.now();
     while (task.stack.length && consumed < GENERIC_NODES_PER_TASK) {
@@ -880,6 +968,8 @@
           // node whose selector or content changed in the meantime.
           if (reviewed) { try { if (!node.isConnected || !node.matches(rule.selector)) continue; } catch { continue; } }
           const selected = seed ? {...rule, seed} : rule;
+          const composed = composedSlots.get(rule.id);
+          if (composed) { hideShadowMatch(document, rule, composed.info, {node, seed: seed || node}); continue; }
           if (rule.source === "scoped" && collapseSlot(node, selected)) continue;
           if (rule.source === "scoped" && coveredByCSS(node)) continue;
           if (reviewed) continue; // reviewed reservation acquired other content
@@ -918,6 +1008,8 @@
         [...(m.addedNodes || []), ...(m.removedNodes || [])].some((n) => n === node || n.contains && n.contains(node));
       for (const c of candidates.values()) if (changes(c.node)) c.stale = true;
       for (const record of records.values()) if ((record.source === "native" || record.source === "model") && changes(record.node)) record.stale = true;
+      if (watchedShadow || shadowOn()) for (const record of records.values()) if (record.shadow &&
+        (!record.node.isConnected || composedContains(record.node, target) || composedContains(target, record.node))) record.shadow.dirty = true;
       // Preserve scoped/sibling/nth selectors by scanning the changed node's parent subtree.
       enqueue(target.parentElement || target);
     }
@@ -1016,7 +1108,7 @@
         sourceExemptions: importedPolicy ? [...importedPolicy.sourceExemptions] : [],
         degradedFamilies: importedPolicy ? [...importedPolicy.degradedFamilies] : [],
         reasons: importedPolicy ? [...importedPolicy.reasons] : [], limits: [...genericLimits], visited: genericVisited,
-        ...(shadowRules.size ? {shadowRoots: shadowRoots.size, shadowVisited} : {})},
+        ...(shadowRules.size || composedSlots.size ? {shadowRoots: shadowRoots.size, shadowVisited} : {})},
       semantic: {available: Boolean(semantic), hidden: values.filter((r) => r.hidden && (r.source === "native" || r.source === "model")).length, paused: semanticMuted, documentId, domGeneration},
       workPending: taskAt < tasks.length || shadowReviewQueued.size > 0 || shadowQueued.size > 0 || fullScan || dirtyRoots.size > 0 || shadowDirty.size > 0,
     };

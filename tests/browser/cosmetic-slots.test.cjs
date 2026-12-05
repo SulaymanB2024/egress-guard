@@ -104,7 +104,10 @@ test("new measured empty-only scopes retain exact exceptions and do not hide con
 test("shadow admission is exact to the reviewed site, component root and selector", () => {
   assert.ok(C.isShadowSite("www.msn.com"));
   assert.equal(C.isShadowSite("msn.com.example"), false);
-  assert.deepEqual(C.shadowRule("www.msn.com", "cs-responsive-feed-layout", "#displayAdCard"), {paid: false, collapseHost: false});
+  assert.deepEqual(C.shadowRule("www.msn.com", "cs-responsive-feed-layout", "#displayAdCard"), {paid: false, collapseHost: false, structure: "native-card"});
+  assert.equal(C.shadowRule("www.msn.com", "cs-feed-layout", 'cs-responsive-card[id^="nativead"]').structure, "native-card");
+  assert.equal(C.shadowRule("www.wunderground.com", "document", "ad-slot.ad-empty").structure, "weather-slot");
+  assert.equal(C.shadowRule("wunderground.com.example", "document", "ad-slot.ad-empty"), null);
   assert.equal(C.shadowRule("www.msn.com", "unknown-component", "#displayAdCard"), null);
   assert.equal(C.shadowRule("another.example", "cs-responsive-feed-layout", "#displayAdCard"), null);
   assert.equal(C.shadowRule("www.msn.com", "me-stripe-tile", ".me-stripe-tile-content:has(a[href*=\"?\"] .me-stripe-title-subtitle)"), null);

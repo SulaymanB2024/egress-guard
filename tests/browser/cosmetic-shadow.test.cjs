@@ -78,6 +78,44 @@ test("nested open roots are observed and an acquired control or content releases
   assert.equal(hidden(blank), false); assert.equal(hidden(late), false); assert.equal(p.api.status().hidden, 0);
 });
 
+test("native feed cards require an empty shell or the card's own paid disclosure", async () => {
+  const p = await fixture(), d = p.doc, feed = attach(d, "cs-feed-layout");
+  const paid = card(d, "nativead-river-2", "open", "A product placement"), ordinary = card(d, "nativead-editorial", "open", "An ordinary story");
+  const label = el(d, "span", {cls: "ad-label", text: "Sponsored"});
+  paid.shadowRoot.append(label, el(d, "a", {href: "https://partner.example/item", text: "View offer"}));
+  feed.root.append(paid, ordinary); add(p, feed.host);
+  assert.equal(hidden(paid), true); assert.equal(hidden(ordinary), false);
+  label.textContent = "News"; mutation(p, label, "characterData");
+  assert.equal(hidden(paid), false, "revalidate the disclosure");
+  label.textContent = "Sponsored"; const login = el(d, "a", {href: "/signin", text: "Sign in"}); paid.shadowRoot.append(login);
+  mutation(p, paid.shadowRoot, "childList", {addedNodes: [login]}); assert.equal(hidden(paid), false);
+});
+
+test("weather house-ad slots collapse without accepting a mixed forecast or navigation branch", async () => {
+  const p = await fixture({host: "www.wunderground.com"}), d = p.doc;
+  const makeSlot = () => {
+    const slot = el(d, "ad-slot", {cls: "leaderboard ad-empty"}), frame = el(d, "div", {cls: "ad-slot-frame"}), fallback = el(d, "div", {cls: "house-ad-fallback"});
+    frame.append(el(d, "div", {id: "WX_WindowShade", cls: "advertisement"}));
+    const offer = el(d, "a", {cls: "house-ad", href: "https://partner.example/offer"}); offer.append(el(d, "img")); fallback.append(offer);
+    slot.append(frame, fallback); return slot;
+  };
+  const slot = makeSlot(), mixed = makeSlot(); mixed.append(el(d, "div", {text: "Forecast"}));
+  add(p, slot, mixed); assert.equal(hidden(slot), true); assert.equal(hidden(mixed), false);
+  const control = el(d, "a", {href: "/login", text: "Log in"}); slot.children[1].append(control);
+  mutation(p, slot.children[1], "childList", {addedNodes: [control]}); assert.equal(hidden(slot), false);
+});
+
+test("Rotten Tomatoes collapses only ad-unit reservations and observes their open roots", async () => {
+  const p = await fixture({host: "www.rottentomatoes.com"}), d = p.doc;
+  const slot = el(d, "div", {id: "header_and_leaderboard"}), wrap = el(d, "div", {id: "top_leaderboard_wrapper", cls: "leaderboard_wrapper"}), unit = attach(d, "ad-unit");
+  unit.root.append(el(d, "style"), el(d, "div", {text: "Advertisement"})); wrap.append(unit.host); slot.append(wrap);
+  const rail = el(d, "aside", {cls: "adColumn"}), inner = el(d, "div", {cls: "adColumn__content"}), railUnit = attach(d, "ad-unit");
+  inner.append(railUnit.host); rail.append(inner, el(d, "div", {text: "Featured movies"}));
+  add(p, slot, rail); assert.equal(hidden(slot), true); assert.equal(hidden(rail), false);
+  const search = el(d, "input"); unit.root.append(search); mutation(p, unit.root, "childList", {addedNodes: [search]});
+  assert.equal(hidden(slot), false, "an acquired control releases the parent reservation");
+});
+
 test("paid shortcuts project only an exclusive, label-proven component and revalidate the original seed", async () => {
   const p = await fixture(), d = p.doc, paid = tile(d, "AD"), organic = tile(d, "Newsletter"), mixed = tile(d, "ad");
   const other = el(d, "div", {text: "Weather widget"}); mixed.root.append(other);
@@ -152,6 +190,17 @@ test("reviewed roots and verified safety dependencies displace discovery-only ro
   assert.ok(observed.has(parent.root) && observed.has(infopane.root) && observed.has(native.shadowRoot));
   const login = el(d, "a", {href: "/signin", text: "Sign in"}); native.shadowRoot.append(login);
   mutation(p, native.shadowRoot, "childList", {addedNodes: [login]}); assert.equal(hidden(native), false);
+});
+
+test("a reviewed feed can make room after a long series of organic reviewed tiles", async () => {
+  const p = await fixture(), d = p.doc;
+  const organic = Array.from({length: 130}, () => tile(d, "News"));
+  add(p, ...organic.map(t => t.host));
+  assert.equal(p.api.status().imported.shadowRoots, 128);
+  const feed = attach(d, "cs-feed-layout"), native = card(d, "nativead-river-7", "open", "");
+  feed.root.append(native); add(p, feed.host);
+  assert.equal(hidden(native), true); assert.ok(organic.every(t => !hidden(t.host)));
+  assert.equal(p.api.status().imported.shadowRoots, 128);
 });
 
 test("the exact sponsored river wrapper collapses only with its verified single paid branch", async () => {

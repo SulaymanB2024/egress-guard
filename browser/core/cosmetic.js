@@ -72,9 +72,19 @@
     ["foodnetwork.com", "div.slide-ad-wrapper"], ["foodnetwork.com", "#leaderboard-wrap"],
     ["tasteofhome.com", "section.tp-display-ad"], ["tasteofhome.com", ".ad-container-wrapper"],
     ["epicurious.com", 'div[class^="AdsSpacer-"]'], ["bonappetit.com", 'div[class^="AdsSpacer-"]'],
+    ["epicurious.com", "div.ad.should-hold-space"], ["bonappetit.com", "div.ad.should-hold-space"],
     ["epicurious.com", "div.ad.ad--hero.should-hold-space"], ["bonappetit.com", "div.ad.ad--hero.should-hold-space"],
     ["epicurious.com", "div.ad.ad--mid-content.should-hold-space"],
     ["bonappetit.com", "div.ad-stickymidcontent"], ["buzzfeed.com", "div.js-ad-placement.ad-inline"],
+  ]);
+  // These outer reservations have a measured ad-only component structure.
+  // Their children include house-ad creatives or open ad-unit components, so
+  // the empty light-DOM check alone cannot establish that they can collapse.
+  const COMPOSED_SLOTS = Object.freeze([
+    ["wunderground.com", "ad-slot.ad-empty", "weather-slot"],
+    ["rottentomatoes.com", "div#header_and_leaderboard", "rt-leaderboard"],
+    ["rottentomatoes.com", "aside.adColumn", "rt-column"],
+    ["msn.com", ".consumption-page-banner-wrapper", "msn-banner"],
   ]);
   // MSN's measured open components contain ads that a document-origin CSS
   // sheet cannot reach. Admit only these observed root/selector pairs, not
@@ -82,21 +92,27 @@
   const MSN_PAID_TILE = ".me-stripe-tile-content:has(.me-stripe-title-subtitle:has-text(/^ad$/i))";
   const MSN_PAID_RIVER = "h2.heading.c4:has-text(/^Sponsored Content$/):has(+ views-native-ad.fetched):upward(1)";
   const REVIEWED_SHADOW = Object.freeze([
-    ["cs-responsive-feed-layout", "#displayAdCard", false],
-    ["cs-responsive-feed-layout", 'cs-responsive-card[id^="nativead"]', false],
-    ["cs-responsive-infopane", 'cs-responsive-card[id^="nativead"]', false],
-    ["entry-point", "div.ad-banner-wrapper", false],
+    ["cs-responsive-feed-layout", "#displayAdCard", false, "native-card"],
+    ["cs-responsive-feed-layout", 'cs-responsive-card[id^="nativead"]', false, "native-card"],
+    ["cs-feed-layout", 'cs-responsive-card[id^="nativead"]', false, "native-card"],
+    ["cs-responsive-infopane", 'cs-responsive-card[id^="nativead"]', false, "native-card"],
+    ["entry-point", "div.ad-banner-wrapper", false, "msn-banner"],
     ["views-native-ad", ".native-ad-container", false],
     ["me-stripe-tile", MSN_PAID_TILE, true],
     ["above-river-block", MSN_PAID_RIVER, true, "river"],
   ]);
-  const reviewedSiteRules = () => [...REVIEWED_SITE_SLOTS.map(([host, selector]) => `${host}##${selector}`), `msn.com#?#${MSN_PAID_TILE}`, `msn.com#?#${MSN_PAID_RIVER}`].join("\n");
-  const reviewedSlot = (host, selector) => REVIEWED_SITE_SLOTS.some(([scope, s]) => s === selector && matchesScope(host, scope));
-  const isShadowSite = host => matchesScope(host, "msn.com");
+  const reviewedSiteRules = () => [...new Set([...REVIEWED_SITE_SLOTS, ...COMPOSED_SLOTS].map(([host, selector]) => `${host}##${selector}`)), `msn.com#?#${MSN_PAID_TILE}`, `msn.com#?#${MSN_PAID_RIVER}`].join("\n");
+  const reviewedSlot = (host, selector) => REVIEWED_SITE_SLOTS.some(([scope, s]) => s === selector && matchesScope(host, scope)) ||
+    COMPOSED_SLOTS.some(([scope, s]) => s === selector && matchesScope(host, scope));
+  const isShadowSite = host => matchesScope(host, "msn.com") || COMPOSED_SLOTS.some(([scope]) => matchesScope(host, scope));
   function shadowRule(host, shadowHostTag, selector) {
-    if (!isShadowSite(host)) return null;
+    if (shadowHostTag === "document") {
+      const entry = COMPOSED_SLOTS.find(([scope, s]) => s === selector && matchesScope(host, scope));
+      return entry ? {paid: false, structure: entry[2], shadowOnly: false} : null;
+    }
+    if (!matchesScope(host, "msn.com")) return null;
     const entry = REVIEWED_SHADOW.find(([tag, s]) => tag === shadowHostTag && s === selector);
-    return entry ? {paid: entry[2], collapseHost: entry[2], ...(entry[3] ? {structure: entry[3], shadowOnly: true} : {})} : null;
+    return entry ? {paid: entry[2], collapseHost: entry[2], ...(entry[3] ? {structure: entry[3]} : {}), ...(entry[3] === "river" ? {shadowOnly: true} : {})} : null;
   }
 
   // Only a real URL hostname, or a GPT-owned id on a not-yet-loaded frame, can
