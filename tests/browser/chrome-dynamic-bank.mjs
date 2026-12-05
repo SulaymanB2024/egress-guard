@@ -28,16 +28,16 @@ const canonical = (v) => JSON.stringify(v, (_key, x) => x && typeof x === "objec
 const hash = v => crypto.createHash("sha256").update(v).digest("hex");
 const fixture = next => ["||bank-ads.test/eg-bank-ad^$xhr", ...(next ? ["||bank-ads.test/eg-bank-new^$xhr"] : ["@@||bank-ads.test/eg-bank-ad/allowed^$xhr"]),
   "/\\/eg-bank-rare-[0-9]+\\.json$/$xhr,domain=bank-publisher.test"].join("\n") + "\n";
-function makeFixture(next = false) {
+function makeFixture(next = false, destination = ext) {
   const text = fixture(next), spec = FILTER_LISTS.find(f => f.id === "easylist");
-  return build({out: path.dirname(ext), lists: loadLists(path.join(root, "tests/browser/fixtures/feeds"), {allowSmall: true, allowMissing: true}),
+  return build({out: path.dirname(destination), lists: loadLists(path.join(root, "tests/browser/fixtures/feeds"), {allowSmall: true, allowMissing: true}),
     filters: {easylist: {text, source: {...spec, name: "Synthetic guaranteed-bank fixture", url: "fixture://bank", stale: false,
       version: next ? "fixture-2" : "fixture-1", fetched_at: Date.now() / 1000, sha256: hash(text)}}}});
 }
-function metadata() {
-  const body = fs.readFileSync(path.join(ext, "rules/dynamic-bank.json"));
-  const bank = JSON.parse(body), report = JSON.parse(fs.readFileSync(path.join(ext, "rules/build.json"))),
-    manifest = JSON.parse(fs.readFileSync(path.join(ext, "manifest.json")));
+function metadata(directory = ext) {
+  const body = fs.readFileSync(path.join(directory, "rules/dynamic-bank.json"));
+  const bank = JSON.parse(body), report = JSON.parse(fs.readFileSync(path.join(directory, "rules/build.json"))),
+    manifest = JSON.parse(fs.readFileSync(path.join(directory, "manifest.json")));
   assert.ok(bank.length > 0, "native bank test must exercise a nonempty bank");
   assert.equal(report.coverage.dynamicBank.rules, bank.length);
   assert.equal(report.coverage.dynamicBank.version, hash(body));
@@ -149,28 +149,26 @@ try {
   popupTarget = (await cdp("Target.createTarget", {url: `chrome-extension://${loaded.id}/popup.html`, background: true})).targetId;
   await attach(); await proof("worker restart exact native readback", 1);
   if (update) {
-    // Exercise a version update with Chrome closed: preserve the profile and
-    // extension ID, avoid CDP calls into an unloading service worker, and
-    // require the previously stored user rule to survive.
-    const oldId = loaded.id;
-    await browser.close();
-    makeFixture(true);
-    const manifestPath = path.join(ext, "manifest.json"), manifest = JSON.parse(fs.readFileSync(manifestPath));
+    // Test a distinct immutable unpacked package with the same manifest key
+    // and incremented version. Overwriting a live directory can expose old
+    // cached service-worker code to new bank bytes; that is not an atomic update.
+    const oldId = loaded.id, nextExt = path.join(work, "next", "chrome");
+    makeFixture(true, nextExt);
+    const manifestPath = path.join(nextExt, "manifest.json"), manifest = JSON.parse(fs.readFileSync(manifestPath));
     const version = manifest.version.split(".").map(Number);
     version[version.length - 1]++;
     manifest.version = version.join(".");
     fs.writeFileSync(manifestPath, JSON.stringify(manifest));
-    expected = metadata();
-    browser = launchProfile();
-    loaded = await cdp("Extensions.loadUnpacked", {path: ext});
+    expected = metadata(nextExt);
+    await cdp("Target.closeTarget", {targetId:popupTarget}).catch(()=>{});
+    await cdp("Target.detachFromTarget", {sessionId:worker.sessionId});
+    const oldWorker = worker.targetId;
+    await cdp("Target.closeTarget", {targetId:oldWorker}).catch(()=>{});
+    assert.ok(await waitFor(async()=>!(await cdp("Target.getTargets")).targetInfos.some(t=>t.targetId===oldWorker),15000));
+    loaded = await cdp("Extensions.loadUnpacked", {path: nextExt});
     assert.equal(loaded.id, oldId, "same extension ID after update");
     await attach(); await proof("same-ID extension update", 1);
     assert.equal(await sw("chrome.runtime.getManifest().version"), manifest.version);
-    const reopened = await cdp("Target.createTarget", {url:"about:blank", background:true});
-    page = (await cdp("Target.attachToTarget", {targetId:reopened.targetId,flatten:true})).sessionId;
-    await cdp("Page.enable", {}, page);
-    await cdp("Page.navigate", {url:`http://${PUBLISHER}/eg-bank-page`}, page);
-    assert.ok(await waitFor(() => evalPage("document.getElementById('ready')?.textContent==='ready'"), 30000));
     assert.equal(await evalPage(`fetch('http://${ADS}/eg-bank-ad/allowed',{cache:'no-store'}).then(r=>r.text()).catch(()=> 'blocked')`), "blocked", "obsolete allow no longer applies");
     pass("generation update removes obsolete allow; previous user rule remains");
   }
