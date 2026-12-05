@@ -230,12 +230,15 @@
    * fact is still under "See the full list". `main` is the scrolling element.
    */
   const BUDGET = 520;   // the whole popup, header and footer included (DESIGN.md)
+  // Hides, never removes: every call starts from the full summary, so a call made while the popup is still laying out
+  // cannot leave it short once the layout settles.
   function fit(box, main) {
     if (!box || !main || !main.clientHeight) return;
+    const optional = [...[...box.querySelectorAll(".company")].slice(1).reverse(), ...[".also", ".legend", ".allowed"].map((sel) => box.querySelector(sel))].filter(Boolean);
+    for (const n of optional) if (n.dataset.fit === "hidden") { n.hidden = false; delete n.dataset.fit; }
     const chrome = document.body.getBoundingClientRect().height - main.clientHeight;
     const over = () => main.scrollHeight > Math.min(main.clientHeight, BUDGET - chrome) + 1;
-    for (const row of [...box.querySelectorAll(".company")].slice(1).reverse()) { if (!over()) return; row.remove(); }
-    for (const sel of [".also", ".legend", ".allowed"]) { if (!over()) return; const n = box.querySelector(sel); if (n) n.remove(); }
+    for (const n of optional) { if (!over()) return; if (!n.hidden) { n.hidden = true; n.dataset.fit = "hidden"; } }
   }
 
   root.EGSummary = Object.freeze({render, fit});

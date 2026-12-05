@@ -1,5 +1,5 @@
 /* Onboarding asks one question first: whether Chrome confirmed protection. */
-body { background: var(--paper); }
+body { background: var(--ground); }
 .bar { display: flex; align-items: center; gap: var(--s2); max-width: 1120px; margin: 0 auto; padding: var(--s4) var(--s5); font-weight: var(--w-strong); }
 .bar .mark { width: 14px; height: 16px; }
 .bar .report-entry { margin-left: auto; min-height: var(--hit-touch); font-weight: var(--w-regular); text-decoration: none; }
@@ -17,19 +17,19 @@ h1 { margin-top: var(--s3); text-wrap: balance; letter-spacing: -.03em; }
 .art .win-dot { fill: var(--faint); }
 .art .ink-line { fill: var(--ink); }
 .art .soft-line, .art .soft-block { fill: var(--sunken); }
-.art .wall rect { fill: var(--protected); }
+.art .wall rect { fill: var(--accent); }
 .art .tracker .plate { fill: var(--plate); stroke: color-mix(in srgb, var(--ink) 12%, transparent); }
 .art .tracker[data-logo="true"] .plate { fill: none; }
 .art .tracker text { fill: var(--ink); font: var(--w-strong) var(--t-title) var(--font-sans); text-anchor: middle; }
 .art .tracker line { stroke: color-mix(in srgb, var(--ink) 30%, transparent); stroke-width: 2; stroke-dasharray: 2 5; stroke-linecap: round; }
 
 /* Three places to see it: a small picture of each, then one sentence. */
-.welcome-hero { padding: var(--s7); border-radius: var(--r-card); background: var(--raised); box-shadow: var(--shadow-card); }
+.welcome-hero { padding: var(--s7); border-radius: var(--r-card); background: var(--card); box-shadow: var(--shadow-card); }
 .welcome-guide { margin-top: var(--s7); }
 .guide-heading { font-size: var(--t-headline); line-height: var(--lh-headline); font-weight: var(--w-strong); letter-spacing: -.02em; padding: 0 var(--s2); }
 .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s5); margin-top: var(--s5); counter-reset: n; }
-.step { display: flex; flex-direction: column; gap: var(--s5); min-width: 0; padding: var(--s3) var(--s3) var(--s5); border-radius: var(--r-card); background: var(--raised); box-shadow: var(--shadow-card); }
-.step-art { display: grid; place-items: center; height: 152px; border-radius: 10px; background: var(--paper); overflow: hidden; }
+.step { display: flex; flex-direction: column; gap: var(--s5); min-width: 0; padding: var(--s3) var(--s3) var(--s5); border-radius: var(--r-card); background: var(--card); box-shadow: var(--shadow-card); }
+.step-art { display: grid; place-items: center; height: 152px; border-radius: 10px; background: var(--well); overflow: hidden; }
 .step-text { display: flex; flex-direction: column; gap: var(--s2); padding: 0 var(--s3); }
 .step h3 { display: flex; align-items: baseline; gap: var(--s2); font-size: var(--t-title); line-height: var(--lh-title); font-weight: var(--w-strong); }
 .step h3::before { counter-increment: n; content: counter(n); display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--sunken); color: var(--muted); font-size: var(--t-caption); line-height: 1; flex: none; transform: translateY(-1px); }
@@ -39,7 +39,7 @@ h1 { margin-top: var(--s3); text-wrap: balance; letter-spacing: -.03em; }
 .mini-toolbar { display: flex; align-items: center; gap: var(--s3); width: 80%; height: 40px; padding: 0 var(--s2) 0 var(--s4); border-radius: 20px; background: var(--raised); box-shadow: var(--shadow-card), 0 6px 16px color-mix(in srgb, var(--ink) 8%, transparent); }
 .mini-url { flex: 1; height: 8px; border-radius: 4px; background: var(--sunken); }
 .mini-icon { width: 16px; height: 16px; border-radius: 4px; background: var(--faint); }
-.mini-icon.shield { width: 28px; height: 28px; border-radius: 50%; background: var(--protected-tint); position: relative; }
+.mini-icon.shield { width: 28px; height: 28px; border-radius: 50%; background: var(--accent-tint); position: relative; }
 .mini-icon.shield::after { content: ""; position: absolute; inset: 7px 8px; background: var(--ink); clip-path: polygon(50% 0, 100% 18%, 94% 66%, 50% 100%, 6% 66%, 0 18%); }
 .mini-popup { display: flex; flex-direction: column; gap: var(--s2); width: 60%; padding: var(--s3); border-radius: 12px; background: var(--raised); box-shadow: var(--shadow-card), 0 6px 16px color-mix(in srgb, var(--ink) 8%, transparent); }
 .mini-faces { display: flex; gap: var(--s1); }
@@ -48,12 +48,12 @@ h1 { margin-top: var(--s3); text-wrap: balance; letter-spacing: -.03em; }
 .mini-line { height: 6px; width: 64%; border-radius: 3px; background: var(--sunken); }
 .mini-line.wide { width: 88%; height: 8px; background: var(--ink); }
 .mini-chart { display: flex; align-items: flex-end; gap: var(--s1); width: 60%; height: 96px; padding: var(--s3); border-radius: 12px; background: var(--raised); box-shadow: var(--shadow-card), 0 6px 16px color-mix(in srgb, var(--ink) 8%, transparent); }
-.mini-chart i { flex: 1; border-radius: 3px 3px 1px 1px; background: color-mix(in srgb, var(--protected) 24%, var(--raised)); }
+.mini-chart i { flex: 1; border-radius: 3px 3px 1px 1px; background: var(--accent-soft); }
 .mini-chart i:nth-child(1) { height: 30%; } .mini-chart i:nth-child(2) { height: 48%; } .mini-chart i:nth-child(3) { height: 70%; }
-.mini-chart i:nth-child(4) { height: 36%; } .mini-chart i:nth-child(5) { height: 100%; background: var(--protected); } .mini-chart i:nth-child(6) { height: 80%; }
-.mini-chart i:nth-child(7) { height: 62%; background: transparent; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--protected) 24%, var(--raised)); }
+.mini-chart i:nth-child(4) { height: 36%; } .mini-chart i:nth-child(5) { height: 100%; background: var(--accent); } .mini-chart i:nth-child(6) { height: 80%; }
+.mini-chart i:nth-child(7) { height: 62%; background: transparent; box-shadow: inset 0 0 0 1.5px var(--accent-soft); }
 
-.welcome-details { max-width: 640px; margin-top: var(--s7); padding: 0 var(--s5); border-radius: var(--r-card); background: var(--raised); box-shadow: var(--shadow-card); }
+.welcome-details { max-width: 640px; margin-top: var(--s7); padding: 0 var(--s5); border-radius: var(--r-card); background: var(--card); box-shadow: var(--shadow-card); }
 .welcome-details > details + details { border-top: 1px solid var(--line); }
 .welcome-details summary { min-height: var(--hit-touch); padding: var(--s4) 0; cursor: pointer; }
 .settings-disclosure summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); list-style: none; }

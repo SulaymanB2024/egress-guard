@@ -121,9 +121,9 @@
   // these are the design tokens it needs, copied from docs/design/tokens.css (tests/browser/ui-tokens.test.cjs
   // fails if any value drifts), and the component rules of docs/design/mockups/placeholder.html.
   const PLACEHOLDER_TOKENS = {
-    light: {"--paper": "#f5f5f7", "--raised": "#ffffff", "--sunken": "#eaeaed", "--ink": "#202022", "--muted": "#626269", "--edge": "#85858d",
+    light: {"--paper": "#f6f7f9", "--raised": "#ffffff", "--sunken": "#eef0f3", "--ink": "#15171c", "--muted": "#5a606c", "--edge": "#85858d",
       "--fill-primary": "#242426", "--on-primary": "#ffffff", "--focus": "#585860", "--unprotected": "#913f37"},
-    dark: {"--paper": "#18181a", "--raised": "#242426", "--sunken": "#111113", "--ink": "#ededee", "--muted": "#aaaab0", "--edge": "#777780",
+    dark: {"--paper": "#111214", "--raised": "#1a1b1e", "--sunken": "#24262a", "--ink": "#f2f3f5", "--muted": "#a3a8b3", "--edge": "#777780",
       "--fill-primary": "#ededee", "--on-primary": "#18181a", "--focus": "#c7c7cd", "--unprotected": "#e08a7f"},
     common: {"--s1": "4px", "--s2": "8px", "--s3": "12px", "--s4": "16px", "--t-caption": "12px", "--lh-caption": "16px", "--t-body": "14px", "--lh-body": "20px",
       "--t-title": "16px", "--lh-title": "22px", "--w-regular": "400", "--w-strong": "600", "--r-control": "6px", "--r-surface": "10px", "--hit": "28px",
