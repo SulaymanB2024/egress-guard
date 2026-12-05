@@ -125,7 +125,7 @@ def read_learning_health(state, *, now=None):
         return result
     steps = {}
     for name, step in data["steps"].items():
-        if not isinstance(step, dict) or step.get("status") not in ("pending", "running", "ok", "failed", "skipped"):
+        if not isinstance(step, dict) or step.get("status") not in ("pending", "running", "ok", "failed", "skipped", "unavailable", "partial", "frozen"):
             return result
         steps[_text(name, 100)] = {"status": step["status"],
                                   "last_success_at": _moment(step.get("last_success_at")),
