@@ -10,9 +10,11 @@ Three gaps from the tracking lab (`lab/data/findings.json`) were tried in the ex
 - The cache stores a response with its original headers before DNR edits them.
 - On revalidation, the cache adds `If-None-Match` itself, after DNR has run.
 
-Chrome's webRequest documentation says headers related to caching are invisible to extensions. The only extension-side fix is to bypass the cache for every third-party request (a `Cache-Control: no-cache` request header), which costs a refetch of every third-party script and image on every page.
+Chrome's webRequest documentation says headers related to caching are invisible to extensions. An every-request cache bypass would refetch third-party scripts and images on regular browsing. A scoped, explicitly confirmed reset uses the browser’s own cache removal API instead.
 
 **Already closed.** Across sites: Chrome partitions its cache by top-level site, so this case is only a same-site respawn. In Strict: third-party scripts are blocked, and the lab shows both cases closed.
+
+**Explicit reset.** The companion offers **Reset site data and cache…** in the page tools. The confirmation identifies the affected site tabs and observed origins, closes the site tabs, clears publisher data and evicts participating HTTP-cache origins. See the [site reset ADR](architecture/site-reset.md). The cookie-only fresh-profile card keeps its original journey.
 
 **Levers outside the extension.**
 - *Egress Guard proxy.* It sees each request before Chrome's cache does. For cross-site subresources (`Sec-Fetch-Site: cross-site`) it can drop `ETag` from responses, so nothing stores the validator. It can also drop `If-None-Match` from requests. Applied to hosts no list allows, this closes the ETag case without touching first-party caching. The cached-script case would also need a capped `max-age` on those responses, at some cost to performance.

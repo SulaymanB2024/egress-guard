@@ -19,6 +19,9 @@ SCHEMA_VERSION = 1
 MAX_FAILURES = 20
 MAX_BYTES = 64 * 1024
 STALE_SECONDS = 36 * 3600
+# Only evidence steps opt into these exit meanings. A generic nonzero exit
+# elsewhere remains a failure, not a claimed partial observation.
+UNAVAILABLE, PARTIAL = 69, 75
 
 
 def health_path() -> Path:
@@ -99,22 +102,23 @@ class RunHealth:
                     duration_seconds=None, exit_code=None, error_type=None)
         self.persist()
 
-    def finish(self, name: str, code: int, error_type: str | None = None) -> None:
+    def finish(self, name: str, code: int, error_type: str | None = None, *, status: str | None = None) -> None:
         now = time.time()
         step = self.data["steps"][name]
-        step.update(status="failed" if code else "ok", completed_at=now,
+        status = status or ("failed" if code else "ok")
+        step.update(status=status, completed_at=now,
                     duration_seconds=round(max(0.0, now - step["started_at"]), 3),
                     exit_code=code, error_type=error_type)
         if code:
             self.data["failures"].append({"step": name, "at": now, "error_type": error_type, "exit_code": code})
             self.data["failures"] = self.data["failures"][-MAX_FAILURES:]
-        else:
+        elif status == "ok":
             step["last_success_at"] = now
         self.persist()
 
     def complete(self) -> bool:
         now = time.time()
-        failed = any(step["status"] != "ok" for step in self.data["steps"].values())
+        failed = any(step["status"] not in {"ok", "frozen"} for step in self.data["steps"].values())
         self.data.update(status="degraded" if failed or self.write_failed else "ok", completed_at=now,
                          duration_seconds=round(max(0.0, now - self.data["started_at"]), 3))
         self.persist()

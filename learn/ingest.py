@@ -14,7 +14,7 @@ import os
 import time
 
 from . import store
-from .path_privacy import decode_key, encode_key, normalize_path
+from .path_privacy import normalize_feature_paths
 
 MAX_BYTES = 256 * 1024
 HOST = re.compile(r"(?=.{1,253}$)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{1,63}")
@@ -66,19 +66,7 @@ def validate(batch: object) -> tuple[list[dict], list[dict]]:
                     raise ValueError("invalid feature group")
             else:
                 raise ValueError("unknown feature")
-        safe_features = dict(features)
-        for group in ("paths", "blocked_paths"):
-            if group not in features:
-                continue
-            normalized = {}
-            for key, count in features[group].items():
-                path, cut = decode_key(key)
-                # A cut may hide the rest of an identifier. Do not store partial, reversible prefixes.
-                path = None if cut else normalize_path(path)
-                if path:
-                    key = encode_key(path[:200])
-                    normalized[key] = normalized.get(key, 0) + count
-            safe_features[group] = normalized
+        safe_features = normalize_feature_paths(features)
         accepted.append({**row, "features": safe_features})
     events = []
     for event in feedback:
@@ -110,7 +98,8 @@ def ingest(batch: object) -> dict:
         for row in rows:
             key = (row.get("day") or store.today(), "browser", row["actor"], row["host"])
             prior = db.execute("SELECT features FROM observations WHERE day=? AND layer=? AND actor=? AND host=?", key).fetchone()
-            features = store._merge(json.loads(prior[0]) if prior and prior[0] else {}, row.get("features", {}))
+            features = store._merge(normalize_feature_paths(json.loads(prior[0])) if prior and prior[0] else {},
+                                    row.get("features", {}))
             db.execute("INSERT INTO observations(day,layer,actor,host,site,count,blocked,features) VALUES(?,?,?,?,?,?,?,?) "
                        "ON CONFLICT(day,layer,actor,host) DO UPDATE SET count=count+excluded.count,blocked=blocked+excluded.blocked,features=excluded.features",
                        (*key, row.get("site"), row["count"], row["blocked"], json.dumps(features, separators=(",", ":"))))
