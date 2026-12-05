@@ -164,10 +164,13 @@ async function inspectPage(browser, page, failures, ref, shotBase, discover, con
   if (!/^https?:/.test(href)) throw new Error("Page did not render a public HTTP(S) document");
   const props = ref.forPage(href);
   await photo("initial").catch(() => {});
-  const consent = await evalPage(`(${rejectConsent.toString()})()`);
-  if (consent) {
+  const consentActions = [];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const consent = await evalPage(`(${rejectConsent.toString()})()`);
+    if (!consent || consentActions.some(c => c.label === consent.label && Math.abs(c.x - consent.x) < 4 && Math.abs(c.y - consent.y) < 4)) break;
     await browser.cdp("Input.dispatchMouseEvent", {type: "mousePressed", x: consent.x, y: consent.y, button: "left", clickCount: 1}, page);
     await browser.cdp("Input.dispatchMouseEvent", {type: "mouseReleased", x: consent.x, y: consent.y, button: "left", clickCount: 1}, page);
+    consentActions.push(consent);
     await sleep(1800);
   }
   if (props.programs.length) {
@@ -224,7 +227,7 @@ async function inspectPage(browser, page, failures, ref, shotBase, discover, con
       } else cosmeticOff = {unavailable: "Cosmetic switch did not settle"};
     } catch { cosmeticOff = {unavailable: "Cosmetic switch diagnostic unavailable"}; }
   }
-  return {...summary, top, bottom, settledTop, bottomReached, sampleComplete, screenLimit: screens, scrolls, detail, initialPolicy, settledPolicy, cosmeticOff, consent: consent?.label || null};
+  return {...summary, top, bottom, settledTop, bottomReached, sampleComplete, screenLimit: screens, scrolls, detail, initialPolicy, settledPolicy, cosmeticOff, consent: consentActions.map(c => c.label).join(", ") || null};
 }
 
 async function run() {

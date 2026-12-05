@@ -54,6 +54,7 @@ test('the audit uses visible rejection or an applied GPC acknowledgement only', 
   };
   assert.equal(resolve('Cookie preferences. Reject optional cookies.', 'Reject all').label, 'Reject all');
   assert.equal(resolve('GPC Detected. We have automatically applied your opt-out preferences.', 'Close').label, 'Close');
+  assert.equal(resolve('Global Privacy Control detected. Your global privacy control preference has been honored. You have been automatically opted out.', '×').label, '×');
   assert.equal(resolve('Legal terms and privacy. Agree to collection and use of cookies.', 'Agree'), null);
   assert.equal(resolve('Verify you are human to continue. Cookies.', 'Reject all'), null);
   assert.equal(resolve('Cookie preferences', 'Accept all'), null);
