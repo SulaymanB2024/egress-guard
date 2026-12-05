@@ -1104,12 +1104,27 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
         sha256: sourceOf(f.id).sha256 || null, last_modified: sourceOf(f.id).last_modified || null})),
       published_at: null, updated_at: Math.min(...FILTER_LISTS.map((f) => (sourceOf(f.id) || {}).fetched_at || Infinity)) || null};
     if (!Number.isFinite(meta.filters.updated_at)) meta.filters.updated_at = null;
+    // Detailed diagnostics belong in the on-disk report, not the service
+    // worker's cold-start bundle or every popup state response. Preserve
+    // source counters and all readiness flags, but omit raw rejected filter
+    // examples and nested loss reasons from hot runtime metadata.
+    const runtimeCoverage = {...coverage, compilation: Object.fromEntries(Object.entries(coverage.compilation).map(([sourceId, stats]) => {
+      const {sourceRows, enforcedRows, duplicateRows, controlRows, partialRows, nativeRules, optionalRows, optionalNativeRules} = stats.coverage || {};
+      return [sourceId, {network: stats.network, converted: stats.converted, rules: stats.rules, regex: stats.regex, blockingRules: stats.blockingRules,
+        coverage: {sourceRows, enforcedRows, duplicateRows, controlRows, partialRows, nativeRules, optionalRows, optionalNativeRules}}];
+    }))};
+    if (runtimeCoverage.parameters?.compilation) {
+      const {compilation, ...parameterStatus} = runtimeCoverage.parameters;
+      const {importedRules, effectiveNames, nativeEffectiveNames, rules, supplementalPolicy} = compilation;
+      runtimeCoverage.parameters = {...parameterStatus, compilation: {importedRules, effectiveNames, nativeEffectiveNames, rules, supplementalPolicy}};
+    }
     // Build identity: a hash of every ruleset and of the list metadata. An unpacked extension reads its own folder
     // live, so the running worker compares this with rules/build.json on disk and reloads itself after a rebuild.
     const hash = crypto.createHash("sha256");
     for (const r of resources) hash.update(fs.readFileSync(path.join(chrome, r.path)));
     hash.update(JSON.stringify(meta));
     hash.update(JSON.stringify(coverage));
+    hash.update(JSON.stringify(runtimeCoverage));
     hash.update(table);
     hash.update(cosmeticBody);
     hash.update(parameterBody);
@@ -1128,7 +1143,7 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
     summary.build = buildId;
     const worker = [...CHROME_WORKER.map((f) => `// ---- ${f}\n${f === "core/param-data.js" ? parameterBody : f === "core/learned-urls.js" ? learnedUrls.body : fs.readFileSync(path.join(SRC, f), "utf8")}`),
       `// ---- vendor/autoconsent/autoconsent.cjs.js (MPL-2.0, unmodified, wrapped)\n${autoconsentWorker()}`,
-      `// ---- lists (generated)\nglobalThis.EGLists = Object.freeze(${JSON.stringify({extensionId: id, build: buildId, lists: meta, coverage})});\n`,
+      `// ---- lists (generated)\nglobalThis.EGLists = Object.freeze(${JSON.stringify({extensionId: id, build: buildId, lists: meta, coverage: runtimeCoverage})});\n`,
       `// ---- background-chrome.js\n${fs.readFileSync(path.join(SRC, "background-chrome.js"), "utf8")}`].join("\n");
     fs.writeFileSync(path.join(chrome, "background.js"), worker);
     fs.writeFileSync(path.join(chrome, "manifest.json"), JSON.stringify(chromeManifest, null, 2) + "\n");

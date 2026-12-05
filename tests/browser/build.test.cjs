@@ -244,6 +244,10 @@ test("URL filter lists: downloaded once a day into the build's own cache, verifi
     assert.match(notice, /EasyPrivacy[\s\S]*GPL-3\.0 or CC BY-SA 3\.0[\s\S]*sha256: [0-9a-f]{64}/);
     assert.match(notice, /AdGuard disguised click-throughs[\s\S]*MIT/);
     assert.ok(summary.staticRules <= 30000 && summary.regexRules <= 1000);
+    const workerMetadata = JSON.parse(/globalThis\.EGLists = Object\.freeze\((.*)\);\n/.exec(fs.readFileSync(path.join(out, "chrome/background.js"), "utf8"))[1]);
+    assert.equal(workerMetadata.coverage.complete, summary.coverage.complete);
+    assert.equal(workerMetadata.coverage.compilation.easyprivacy.coverage.sourceRows, summary.coverage.compilation.easyprivacy.coverage.sourceRows);
+    assert.equal(workerMetadata.coverage.compilation.easyprivacy.suspiciousLines, undefined, "raw compile diagnostics stay off the hot worker path");
     const bounce = JSON.parse(fs.readFileSync(path.join(out, "chrome/rules/bounce.json"), "utf8")).flatMap((r) => r.condition.requestDomains);
     assert.ok(bounce.includes("c1.click.example") && !bounce.includes("mkt_vis.example"), "invalid host names are left out");
     fs.rmSync(out, {recursive: true, force: true});
