@@ -343,6 +343,14 @@ test("an embedded radio player's lookups go without the listener's install id; T
   assert.equal(act("https://api.platform.prod.us-west-2.tunein.com/profiles/s310584?serial=90e61886", "tunein.com"), "none");
 });
 
+test("a help centre's search stylesheet loads without Coveo's per-browser key", () => {
+  const rules = dnr.compileEmbedParams();
+  const act = (url, type = "stylesheet") => outcome(rules, {url, initiator: "help.example", top: "help.example", type});
+  assert.equal(act("https://static.cloud.coveo.com/searchui/v2.1/css/CoveoFullSearch.min.css?portal=89&theme=19&c=2f70"), "redirect");
+  assert.equal(act("https://static.cloud.coveo.com/searchui/v2.1/css/CoveoFullSearch.min.css?portal=89&theme=19"), "none");
+  assert.equal(act("https://static.cloud.coveo.com/searchui/v2.1/js/CoveoJsSearch.min.js?c=2f70", "script"), "none");
+});
+
 test("experiment lookups: HuffPost's question to its parent company goes under one id for everyone, and still goes", () => {
   const rules = dnr.compileEmbedParams();
   const act = (url, top = "huffpost.example") => outcome(rules, {url, initiator: top, top, type: "xmlhttprequest"});
