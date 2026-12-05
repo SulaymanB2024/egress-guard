@@ -98,6 +98,20 @@ test("a simple MSN banner keeps its prior empty-shell collapse and restores on c
   assert.equal(hidden(banner), false);
 });
 
+test("RT's measured open ad-unit wrappers collapse without consuming neighboring content or links", async () => {
+  const p = await fixture({host: "www.rottentomatoes.com"}), d = p.doc;
+  const top = el(d,"div",{id:"header_and_leaderboard"}), wrap = el(d,"div",{id:"top_leaderboard_wrapper",cls:"leaderboard_wrapper"}), unit = attach(d,"ad-unit");
+  const label = el(d,"a",{cls:"hide",text:"Advertise With Us"}); unit.root.append(el(d,"style"), label); wrap.append(unit.host); top.append(wrap);
+  const rail = el(d,"aside",{cls:"adColumn"}), railWrap = el(d,"div",{cls:"adColumn__content"}), railUnit = attach(d,"ad-unit");
+  railUnit.root.append(el(d,"a",{text:"Advertise With Us"})); railWrap.append(railUnit.host); rail.append(railWrap);
+  const mixed = el(d,"aside",{cls:"adColumn"}), mixedWrap = el(d,"div",{cls:"adColumn__content"}), mixedUnit = attach(d,"ad-unit");
+  mixedUnit.root.append(el(d,"a",{text:"Advertise With Us"})); mixedWrap.append(mixedUnit.host); mixed.append(mixedWrap,el(d,"h2",{text:"Featured movies"}));
+  add(p,top,rail,mixed); assert.equal(hidden(top),true); assert.equal(hidden(rail),true); assert.equal(hidden(mixed),false);
+  label.setAttribute("href",""); mutation(p,label,"attributes",{attributeName:"href"}); assert.equal(hidden(top),false);
+  label.removeAttribute("href"); mutation(p,label,"attributes",{attributeName:"href"}); assert.equal(hidden(top),true);
+  const checkout=el(d,"a",{href:"/checkout",text:"Checkout"}); unit.root.append(checkout); mutation(p,unit.root,"childList",{addedNodes:[checkout]}); assert.equal(hidden(top),false);
+});
+
 test("the measured MSN ad banner role permits only its own empty shimmer and display container", async () => {
   const p = await fixture(), d = p.doc, entry = attach(d, "entry-point"), banner = el(d,"div",{cls:"ad-banner-wrapper"});
   banner.setAttribute("role","banner");
@@ -109,7 +123,7 @@ test("the measured MSN ad banner role permits only its own empty shimmer and dis
 
 test("disabled Sponsored labels inside display-ads do not keep an empty native reservation", async () => {
   const p=await fixture(), d=p.doc, feed=attach(d,"cs-responsive-feed-layout"), c=card(d,"displayAdCard","open",""), display=attach(d,"display-ads");
-  const label=el(d,"a",{cls:"adSlug adSlugDisabled"});label.append(el(d,"span",{text:"Sponsored"}));display.root.append(label);c.append(display.host);feed.root.append(c);
+  const label=el(d,"a",{cls:"adSlug adSlugDisabled"});label.setAttribute("tabindex","-1");label.append(el(d,"span",{text:"Sponsored"}));display.root.append(label);c.append(display.host);feed.root.append(c);
   add(p,feed.host);assert.equal(hidden(c),true);
   label.setAttribute("tabindex","0");mutation(p,label,"attributes",{attributeName:"tabindex"});assert.equal(hidden(c),false);
   label.removeAttribute("tabindex");mutation(p,label,"attributes",{attributeName:"tabindex"});assert.equal(hidden(c),true);

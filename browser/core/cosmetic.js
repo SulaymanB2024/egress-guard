@@ -67,6 +67,7 @@
     ["msn.com", "#displayAdCard"], ["msn.com", 'cs-responsive-card[id^="nativead"]'],
     ["msn.com", "div.ad-banner-wrapper"], ["msn.com", ".native-ad-container"],
     ["msn.com", ".consumption-page-banner-wrapper"],
+    ["rottentomatoes.com", "div#header_and_leaderboard"], ["rottentomatoes.com", "aside.adColumn"],
     ["yahoo.com", ".cls-ad-top-center"],
     // Repeated measured slots remain site-specific and empty-only. A CSS
     // descendant veto cannot establish that an arbitrary wrapper is empty.
@@ -96,9 +97,10 @@
   ]);
   const reviewedSiteRules = () => [...REVIEWED_SITE_SLOTS.map(([host, selector]) => `${host}##${selector}`), `msn.com#?#${MSN_PAID_TILE}`, `msn.com#?#${MSN_PAID_RIVER}`].join("\n");
   const reviewedSlot = (host, selector) => REVIEWED_SITE_SLOTS.some(([scope, s]) => s === selector && matchesScope(host, scope));
-  const isShadowSite = host => matchesScope(host, "msn.com");
+  const isShadowSite = host => matchesScope(host, "msn.com") || matchesScope(host, "rottentomatoes.com");
   function shadowRule(host, shadowHostTag, selector) {
-    if (!isShadowSite(host)) return null;
+    if (matchesScope(host, "rottentomatoes.com")) return shadowHostTag === "document" && reviewedSlot(host, selector) ? {paid: false, structure: "rt-slot"} : null;
+    if (!matchesScope(host, "msn.com")) return null;
     const entry = REVIEWED_SHADOW.find(([tag, s]) => tag === shadowHostTag && s === selector);
     return entry ? {paid: entry[2], collapseHost: entry[2], ...(entry[3] ? {structure: entry[3]} : {}), ...(entry[3] === "river" ? {shadowOnly: true} : {})} : null;
   }

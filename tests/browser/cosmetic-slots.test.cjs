@@ -108,6 +108,8 @@ test("shadow admission is exact to the reviewed site, component root and selecto
   assert.equal(C.shadowRule("www.msn.com", "cs-feed-layout", 'cs-responsive-card[id^="nativead"]').structure, "native-card");
   assert.equal(C.shadowRule("www.msn.com", "document", ".consumption-page-banner-wrapper").structure, "msn-banner");
   assert.equal(C.shadowRule("msn.com.example", "document", ".consumption-page-banner-wrapper"), null);
+  assert.equal(C.shadowRule("www.rottentomatoes.com", "document", "aside.adColumn").structure, "rt-slot");
+  assert.equal(C.shadowRule("rottentomatoes.com.example", "document", "aside.adColumn"), null);
   assert.equal(C.shadowRule("www.msn.com", "unknown-component", "#displayAdCard"), null);
   assert.equal(C.shadowRule("another.example", "cs-responsive-feed-layout", "#displayAdCard"), null);
   assert.equal(C.shadowRule("www.msn.com", "me-stripe-tile", ".me-stripe-tile-content:has(a[href*=\"?\"] .me-stripe-title-subtitle)"), null);

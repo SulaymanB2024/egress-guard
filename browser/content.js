@@ -29,8 +29,7 @@
   const KNOWN_AD_COMPONENTS = new Set(["amp-ad", "amp-sticky-ad"]);
   const essentialText = /^(?:log[ -]?in|sign[ -]?in|sign[ -]?up|my account|menu|search|cart|shopping cart|basket|checkout|check out|add to (?:cart|bag|basket)|subscribe|manage subscription|newsletter|donate|support us|(?:your )?privacy choices|cookie settings|(?:accept|reject) cookies|opt out)(?:\s|$|[(:])/i;
   const essentialHref = /\/(?:login|log-in|signin|sign-in|register|account|checkout|cart|basket|search|subscribe|subscription|donate|privacy|privacy-choices|consent)(?:[/?#]|$)/i;
-  // Only the reviewed MSN component pairs use this discovery lane. The rest
-  // of the document, and every other site, keep the existing light-DOM work.
+  // Open-root discovery is limited to these reviewed MSN component hosts.
   const SHADOW_TAGS = ["entry-point", "me-stripe-tile", "cs-responsive-feed-layout", "cs-feed-layout", "cs-responsive-infopane", "views-native-ad", "above-river-block"];
   const MAX_SHADOW_ROOTS = 128, MAX_SHADOW_NODES = 20000, MAX_SHADOW_ROOT_NODES = 2048, MAX_SHADOW_DEPTH = 24;
   const UI = "data-eg-page-ui";
@@ -336,9 +335,7 @@
     const reviewed = Boolean(rule && generic.reviewedSlot?.(root.location?.hostname || site, rule.selector));
     if (!(reviewed || generic.slotMarker(anchor)) || revealed.has(anchor)) return false;
     let target = adOnlyShell(anchor, anchor, reviewed) && safe(anchor, true, true, reviewed) && shellAppearance(anchor).clear ? anchor : null;
-    // Only a known marker or a manually reviewed empty slot may establish
-    // a surrounding reservation. Imported arbitrary selectors stay bound
-    // to their own matches. Every ancestor must pass the same ad-only walk.
+    // Only known or reviewed ad-only shells may promote to reserved ancestors.
     if (!rule || reviewed) for (let p = anchor.parentElement, i = 0; p && i < MAX_SLOT_ANCESTORS; p = p.parentElement, i++) {
       if (!adOnlyShell(p, anchor, reviewed) || !safe(p, true, true, reviewed) || revealed.has(p)) break;
       const appearance = shellAppearance(p, true);
@@ -414,7 +411,8 @@
     if (transient && transientScheduled >= MAX_SHADOW_ROOTS) return;
     if (transient) transientScheduled++;
     shadowScheduled.add(scope);
-    const queue = shadowRules.has(scope.host.localName) ? shadowReviewQueued : shadowQueued;
+    const tag = scope.host.localName;
+    const queue = shadowRules.has(tag) || /^(?:consumption-page|cs-super-container|cs-personalized-feed)$/.test(tag) ? shadowReviewQueued : shadowQueued;
     queue.set(scope, {kind: "shadow", scope, depth, transient, stack: [{node: scope, at: 0}], visited: 0, ruleAt: 0, matches: null, at: 0});
   }
   const discoveryOnly = scope => !shadowPins.has(scope) && !shadowRules.has(scope.host.localName);
@@ -427,9 +425,7 @@
       if (discoveryOnly(scope) && !required.has(scope)) evict.push(scope);
       if (evict.length === excess) break;
     }
-    // A long feed can exhaust capacity with already-inspected organic tile
-    // roots. Retain live hide dependencies first, then discovery capacity.
-    // Completed, unpinned reviewed roots can be rediscovered on a later scan.
+    // Prefer live hide dependencies over completed, unpinned feed roots.
     if (evict.length < excess) for (const scope of shadowRoots.keys()) {
       if (!shadowPins.has(scope) && !required.has(scope) && !evict.includes(scope) &&
           !shadowQueued.has(scope) && !shadowReviewQueued.has(scope) && !shadowDirty.has(scope)) evict.push(scope);
@@ -449,10 +445,7 @@
       if (shadowRoots.size >= MAX_SHADOW_ROOTS) {
         genericLimits.add("shadow-roots");
         if (!shadowRules.has(host.localName)) {
-          // The observation cap must not cut off discovery of a later feed
-          // behind an ordinary component. Walk it transiently within the
-          // same node/task budgets. A hide still requires all dependencies
-          // to be admitted and observed before it can take effect.
+          // Discover through unretained roots; hides require observed dependencies.
           enqueueShadow(scope, depth, true);
           return false;
         }
@@ -559,11 +552,15 @@
       }
       if (c.nodeType !== 1 || SLOT_INERT.has(c.localName)) continue;
       if (empty && (generic.adFrame(c) || generic.adClose(c))) continue;
-      // Exact, disabled MSN labels within the display-ad component.
-      if (empty && c.localName === "a" && treeRoot(c)?.host?.localName === "display-ads" && c.matches("a.adSlugDisabled") &&
-          !c.hasAttribute("href") && !c.hasAttribute("role") && !editable(c) && !c.hasAttribute("form") && !essentialLink(c) && !c.hasAttribute("tabindex") &&
-          c.children.length <= 1 && [...c.children].every(n=>n.localName === "span" && !n.children.length && !n.hasAttribute("role") && !n.hasAttribute("aria-label") && !editable(n) && !n.hasAttribute("tabindex")) &&
-          generic.slotLabel(smallText(c, 80, 8))) continue;
+      // Non-navigating labels in the measured ad components only.
+      if (empty && c.localName === "a" && !c.hasAttribute("href") && !c.hasAttribute("role") && !editable(c) &&
+          !c.hasAttribute("form") && !essentialLink(c) && (!c.hasAttribute("tabindex") || c.getAttribute("tabindex") === "-1")) {
+        const host = treeRoot(c)?.host?.localName;
+        if (host === "ad-unit" && !c.children.length && smallText(c, 40, 8)?.trim() === "Advertise With Us") continue;
+        if (host === "display-ads" && c.matches("a.adSlugDisabled") && c.children.length <= 1 &&
+            [...c.children].every(n=>n.localName === "span" && !n.children.length && !n.hasAttribute("role") && !n.hasAttribute("aria-label") && !editable(n) && !n.hasAttribute("tabindex")) &&
+            generic.slotLabel(smallText(c, 80, 8))) continue;
+      }
       const adBannerRole = allowBannerRole && c === node && roleTokens(c).every(r => r === "banner");
       if (PROTECTED_TAGS.has(c.localName) || PROTECTED_INSIDE.has(c.localName) || protectedRole(c) && !adBannerRole || editable(c) ||
           c.localName === "frame" || (empty && (SLOT_NON_AD_CONTENT.has(c.localName) || materialBackground(c.style?.getPropertyValue("background-image")))) ||
@@ -628,12 +625,8 @@
   }
   function adBannerOnly(node) {
     const parts = shadowBranches(node);
-    if (!parts?.length) return false;
-    if (node.matches("div.ad-banner-wrapper")) return parts.some(c => c.matches("div.display-ads-container")) &&
+    return node.matches("div.ad-banner-wrapper") && parts?.some(c => c.matches("div.display-ads-container")) &&
       parts.every(c => c.matches("div.display-ads-container,div.ad-banner-placeholder.shimmer"));
-    if (!node.matches("div.consumption-page-banner-wrapper") || parts.length !== 1 || !parts[0].matches("div.consumption-page-banner-ad")) return false;
-    const units = shadowBranches(parts[0]);
-    return Boolean(units?.length && units.every(c => c.localName === "display-ads" && openRoot(c)));
   }
   function paidNativeCard(node) {
     // A native placement ID alone may also be reused by a feed. Require the
@@ -663,6 +656,11 @@
       return shadowSafe(node, empty, dependencies, allowBannerRole) && (!appearance || shellAppearance(node).clear) && reserveShadowDependencies(dependencies) ? {node, dependencies} : null;
     };
     if (info.structure === "msn-banner") return accept(inner, true, true) || (adBannerOnly(inner) ? accept(inner, true, true, true) : null);
+    if (info.structure === "rt-slot") {
+      const parts = shadowBranches(inner), wrapper = parts?.length === 1 && parts[0];
+      const units = wrapper && wrapper.matches(inner.localName === "aside" ? "div.adColumn__content" : "#top_leaderboard_wrapper.leaderboard_wrapper") && shadowBranches(wrapper);
+      return units?.length && units.every(c => c.localName === "ad-unit" && openRoot(c)) ? accept(inner, true, true) : null;
+    }
     if (info.structure === "river") return soleRiverBranch(scope, inner) ? accept(scope.host, false) : null;
     if (info.structure === "native-card") {
       if (inner.localName !== "cs-responsive-card" || !openRoot(inner)) return null;
@@ -827,9 +825,7 @@
     // Checking records is bounded and separate from finding new matches. Workload never restores them en masse.
     for (const record of records.values()) {
       const rule = live.get(record.ruleId) || (indexedOn() ? indexed.rules.get(record.ruleId) : null);
-      // Unchanged composed reservations have pinned observation dependencies.
-      // Rescanning every one on an unrelated feed update exhausts the bounded
-      // shadow budget and can restore perfectly valid hidden slots.
+      // Pinned clean records need no unrelated-feed revalidation.
       if (record.shadow?.dependencies.size && !record.shadow.dirty && rule && record.node.isConnected && record.parent === record.node.parentNode && ownsDisplay(record)) continue;
       tasks.push({kind: "record", record, rule});
     }

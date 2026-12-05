@@ -25,7 +25,7 @@ const html = `<!doctype html><title>MSN component fixture</title><h1 id="main">M
 for(let i=0;i<132;i++){const e=document.createElement('div');document.getElementById('entry').before(e);e.attachShadow({mode:'open'}).innerHTML='<span>Editorial</span>';}
 const entry=document.getElementById("entry").attachShadow({mode:"open"});
 entry.innerHTML='<div id="banner" class="ad-banner-wrapper" role="banner"><div class="display-ads-container"><display-ads></display-ads></div><div class="ad-banner-placeholder shimmer"></div></div><cs-responsive-feed-layout id="feed"></cs-responsive-feed-layout><me-stripe-tile id="paid"></me-stripe-tile><me-stripe-tile id="organic"></me-stripe-tile><nav id="nav"><me-stripe-tile id="nav-tile"></me-stripe-tile></nav><views-native-ad id="native"></views-native-ad><above-river-block id="river"></above-river-block><above-river-block id="river-protected"></above-river-block>';
-const displayLabel = host => host.attachShadow({mode:'open'}).innerHTML='<div class="displayAdContainer"><div class="displayAdWCContainer"></div><a class="adSlugDisabled"><span>Sponsored</span></a></div>';
+const displayLabel = host => host.attachShadow({mode:'open'}).innerHTML='<div class="displayAdContainer"><div class="displayAdWCContainer"></div><a class="adSlugDisabled" tabindex="-1"><span>Sponsored</span></a></div>';
 displayLabel(entry.getElementById('banner').querySelector('display-ads'));
 displayLabel(document.getElementById('article-banner').querySelector('display-ads'));
 const feed=entry.getElementById("feed").attachShadow({mode:"open"});
@@ -52,8 +52,10 @@ for(const id of ['river','river-protected']) {
  view.querySelector('responsive-views-ad-card').attachShadow({mode:'open'}).innerHTML='<a href="/offer">Promotion</a>';
 }
 </script>`;
+const rtHTML = `<!doctype html><title>RT ad reservation fixture</title><header><nav id="rt-nav"><a href="/movies">Movies</a></nav><div id="header_and_leaderboard"><div id="top_leaderboard_wrapper" class="leaderboard_wrapper"><ad-unit id="top-unit"></ad-unit></div></div></header><main id="rt-main"><h1>Movie details</h1><aside id="rt-rail" class="adColumn"><div class="adColumn__content"><ad-unit id="rail-unit"></ad-unit></div></aside></main>
+<script>for(const id of ['top-unit','rail-unit']) {const unit=document.getElementById(id);unit.append(document.createElement('div'));unit.attachShadow({mode:'open'}).innerHTML='<style></style><div><slot></slot><a class="hide">Advertise With Us</a><slot></slot></div>';}</script>`;
 const server=await startServer({certDir:path.join(work,"cert"),handle(req,res,url){
-  res.writeHead(200,{"content-type":"text/html"});res.end(html);
+  res.writeHead(200,{"content-type":"text/html"});res.end(url.hostname === "www.rottentomatoes.com" ? rtHTML : html);
 }});
 const browser=launch({bin:DEFAULT_CHROME,profile,args:[`--host-resolver-rules=MAP * 127.0.0.1:${server.port}`,`--ignore-certificate-errors-spki-list=${server.spki}`,"--no-proxy-server","--disable-quic"],timeout:45000});
 try {
@@ -69,7 +71,7 @@ try {
     const show=n=>!!n&&getComputedStyle(n).display!=="none";
     const tile=id=>{const t=e.getElementById(id);return show(t)&&show(t.shadowRoot.querySelector(".me-stripe-tile-content"));};
     return {banner:show(e.getElementById("banner")),articleBanner:show(document.getElementById('article-banner')),display:show(f.getElementById("displayAdCard")),native:show(f.getElementById("nativead-river-1")),nativePaid:show(f.getElementById('nativead-paid')),protected:show(f.getElementById("nativead-river-protected")),closed:show(f.getElementById("nativead-river-closed")),paid:tile("paid"),organic:tile("organic"),nav:tile("nav-tile"),slot:show(e.getElementById("native").shadowRoot.getElementById("native-slot")),river:show(e.getElementById('river')),'river-protected':show(e.getElementById('river-protected')),main:show(document.getElementById("main"))};})()`);
-  async function until(pred,label){let last;const end=Date.now()+45000;while(Date.now()<end){last=await state().catch(()=>null);if(last&&pred(last)){console.log("PASS",label);return last;}await sleep(250);}const status=context!=null?await browser.cdp("Runtime.evaluate",{contextId:context,expression:"globalThis.__EGCosmetic?.status()",returnByValue:true},page).catch(()=>null):null;throw Error(label+": "+JSON.stringify(last)+"; cosmetic policy "+JSON.stringify(status?.result?.value||"unavailable"));}
+  async function until(pred,label,read=state){let last;const end=Date.now()+45000;while(Date.now()<end){last=await read().catch(()=>null);if(last&&pred(last)){console.log("PASS",label);return last;}await sleep(250);}const status=context!=null?await browser.cdp("Runtime.evaluate",{contextId:context,expression:"globalThis.__EGCosmetic?.status()",returnByValue:true},page).catch(()=>null):null;throw Error(label+": "+JSON.stringify(last)+"; cosmetic policy "+JSON.stringify(status?.result?.value||"unavailable"));}
   await browser.cdp("Page.navigate",{url:"https://www.msn.com/shadow-fixture"},page);
   const found=await until(s=>["banner","articleBanner","display","native","nativePaid","paid","slot","river"].every(k=>s[k]===false),"reviewed MSN shadow and article ad slots hidden despite discovery saturation");
   for(const k of ["protected","closed","organic","nav","main","river-protected"])assert.equal(found[k],true,k);
@@ -97,6 +99,11 @@ try {
   await until(s=>s.banner&&s.articleBanner&&s.display&&s.native&&s.nativePaid&&s.paid&&s.slot&&s.river,"source page exemption protects all shadow components");
   await browser.cdp("Page.navigate",{url:"https://other.test/shadow-fixture"},page);
   await until(s=>s.banner&&s.articleBanner&&s.display&&s.native&&s.nativePaid&&s.paid&&s.slot&&s.river,"no arbitrary shadow rules on another site");
+  await browser.cdp("Page.navigate",{url:"https://www.rottentomatoes.com/shadow-fixture"},page);
+  const rtState=()=>browser.evaluate(page,`Object.fromEntries(['header_and_leaderboard','rt-rail','rt-nav','rt-main'].map(id=>[id,document.getElementById(id)?getComputedStyle(document.getElementById(id)).display!=='none':null]))`);
+  await until(s=>s.header_and_leaderboard===false&&s['rt-rail']===false&&s['rt-nav']&&s['rt-main'],"RT measured empty leaderboard and rail collapse; navigation and movie details stay",rtState);
+  await browser.evaluate(page,`document.getElementById('top-unit').shadowRoot.querySelector('a').setAttribute('href','/privacy')`);
+  await until(s=>s.header_and_leaderboard&&s['rt-rail']===false,"RT reservation restores when disclosure becomes a privacy link",rtState);
 }finally {
   await browser.close(); await removeProfile(profile); await server.close();fs.rmSync(work,{recursive:true,force:true});
 }
