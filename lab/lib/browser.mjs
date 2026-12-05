@@ -7,6 +7,7 @@ import {execFileSync} from "node:child_process";
 import {createRequire} from "node:module";
 import {launch, attachWorker, waitFor, sleep, stockProfile} from "../../tests/browser/cdp.mjs";
 import {privacyBuild} from "./companion.mjs";
+import {costInventory, DURATION_METRICS} from "./cost.mjs";
 
 const require = createRequire(import.meta.url);
 const Shield = require("../../browser/core/shield.js");
@@ -64,7 +65,7 @@ export async function shieldSession(browser, page) {
  * Open Chrome. `level` is null for plain Chrome, or a protection level for the companion in `extension`.
  * `sites` are the publisher sites a per-site level is applied to. `blockedHosts` simulates a DNS filter.
  */
-export async function openBrowser({chrome, profile, port, spki, extension = null, level = null, sites = [], blockedHosts = [], shield = false, blend = false}) {
+export async function openBrowser({chrome, profile, port, spki, extension = null, level = null, sites = [], blockedHosts = [], shield = false, blend = false, measureCost = false}) {
   if (level && !PROTECTION.has(level)) throw new Error(`unknown protection level ${level}`);
   if (level && !extension) throw new Error("a protection level needs the companion build");
   fs.mkdirSync(profile, {recursive: true});
@@ -72,7 +73,10 @@ export async function openBrowser({chrome, profile, port, spki, extension = null
   const rules = [...blockedHosts.map((host) => `MAP ${host} ~NOTFOUND`), `MAP * 127.0.0.1:${port}`].join(", ");
   const args = [`--host-resolver-rules=${rules}`, `--ignore-certificate-errors-spki-list=${spki}`, "--no-proxy-server",
     "--disable-quic", "--window-size=1440,900", "--lang=en-US", ...personLike(chrome)];
-  let browser, page;
+  if (measureCost) args.push("--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-features=BackForwardCache");
+  let browser, page, targetId, companion;
+  let costReady = false;
+  const loadEvents = new Set();
   const network = {sent: 0, blocked: 0, failed: 0}, tracing = {events: null, done: null};
   // The page's requests still in flight: the tracker may only hear a keepalive fetch or a beacon after the page is done.
   const inflight = new Set();
@@ -80,11 +84,12 @@ export async function openBrowser({chrome, profile, port, spki, extension = null
   let shielding = null;
 
   async function start() {
-    browser = launch({bin: chrome, profile, args, timeout: 30000});
+    browser = launch({bin: chrome, profile, args, timeout: measureCost ? 90000 : 30000});
     await browser.cdp("Browser.getVersion");
-    if (extension) await setUpCompanion(browser, extension, level, sites, {blend});
-    const {targetId} = await browser.cdp("Target.createTarget", {url: "about:blank"});
+    companion = extension ? await setUpCompanion(browser, extension, level, sites, {blend}) : null;
+    ({targetId} = await browser.cdp("Target.createTarget", {url: "about:blank"}));
     page = (await browser.cdp("Target.attachToTarget", {targetId, flatten: true})).sessionId;
+    if (measureCost) await browser.cdp("Target.activateTarget", {targetId});
     await browser.cdp("Page.enable", {}, page);
     await browser.cdp("Network.enable", {}, page);
     browser.on("Network.requestWillBeSent", (params, session) => {
@@ -102,10 +107,12 @@ export async function openBrowser({chrome, profile, port, spki, extension = null
     });
     browser.on("Tracing.dataCollected", (params) => { if (tracing.events) tracing.events.push(...params.value); });
     browser.on("Tracing.tracingComplete", () => tracing.done?.());
+    browser.on("Page.lifecycleEvent", (p, session) => { if (session === page && p.name === "load") loadEvents.add(p.loaderId); });
+    costReady = false;
     if (shield) shielding = await shieldSession(browser, page);
   }
 
-  await start();
+  try { await start(); } catch (error) { await browser?.close().catch(() => {}); throw error; }
 
 
   /** Wait until every request the page sent has finished or failed (at most `limit` ms): its tracker has heard it by then. */
@@ -178,6 +185,57 @@ export async function openBrowser({chrome, profile, port, spki, extension = null
     return out;
   }
 
+  async function costNavigation(url) {
+    loadEvents.clear(); inflight.clear();
+    Object.assign(network, {sent: 0, blocked: 0, failed: 0});
+    if (shielding) await shielding.beforeNavigate(url);
+    const navigation = await browser.cdp("Page.navigate", {url}, page);
+    if (navigation.errorText || !navigation.loaderId) throw new Error(`Cost navigation failed on ${url}: ${navigation.errorText || "no loader"}`);
+    if (!await waitFor(() => loadEvents.has(navigation.loaderId), 60000, 25)) throw new Error(`Cost navigation did not load: ${url}`);
+    // The lab resolves __labDone 400 ms after load, giving document-idle work a
+    // bounded opportunity to run. Read the actual navigation, with no CDP polling.
+    const done = await browser.evaluate(page, `(async () => ({loaded: (await window.__labDone)?.loaded === true,
+      href: location.href, app: document.documentElement.dataset.app,
+      ms: performance.getEntriesByType('navigation')[0]?.loadEventEnd}))()`);
+    if (!done?.loaded || done.href !== url || done.app !== "ready" || !Number.isFinite(done.ms) || done.ms <= 0 || !await settled()) {
+      throw new Error(`Incomplete cost page: ${url}`);
+    }
+    return done.ms;
+  }
+
+  /** A cold navigation with a fresh performance agent measuring CPU thread ticks. */
+  async function costLoad(url, {work: measureWork = true} = {}) {
+    await browser.cdp("Network.setCacheDisabled", {cacheDisabled: true}, page);
+    let measurement;
+    try {
+      if (!costReady) {
+        await browser.cdp("Page.setLifecycleEventsEnabled", {enabled: true}, page);
+        costReady = true;
+      }
+      if (!measureWork) return {ms: await costNavigation(url), ...network, ok: true};
+      // Chrome may recreate its renderer performance agent on a document change,
+      // even within one site/process. A separate new CDP session per load starts
+      // the cumulative counters at zero and follows the navigation's new agent.
+      ({sessionId: measurement} = await browser.cdp("Target.attachToTarget", {targetId, flatten: true}));
+      const metrics = async () => Object.fromEntries((await browser.cdp("Performance.getMetrics", {}, measurement)).metrics.map((m) => [m.name, m.value]));
+      await browser.cdp("Performance.enable", {timeDomain: "threadTicks"}, measurement);
+      const ms = await costNavigation(url);
+      const after = await metrics();
+      const work = Object.fromEntries(DURATION_METRICS.map((name) => [name, after[name] * 1000]));
+      if (!Number.isFinite(after.ThreadTime) || after.ThreadTime <= 0 || work.TaskDuration <= 0 || work.ScriptDuration <= 0 ||
+        !Object.values(work).every((n) => Number.isFinite(n) && n >= 0)) throw new Error(`Missing CDP cost counters on ${url}`);
+      // Heap is a gauge, not a cumulative duration. Compare retained heap after
+      // identical GC in both arms; exclude this GC from the measured CPU window.
+      await browser.cdp("HeapProfiler.collectGarbage", {}, measurement);
+      work.JSHeapUsedSize = (await metrics()).JSHeapUsedSize;
+      if (!Number.isFinite(work.JSHeapUsedSize) || work.JSHeapUsedSize < 0) throw new Error(`Missing CDP heap metric on ${url}`);
+      return {ms, ...network, ok: true, metrics: work};
+    } finally {
+      if (measurement) await browser.cdp("Target.detachFromTarget", {sessionId: measurement});
+      await browser.cdp("Network.setCacheDisabled", {cacheDisabled: false}, page);
+    }
+  }
+
   /** One uncached load under a browser trace: {ms, work}, where work is the page's main-thread time by kind (mainThreadWork). */
   async function trace(url) {
     tracing.events = [];
@@ -191,7 +249,8 @@ export async function openBrowser({chrome, profile, port, spki, extension = null
   }
 
   const version = () => browser.cdp("Browser.getVersion");
-  return {visit, restart, clearSiteData, load, loadCost, trace, version, close: () => browser.close()};
+  return {visit, restart, clearSiteData, load, loadCost, costLoad,
+    costInventory: async () => costInventory(extension, companion ? await companion.costInventory() : null), trace, version, close: () => browser.close()};
 }
 
 const KIND = [[/^(EvaluateScript|FunctionCall|TimerFire|EventDispatch|v8\.|V8\.(Execute|Compile|Run|CallFunction)|RunMicrotasks)/, "script"],
@@ -264,4 +323,12 @@ export async function setUpCompanion(browser, extension, level, sites, {blend = 
     const webrtc = await run(`chrome.privacy.network.webRTCIPHandlingPolicy.get({}).then((d) => d.value)`);
     if (webrtc !== "disable_non_proxied_udp") throw new Error(`blend left WebRTC at ${webrtc}`);
   }
+  return {costInventory: () => run(`Promise.all([
+    chrome.declarativeNetRequest.getEnabledRulesets(), chrome.declarativeNetRequest.getDynamicRules(),
+    chrome.declarativeNetRequest.getSessionRules(), chrome.scripting.getRegisteredContentScripts()
+  ]).then(([enabledStaticIds, dynamic, session, registeredScripts]) => {
+    const count = rules => ({rules: rules.length, regex: rules.filter(r => r.condition.regexFilter !== undefined).length});
+    return {enabledStaticIds, dynamic: count(dynamic), session: count(session),
+      registeredScripts: registeredScripts.map(({js, css}) => ({js, css}))};
+  })`)};
 }

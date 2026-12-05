@@ -23,8 +23,9 @@ configuration in disposable headless Chrome profiles, saves the run, compares it
 | `--adversaries` | Public tracker pages (CreepJS, FingerprintJS, Fingerprint.com, ThumbmarkJS, BrowserScan, Pixelscan, incolumitas) in fresh profiles of Chrome, Standard and the shield: same ID every time, and the bot gate |
 | `--adversary fppro,browserscan` | Only these pages (implies `--adversaries`) |
 | `--profiles 3` | Fresh profiles per configuration for the linkability grid (default 3, at least 2) |
-| `--cost-study` | Instead of a run: Standard's page-load cost against Chrome as an interleaved study to a 5% interval, with a main-thread trace |
-| `--max-rounds 300` | Round limit for the cost study |
+| `--cost-study --before DIR` | Compare the parent Standard companion with the candidate (`--extension DIR`, or the normal build flags). Default per-change work gate, including renderer CPU, heap and rule/payload growth. |
+| `--cost-study --wall-clock` | Quiet-window timing; with `--before DIR`, compare the parent and candidate. Without a parent, characterize the Chrome-to-Standard baseline. Plain `--cost-study` without a parent also uses this mode. |
+| `--max-rounds N` | Cost-study round limit (at least 30; default 60 for work, 300 for wall-clock) |
 | `--rerender` | Rebuild the report from the latest saved run |
 | `--runs DIR` | Where runs are kept (default below) |
 | `--behavior` | Input timing a page can measure (pointer rate, wheel steps, key dwell and flight), raw and through the macOS input shaper |
@@ -132,11 +133,76 @@ sites that refuse headless browsers are listed, not worked around. The run stops
 Records keep host names, counts, request types, starred paths and parameter, cookie and body key names, never values,
 in the private runs folder.
 
-**Cost.** Median load time, requests sent and requests blocked on a page with ten common trackers. `--cost-study`
-measures it properly: Chrome and Standard open side by side, loads alternate order every round, and sampling stops
-once every median's 95% interval (order statistics) is within 5%; the added time gets a bootstrap interval. The same
-page without third parties separates the extension's fixed cost from its tracker handling, and five traced loads
-split the main thread's time by script file.
+**Cost.** The card records median navigation time, requests sent and requests blocked on a page with ten common
+trackers. For a change, compare two unpacked Standard builds on that page and the same article without third parties.
+
+```bash
+# Per-change gate, including when the Mac is busy
+node lab/run.mjs --cost-study --before /path/to/parent/chrome --extension /path/to/candidate/chrome
+
+# Quiet-window wall-clock gate; both artifacts must be the same ones as above
+node lab/run.mjs --cost-study --wall-clock --before /path/to/parent/chrome --extension /path/to/candidate/chrome
+```
+
+The runner opens separate disposable profiles for the two artifacts. It warms them, alternates arm order on each
+page, and bypasses the HTTP cache on every measured load. A complete load must reach the expected URL, execute the
+publisher's app script, finish the load event and settle its requests. Missing metrics, failed navigations or an
+inactive expected DNR ruleset invalidate the run. The candidate-minus-parent estimate is the paired
+Hodges–Lehmann shift (the median of the Walsh averages of the matched per-round differences). Its signed-rank
+interval assumes independent, symmetric paired differences. The possible stopping points are fixed before the
+study: 30, 60, 120, 240, then the round limit as applicable. The interval's error allowance is divided across those
+looks to retain at least 95% coverage per metric despite early stopping for precision.
+
+The per-change work gate uses `Performance.enable({timeDomain: "threadTicks"})` and `Performance.getMetrics` in a
+fresh measurement session for each navigation. Chrome can recreate its performance counters between documents, so
+the runner reads each load from a new session instead of subtracting cumulative counters from a prior navigation.
+The duration metrics use renderer-main-thread CPU time, including the lab's existing 400 ms post-load settle
+window. `JSHeapUsedSize` is the retained heap after an identical explicit GC in both arms, with GC outside the
+measured duration window. See [Chromium's Performance agent](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/inspector/inspector_performance_agent.cc).
+
+On **both pages**, every selected interval must meet its upper bound and width limit. Work-gate budgets:
+
+| Measure | Maximum upper 95% bound | Maximum interval width |
+| --- | ---: | ---: |
+| `TaskDuration`, `ScriptDuration`, `RecalcStyleDuration`, `LayoutDuration` (each, CPU ms) | +3 ms | 5 ms |
+| `JSHeapUsedSize` (retained bytes) | +512 KiB | 512 KiB |
+
+The study also measures packaged and enabled static rules, dynamic rules, session rules, regex counts, and the
+bytes of declared and registered content-script JS and CSS. At the start and end of measured loads, packaged and
+active rule counts, packaged and active regex counts, and total payload bytes each allow 1% growth from the parent
+(rounded up), capped respectively at 500 rules, 10 regexes and 16 KiB. These are conservative structural guardrails;
+the counts and heap are not conversions to page-load milliseconds. Larger structural changes need the qualifying
+quiet-window comparison. The page metrics cover the publisher's renderer main thread; the separate nightly
+wall-clock check is necessary to capture browser-process DNR, service-worker and cross-process costs.
+
+**Wall-clock gate:** the 1-minute system load must be at most half the logical CPU count before the study starts and
+throughout the loads. On both pages the paired elapsed-time upper 95% bound must be at most +3 ms, and the interval
+width at most 5 ms. A wide interval that includes zero, a precise slowdown above the limit, or a study that reaches
+its round limit without precision fails. Wall-clock mode omits the Performance instrumentation and explicit GC.
+Work-mode elapsed times are diagnostic only. The CLI exits zero only
+when its selected gate passes. Per-change results are saved as `*.cost-gate.json` under `--runs DIR`; the card's
+separate Chrome-vs-Standard baseline stays in `*.cost.json`.
+
+**Dec 5, 2026 qualification.** Chrome 158.0.8127.108, eight logical CPUs, 30 paired rounds for each control.
+The parent was a frozen copy of the installed companion. The no-op loaded that exact artifact in both arms. A
+second disposable copy added a document-start script on the two lab load pages, performing a fixed number of
+integer multiplications and additions (200,000 iterations, 160 additional script bytes). A gross-slow control
+performed 16,000,000 iterations. Neither synthetic artifact was installed on the owner's browser. All three had
+35,189 packaged and active DNR rules and 938 regex rules; the parent content-script payload was 781,726 bytes.
+
+| Control | 1-min load range | Tracker `TaskDuration` HL [95% CI], ms | Clean `TaskDuration` HL [95% CI], ms | Work gate |
+| --- | ---: | ---: | ---: | --- |
+| Identical artifact | 54.4–63.6 | +0.88 [−0.22, +1.87] | −0.59 [−1.94, +1.23] | PASS, all ten intervals precise |
+| 200,000 iterations | 47.5–82.7 | +8.14 [+7.10, +9.23] | +8.54 [+7.35, +10.24] | FAIL, all ten intervals precise |
+| 16,000,000 iterations | 58.6–85.0 | +760.81 [+727.06, +788.12] | +756.92 [+728.03, +779.22] | FAIL, round limit |
+
+The near-slow control also added +8.75 ms and +8.83 ms of script CPU, while the no-op's script shifts were +0.03
+and +0.01 ms. Measured elapsed shifts (trackers / clean) were +19.45 [−3.50, +41.05] / −2.65 [−14.90, +7.55] ms
+for the no-op; −0.25 [−6.20, +4.85] / +1.05 [−4.75, +5.15] ms for the near-slow control; and +747.65
+[+707.25, +787.25] / +750.35 [+716.55, +775.05] ms for the gross-slow control. The work gate separates the
+no-op and both known slowdowns under contention; the 8 ms regression would have escaped an elapsed interval
+that merely included zero. At load 80.76 the wall-clock command refused before opening Chrome. A qualifying
+quiet-window calibration of these same controls is still needed for direct agreement with the elapsed gate.
 
 **Score card.** Per configuration: fingerprint bits exposed, whether the fingerprint links sites, restarts and
 profiles, lies detected, tracking cases that work, and page-load cost.
