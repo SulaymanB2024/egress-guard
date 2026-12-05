@@ -258,8 +258,10 @@ async function learnedCases(dir, level) {
       const path=new URL(d.url).pathname;if(['/a/pixel','/b/collect','/k7/e'].includes(path))__reportRedirectStages.push({path,status:d.statusLine,ip:!!d.ip,fromCache:d.fromCache});
     },{urls:['http://*/*','https://*/*']});true`);
     const page = await a.newTab();
+    assert((await a.sw(`__EGBackground.handle({type:"learner-set",on:false},${a.popup})`)).ok);
     await a.navigate(page,`https://${publishers[0]}/seed`);
     assert(await waitFor(()=>a.sw(`chrome.cookies.getAll({domain:${esc(publishers[0])}}).then(jar=>!jar.some(c=>c.name==="_ga")&&jar.some(c=>c.name==="member_session"))`),10000),"pre-existing tracking cookie cleanup or session preservation failed");
+    assert((await a.sw(`__EGBackground.handle({type:"learner-set",on:true},${a.popup})`)).ok);
     const preserve=await a.sw(`__EGBackground.handle({type:"set-clean",on:false,tabUrl:${esc(`https://${repairSite}/seed`)}},${a.popup})`);assert(preserve.ok);
     await a.navigate(page,`https://${repairSite}/seed`);
     await sleep(250);

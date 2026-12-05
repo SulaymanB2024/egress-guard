@@ -181,7 +181,7 @@
     }
     /** Index a site's script-readable first-party cookies (for CookieGraph-lite), at most once per JAR_TTL. */
     function indexJar(site, now) {
-      if (!fpApi || !C.cookies || !C.cookies.getAll || now - (jarSeen.get(site) || 0) < JAR_TTL) return;
+      if ((!fpApi && !cleanCookie) || !C.cookies || !C.cookies.getAll || now - (jarSeen.get(site) || 0) < JAR_TTL) return;
       if (jarSeen.size >= MAX_MEMO) jarSeen.clear();
       jarSeen.set(site, now);
       C.cookies.getAll({domain: site}).then((jar) => {
@@ -193,7 +193,7 @@
           if (cleanCookie && !c.httpOnly && root.EGCookies?.classify(c.name, c.domain)) {
             cleanCookie(c).catch(() => {});
           }
-          fpApi.noteCookie(fpMemory, {site, name: c.name, value: c.value, domain: c.domain, httpOnly: c.httpOnly});
+          if (fpApi && learningOn()) fpApi.noteCookie(fpMemory, {site, name: c.name, value: c.value, domain: c.domain, httpOnly: c.httpOnly});
         }
       }, () => {});
     }
@@ -203,8 +203,8 @@
         prev: prev ? {blocks: prev.blocks, fired: prev.fired, site: prev.site} : null};
       navFired.delete(d.tabId);
       pages.set(d.tabId, page);
-      if (!learningOn()) return;
       indexJar(site, now);
+      if (!learningOn()) return;
       if (!decoApi) return;
       const found = decoApi.candidates(url);
       if (!found.length) return;
