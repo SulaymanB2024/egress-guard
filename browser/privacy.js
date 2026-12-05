@@ -176,6 +176,9 @@
     const you = el("span", "reach-you", "You");
     fig.replaceChildren(svg, you, ...nodes);
     fig.setAttribute("aria-hidden", "true");
+    // The key names only the kinds of line the picture shows.
+    if ($("reach-key-open")) $("reach-key-open").hidden = !companies.some((c) => !CUT.has(c.state));
+    if ($("reach-key-cut")) $("reach-key-cut").hidden = !companies.some((c) => CUT.has(c.state));
   }
 
   function renderLearning(learning) {
