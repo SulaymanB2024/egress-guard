@@ -160,7 +160,10 @@ export function installProbe({selectors, programs = [], hosts, party, failures, 
     return [e.localName, token(e.id) ? `#${e.id}` : "", ...Array.from(e.classList).slice(0, 6).map(token).filter(Boolean).map(s => `.${s}`)].join("");
   }
   function hasPlacementEvidence(e, sources) {
-    if (disclosureOnly(e)) return false;
+    // The measured Conde Nast recipe grid has ordinary editorial and ad-rail
+    // columns. Keep list matches for diagnosis; the mixed grid itself is not
+    // placement evidence.
+    if (disclosureOnly(e) || ((party === "epicurious.com" || party === "bonappetit.com") && e.matches(".grid-layout--adrail"))) return false;
     if ([...sources].some(s => /^(?:reviewed placement |ad host resource|empty ad ancestor|anti-adblock overlay|fixed\/sticky ad)/.test(s))) return true;
     if (/^(?:A|SPAN|SMALL|LABEL|BUTTON)$/.test(e.tagName)) return false;
     if (sources.has("ad-slot marker")) return true;
