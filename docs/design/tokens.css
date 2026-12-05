@@ -1,7 +1,7 @@
 /* Egress Guard design tokens and base components.
    One file for every web surface (popup, warning and interstitial pages, embed placeholder, dashboard, scorecard)
    and the reference values for the SwiftUI app (see DESIGN.md, "macOS mapping").
-   Rules live in docs/design/DESIGN.md. Nothing here may add a colour that is not a state, ink or ground. */
+   Rules live in docs/design/DESIGN.md. Nothing here may add a colour that is not a state, a purpose, ink or ground. */
 
 :root {
   color-scheme: light dark;
@@ -44,9 +44,21 @@
   --reduced-tint: #f4ead9;    /* reduced text on it 5.6:1 */
   --threat-tint: #f5e6e2;     /* unprotected text on it 5.8:1 */
 
+  /* Purpose: what a blocked request was for. Marks, bars and the letter in a company's mark; text passes 4.5:1. */
+  --ads: #8a5410;           /* advertising, ochre: 5.8:1 on paper */
+  --ads-tint: #f6ecdb;
+  --track: #25607a;         /* tracking and measurement, petrol: 6.4:1 */
+  --track-tint: #e2eef3;
+  --record: #86386c;        /* session recording and fingerprinting, mulberry: 6.9:1 */
+  --record-tint: #f4e4ee;
+  --plate: #ffffff;         /* the tile behind a company's own icon, light in both schemes so every icon reads */
+
   /* Shape, elevation, motion. */
   --r-control: 6px;
   --r-surface: 10px;
+  --r-card: 16px;     /* report and welcome cards; the popup's summary card */
+  --r-mark: 8px;      /* a company mark at 32px (scale with it) */
+  --shadow-card: 0 1px 2px rgba(32, 32, 34, .05), 0 0 0 1px rgba(32, 32, 34, .06);
   --shadow-pop: 0 8px 24px rgba(32, 32, 34, .14), 0 0 0 .5px rgba(32, 32, 34, .18);
   --dur-fast: 120ms; --dur: 200ms; --ease: cubic-bezier(.2, 0, 0, 1);
   --hit: 28px;        /* desktop minimum target */
@@ -73,6 +85,14 @@
     --protected-tint: #16271f;
     --reduced-tint: #2b2216;
     --threat-tint: #2e1b18;
+    --ads: #e2ae68;
+    --ads-tint: #2e2416;
+    --track: #8cc3da;
+    --track-tint: #16262e;
+    --record: #e2a3cb;
+    --record-tint: #2d1a27;
+    --plate: #ececee;
+    --shadow-card: 0 0 0 1px rgba(255, 255, 255, .06);
     --shadow-pop: 0 8px 24px rgba(0, 0, 0, .5), 0 0 0 .5px rgba(255, 255, 255, .12);
   }
 }
