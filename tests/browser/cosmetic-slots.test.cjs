@@ -130,8 +130,8 @@ test("measured repeated reservations are scoped, bounded, empty-only and reversi
 
 test("a reviewed empty slot can collapse its exclusive reserved-height ancestor", async () => {
   const data = compileCosmetics([C.reviewedSiteRules()]);
-  const p = await page({host:"www.epicurious.com", data, markup:'<div id="reserved" style="min-height:100px"><div id="ad" class="ad should-hold-space">Advertisement</div></div><div id="mixed" style="min-height:100px"><div class="ad should-hold-space">Advertisement</div><a href="/signin">Sign in</a></div>'});
-  assert.equal(p.hidden("reserved"),true); assert.equal(p.hidden("mixed"),false);
+  const p = await page({host:"www.epicurious.com", data, markup:'<div id="reserved" class="ad should-hold-space" style="min-height:100px"><div id="ad" class="ad__slot--mid-content">Advertisement</div></div><div id="mixed" style="min-height:100px"><div class="ad__slot--mid-content">Advertisement</div><a href="/signin">Sign in</a></div><div id="hero" class="ad should-hold-space" style="min-height:90px"><div class="ad__slot--hero"></div></div>'});
+  assert.equal(p.hidden("reserved"),true); assert.equal(p.hidden("mixed"),false); assert.equal(p.hidden("hero"),false);
   const parent=p.doc.getElementById("reserved"), story=p.doc.createElement("h2"); story.textContent="New recipe"; parent.append(story);
   mutate(p,parent,"childList",{addedNodes:[story]}); assert.equal(p.hidden("reserved"),false);
   story.remove(); mutate(p,parent,"childList",{removedNodes:[story]}); assert.equal(p.hidden("reserved"),true);

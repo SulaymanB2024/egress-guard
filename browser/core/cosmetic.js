@@ -73,7 +73,7 @@
     ["foodnetwork.com", "div.slide-ad-wrapper"], ["foodnetwork.com", "#leaderboard-wrap"], ["foodnetwork.com", "div.rr-ad-wrapper"],
     ["tasteofhome.com", "section.tp-display-ad"], ["tasteofhome.com", ".ad-container-wrapper"],
     ["epicurious.com", 'div[class^="AdsSpacer-"]'], ["bonappetit.com", 'div[class^="AdsSpacer-"]'],
-    ["epicurious.com", "div.ad.should-hold-space"], ["bonappetit.com", "div.ad.should-hold-space"],
+    ["epicurious.com", "div.ad__slot--mid-content"],
     ["epicurious.com", "div.ad.ad--hero.should-hold-space"], ["bonappetit.com", "div.ad.ad--hero.should-hold-space"],
     ["epicurious.com", "div.ad.ad--mid-content.should-hold-space"],
     ["bonappetit.com", "div.ad-stickymidcontent"], ["buzzfeed.com", "div.js-ad-placement.ad-inline"],
