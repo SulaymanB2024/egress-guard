@@ -5,7 +5,8 @@
 //   node lab/run.mjs --configs chrome,standard --worktree
 //   node lab/run.mjs --rerender               rebuild the report from the latest saved run
 //   node lab/run.mjs --extension DIR --out r.json   as the privacy evaluation runner's "tracking" profile
-//   node lab/run.mjs --cost-study [--max-rounds N]   page-load cost of Standard against Chrome, to a 5% interval
+//   node lab/run.mjs --cost-study --before PARENT/chrome [--extension CANDIDATE/chrome]   paired per-change work gate
+//   node lab/run.mjs --cost-study --wall-clock [--before PARENT/chrome] [--max-rounds N]   quiet-window timing
 //   node lab/run.mjs --real-sites [--sample FILE] [--hosts a.com,b.com] [--sites N] [--jobs 4] [--shots DIR] [--before DIR] [--resume FILE]
 //                                             visits to the real sites in lab/data (home, two inner pages, home again)
 //   node lab/run.mjs --adversaries [--adversary fppro,browserscan] [--profiles N]   public tracker pages: same ID? bot gate
@@ -27,8 +28,7 @@ import {saveRun, previousSummary, diff, saveStudy, latestStudy, saveReal, latest
 import {loadRealSite, referenceLists, freeGB, blockedHere, loadCause, SAMPLE} from "./lib/realsites.mjs";
 import {renderReport} from "./lib/report.mjs";
 import {nativeReport} from "./lib/native.mjs";
-import {costStudy} from "./lib/cost.mjs";
-import {median} from "./lib/stats.mjs";
+import {assertQuietWindow, costStudy} from "./lib/cost.mjs";
 import {createSuite} from "./suite/engine.mjs";
 import {TESTS} from "./suite/tests.mjs";
 import {DEFAULT_CHROME, removeProfile} from "../tests/browser/cdp.mjs";
@@ -62,7 +62,7 @@ const COST_PAGE_HOSTS = ["www.googletagmanager.com", "www.google-analytics.com",
   "in.hotjar.com", "cdn.widgetly.test", "googleads.g.doubleclick.net", "ib.adnxs.com", "px.ads.linkedin.com"];
 
 function parseArgs(argv) {
-  const o = {configs: Object.keys(CONFIGS).filter((c) => !CONFIGS[c].before), before: null, resume: null, ref: "HEAD", worktree: false, chrome: DEFAULT_CHROME, loads: 20, profiles: 3, maxRounds: 300, runs: DEFAULT_DIR, out: null, configsGiven: false, costStudy: false,
+  const o = {configs: Object.keys(CONFIGS).filter((c) => !CONFIGS[c].before), before: null, resume: null, ref: "HEAD", worktree: false, chrome: DEFAULT_CHROME, loads: 20, profiles: 3, maxRounds: null, runs: DEFAULT_DIR, out: null, configsGiven: false, costStudy: false, wallClock: false,
     report: path.join(CACHE, "report.html"), only: null, extension: null, rerender: false, realSites: false, sites: 0, sample: null, hosts: null, settle: 6000, jobs: 1, shots: null, adversaries: false, adversaryNames: null, behavior: false};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], next = () => { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); return argv[++i]; };
@@ -82,6 +82,7 @@ function parseArgs(argv) {
     else if (a === "--only") o.only = next();
     else if (a === "--rerender") o.rerender = true;
     else if (a === "--cost-study") o.costStudy = true;
+    else if (a === "--wall-clock") o.wallClock = true;
     else if (a === "--real-sites") o.realSites = true;
     else if (a === "--adversaries") o.adversaries = true;
     else if (a === "--adversary") { o.adversaries = true; o.adversaryNames = next().split(","); }
@@ -92,11 +93,22 @@ function parseArgs(argv) {
     else if (a === "--jobs") o.jobs = Math.min(6, Math.max(1, Number(next())));
     else if (a === "--shots") o.shots = path.resolve(next());
     else if (a === "--settle") o.settle = Number(next());
-    else if (a === "-h" || a === "--help") { console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 12).join("\n").replace(/^\/\/ ?/gm, "")); process.exit(0); }
+    else if (a === "-h" || a === "--help") { console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 13).join("\n").replace(/^\/\/ ?/gm, "")); process.exit(0); }
     else throw new Error(`unknown argument ${a}`);
   }
   if (o.out && fs.existsSync(o.out)) throw new Error(`${o.out} already exists; --out writes a new file`);
   if ((o.costStudy || o.realSites) && !o.configsGiven) o.configs = o.before && o.realSites ? ["chrome", "standard-before", "standard"] : ["chrome", "standard"];
+  if (o.wallClock && !o.costStudy) throw new Error("--wall-clock requires --cost-study");
+  if (o.costStudy) {
+    if (o.before && !o.configsGiven) o.configs = ["standard-before", "standard"];
+    if (o.before && (o.configs.length !== 2 || !o.configs.includes("standard-before") || !o.configs.includes("standard"))) {
+      throw new Error("Paired cost studies compare standard-before (parent) and standard (candidate)");
+    }
+    o.costMode = o.before && !o.wallClock ? "work" : "wall-clock";
+    o.maxRounds ??= o.costMode === "work" ? 60 : 300;
+    if (!Number.isInteger(o.maxRounds) || o.maxRounds < 30) throw new Error("Cost study requires --max-rounds of at least 30");
+    if (new Set(o.configs).size !== o.configs.length || o.configs.length < 2) throw new Error("Cost study needs distinct comparison arms");
+  }
   if (o.adversaries && !o.configsGiven) o.configs = ["chrome", "standard", "shield"];
   for (const c of o.configs) if (!CONFIGS[c]) throw new Error(`unknown configuration ${c}; choose from ${Object.keys(CONFIGS).join(", ")}`);
   if (o.configs.some((c) => CONFIGS[c].before) && !(o.before && (o.realSites || o.costStudy))) throw new Error("standard-before needs --before DIR with --real-sites or --cost-study");
@@ -176,31 +188,24 @@ function printCards(run) {
   for (const r of [head, ...rows]) console.log(r.map((cell, i) => (cell || "").padEnd(width[i])).join("  "));
 }
 
-/** Open every arm at once and alternate loads between them until each median is pinned to the target interval. */
+/** Open the exact artifacts in separate profiles and interleave paired cold loads. */
 async function runCostStudy(options, shared, log) {
   const arms = {}, profiles = [];
+  const checkSafety = () => { if (freeGB(CACHE) < 5) throw new Error("Under 5 GB free; cost study stopped"); };
   try {
     for (const name of options.configs) {
+      checkSafety();
+      if (options.costMode === "wall-clock") assertQuietWindow();
       const cfg = CONFIGS[name], profile = fs.mkdtempSync(path.join(CACHE, "profile-"));
       profiles.push(profile);
       arms[name] = await openBrowser({chrome: options.chrome, profile, port: shared.server.port, spki: shared.server.spki, extension: cfg.level ? (cfg.before ? options.before : shared.extension) : null,
-        level: cfg.level, sites: shared.sites, blockedHosts: cfg.dns ? shared.dnsBlocked : [], blend: Boolean(cfg.blend)});
+        level: cfg.level, sites: shared.sites, blockedHosts: cfg.dns ? shared.dnsBlocked : [], blend: Boolean(cfg.blend), measureCost: true});
     }
     const pages = {trackers: `https://${PUBLISHERS[0]}/lab/load`, clean: `https://${PUBLISHERS[0]}/lab/load-clean`};
-    const study = await costStudy(arms, pages, {base: options.configs[0], max: options.maxRounds,
-      onRound: (n, all) => { if (n % 10 === 0) log(`cost study: round ${n}, widest interval ${(Math.max(...all.map((i) => i.relative ?? 1)) * 100).toFixed(1)}%`); }});
-    // Where the time goes: main-thread work by kind, the median of five traced loads per arm and page.
-    study.work = {};
-    for (const [arm, browser] of Object.entries(arms)) {
-      study.work[arm] = {};
-      for (const [page, url] of Object.entries(pages)) {
-        const traces = [];
-        for (let i = 0; i < 5; i++) traces.push((await browser.trace(url)).work || {});
-        const keys = [...new Set(traces.flatMap((t) => Object.keys(t)))];
-        study.work[arm][page] = Object.fromEntries(keys.map((k) => [k, median(traces.map((t) => t[k] ?? 0))]).filter(([, v]) => v >= 0.1).sort((a, b) => b[1] - a[1]));
-      }
-    }
-    return {...study, labels: Object.fromEntries(options.configs.map((n) => [n, CONFIGS[n].label])), chrome: (await Object.values(arms)[0].version()).product};
+    const study = await costStudy(arms, pages, {mode: options.costMode, base: options.before ? "standard-before" : options.configs[0], max: options.maxRounds, checkSafety,
+      onRound: (n, all) => log(`cost study: round ${n}, ${all.filter((i) => i.precise).length}/${all.length} intervals within their width limits`)});
+    return {...study, pairedBuilds: Boolean(options.before), parent: options.before, candidate: shared.extension,
+      labels: Object.fromEntries(options.configs.map((n) => [n, CONFIGS[n].label])), chrome: (await Object.values(arms)[0].version()).product};
   } finally {
     for (const arm of Object.values(arms)) await arm.close().catch(() => {});
     for (const p of profiles) await removeProfile(p);
@@ -348,6 +353,11 @@ async function main() {
   if (options.rerender) return rerender(options);
   if (options.behavior) return (await import("./behavior/run.mjs")).runBehavior({chrome: options.chrome, out: path.join(CACHE, "behavior")});
   const log = (m) => console.log(`lab: ${m}`);
+  if (options.costStudy) {
+    if (options.costMode === "wall-clock") assertQuietWindow();
+    if (freeGB(CACHE) < 5) throw new Error("Under 5 GB free; cost study stopped");
+    log(`cost study mode: ${options.costMode}${options.before ? " (Standard parent/candidate)" : " (configuration baseline)"}`);
+  }
   const needsCompanion = options.configs.some((c) => CONFIGS[c].level);
   let extension = options.extension, source = {commit: "none", dirty: null, extension: options.extension || null};
   if (needsCompanion && !extension) {
@@ -375,14 +385,28 @@ async function main() {
   shared.server = await startServer({certDir: path.join(CACHE, "cert"), handle: (req, res, url) => { trace(req, url); return suite.handle(req, res, url) || handleSite(req, res, url) || handleFallback(req, res, url); }});
   if (options.costStudy) {
     let study;
+    const started = new Date().toISOString();
     try { study = await runCostStudy(options, shared, log); } finally { await shared.server.close(); }
-    const file = saveStudy({started: new Date().toISOString(), source, study}, options.runs);
-    for (const [arm, pages] of Object.entries(study.arms)) for (const [page, i] of Object.entries(pages)) log(`${arm} ${page}: median ${i.median} ms (95% CI ${i.low} to ${i.high}, n ${i.n})`);
-    for (const [arm, pages] of Object.entries(study.overhead)) for (const [page, d] of Object.entries(pages)) log(`${arm} over ${study.base} on ${page}: ${d.difference} ms (95% CI ${d.low} to ${d.high})`);
-    for (const [arm, pages] of Object.entries(study.work)) for (const [page, work] of Object.entries(pages)) log(`${arm} ${page} main thread: ${Object.entries(work).slice(0, 6).map(([k, v]) => `${k} ${v} ms`).join(", ")}`);
-    log(`${study.converged ? "converged" : "did NOT converge"} after ${study.rounds} rounds; saved ${file}`);
-    if (previousSummary(options.runs)) rerender(options);
-    return study.converged ? 0 : 1;
+    const file = saveStudy({started, source, study}, options.runs);
+    const format = (v) => Number.isFinite(v) ? v.toFixed(2) : "unavailable";
+    const interval = (d, unit) => `${format(d.difference)} ${unit} (95% CI ${format(d.low)} to ${format(d.high)})`;
+    for (const [arm, pages] of Object.entries(study.arms)) for (const [page, i] of Object.entries(pages)) log(`${arm} ${page}: median ${i.median} ms (95% CI ${i.low} to ${i.high}, n ${i.n}, sent ${i.sent}, blocked ${i.blocked})`);
+    if (study.mode === "work") log("elapsed times below are diagnostic; only thread CPU, retained heap and structural budgets qualify this gate");
+    for (const [arm, pages] of Object.entries(study.overhead)) for (const [page, d] of Object.entries(pages)) {
+      const wall = study.gate.comparisons[arm][page].wallClock;
+      log(`${arm} over ${study.base} on ${page}: paired wall-clock HL ${interval(d, "ms")}${wall ? ` ${wall.passed ? "PASS" : "FAIL"}` : ""}`);
+      if (study.mode === "work") for (const [metric, work] of Object.entries(study.workOverhead[arm][page])) {
+        const decision = study.gate.comparisons[arm][page][metric];
+        log(`  ${metric}: ${interval(work, metric === "JSHeapUsedSize" ? "bytes" : "ms")}${decision ? ` ${decision.passed ? "PASS" : "FAIL"}` : ""}`);
+      }
+    }
+    for (const [arm, snapshots] of Object.entries(study.gate.structure)) for (const [point, metrics] of Object.entries(snapshots)) {
+      for (const [metric, m] of Object.entries(metrics)) log(`${arm} ${point} ${metric}: ${m.parent} → ${m.candidate} (growth limit ${m.limit}) ${m.passed ? "PASS" : "FAIL"}`);
+    }
+    log(`host 1-minute load during samples: ${format(study.hostLoad.min)} to ${format(study.hostLoad.max)} (${study.hostLoad.cores} cores; quiet limit ${study.hostLoad.limit})`);
+    log(`${study.gate.passed ? "PASS" : "FAIL"}: ${study.converged ? "converged" : "did NOT converge"} after ${study.rounds} rounds; saved ${file}`);
+    if (!study.pairedBuilds && previousSummary(options.runs)) rerender(options);
+    return study.gate.passed ? 0 : 1;
   }
   const run = {schema: 1, started: new Date().toISOString(), source, chrome: null, dnsBlocked: shared.dnsBlocked, configs: {}};
   try {

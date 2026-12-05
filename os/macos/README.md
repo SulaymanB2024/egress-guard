@@ -1,5 +1,7 @@
 # macOS: Chrome policies
 
+**Review-only mandatory candidate:** see [Chrome 158 tier A/B/C, exact template validation, and owner-only installation/rollback](chrome-mandatory-policy.md). Generate with `chrome-policies.sh mobileconfig --tier-a`; this does not apply any policy. The legacy commands below remain unchanged.
+
 [`chrome-policies.sh`](chrome-policies.sh) sets ten Chrome policies. They cut cross-site tracking and
 what Chrome itself reports to Google, and change nothing a page reads about this Chrome. The input shaper, which re-times
 mouse, scroll and key events below Chrome, is in [`macos/input-shaper/`](../../macos/input-shaper/README.md).
