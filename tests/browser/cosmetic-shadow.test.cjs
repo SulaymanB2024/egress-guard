@@ -27,6 +27,17 @@ function tile(doc, label = "Ad") {
   link.append(el(doc, "span", {text: "Partner"}), subtitle); content.append(link); t.root.append(el(doc, "style", {text: ".tile{}"}), content);
   return {...t, content, link, subtitle};
 }
+function river(doc, label = "Sponsored Content") {
+  const t = attach(doc, "above-river-block"), view = attach(doc, "views-native-ad"), paidCard = attach(doc, "responsive-views-ad-card");
+  const wrapper = el(doc, "div"), heading = el(doc, "h2", {cls: "heading c4", text: label}), container = el(doc, "div", {cls: "native-ad-container native-ad-multi"});
+  const leaf = card(doc, "river-1-cms", "open", "Partner offer");
+  leaf.setAttribute("role", "article");
+  leaf.shadowRoot.append(el(doc, "a", {href: "https://partner.example/offer", text: "View offer"}));
+  view.host.className = "fetched";
+  paidCard.root.append(leaf); container.append(paidCard.host); view.root.append(el(doc, "style"), container); wrapper.append(heading, view.host);
+  t.root.append(el(doc, "style"), wrapper);
+  return {...t, wrapper, heading, view, paidCard, leaf};
+}
 function mutation(p, target, type = "childList", more = {}) { p.t.emit([{target, type, ...more}]); p.t.flush(); }
 function add(p, ...nodes) { p.doc.body.append(...nodes); mutation(p, p.doc.body, "childList", {addedNodes: nodes}); }
 
@@ -119,4 +130,51 @@ test("root and traversal caps are explicit and do not enable arbitrary or partia
   const q = await fixture(), entry = attach(q.doc, "entry-point"), banner = el(q.doc, "div", {cls: "ad-banner-wrapper", text: "Advertisement"});
   entry.root.append(banner, ...Array.from({length: 2050}, () => el(q.doc, "i"))); add(q, entry.host);
   assert.equal(hidden(banner), false); assert.ok(q.api.status().imported.limits.includes("shadow-root-nodes"));
+});
+
+test("reviewed roots and verified safety dependencies displace discovery-only roots at the cap", async () => {
+  const p = await fixture(), d = p.doc, discovery = Array.from({length: 130}, () => attach(d, "unrelated-component"));
+  const observed = new Set(), observe = p.t.MutationObserver.prototype.observe, disconnect = p.t.MutationObserver.prototype.disconnect;
+  p.t.MutationObserver.prototype.observe = function (target, options) { observed.add(target); return observe.call(this, target, options); };
+  p.t.MutationObserver.prototype.disconnect = function () { observed.clear(); return disconnect.call(this); };
+  add(p, ...discovery.map(x => x.host));
+  assert.equal(p.api.status().imported.shadowRoots, 128);
+  const infopane = attach(d, "cs-responsive-infopane"), native = card(d, "nativead-undefined", "open", "");
+  const ordinary = card(d, "editorial", "open", "Keep the real story"); infopane.root.append(native, ordinary);
+  // A late target nested inside an admitted discovery root also needs to
+  // keep that ancestor and its own card root observed after eviction.
+  const parent = discovery[127]; assert.ok(observed.has(parent.root)); parent.root.append(infopane.host);
+  mutation(p, parent.root, "childList", {addedNodes: [infopane.host]});
+  assert.equal(hidden(native), true); assert.equal(hidden(ordinary), false);
+  assert.equal(p.api.status().imported.shadowRoots, 128);
+  assert.ok(observed.has(parent.root) && observed.has(infopane.root) && observed.has(native.shadowRoot));
+  const paid = tile(d); add(p, paid.host); assert.equal(hidden(paid.host), true);
+  assert.ok(observed.has(parent.root) && observed.has(infopane.root) && observed.has(native.shadowRoot));
+  const login = el(d, "a", {href: "/signin", text: "Sign in"}); native.shadowRoot.append(login);
+  mutation(p, native.shadowRoot, "childList", {addedNodes: [login]}); assert.equal(hidden(native), false);
+});
+
+test("the exact sponsored river wrapper collapses only with its verified single paid branch", async () => {
+  const p = await fixture(), d = p.doc;
+  const paid = river(d), editorial = river(d, "More Stories"), mixed = river(d), sibling = river(d), unknown = river(d), checkout = river(d), inNav = river(d), wrongRoot = river(d);
+  const other = el(d, "div", {text: "Real editorial content"}); mixed.wrapper.append(other);
+  sibling.root.append(el(d, "div", {text: "Real section"}));
+  unknown.leaf.shadowRoot.append(el(d, "closed-product-widget"));
+  checkout.leaf.shadowRoot.append(el(d, "a", {href: "/checkout", text: "Checkout"}));
+  const nav = el(d, "nav"); nav.append(inNav.host);
+  const unrelated = attach(d, "unrelated-component"); unrelated.root.append(wrongRoot.wrapper);
+  const light = river(d); d.body.append(light.wrapper);
+  add(p, paid.host, editorial.host, mixed.host, sibling.host, unknown.host, checkout.host, nav, unrelated.host);
+  assert.equal(hidden(paid.host), true); assert.equal(hidden(paid.wrapper), false);
+  for (const t of [editorial, mixed, sibling, unknown, checkout, inNav, wrongRoot, light]) {
+    assert.equal(hidden(t.host), false); assert.equal(hidden(t.wrapper), false);
+  }
+  const control = el(d, "button", {text: "Sign in"}); paid.leaf.shadowRoot.append(control);
+  mutation(p, paid.leaf.shadowRoot, "childList", {addedNodes: [control]}); assert.equal(hidden(paid.host), false);
+  control.remove(); mutation(p, paid.leaf.shadowRoot, "childList", {removedNodes: [control]}); assert.equal(hidden(paid.host), true);
+  paid.heading.textContent = "Sponsored Content and News"; mutation(p, paid.heading); assert.equal(hidden(paid.host), false);
+  paid.heading.textContent = "Sponsored Content"; mutation(p, paid.heading); assert.equal(hidden(paid.host), true);
+  await p.send({type: "restore-page"}); assert.equal(hidden(paid.host), false);
+  const selector = C.reviewedSiteRules().split("\n").find(s => s.includes("h2.heading.c4")).replace("#?#", "#@?#");
+  const q = await fixture({data: data(selector)}), exempt = river(q.doc); add(q, exempt.host); assert.equal(hidden(exempt.host), false);
 });

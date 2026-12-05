@@ -66,6 +66,41 @@ test("NPR's measured empty sponsor-message reservations collapse without hiding 
   p.t.flush(); assert.equal(p.hidden("ad-centerstage-wrap"), true); assert.equal(p.hidden("story"), false);
 });
 
+test("reviewed reservations ignore only actual hidden automatic review rows, not their contents or manual/user-revealed rows", async () => {
+  const shell = (id, cls, text = "Advertisement", extra = "") => `<div id="${id}" data-component="advertisement-block"><div id="${id}-leaf" class="${cls}">${text}</div><span class="transient">Wait for content</span>${extra}</div>`;
+  const p = await page({host: "www.bbc.com", data: compileCosmetics([C.reviewedSiteRules(), "bbc.com##.auto-leaf"]),
+    rules: [{id: "manual", kind: "cosmetic", selector: ".manual-leaf"}], markup:
+      shell("owned", "auto-leaf") + shell("manual", "manual-leaf") + shell("revealed", "auto-leaf") +
+      shell("editorial", "auto-leaf", "Keep this story") + shell("lookalike", "auto-leaf", "Advertisement", '<egress-guard-hidden data-eg-page-ui=""></egress-guard-hidden>')});
+  p.t.flush();
+  for (const id of ["owned", "manual", "revealed", "editorial", "lookalike"]) { assert.equal(p.hidden(id), false); assert.equal(p.hidden(`${id}-leaf`), true); }
+  const leaf = p.doc.getElementById("revealed-leaf"), row = leaf.previousElementSibling;
+  assert.equal(row.localName, "egress-guard-hidden");
+  H.walk(row.shadowRoot, n => n.localName === "button")[0].dispatchEvent(H.event("click"));
+  assert.equal(p.hidden("revealed-leaf"), false);
+  for (const n of H.walk(p.doc, n => n.className === "transient")) n.remove();
+  mutate(p, p.doc.body, "childList");
+  assert.equal(p.hidden("owned"), true, "the child auto-review row may not perpetuate an empty ad reservation");
+  for (const id of ["manual", "revealed", "editorial", "lookalike"]) assert.equal(p.hidden(id), false, id);
+  const control = p.doc.createElement("form"); p.doc.getElementById("owned-leaf").append(control);
+  mutate(p, p.doc.getElementById("owned-leaf"), "childList", {addedNodes: [control]});
+  assert.equal(p.hidden("owned"), false); assert.equal(p.hidden("owned-leaf"), false, "underlying controls are still checked");
+  control.remove(); mutate(p, p.doc.body, "childList"); assert.equal(p.hidden("owned"), true);
+  await p.send({type: "restore-page"});
+  assert.equal(p.hidden("owned"), false); assert.equal(p.hidden("owned-leaf"), false); assert.equal(p.hidden("manual-leaf"), false);
+  assert.equal(H.walk(p.doc, n => n.localName === "egress-guard-hidden").length, 1, "only the page-supplied lookalike remains");
+});
+
+test("new measured empty-only scopes retain exact exceptions and do not hide content or unrelated custom elements", async () => {
+  const bbc = await page({host: "www.bbc.com", data: compileCosmetics([C.reviewedSiteRules(), 'bbc.com#@#[data-component="advertisement-block"]']), markup: '<div id="exempt" data-component="advertisement-block">Advertisement</div>'});
+  bbc.t.flush(); assert.equal(bbc.hidden("exempt"), false);
+  for (const [host, cls] of [["www.bonappetit.com", "ad-stickymidcontent"], ["www.buzzfeed.com", "js-ad-placement ad-inline"]]) {
+    const p = await page({host, markup: `<div class="${cls}" id="blank"><span>Advertisement</span></div><div class="${cls}" id="story"><article>Keep recipes</article></div><div class="${cls}" id="unknown"><product-widget></product-widget></div><div class="${cls}" id="purchase"><a href="/checkout">Checkout</a></div>`});
+    p.t.flush(); assert.equal(p.hidden("blank"), true);
+    for (const id of ["story", "unknown", "purchase"]) assert.equal(p.hidden(id), false, `${host} ${id}`);
+  }
+});
+
 test("shadow admission is exact to the reviewed site, component root and selector", () => {
   assert.ok(C.isShadowSite("www.msn.com"));
   assert.equal(C.isShadowSite("msn.com.example"), false);
