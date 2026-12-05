@@ -52,7 +52,7 @@ const RULES = [
   ["build id", /^dpl$/, (v, {path}) => /^\/_next\//.test(path || "") && /^[\w\-.]{6,80}$/.test(v)],
   ["build id", /^bl$/, (v) => /^boq_[\w\-]+_\d{8}\.\d+_p\d+$/.test(v)],
   // The address of a page, with nothing after its path: what the Referer would say.
-  ["page address", /^(?:url|page_?url|referrer|redirect_url|t_u|href)$/, (v) => /^https?:\/\/[^\s?#]+$/i.test(v)],
+  ["page address", /^(?:url|page_?url|pu|referrer|redirect_url|t_u|href|_fw_site_page)$/, (v) => /^https?:\/\/[^\s?#]+$/i.test(v)],
   // Which playlist an embedded player is to play.
   ["video id", /^list$/, (v, {path}) => /^\/embed\//.test(path || "") && /^(?:PL|UU|FL|RD|OL)[\w\-]{10,}$/.test(v)],
   // The page's own tags and keywords, and the video platform's id for the publisher's account.
@@ -60,6 +60,18 @@ const RULES = [
   ["account id", /^sfid$/, (v) => /^001[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/.test(v)],
   // A script's own checksum, repeated from its file name.
   ["file hash", /^sign$/, (v, {path}) => /^[a-f0-9]{32}$/i.test(v) && String(path || "").includes(v)],
+  // What a stitched-in-ad video stream says about itself: the publisher's accounts and profiles, the browser, and the
+  // viewer's address, which the server sees anyway.
+  ["account id", /^(?:_fw_)?nielsen_app_id$/, (v) => /^P[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}$/i.test(v)],
+  ["account id", /^prof$/, (v) => /^\d+:[A-Za-z]\w*$/.test(v)],
+  ["feature list", /^flag$/, (v) => /^(?:[+\-][a-z]{2,10})+[+\-]?$/i.test(v)],
+  ["browser name", /^_fw_h_user_agent$/, (v) => /^mozilla(?:\/|%2f)/i.test(v)],
+  ["viewer address", /^vip$/, (v) => /^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7})$/i.test(v)],
+  // What an embedded player is told about the page around it: its own labels, the page's address (plain or base64) and
+  // a description of it.
+  ["interface text", /^ui_title_\w+$/, (v) => /^[\p{L} :!?.'\-]+$/u.test(v)],
+  ["page address", /^ste$/, (v) => /^aHR0cHM6Ly[A-Za-z0-9+/_\-]+={0,2}$/.test(v)],
+  ["page text", /^cp$/, (v) => /^\{.*"page_?url"\s*:/i.test(v)],
   ["image size", /^(?:im|imwidth|crop|resize|rect|fit)$/, (v) => /[x*:,()=]/i.test(v) && TRANSFORM.test(v.replace(/\s+/g, ""))],
   ["feature list", /^features?$/, (v) => FEATURES.test(v)],
   ["browser name", /^brand$/, (v) => /^(?:google chrome|chromium)$|not.{0,3}a.{0,3}brand/i.test(v)],

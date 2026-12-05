@@ -275,6 +275,8 @@ test("values every visitor sends alike are not identifiers, but an id under the 
   assert.deepEqual(queryNames("https://player.example/config?sfid=0010J00002BLrTtQAL"), []);
   assert.deepEqual(queryNames("https://w.apps.example/js/eggbox/1/script_f56d77f513b1c0d63489594aad566c97.js?v=1&sign=f56d77f513b1c0d63489594aad566c97"), []);
   assert.deepEqual(queryNames("https://w.apps.example/js/a.js?sign=f56d77f513b1c0d63489594aad566c97"), ["sign"]);
+  assert.deepEqual(queryNames("https://audio.example/embeds/artl_x?ui_title_intro=Listen%20Now:&ste=aHR0cHM6Ly93d3cuZXhhbXBsZS5jb20vYXJ0aWNsZQ&pu=https://www.news.example/bayarea/article9Q&cp=%7B%22page_type2%22:%22article%22,%22PageUrl%22:%22https://www.news.example/a9Q%22%7D"), []);
+  assert.deepEqual(queryNames("https://d1.stream.example/hls/master.m3u8?ads._fw_h_user_agent=Mozilla%252F5.0%2520(Macintosh)&ads._fw_nielsen_app_id=PE075FB87-C9AE-41D5-8B17-95C0E9301C8E&ads.prof=169843%3Anbcu_ots_web_linear&ads.flag=%2Bsltp%2Bemcr%2Bslcb%2Bsbid&ads.vip=203.0.113.77&ads._fw_site_page=https%3A%2F%2Fwww.station.example%2FNews9a"), []);
   assert.deepEqual(queryNames("https://capture.tour.example/_next/static/x/_buildManifest.js?dpl=dpl_8sHq2LkV9pRx4Wc8Nb1Hd6"), []);
   assert.deepEqual(queryNames("https://www.shop.example/_/App/data/batchexecute?bl=boq_shopping-uiserver_20261130.07_p0"), []);
   assert.deepEqual(queryNames("https://x.stream.example/playlist.m3u8?ads.url=https://www.station.example/sponsored/Local-Steals9a"), []);
