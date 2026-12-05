@@ -35,3 +35,5 @@
 | x.com | `window.fetch`, `XMLHttpRequest.prototype.open`, `XMLHttpRequest.prototype.response` and `responseText` getters |
 
 A transformed fetch response additionally carries own `url`, `type`, `redirected`, and `clone` descriptors on that response object (not the global Response prototype). No admitted site uses the generic JSON.parse/Response.json, media rewrite or DOM attribute/class hooks in this exact artifact. This is a static review of the generated site data and implementation; the native fingerprint gate is independent.
+
+**Public flow smoke.** `tests/browser/scriptlet-flow-audit.mjs` additionally runs Chrome, candidate Standard, candidate Strict and pinned uBOL Complete, with exact parent Standard/Strict controls. It checks visible sign-in fields without credentials, anonymous cart-to-checkout entry without payment/order, visible video time advancement, and rendered comments. Access or unobservable-player walls stay UNKNOWN; an existing successful parent flow that cannot be confirmed on the candidate blocks qualification. The smoke does not replace the broader public ad/layout audit.
