@@ -34,17 +34,7 @@
     <button type="button" class="btn" id="prepare-site" hidden>Prepare this site</button>
   </div>
   <div id="page-view">
-    <p class="metric focal" id="focal">
-      <span class="value t-display" id="blocked-count">–</span>
-      <span class="label" id="blocked-unit">Checking this page…</span>
-    </p>
-    <dl class="site-breakdown" aria-label="Stops by kind">
-      <div><dt class="t-caption muted">Ads</dt><dd class="t-title num" id="ads-count">–</dd></div>
-      <div><dt class="t-caption muted">Trackers</dt><dd class="t-title num" id="tracker-count">–</dd></div>
-      <div><dt class="t-caption muted">Threats</dt><dd class="t-title num" id="threat-count">–</dd></div>
-    </dl>
-    <p class="t-caption muted outcome-note" id="kind-note" hidden></p>
-    <p class="t-caption muted outcome-note" id="hiding-note" hidden></p>
+    <section id="summary" class="summary" aria-label="This page"></section>
     <div id="rebuilt" class="callout" data-state="reduced" role="status" hidden>
       <p><strong class="state-text">Newer lists have been built.</strong> Reload Egress Guard in chrome://extensions to use them.</p>
     </div>
@@ -52,11 +42,6 @@
       <p id="policy-note"></p>
       <button type="button" class="btn" id="policy-retry">Retry</button>
     </div>
-    <section class="exposure" aria-labelledby="exposure-heading">
-      <h2 class="t-body strong" id="exposure-heading">What still gets through</h2>
-      <p class="t-caption muted" id="exposure-note">Not measured on this page.</p>
-      <p class="t-caption muted" id="allow-note" hidden></p>
-    </section>
     <div id="broke" class="callout" data-state="reduced" role="status" hidden>
       <p><strong class="state-text">Possible breakage.</strong> <span id="broke-text"></span></p>
       <button type="button" class="btn" id="broke-pause">Pause and reload</button>
@@ -199,6 +184,10 @@
 <footer class="popup-footer">
   <button type="button" id="advanced-toggle" class="advanced-toggle" aria-expanded="false" aria-controls="tabs mode-options page-details"><span id="advanced-label">Details &amp; settings</span><span class="disclosure-arrow" aria-hidden="true">⌄</span></button>
 </footer>
+<script src="core/marks.js"></script>
+<script src="core/icons.js"></script>
+<script src="core/companies.js"></script>
+<script src="popup-summary.js"></script>
 <script src="popup.js"></script>
 </body>
 </html>

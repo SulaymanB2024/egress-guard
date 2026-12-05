@@ -148,6 +148,7 @@
   function fitVisible() {
     if (!LAYOUT) return;
     fitHeader();
+    if (currentTab === "page" && root.EGSummary && root.EGSummary.fit) root.EGSummary.fit($("summary"), document.querySelector("main"));
     const panel = $(`panel-${currentTab}`);
     if (!panel || panel.hidden) return;
     for (const row of panel.querySelectorAll(".row")) fitRow(row);
@@ -290,7 +291,7 @@
     const current = (paused ? state.resumeMode : state.mode) || "standard";
     const label = MODES.find(([id]) => id === current);
     $("mode-summary").textContent = paused ? `${label ? label[1] : "Standard"} resumes automatically`
-      : `${label ? label[1] : "Custom"}${current === state.defaultMode ? " · Default" : " · This site"}`;
+      : "";
     // Isolation is a separate, deliberate step (Blocked › On this page), so the levels stay four segments.
     $("modes").replaceChildren(...(supported ? MODES : []).filter(([id]) => id !== "isolated").map(([id, label, about]) => {
       const button = el("button", label);
@@ -387,52 +388,13 @@
   }
 
   function renderFocal(sum, feedback) {
-    $("blocked-count").textContent = feedback === "badge" ? "–" : fmt(sum);
-    $("blocked-unit").textContent = feedback === "badge" ? "Count not reported here" : "stops on this page";
-    $("focal").setAttribute("title", feedback === "badge" ? "See the blocked count on the extension’s toolbar badge." : `${sum.toLocaleString("en-US")} recorded blocks or interceptions during this page load.`);
     $("blocked-tab-count").textContent = feedback === "badge" ? "" : fmt(sum);
   }
 
+  /** The answer for this page: companies and what they wanted (popup-summary.js). */
   function renderSiteOutcome(state, sums, page) {
-    const reported = state.feedback !== "badge";
-    const counts = {ads: 0, tracker: 0, threat: 0, mixed: 0, other: 0};
-    for (const [id, n] of Object.entries(sums)) {
-      const kind = id === "threats" ? "threat" : id === "easylist" ? "ads" :
-        id === "trackers" ? "mixed" : TRACKER_LISTS.has(id) ? "tracker" : "other";
-      counts[kind] += n;
-    }
-    for (const kind of ["ads", "tracker", "threat"]) {
-      const node = $(`${kind}-count`);
-      node.textContent = reported ? fmt(counts[kind]) : "–";
-      node.setAttribute("title", reported ? `${counts[kind].toLocaleString("en-US")} recorded stops` : "Not reported");
-    }
-    const notes = [];
-    if (!reported) notes.push("Chrome only reports a toolbar count in this copy.");
-    else {
-      if (counts.mixed) notes.push(`${fmt(counts.mixed)} more from mixed ad/tracker lists`);
-      if (counts.other) notes.push(`${fmt(counts.other)} other stops`);
-      // The debug log is bounded in the worker; a full log cannot attest to a complete page total.
-      if (state.feedback === "debug" && (state.blocked || []).length >= 100) notes.push("Address log full; counts may be lower than actual");
-    }
-    $("kind-note").textContent = notes.join(" · ");
-    $("kind-note").hidden = !notes.length;
-    const hidden = page && !page.paused && page.generic && page.generic.on ? page.generic.slots : 0;
-    $("hiding-note").hidden = !(hidden > 0);
-    $("hiding-note").textContent = hidden > 0 ? `${fmt(hidden)} ad ${plural(hidden, "slot", "slots")} hidden separately` : "";
-
-    // A stopped-match log cannot attest to the allowed traffic. Explain known allowances without saying a
-    // request actually arrived, or turning missing data into zero leaks.
-    $("exposure-note").textContent = "Identifier leaks aren’t measured per page yet.";
-    const allowances = [];
-    if (typeof state.paused === "number") allowances.push("Paused: lighter filtering on this site");
-    else if (state.mode === "relaxed") allowances.push("Relaxed: some tracking filters are off");
-    const exceptions = (state.exceptions || []).filter(e => e.msLeft > 0).length;
-    if (exceptions) allowances.push(`${fmt(exceptions)} ${plural(exceptions, "address", "addresses")} temporarily allowed`);
-    if (["strict", "noscript"].includes(state.mode) && Array.isArray(state.strictAllowed) && state.strictAllowed.length)
-      allowances.push(`${fmt(state.strictAllowed.length)} ${plural(state.strictAllowed.length, "host allowed", "hosts allowed")} in Strict`);
-    if (!allowances.length && state.mode === "standard") allowances.push("Unlisted or excepted services can still load.");
-    $("allow-note").hidden = !allowances.length;
-    $("allow-note").textContent = allowances.join(" · ");
+    root.EGSummary.render($("summary"), {state, page, sums, labelOf: (id) => listLabel(id, state.lists || []),
+      open: () => selectTab("blocked", true)});
   }
 
   /** Who it came from: the registrable domains that were blocked most, as people recognise companies by them. */
@@ -800,7 +762,6 @@
     const paused = Boolean(page && page.paused);   // element hiding restored on this page (Blocked › Restore)
     // Timed pause of the whole site: one callout with the filled Resume; the stale-lists callout waits.
     const sitePaused = typeof state.paused === "number";
-    if (sitePaused && state.feedback !== "badge") $("blocked-unit").textContent = "stops on this page";
     renderBroke(state, sitePaused);
     renderEased(state, sitePaused);
     $("paused").hidden = !sitePaused;

@@ -140,32 +140,33 @@ test("the report uses the actual seven-day store and retained evidence, not a fa
       c:{sites:{one:{at:now-1000,why:["unknown"]}}}
     }},
     egressGuardLearning:{tiers:{schema:1,decisions:{
-      a:{tier:"T1",since:now-1000,created:now-86400000*10},
-      b:{tier:"T0",since:now-1000,created:now-1000},
-      c:{tier:"T2",since:now-1000,demoted:true},
-      d:{tier:"T1",since:now-1000,undone:true}
+      "party:a":{tier:"T1",since:now-1000,created:now-86400000*10},
+      "party:b":{tier:"T0",since:now-1000,created:now-1000},
+      "party:c":{tier:"T2",since:now-1000,demoted:true},
+      "party:d":{tier:"T1",since:now-1000,undone:true}
     }}}
   };
   const reportContext = {at:now-1000,sources:[{name:"Current source",at:now-1000},{name:"Older source",at:now-86400000*10},
     {name:"Undated source",at:null}]};
   const view = await ui({localReport,reportContext,matches:true});
-  assert.equal(allText(view.$("week-blocked")), "70");
-  assert.equal(allText(view.$("week-threats")), "2");
-  assert.match(allText(view.$("week-ad-trackers")), /Not counted separately/);
+  assert.equal(allText(view.$("week-blocked")), "70", "the last seven days only, not the day before them");
+  assert.match(allText(view.$("hero-words")), /ads and trackers blocked this week/);
   assert.equal(view.$("week-days").children.length, 7);
-  assert.equal(allText(view.$("local-receivers")), "1 third party");
-  assert.match(allText(view.$("lab-change")), /29 → 25 on those same sites/);
-  assert.equal(allText(view.$("learned-active")), "1 learned protection acting");
-  assert.match(allText(view.$("learned-change")), /1 acting decision entered its current level; 1 new candidate/);
-  assert.equal(allText(view.$("lists-fresh")), "1 list source dated this week");
-  assert.match(allText(view.$("lists-note")), /2 of 3/);
+  assert.match(allText(view.$("cleanup")), /2dangerous sites stopped/);
+  assert.match(allText(view.$("cleanup")), /4tracking links cleaned/);
+  assert.doesNotMatch(allText(view.$("cleanup")), /cookie/, "zeros are left out");
+  assert.equal(allText(view.$("following-h")), "1 company caught following you across sites", "only this week's cookie or shared-id evidence");
+  assert.match(allText(view.$("following-lede")), /1 of them is now cut off/);
+  assert.match(allText(view.$("learning-lede")), /1 learned protection started working this week/);
+  assert.match(allText(view.$("lab-caption")), /3 fewer trackers got an ID/);
+  assert.match(allText(view.$("lists-note")), /Block lists updated/);
   assert.equal(view.messages.length, 2, "report reads existing storage without extra worker calls");
   assert.equal(view.requests.length, 0);
   const packed = await ui({localReport,reportContext,matches:false});
   assert.equal(allText(packed.$("week-blocked")), "–");
   assert.equal(packed.$("week-chart").hidden, true);
-  assert.match(allText(packed.$("week-note")), /does not report all matches/);
+  assert.match(allText(packed.$("hero-words")), /Your week fills in as you browse/);
   const empty = await ui({localReport:{},matches:true});
   assert.equal(allText(empty.$("week-blocked")), "–");
-  assert.equal(allText(empty.$("local-receivers")), "Not recorded yet");
+  assert.equal(empty.$("following-section").hidden, true, "no companies are shown before any are recorded");
 });

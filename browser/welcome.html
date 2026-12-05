@@ -8,42 +8,79 @@
 <link rel="stylesheet" href="welcome.css">
 </head>
 <body>
-<header class="bar"><span class="mark" aria-hidden="true"></span>Egress Guard <a class="btn quiet report-entry" href="privacy.html">Privacy report <span aria-hidden="true">›</span></a></header>
+<header class="bar"><span class="mark" aria-hidden="true"></span>Egress Guard</header>
 <main class="page welcome" id="check" data-state="neutral" aria-labelledby="title">
-  <div class="welcome-body">
+  <section class="welcome-hero">
     <div class="welcome-intro">
       <p class="kind" role="status" aria-live="polite"><span class="dot hollow" id="check-dot" aria-hidden="true"></span><span id="check-word">Checking with Chrome…</span></p>
       <h1 id="title" class="t-display">Checking protection</h1>
       <p class="fact" id="check-fact">Asking Chrome which block lists are on.</p>
       <p id="error" class="inline-error" role="alert" hidden></p>
       <div class="actions"><button id="done" class="btn primary lg" type="button">Start browsing</button></div>
-      <p class="privacy-note t-caption muted">No account or subscription. Counts and learning stay on this computer.</p>
     </div>
-    <div class="welcome-guide">
-      <h2 class="t-title guide-heading">See your protection at work</h2>
-      <section class="next-step" aria-labelledby="pin-h" id="pin">
-        <span class="step-number" aria-hidden="true">1</span>
-        <div>
-          <div class="step-heading"><h3 id="pin-h" class="t-body">Pin the shield in Chrome</h3><p class="status t-caption" id="pin-status" data-state="neutral"><span class="dot hollow" aria-hidden="true"></span><span class="word">Not pinned yet</span></p></div>
-          <p id="pin-how">Click the puzzle-piece button in Chrome’s toolbar, then the pin next to Egress Guard.</p>
+    <figure class="shield-art" aria-hidden="true">
+      <svg viewBox="0 0 480 320" class="art">
+        <rect class="win" x="120" y="40" width="240" height="240" rx="14"/>
+        <rect class="win-bar" x="120" y="40" width="240" height="32" rx="14"/>
+        <rect class="win-bar-fix" x="120" y="58" width="240" height="14"/>
+        <circle class="win-dot" cx="140" cy="56" r="4"/><circle class="win-dot" cx="154" cy="56" r="4"/><circle class="win-dot" cx="168" cy="56" r="4"/>
+        <rect class="ink-line" x="144" y="96" width="136" height="10" rx="5"/>
+        <rect class="soft-line" x="144" y="118" width="192" height="8" rx="4"/>
+        <rect class="soft-line" x="144" y="134" width="176" height="8" rx="4"/>
+        <rect class="soft-line" x="144" y="150" width="186" height="8" rx="4"/>
+        <rect class="soft-block" x="144" y="174" width="192" height="80" rx="8"/>
+        <defs>
+          <clipPath id="clip-0"><rect x="20" y="72" width="40" height="40" rx="10"/></clipPath>
+          <clipPath id="clip-1"><rect x="18" y="150" width="40" height="40" rx="10"/></clipPath>
+          <clipPath id="clip-2"><rect x="20" y="228" width="40" height="40" rx="10"/></clipPath>
+          <clipPath id="clip-3"><rect x="420" y="76" width="40" height="40" rx="10"/></clipPath>
+          <clipPath id="clip-4"><rect x="422" y="154" width="40" height="40" rx="10"/></clipPath>
+          <clipPath id="clip-5"><rect x="420" y="226" width="40" height="40" rx="10"/></clipPath>
+        </defs>
+        <g class="wall"><rect x="106" y="72" width="6" height="196" rx="3"/><rect x="368" y="72" width="6" height="196" rx="3"/></g>
+        <g class="tracker" data-company="Google" data-clip="clip-0"><line x1="56" y1="96" x2="100" y2="104"/><rect class="plate" x="20" y="72" width="40" height="40" rx="10"/><text x="40" y="97">G</text></g>
+        <g class="tracker" data-company="Meta" data-clip="clip-1"><line x1="58" y1="170" x2="100" y2="170"/><rect class="plate" x="18" y="150" width="40" height="40" rx="10"/><text x="38" y="175">M</text></g>
+        <g class="tracker" data-company="Microsoft" data-clip="clip-2"><line x1="56" y1="242" x2="100" y2="234"/><rect class="plate" x="20" y="228" width="40" height="40" rx="10"/><text x="40" y="253">M</text></g>
+        <g class="tracker" data-company="Amazon" data-clip="clip-3"><line x1="424" y1="100" x2="380" y2="108"/><rect class="plate" x="420" y="76" width="40" height="40" rx="10"/><text x="440" y="101">A</text></g>
+        <g class="tracker" data-company="TikTok" data-clip="clip-4"><line x1="422" y1="174" x2="380" y2="174"/><rect class="plate" x="422" y="154" width="40" height="40" rx="10"/><text x="442" y="179">T</text></g>
+        <g class="tracker" data-company="LinkedIn" data-clip="clip-5"><line x1="424" y1="240" x2="380" y2="232"/><rect class="plate" x="420" y="226" width="40" height="40" rx="10"/><text x="440" y="251">L</text></g>
+      </svg>
+    </figure>
+  </section>
+
+  <section class="welcome-guide" aria-labelledby="guide-h">
+    <h2 class="guide-heading" id="guide-h">Three places to see it working</h2>
+    <ol class="steps">
+      <li class="step" id="pin" aria-labelledby="pin-h">
+        <div class="step-art" aria-hidden="true">
+          <div class="mini-toolbar"><span class="mini-url"></span><span class="mini-icon puzzle"></span><span class="mini-icon shield"></span></div>
         </div>
-      </section>
-      <section class="next-step" aria-labelledby="browse-h">
-        <span class="step-number" aria-hidden="true">2</span>
-        <div>
-          <div class="step-heading"><h3 id="browse-h" class="t-body">Check any site</h3></div>
-          <p>Open the shield for ads, trackers and threats stopped on that page. If a page breaks, choose Pause 15 min to reload with lighter protection.</p>
+        <div class="step-text">
+          <h3 id="pin-h">Pin the shield</h3>
+          <p id="pin-how">Click the puzzle piece in Chrome’s toolbar, then the pin next to Egress Guard.</p>
+          <p class="status" id="pin-status" data-state="neutral"><span class="dot hollow" aria-hidden="true"></span><span class="word">Not pinned yet</span></p>
         </div>
-      </section>
-      <section class="next-step" aria-labelledby="report-h">
-        <span class="step-number" aria-hidden="true">3</span>
-        <div>
-          <div class="step-heading"><h3 id="report-h" class="t-body">Follow your week</h3></div>
-          <p>Open <a class="text-link" href="privacy.html">the privacy report</a> to see recorded stops, identifier evidence and changes in learned protection.</p>
+      </li>
+      <li class="step" aria-labelledby="browse-h">
+        <div class="step-art" aria-hidden="true">
+          <div class="mini-popup"><span class="mini-faces" id="mini-faces"></span><span class="mini-line wide"></span><span class="mini-line"></span><span class="mini-line"></span></div>
         </div>
-      </section>
-    </div>
-  </div>
+        <div class="step-text">
+          <h3 id="browse-h">Open it on any site</h3>
+          <p>See which companies were blocked and what they wanted. If a page breaks, Pause 15 min puts it right.</p>
+        </div>
+      </li>
+      <li class="step" aria-labelledby="report-h">
+        <div class="step-art" aria-hidden="true">
+          <div class="mini-chart"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+        <div class="step-text">
+          <h3 id="report-h">See your week</h3>
+          <p><a class="text-link" href="privacy.html">Your privacy report</a> shows what was blocked each day and who keeps trying.</p>
+        </div>
+      </li>
+    </ol>
+  </section>
 
   <div class="welcome-details">
     <details class="settings-disclosure" id="choices">
@@ -77,6 +114,8 @@
   </div>
 
 </main>
+<script src="core/marks.js"></script>
+<script src="core/companies.js"></script>
 <script src="welcome.js"></script>
 </body>
 </html>

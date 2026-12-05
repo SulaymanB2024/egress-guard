@@ -136,7 +136,7 @@ async function popupWith(state, page = {site: "publisher.example", paused: false
     };
   }
   const ctx = vm.createContext({document: doc, browser, ...(options.chrome ? {chrome: browser} : {}), console, close: () => {}});
-  vm.runInContext(read("browser/popup.js"), ctx, {filename: "popup.js"});
+  for (const file of [...read("browser/popup.html").matchAll(/<script src="([^"]+)"/g)].map(m => m[1])) vm.runInContext(read(`browser/${file}`), ctx, {filename: file});
   await ctx.__EGPopup.ready;
   return {doc, sent, api: ctx.__EGPopup, $: (id) => doc.getElementById(id), text: (id) => allText(doc.getElementById(id))};
 }
@@ -310,7 +310,7 @@ test("popup opens with one site action and keeps advanced choices reversible by 
   assert.equal(p.$("mode-options").hidden, true);
   assert.equal(p.$("page-details").hidden, true);
   assert.equal(p.$("advanced-toggle").getAttribute("aria-expanded"), "false");
-  assert.equal(p.text("mode-summary"), "Standard · Default");
+  assert.equal(p.text("mode-summary"), "", "the everyday view does not restate the default level");
   userClick(p.$("advanced-toggle"));
   assert.equal(p.$("tabs").hidden, false);
   assert.equal(p.$("mode-options").hidden, false);
@@ -550,15 +550,12 @@ test("site overview separates known ad, tracker and threat matches without guess
     counts: {easylist: 5, easyprivacy: 7, trackers: 9, replay: 2, threats: 1, strict: 3},
     exceptions: [{id:"a", host:"t.example", path:"/p", type:"image", msLeft:60000}]}, undefined, {chrome:true});
   assert.equal(p.text("blocked-count"), "27");
-  assert.equal(p.text("ads-count"), "5");
-  assert.equal(p.text("tracker-count"), "9");
-  assert.equal(p.text("threat-count"), "1");
-  assert.match(p.text("kind-note"), /9 more from mixed ad\/tracker lists/);
-  assert.match(p.text("kind-note"), /3 other stops/);
-  assert.match(p.text("exposure-note"), /aren’t measured/);
-  assert.match(p.text("allow-note"), /1 address temporarily allowed/);
+  const rows = p.$("summary").querySelector(".kinds").childNodes;
+  assert.match(allText(rows[0]), /1$/, "a stopped threat always leads, however small");
+  assert.deepEqual(rows.slice(1).map(li => allText(li).replace(/^\D+/, "")), ["9", "7", "5"], "then the largest lists");
+  assert.match(p.text("summary"), /1 address is allowed/);
   assert.equal(p.$("page-details").hidden, true, "primary counts live outside advanced details");
   const unknown = await popupWith({...STATE, feedback:"badge", blocked:[]}, undefined, {chrome:true});
-  for (const id of ["blocked-count", "ads-count", "tracker-count", "threat-count"]) assert.equal(unknown.text(id), "–");
-  assert.match(unknown.text("kind-note"), /toolbar count/);
+  assert.equal(unknown.text("blocked-count"), "–");
+  assert.match(unknown.text("summary"), /toolbar button/);
 });

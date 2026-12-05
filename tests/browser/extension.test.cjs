@@ -53,7 +53,7 @@ test("manifest: Firefox MV3, minimal permissions, no remote code or extension ne
   assert.match(manifest.content_security_policy.extension_pages, /connect-src 'none'/);
   const referenced = [...manifest.background.scripts, ...manifest.content_scripts[0].js, manifest.action.default_popup];
   for (const file of referenced) assert.ok(fs.existsSync(path.join(root, "browser", file)), file);
-  for (const tag of read("browser/popup.html").matchAll(/<script\b[^>]*>/g)) assert.match(tag[0], /src="[a-z]+\.js"/);
+  for (const tag of read("browser/popup.html").matchAll(/<script\b[^>]*>/g)) assert.match(tag[0], /src="(core\/)?[a-z-]+\.js"/);
 });
 
 test("extension source has no HTML injection, eval or unapproved browser networking APIs", () => {
@@ -209,7 +209,7 @@ async function popupWith(state) {
       sendMessage: async () => ({site: "publisher.example", paused: false, hidden: 0, shown: 0, protectedRules: [], overbroadRules: []})},
   };
   const ctx = vm.createContext({document: doc, browser, console, close: () => {}});
-  vm.runInContext(read("browser/popup.js"), ctx, {filename: "popup.js"});
+  for (const file of [...read("browser/popup.html").matchAll(/<script src="([^"]+)"/g)].map(m => m[1])) vm.runInContext(read(`browser/${file}`), ctx, {filename: file});
   await ctx.__EGPopup.ready;
   return {doc, sent, text: (id) => allText(doc.getElementById(id))};
 }
@@ -259,7 +259,7 @@ test("popup renders blocked vs hidden, rules and exceptions with textContent onl
     },
   };
   const ctx = vm.createContext({document: doc, browser, console, close: () => {}});
-  vm.runInContext(read("browser/popup.js"), ctx, {filename: "popup.js"});
+  for (const file of [...read("browser/popup.html").matchAll(/<script src="([^"]+)"/g)].map(m => m[1])) vm.runInContext(read(`browser/${file}`), ctx, {filename: file});
   await ctx.__EGPopup.ready;
   const text = (id) => allText(doc.getElementById(id));
   assert.match(text("site"), /publisher\.example/);
