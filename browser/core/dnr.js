@@ -87,7 +87,7 @@
     learned: {label: "Learned trackers"},
     "learned-browser-T2": {label: "Learned tracker address"},
     "learned-browser-T1": {quiet: true},
-    params: {quiet: true}, gpc: {quiet: true}, "client-hints": {quiet: true}, referrer: {quiet: true}, "filter-allow": {quiet: true}, cookies: {quiet: true}, bounce: {quiet: true},
+    params: {quiet: true}, "embed-params": {quiet: true}, gpc: {quiet: true}, "client-hints": {quiet: true}, referrer: {quiet: true}, "filter-allow": {quiet: true}, cookies: {quiet: true}, bounce: {quiet: true},
   });
   const DEFAULT_CHUNK = 25000;
 
@@ -143,6 +143,45 @@
       }
     }
     return {rules, domains: names.length};
+  }
+
+  // Parameters cut from what an embedded player asks for. A share id left in its address ("/embed/…?si=…") names whoever
+  // copied the link, and goes to the player's owner on every view. Free live TV with ads stitched in on the server puts a
+  // per-browser device id in the stream's address; the stream plays without it. (Its "beacon" addresses carry only the
+  // viewing session's id and are how each video segment is fetched: blocking them stops the picture.) Only these names, only
+  // on these hosts.
+  const PLAYER_PARAMS = Object.freeze([
+    {domains: ["youtube.com", "youtube-nocookie.com"], names: ["si"], path: "/embed*", types: ["sub_frame"]},
+    {domains: ["open.spotify.com"], names: ["si"], path: "/embed*", types: ["sub_frame"]},
+    {domains: ["amagi.tv"], names: ["ads.did", "ads.rdid", "did", "rdid"], path: "", types: ["xmlhttprequest"]},
+    // Fox's live streams carry the same per-browser id twice, once for the ad server
+    {domains: ["foxvideo-fts.akamaized.net", "foxvideo-fts.global.ssl.fastly.net"], names: ["device_id", "vcid2"], path: "", types: ["xmlhttprequest"]},
+    // A radio player embedded elsewhere names the listener's install in every lookup. TuneIn itself is not touched.
+    {domains: ["tunein.com"], names: ["serial"], path: "", types: ["xmlhttprequest"], elsewhere: ["tunein.com"]},
+    // A help centre's search stylesheet from Coveo carries a key that differs from browser to browser; the file is the
+    // same without it.
+    {domains: ["static.cloud.coveo.com"], names: ["c"], path: "/searchui/", types: ["stylesheet"]},
+    // Product descriptions a shop fetches from Syndigo carry the shopper's id and visit id; the content comes without
+    {domains: ["content.syndigo.com"], names: ["u", "visitid"], path: "", types: ["xmlhttprequest"]},
+    // An audio narration player's frame address carries the listener's token
+    {domains: ["everlit.audio"], names: ["eut"], path: "/embeds/", types: ["sub_frame"]},
+    // HuffPost asks its parent company which experiments its reader is in, by visitor id. Blocked, or without an id, the
+    // question fails and articles lose their related stories, so everyone asks under the same id. BuzzFeed's own pages
+    // are not touched.
+    {domains: ["buzzfeed.com"], names: ["user_id"], path: "/v3/experiment_variants*", types: ["xmlhttprequest"], as: "00000000-0000-4000-8000-000000000000", elsewhere: ["buzzfeed.com"]}]);
+  function compileEmbedParams({excludedHosts = params.EXCLUDED_HOSTS} = {}) {
+    const out = [];
+    for (const player of PLAYER_PARAMS) {
+      for (const name of player.names) {
+        for (const sep of ["?", "&"]) {
+          const queryTransform = player.as ? {addOrReplaceParams: player.names.map((key) => ({key, value: player.as, replaceOnly: true}))} : {removeParams: [...player.names]};
+          out.push({id: out.length + 1, priority: PRIORITY.params, action: {type: "redirect", redirect: {transform: {queryTransform}}},
+            condition: {urlFilter: `${player.path}${player.path.endsWith("/") ? "*" : ""}${sep}${name}=`, isUrlFilterCaseSensitive: true, resourceTypes: [...player.types], requestMethods: ["get"],
+              requestDomains: [...player.domains], excludedRequestDomains: [...excludedHosts].sort(), ...(player.elsewhere ? {excludedTopDomains: [...player.elsewhere]} : {})}});
+        }
+      }
+    }
+    return out;
   }
 
   /**
@@ -283,8 +322,12 @@
   const SITE_MODES = Object.freeze(["relaxed", "standard", "strict", "noscript", "isolated"]);
   // Tracking hosts that stay reachable (embeds, share buttons, sign-in elsewhere on the same company's domains) and
   // so are not on the block lists: their third-party requests lose their cookies instead.
+  // Players other sites embed. Their frames go without cookies, and so does everything the frame asks of its own owner:
+  // the embed plays signed out, as under third-party cookie blocking. On the owner's own pages nothing changes.
+  const PLAYER_HOMES = Object.freeze([["youtube.com", ["youtube.com", "youtubekids.com", "google.com"]], ["youtube-nocookie.com", ["youtube-nocookie.com", "youtube.com", "google.com"]],
+    ["vimeo.com", ["vimeo.com"]], ["spotify.com", ["spotify.com"]], ["everlit.audio", ["everlit.audio"]]]);
   const TRACKER_COOKIE_HOSTS = Object.freeze(["facebook.com", "facebook.net", "instagram.com", "twitter.com", "x.com", "twimg.com", "linkedin.com",
-    "licdn.com", "tiktok.com", "pinterest.com", "reddit.com", "youtube.com", "youtube-nocookie.com", "doubleclick.net",
+    "licdn.com", "tiktok.com", "pinterest.com", "reddit.com", "youtube.com", "youtube-nocookie.com", "spotify.com", "everlit.audio", "vimeo.com", "doubleclick.net",
     "googlesyndication.com", "bing.com", "clarity.ms", "yandex.ru", "yandex.com", "snapchat.com", "quora.com", "amazon-adsystem.com", "criteo.com", "adnxs.com"]);
   // Opaque redirectors: the destination is not in the address, so the hop cannot be skipped; its cookies are.
   const BOUNCE_HOSTS = Object.freeze(["t.co", "bit.ly", "bitly.com", "ow.ly", "buff.ly", "lnkd.in", "tinyurl.com", "rebrand.ly", "trib.al", "dlvr.it", "ift.tt",
@@ -472,6 +515,9 @@
    *             preload from disclosing a full address cross-site; functional hosts and explicit repairs keep theirs.
    *   beacons   third-party `ping` requests (the Beacon API and <a ping>) are blocked.
    */
+  // What any unlisted third party's request loses its cookies on. Frames keep theirs (sign-in, embeds, comments), and
+  // so do media (signed video) and sockets (chat sign-in).
+  const UNLISTED_STRIP = Object.freeze(["csp_report", "font", "image", "object", "other", "ping", "script", "stylesheet", "xmlhttprequest"]);
   function compilePrivacy({trackerDomains = [], bounceDomains = [], chunk = DEFAULT_CHUNK} = {}) {
     const strip = {type: "modifyHeaders", requestHeaders: [{header: "cookie", operation: "remove"}], responseHeaders: [{header: "set-cookie", operation: "remove"}]};
     const functional = new Set(FUNCTIONAL_HOSTS);
@@ -482,14 +528,16 @@
     return {
       // Third-party requests to tracker hosts that are not blocked outright (social and ad hosts that embeds need,
       // hosts a list's own exception lets through) go without cookies, so they cannot recognise the visitor.
-      // Every other third party's images, pings, scripts and XHR go without cookies too, so a tracker no list knows
-      // yet cannot keep or sync an identifier. Frames keep theirs (sign-in, embeds, comments), and so do the payment,
-      // sign-in and captcha hosts in FUNCTIONAL_HOSTS. Relaxed lifts both, as it lifts every cleaning rule.
+      // Every other third party's images, pings, scripts, XHR, stylesheets and fonts go without cookies too, so a
+      // tracker no list knows yet cannot keep or sync an identifier. Frames, media and sockets keep theirs, and so do
+      // the payment, sign-in and captcha hosts in FUNCTIONAL_HOSTS. Relaxed lifts both, as it lifts every cleaning rule.
       cookies: [...chunks(minimize([...TRACKER_COOKIE_HOSTS, ...trackerDomains]).filter((d) => !functional.has(d)), chunk).map((part) => ({id: cid++, priority: PRIORITY.clean,
         action: strip, condition: {requestDomains: part, excludedRequestDomains: [...FUNCTIONAL_HOSTS], domainType: "thirdParty",
           resourceTypes: SUBRESOURCE_TYPES.filter((t) => t !== "websocket" && t !== "webtransport")}})),
         {id: cid++, priority: PRIORITY.clean, action: strip, condition: {excludedRequestDomains: [...FUNCTIONAL_HOSTS], domainType: "thirdParty",
-          resourceTypes: ["image", "ping", "script", "xmlhttprequest"]}},
+          resourceTypes: UNLISTED_STRIP}},
+        ...PLAYER_HOMES.map(([player, homes]) => ({id: cid++, priority: PRIORITY.clean, action: strip, condition: {requestDomains: [player],
+          excludedTopDomains: [...homes], excludedRequestDomains: [...FUNCTIONAL_HOSTS], resourceTypes: SUBRESOURCE_TYPES.filter((t) => t !== "websocket" && t !== "webtransport")}})),
         // HSTS pins set by third parties are a supercookie: a tracker pins a pattern of its own subdomains, then reads
         // which ones the browser upgrades. Third-party responses lose Strict-Transport-Security, as in Safari; a
         // site's own HSTS, and the preload list, are untouched.
@@ -628,6 +676,8 @@
   // subdomain or a neutral CDN, and that EasyPrivacy does not already cover by path (checked against 2026-11 lists).
   // Each is specific to one vendor's loader or collector; generic names (/collect, /api/event, /i) are not used.
   const S = ["script"], X = ["xmlhttprequest", "ping"];
+  const AWS_REGIONS = ["us-east-1", "us-east-2", "us-west-1", "us-west-2", "ca-central-1", "sa-east-1", "eu-west-1", "eu-west-2", "eu-west-3", "eu-central-1", "eu-north-1",
+    "ap-south-1", "ap-southeast-1", "ap-southeast-2", "ap-northeast-1", "ap-northeast-2"];
   const HAND_FILTERS = Object.freeze({
     replay: [
       // FingerprintJS Pro custom-subdomain and proxy integrations keep these query parameters; the open-source build
@@ -669,6 +719,43 @@
       // TikTok and Meta pixels proxied
       {urlFilter: "/events.js?sdkid=", resourceTypes: S},
       {regexFilter: "^https?://[^/?#]+/(?:[^?#]*/)?tr/?\\?id=[0-9]{6,}&ev=", resourceTypes: ["image", ...X]},
+    ],
+    // Reporting that lists leave through and that sends an id on a plain visit (the real-site study of Dec 4 2026).
+    // Embedded players report what the visitor watches or hears; the service opened directly is not touched, and
+    // neither is what playback needs (YouTube's watch-time calls keep history and resume).
+    measurement: [
+      {urlFilter: "||youtube.com/youtubei/v1/log_event", excludedTopDomains: ["youtube.com"], resourceTypes: X},
+      {urlFilter: "||youtube.com/api/stats/qoe", excludedTopDomains: ["youtube.com"], resourceTypes: [...X, "image"]},
+      {urlFilter: "||youtube.com/api/stats/atr", excludedTopDomains: ["youtube.com"], resourceTypes: [...X, "image"]},
+      // Signed out (the frame goes without cookies), an embed's playback reports only measure. The lists' own exception
+      // for s.youtube.com stands.
+      ...["youtube.com", "youtube-nocookie.com"].flatMap((player) => ["api/stats/playback", "api/stats/watchtime", "youtubei/v1/video_stats"]
+        .map((path) => ({urlFilter: `||${player}/${path}`, excludedTopDomains: ["youtube.com", "youtubekids.com", "google.com"], excludedRequestDomains: ["s.youtube.com"], resourceTypes: [...X, "image"]}))),
+      // The report behind Microsoft's sign-in prompt on other sites, sent from inside the prompt's own frame, so it goes
+      // by the page at the top; the prompt itself stays
+      {urlFilter: "||edge-auth.microsoft.com/metric", excludedTopDomains: ["microsoft.com", "live.com", "office.com"], resourceTypes: X},
+      {urlFilter: "||spotify.com/gabo-receiver-service/", excludedTopDomains: ["spotify.com"], resourceTypes: X},
+      // Firebase's per-install id, minted for analytics, remote config and push on sites that merely use them. Apps
+      // hosted on Firebase's own domains keep it.
+      {urlFilter: "||firebaseinstallations.googleapis.com/", excludedTopDomains: ["web.app", "firebaseapp.com"], resourceTypes: X},
+      {urlFilter: "||firebaseremoteconfig.googleapis.com/", excludedTopDomains: ["web.app", "firebaseapp.com"], resourceTypes: X},
+      // Survey vendors: an invitation loader posting a fresh correlation id on each view, and pop-up surveys that post a
+      // visitor id with the page
+      {requestDomains: ["surveywriter.net"], domainType: "thirdParty", resourceTypes: ["script", "xmlhttprequest", "sub_frame", "image", "ping", "other"]},
+      {urlFilter: "||surveysparrow.com/api/internal/spotcheck/", domainType: "thirdParty", resourceTypes: X},
+      // Statsig's neutrally named domains: experiment assignment and event logs keyed by a stored visitor id. Its
+      // clients fall back to their defaults without an answer.
+      // (the lists unbreak it on bloomberg.com, and that stands)
+      {urlFilter: "||featureassets.org/v1/initialize", domainType: "thirdParty", excludedInitiatorDomains: ["bloomberg.com"], resourceTypes: X},
+      {urlFilter: "||prodregistryv2.org/v1/rgstr", domainType: "thirdParty", resourceTypes: X},
+      // Event pipelines on bare cloud addresses: Slickdeals' queue, and browser writes straight into AWS streams
+      {urlFilter: "||l7ox5un97g.execute-api.us-west-2.amazonaws.com/sqs/send", domainType: "thirdParty", resourceTypes: X},
+      {requestDomains: AWS_REGIONS.flatMap((r) => [`kinesis.${r}.amazonaws.com`, `firehose.${r}.amazonaws.com`]), domainType: "thirdParty", resourceTypes: X},
+      // 247Sports mints an AWS identity only to write those events; elsewhere Cognito signs people in and is not touched
+      {requestDomains: ["cognito-identity.us-east-1.amazonaws.com"], topDomains: ["247sports.com"], resourceTypes: X},
+      // Navattic product tours: looking up who the visitor works for, and a visitor session
+      {urlFilter: "||navattic.com/api/enrichment", excludedTopDomains: ["navattic.com"], resourceTypes: X},
+      {urlFilter: "||navattic.com/api/visitors/", excludedTopDomains: ["navattic.com"], resourceTypes: X},
     ],
     // Admiral, an ad-block recovery and engagement vendor, rotates random two-word domains faster than lists follow
     // (almostunited.com on weather.com, cantpass.com on foxnews.com; the real-site study of Dec 4 2026) and its script
@@ -741,7 +828,7 @@
 
   const api = Object.freeze({PRIORITY, FILTER_PRIORITY, SUBRESOURCE_TYPES, TYPE_MAP, CHROME_TO_CORE, EXCEPTION_TYPE_MAP, ISOLATION_REQUEST_HEADERS, TRACKING_PARAMS, SCOPED_PARAMS, KEPT_PARAMS,
     LIST_KINDS, CATEGORIES, DEFAULT_CHUNK, FUNCTIONAL_HOSTS, TRACKER_COOKIE_HOSTS, BOUNCE_HOSTS, EMBEDS, SITE_MODES, MODE_BASE, HAND_FILTERS, SURROGATES,
-    endpointRegex, minimize, compileList, compileParams, compileLinks, scannerPassRule, emailCandidatePassRule, emailCandidatePassRules, compilePrivacy, compileReferrer, bounceCovers, bounceExempt, compileHand, compileSurrogates, compileModes, embedRule, compileUserState, continueRules,
+    endpointRegex, minimize, compileList, compileParams, compileEmbedParams, compileLinks, scannerPassRule, emailCandidatePassRule, emailCandidatePassRules, compilePrivacy, compileReferrer, bounceCovers, bounceExempt, compileHand, compileSurrogates, compileModes, embedRule, compileUserState, continueRules,
     parseWarning, extensionIdFromHex, categoryOf, compileLearnedUrl, LEARNED_PATH});
   if (isNode) module.exports = api;
   else root.EGDnr = api;

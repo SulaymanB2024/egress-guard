@@ -7,7 +7,8 @@
 //   node lab/run.mjs --extension DIR --out r.json   as the privacy evaluation runner's "tracking" profile
 //   node lab/run.mjs --cost-study --before PARENT/chrome [--extension CANDIDATE/chrome]   paired per-change work gate
 //   node lab/run.mjs --cost-study --wall-clock [--before PARENT/chrome] [--max-rounds N]   quiet-window timing
-//   node lab/run.mjs --real-sites [--sites N] [--jobs 2] [--shots DIR] [--before DIR] [--resume FILE]   the real sites in lab/data/real-sites.json
+//   node lab/run.mjs --real-sites [--sample FILE] [--hosts a.com,b.com] [--sites N] [--jobs 4] [--shots DIR] [--before DIR] [--resume FILE]
+//                                             visits to the real sites in lab/data (home, two inner pages, home again)
 //   node lab/run.mjs --adversaries [--adversary fppro,browserscan] [--profiles N]   public tracker pages: same ID? bot gate
 //   node lab/run.mjs --behavior        input timing a page can measure, raw and through the macOS input shaper
 //
@@ -24,7 +25,7 @@ import {ADVERSARIES, botGate, meetAdversary, reidentified, sectionShifts} from "
 import {dnsBlocked} from "./lib/dns.mjs";
 import {fingerprintScore, scorecard} from "./lib/score.mjs";
 import {saveRun, previousSummary, diff, saveStudy, latestStudy, saveReal, latestReal, DEFAULT_DIR} from "./lib/results.mjs";
-import {loadRealSite, referenceLists, freeGB, SAMPLE} from "./lib/realsites.mjs";
+import {loadRealSite, referenceLists, freeGB, blockedHere, loadCause, SAMPLE} from "./lib/realsites.mjs";
 import {renderReport} from "./lib/report.mjs";
 import {nativeReport} from "./lib/native.mjs";
 import {assertQuietWindow, costStudy} from "./lib/cost.mjs";
@@ -62,7 +63,7 @@ const COST_PAGE_HOSTS = ["www.googletagmanager.com", "www.google-analytics.com",
 
 function parseArgs(argv) {
   const o = {configs: Object.keys(CONFIGS).filter((c) => !CONFIGS[c].before), before: null, resume: null, ref: "HEAD", worktree: false, chrome: DEFAULT_CHROME, loads: 20, profiles: 3, maxRounds: null, runs: DEFAULT_DIR, out: null, configsGiven: false, costStudy: false, wallClock: false,
-    report: path.join(CACHE, "report.html"), only: null, extension: null, rerender: false, realSites: false, sites: 0, settle: 6000, jobs: 1, shots: null, adversaries: false, adversaryNames: null, behavior: false};
+    report: path.join(CACHE, "report.html"), only: null, extension: null, rerender: false, realSites: false, sites: 0, sample: null, hosts: null, settle: 6000, jobs: 1, shots: null, adversaries: false, adversaryNames: null, behavior: false};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], next = () => { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); return argv[++i]; };
     if (a === "--configs") { o.configs = next().split(","); o.configsGiven = true; }
@@ -87,7 +88,9 @@ function parseArgs(argv) {
     else if (a === "--adversary") { o.adversaries = true; o.adversaryNames = next().split(","); }
     else if (a === "--behavior") o.behavior = true;
     else if (a === "--sites") o.sites = Number(next());
-    else if (a === "--jobs") o.jobs = Math.min(4, Math.max(1, Number(next())));
+    else if (a === "--sample") o.sample = path.resolve(next());
+    else if (a === "--hosts") o.hosts = next().split(",");
+    else if (a === "--jobs") o.jobs = Math.min(6, Math.max(1, Number(next())));
     else if (a === "--shots") o.shots = path.resolve(next());
     else if (a === "--settle") o.settle = Number(next());
     else if (a === "-h" || a === "--help") { console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 13).join("\n").replace(/^\/\/ ?/gm, "")); process.exit(0); }
@@ -222,12 +225,15 @@ function rerender(options) {
 // Below this much free disk the real-sites run stops (each profile is deleted as soon as its site is done).
 const MIN_FREE_GB = 5;
 
-/** Each sample site once per configuration, alternating which goes first, in a fresh profile deleted right after. */
+/** One visit to each sample site per configuration (home page, two inner pages, home again), alternating which goes
+ *  first, in a fresh profile deleted right after. The configurations visit the same inner pages. A page that fails to
+ *  load for a reason that may pass is tried once more. */
 async function runRealSites(options, extension, source, log) {
-  const sample = JSON.parse(fs.readFileSync(SAMPLE, "utf8"));
-  const sites = options.sites ? sample.sites.slice(0, options.sites) : sample.sites;
-  const record = {schema: 1, started: new Date().toISOString(), source, chrome: null, settleMs: options.settle,
-    sample: {date: sample.date, sites: sample.sites.length}, sites: [], stopped: null, ...(options.before ? {before: options.before} : {})};
+  const sample = JSON.parse(fs.readFileSync(options.sample || SAMPLE, "utf8"));
+  const wanted = options.hosts ? sample.sites.filter((s) => options.hosts.includes(new URL(s.url).hostname.replace(/^www\./, ""))) : sample.sites;
+  const sites = options.sites ? wanted.slice(0, options.sites) : wanted;
+  const record = {schema: 2, journey: true, started: new Date().toISOString(), source, chrome: null, settleMs: options.settle,
+    sample: {date: sample.date, sites: options.hosts ? sites.length : sample.sites.length}, sites: [], stopped: null, ...(options.before ? {before: options.before} : {})};
   if (options.shots) fs.mkdirSync(options.shots, {recursive: true, mode: 0o700});
   const done = new Array(sites.length), leftovers = [];
   // A run that stopped (disk) is finished later: sites an earlier record holds in every configuration are kept as they
@@ -244,25 +250,40 @@ async function runRealSites(options, extension, source, log) {
     log(`resuming: ${done.filter(Boolean).length} of ${sites.length} sites kept from ${record.resumed}`);
   }
   let next = 0;
+  const load = async (site, i, name, inner) => {
+    const profile = fs.mkdtempSync(path.join(CACHE, "real-"));
+    try {
+      const cfg = CONFIGS[name];
+      const shot = options.shots ? path.join(options.shots, `${String(i + 1).padStart(3, "0")}-${new URL(site.url).hostname.replace(/^www\./, "")}-${name}.jpg`) : null;
+      const result = await loadRealSite({chrome: options.chrome, profile, url: site.url, extension: cfg.level ? cfg.before ? options.before : extension : null, level: cfg.level, settleMs: options.settle, shot, journey: true, inner});
+      record.chrome ||= result.chrome;
+      delete result.chrome;
+      return result;
+    } catch (error) {
+      return {error: String(error.message || error).slice(0, 200)};
+    } finally {
+      if (!await removeProfile(profile)) leftovers.push(profile);
+    }
+  };
   const one = async (i) => {
     const site = sites[i], entry = {url: site.url, category: site.category, configs: {}};
+    const here = await blockedHere(new URL(site.url).hostname);
+    let inner = null;
     for (const name of i % 2 ? [...options.configs].reverse() : options.configs) {
-      const profile = fs.mkdtempSync(path.join(CACHE, "real-"));
-      try {
-        const cfg = CONFIGS[name];
-        const shot = options.shots ? path.join(options.shots, `${String(i + 1).padStart(2, "0")}-${new URL(site.url).hostname.replace(/^www\./, "")}-${name}.jpg`) : null;
-        entry.configs[name] = await loadRealSite({chrome: options.chrome, profile, url: site.url, extension: cfg.level ? cfg.before ? options.before : extension : null, level: cfg.level, settleMs: options.settle, shot});
-        record.chrome ||= entry.configs[name].chrome;
-        delete entry.configs[name].chrome;
-      } catch (error) {
-        entry.configs[name] = {error: String(error.message || error).slice(0, 200)};
-      } finally {
-        if (!await removeProfile(profile)) leftovers.push(profile);
-      }
+      let result = await load(site, i, name, inner);
+      const why = result.error || result.refused;
+      if (why && !here && !/^HTTP |bot challenge/.test(why)) result = {...await load(site, i, name, inner), retried: true};
+      if (result.inner?.length) inner ||= result.inner;
+      delete result.inner;
+      entry.configs[name] = result;
     }
+    const failures = Object.values(entry.configs).map((c) => c.error || c.refused).filter(Boolean);
+    if (failures.length) entry.cause = loadCause(failures, here);
     done[i] = entry;
     const brief = (c) => !c ? "–" : c.error ? "error" : c.refused ? `refused (${c.refused})` : `${Object.values(c.hosts).filter((h) => h.third).reduce((n, h) => n + h.reached, 0)} third-party reached`;
     log(`${i + 1}/${sites.length} ${site.url}: ${options.configs.map((n) => `${n} ${brief(entry.configs[n])}`).join(", ")}; ${freeGB(CACHE)} GB free`);
+    // Kept as it goes, so a run cut short can be resumed.
+    fs.writeFileSync(path.join(CACHE, "real-partial.json"), JSON.stringify({...record, sites: done.filter(Boolean)}), {mode: 0o600});
   };
   // `jobs` sites at a time; each site's configurations run one after another, so they see the same conditions.
   await Promise.all(Array.from({length: options.jobs}, async () => {
