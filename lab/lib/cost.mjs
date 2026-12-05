@@ -22,7 +22,7 @@ export function assertQuietWindow(load = os.loadavg()[0], cores = os.cpus().leng
 
 const zeroInventory = () => ({packagedRules: 0, packagedRegexRules: 0, enabledStaticRules: 0, enabledStaticRegexRules: 0,
   dynamicRules: 0, dynamicRegexRules: 0, sessionRules: 0, sessionRegexRules: 0, activeRules: 0, activeRegexRules: 0,
-  manifestContentScriptBytes: 0, registeredContentScriptBytes: 0, contentScriptBytes: 0});
+  manifestContentScriptBytes: 0, registeredContentScriptBytes: 0, contentScriptBytes: 0, declaredContentScriptBytes: 0});
 
 /** Inspect the exact unpacked artifact and the disposable browser's actual rules/registrations. */
 export function costInventory(extension, runtime) {
@@ -47,11 +47,16 @@ export function costInventory(extension, runtime) {
     counts[`${kind}Rules`] = runtime[kind].rules;
     counts[`${kind}RegexRules`] = runtime[kind].regex;
   }
-  const scriptBytes = (scripts) => scripts.reduce((n, entry) => n + [...(entry.js || []), ...(entry.css || [])]
-    .reduce((sum, name) => sum + fs.statSync(file(name)).size, 0), 0);
-  counts.manifestContentScriptBytes = scriptBytes(manifest.content_scripts || []);
-  counts.registeredContentScriptBytes = scriptBytes(runtime.registeredScripts);
-  counts.contentScriptBytes = counts.manifestContentScriptBytes + counts.registeredContentScriptBytes;
+  const scriptFiles = (scripts) => scripts.flatMap((entry) => [...(entry.js || []), ...(entry.css || [])].map((name) => path.normalize(name)));
+  const scriptBytes = (files) => files.reduce((sum, name) => sum + fs.statSync(file(name)).size, 0);
+  const declared = scriptFiles(manifest.content_scripts || []), registered = scriptFiles(runtime.registeredScripts);
+  const all = [...declared, ...registered];
+  counts.manifestContentScriptBytes = scriptBytes([...new Set(declared)]);
+  counts.registeredContentScriptBytes = scriptBytes([...new Set(registered)]);
+  // A shared asset registered on many mutually exclusive sites is one payload.
+  // Keep the declaration sum too, to expose repeated injection registrations.
+  counts.contentScriptBytes = scriptBytes([...new Set(all)]);
+  counts.declaredContentScriptBytes = scriptBytes(all);
   counts.activeRules = counts.enabledStaticRules + counts.dynamicRules + counts.sessionRules;
   counts.activeRegexRules = counts.enabledStaticRegexRules + counts.dynamicRegexRules + counts.sessionRegexRules;
   if (!Object.values(counts).every((n) => Number.isSafeInteger(n) && n >= 0)) throw new Error("Invalid DNR or content-script counts");
