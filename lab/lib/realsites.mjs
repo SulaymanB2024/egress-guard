@@ -7,12 +7,15 @@
 // the parameters, cookies and body keys that carried an identifier, the request's type and its path with the variable
 // segments starred out; never query, cookie or body values.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import dns from "node:dns/promises";
 import {createRequire} from "node:module";
-import {launch, sleep, stockProfile} from "../../tests/browser/cdp.mjs";
+import {launch, sleep, stockProfile, removeProfile} from "../../tests/browser/cdp.mjs";
 import {setUpCompanion} from "./browser.mjs";
 import {constantValue} from "./identify.mjs";
+import {layerState, layersOf} from "./layers.mjs";
+import {prove} from "./differential.mjs";
 
 const require = createRequire(import.meta.url);
 const {siteOf} = require("../../browser/core/hosts.js");
@@ -109,7 +112,7 @@ export function byHost(requests, pageParty) {
     if (!/^https?:/.test(r.url)) continue;
     const party = siteOf(host) || host;
     const h = out[host] || (out[host] = {party, third: !own.has(party), attempted: 0, reached: 0, extension: 0, network: 0, cancelled: 0, failed: 0, pending: 0,
-      id: 0, idReached: 0, idExtension: 0, idNetwork: 0, idLate: 0, idNames: {}, idRequests: {}, types: {}});
+      late: 0, id: 0, idReached: 0, idExtension: 0, idNetwork: 0, idLate: 0, idNames: {}, idRequests: {}, types: {}});
     // r.cookie is the identifying cookies' names (older records and tests may give true).
     const cookies = Array.isArray(r.cookie) ? r.cookie.map((n) => `cookie ${n}`) : r.cookie ? ["cookie"] : [];
     let address = null;
@@ -118,6 +121,7 @@ export function byHost(requests, pageParty) {
     const end = outcome(r), id = names.length > 0;
     h.attempted++;
     h[end]++;
+    if (lateBlock(r)) h.late++;
     h.types[r.type] = (h.types[r.type] || 0) + 1;
     if (id) { h.id++; if (end === "reached") h.idReached++; if (end === "extension") h.idExtension++; if (end === "network") h.idNetwork++; if (lateBlock(r)) h.idLate++; }
     if ((end !== "reached" && end !== "network") || !id) continue;
@@ -212,7 +216,8 @@ const SCROLL_STEPS = 14, SCROLL_MS = 350, QUIET_MS = 2000, QUIET_CAP = 12000, IN
  * Returns {chrome, status, finalHost, refused, loadMs, view, pages, inner, hosts, errors}, and with `raw` the requests
  * themselves (with methods and bodies), for looking into one party by hand (full addresses: never saved in a record).
  */
-export async function loadRealSite({chrome, profile, url, extension = null, level = null, settleMs = 6000, timeout = 30000, shot = null, raw = false, journey = false, inner = null}) {
+export async function loadRealSite({chrome, profile, url, extension = null, level = null, settleMs = 6000, timeout = 30000, shot = null, raw = false, journey = false, inner = null, differential = false, second = false}) {
+  const before = await layerState();
   stockProfile(profile);
   const browser = launch({bin: chrome, profile, args: ["--window-size=1440,900", "--lang=en-US"], timeout: 30000});
   try {
@@ -247,16 +252,16 @@ export async function loadRealSite({chrome, profile, url, extension = null, leve
       // The send event of this hop may have come first: on its own, or while the hop before was still the latest.
       const early = prior?.pendingCookie ? prior : prior?.next;
       requests.set(k, {url: p.request.url, type: p.type || "Other", main: session === page && p.type === "Document" && p.frameId === targetId,
-        cookie: early ? early.cookie : null, sent: Boolean(early?.sent), responded: false, error: null, status: null,
+        cookie: early ? early.cookie : null, header: early?.header, sent: Boolean(early?.sent), responded: false, error: null, status: null,
         method: p.request.method, body: p.request.postData ?? null, stage: journey ? stage : undefined});
     });
     // Fired only for a request the network layer is sending, with the headers as sent.
     on("Network.requestWillBeSentExtraInfo", (p, session) => {
       const header = Object.entries(p.headers || {}).find(([name]) => name.toLowerCase() === "cookie")?.[1];
-      const names = cookieNames(header), seen = {sent: true, cookie: names.length ? names : null};
+      const names = cookieNames(header), seen = {sent: true, cookie: names.length ? names : null, ...(differential && header ? {header} : {})};
       const r = requests.get(key(session, p.requestId));
       if (!r) requests.set(key(session, p.requestId), {pendingCookie: true, ...seen});
-      else if (r.pendingCookie || !r.sent) Object.assign(r, {sent: true, cookie: seen.cookie ?? r.cookie});
+      else if (r.pendingCookie || !r.sent) Object.assign(r, {sent: true, cookie: seen.cookie ?? r.cookie, header: seen.header ?? r.header});
       else r.next = seen; // a second send under one id: the next hop of a redirect
     });
     on("Network.responseReceived", (p, session) => {
@@ -330,10 +335,28 @@ export async function loadRealSite({chrome, profile, url, extension = null, leve
     const latest = [...requests.values()].filter((r) => !r.pendingCookie), list = [...latest, ...hops].filter((r) => !left.has(r.stage));
     const errors = {};
     for (const r of list) if (r.error) errors[r.error] = (errors[r.error] || 0) + 1;
+    const hosts = byHost(list, own);
+    const proof = differential && !second && journey && !first.out.refused ? await secondBrowser({chrome, url, extension, level, settleMs, timeout, inner: chosen}, list, hosts) : null;
     return {chrome: version, status: first.out.status, finalHost, refused: first.out.refused, loadMs: first.out.loadMs, view: first.out.view,
-      ...(journey ? {pages, inner: chosen || []} : {}), hosts: byHost(list, own), errors, ...(raw ? {requests: list} : {})};
+      ...(journey ? {pages, inner: chosen || []} : {}), hosts, errors, layers: before, ...(proof ? {proof} : {}), ...(raw ? {requests: list} : {})};
   } finally {
     await browser.close();
+  }
+}
+
+/** The same visit in a second throwaway profile, and what it proves about the first (differential.mjs): each host of
+ *  `hosts` gets its `proof`. Returns "compared", or why there was nothing to compare with. */
+async function secondBrowser(options, first, hosts) {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "egress-proof-"));
+  try {
+    const other = await loadRealSite({...options, profile, journey: true, differential: true, raw: true, second: true});
+    if (other.refused) return `the second browser was refused (${other.refused})`;
+    for (const [host, found] of Object.entries(await prove(first, other.requests, {outcome, redact: redactPath}))) if (hosts[host]) hosts[host].proof = found;
+    return "compared";
+  } catch (error) {
+    return `the second browser failed (${String(error.message || error).slice(0, 120)})`;
+  } finally {
+    await removeProfile(profile);
   }
 }
 
@@ -410,7 +433,8 @@ export function servesOn(review, siteUrl, samples = []) {
 // Per configuration, over third parties. Requests: attempted by the browser, blocked by the extension, stopped by this
 // Mac's DNS or proxy filter, reached a server, and the same four for requests carrying an identifier. Hosts: distinct
 // hosts, since a page that re-requests a blocked address thousands of times would swamp request counts.
-const ZERO = () => ({attempted: 0, extension: 0, network: 0, reached: 0, id: 0, idExtension: 0, idNetwork: 0, idReached: 0, idLate: 0,
+const ZERO = () => ({attempted: 0, extension: 0, network: 0, reached: 0, late: 0, id: 0, idExtension: 0, idNetwork: 0, idReached: 0, idLate: 0,
+  provenTrackers: 0, provenFunctional: 0, unjudged: 0,
   hosts: 0, hostsReached: 0, extHosts: 0, netHosts: 0, idHosts: 0, idParties: 0, idTrackers: 0, idFunctional: 0,
   listedHosts: 0, listedExt: 0, listedNet: 0, listedReached: 0, malwareHosts: 0, malwareReached: 0});
 // A host attempted this many times in one load is a retry loop, reported on its own.
@@ -433,18 +457,23 @@ export function realSummary(record, {base = "chrome", product = "standard", top 
   const parties = new Map(), listedReached = new Map(), malwareReached = new Map();
   const every = () => Object.fromEntries(names.map((n) => [n, new Set()]));
   const everyIdParty = every(), everyTracker = every(), everyFunctional = every();
+  // Parties by what a second browser proved, on the sites where it could be compared in both configurations.
+  const provenTracker = every(), provenFunctional = every(), unjudged = every(), provenParties = new Map();
+  let compared = 0;
   const add = (into, from) => { for (const [k, v] of Object.entries(from || {})) into[k] = (into[k] || 0) + v; };
   for (const site of record.sites) {
     const configs = names.map((n) => site.configs[n]);
     const why = configs.map((c, i) => !c ? `${names[i]}: not run` : c.error ? `${names[i]}: ${c.error}` : c.refused ? `${names[i]}: ${c.refused}` : null).filter(Boolean);
     if (why.length) { refused.push({url: site.url, category: site.category, why: why.join("; "), ...(site.cause ? {cause: site.cause} : {})}); continue; }
     const row = {url: site.url, category: site.category};
+    const comparable = configs.every((c) => c.proof === "compared");
+    if (comparable) compared++;
     for (const n of names) {
       const t = ZERO(), here = new Map();
       for (const [host, h] of Object.entries(site.configs[n].hosts)) {
         if (!h.third) continue;
         t.hosts++;
-        for (const k of ["attempted", "extension", "network", "reached", "id", "idExtension", "idNetwork", "idReached", "idLate"]) t[k] += h[k] || 0;
+        for (const k of ["attempted", "extension", "network", "reached", "late", "id", "idExtension", "idNetwork", "idReached", "idLate"]) t[k] += h[k] || 0;
         if (h.reached) t.hostsReached++;
         if (h.extension) t.extHosts++;
         if (h.network) t.netHosts++;
@@ -479,6 +508,28 @@ export function realSummary(record, {base = "chrome", product = "standard", top 
         if (n !== product) continue;
         if (serves) parties.get(party).serves.add(serves); else parties.get(party).trackerSites.add(site.url);
       }
+      if (comparable) {
+        const found = new Map(), maybe = new Set();
+        for (const h of Object.values(site.configs[n].hosts)) {
+          if (!h.third || !h.proof) continue;
+          if (h.proof.unjudged.length) maybe.add(h.party);
+          if (!h.proof.proven.length) continue;
+          const q = found.get(h.party) || found.set(h.party, {samples: [], names: new Set()}).get(h.party);
+          q.samples.push(...h.proof.samples);
+          for (const name of h.proof.proven) q.names.add(name);
+        }
+        for (const [party, q] of found) {
+          const serves = servesOn(reviews[party], site.url, q.samples);
+          (serves ? provenFunctional : provenTracker)[n].add(party);
+          t[serves ? "provenFunctional" : "provenTrackers"]++;
+          if (n !== product || serves) continue;
+          const p = provenParties.get(party) || provenParties.set(party, {party, sites: new Set(), names: new Set(), requests: new Set()}).get(party);
+          p.sites.add(site.url);
+          for (const name of q.names) p.names.add(name);
+          for (const line of q.samples) p.requests.add(line);
+        }
+        for (const party of maybe) if (!found.has(party)) { unjudged[n].add(party); t.unjudged++; }
+      }
       t.idParties = here.size;
       row[n] = t;
       for (const k of Object.keys(t)) totals[n][k] += t[k];
@@ -490,6 +541,9 @@ export function realSummary(record, {base = "chrome", product = "standard", top 
     totals[n].idParties = everyIdParty[n].size;
     totals[n].idTrackers = everyTracker[n].size;
     totals[n].idFunctional = [...everyFunctional[n]].filter((p) => !everyTracker[n].has(p)).length;
+    totals[n].provenTrackers = provenTracker[n].size;
+    totals[n].provenFunctional = [...provenFunctional[n]].filter((p) => !provenTracker[n].has(p)).length;
+    totals[n].unjudged = [...unjudged[n]].filter((p) => !provenTracker[n].has(p) && !provenFunctional[n].has(p)).length;
   }
   rows.sort((a, b) => b[product].idTrackers - a[product].idTrackers || b[product].idReached - a[product].idReached || b[product].reached - a[product].reached || a.url.localeCompare(b.url));
   const most = (map, n) => Object.entries(map).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, n).map(([k]) => k);
@@ -507,6 +561,9 @@ export function realSummary(record, {base = "chrome", product = "standard", top 
   const ranked = (map) => [...map].map(([host, sites]) => ({host, sites})).sort((a, b) => b.sites - a.sites || a.host.localeCompare(b.host));
   return {date: record.sample?.date, started: record.started, chrome: record.chrome, settleMs: record.settleMs, journey: Boolean(record.journey), lists: record.reference?.lists || {},
     sites: rows.length, of: record.sites.length, sample: record.sample?.sites || record.sites.length, stopped: record.stopped || null, totals, rows, refused, receivers, unlisted,
+    compared, layers: layersOf(record),
+    proven: [...provenParties.values()].map((p) => ({party: p.party, sites: [...p.sites].sort(), names: [...p.names].slice(0, 6), requests: [...p.requests].slice(0, 4)}))
+      .sort((a, b) => b.sites.length - a.sites.length || a.party.localeCompare(b.party)),
     listedReached: ranked(listedReached).slice(0, top), listedReachedHosts: listedReached.size, malwareReached: ranked(malwareReached),
     loops: loops.sort((a, b) => b.attempts - a.attempts)};
 }

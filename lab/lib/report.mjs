@@ -164,14 +164,20 @@ export function realSection(record, reviews = {}) {
     + group("Third parties that received an identifier")
     + row("Trackers", "idTrackers", "registrable domains, each counted once", true)
     + row("Functional services", "idFunctional", "named below with what each does")
+    + (r.compared ? group(`Proven by a second browser, ${r.compared} ${pages}`)
+      + row("Trackers that received a value that follows this browser", "provenTrackers", "repeated across pages, different in a second browser", true)
+      + row("Functional services that received one", "provenFunctional")
+      + row("Parties with repeated values the second browser never sent", "unjudged", "neither proven nor cleared") : "")
     + group("Third-party requests")
     + row("Attempted by the browser", "attempted")
-    + row("Blocked by the extension", "extension")
+    + row("Prevented: blocked by the extension before sending", "extension")
+    + row("Neutralised only: sent, then blocked at the response", "late", "the server already had it; not prevention")
     + row("Stopped by this Mac's DNS or proxy filter", "network", "not the extension")
     + row("Reached a server", "reached", "", true)
     + group("Requests carrying an identifier")
     + row("Attempted by the browser", "id", "an ID-like value in the address or body, or an identifying cookie")
-    + row("Blocked by the extension", "idExtension")
+    + row("Prevented: blocked by the extension before sending", "idExtension")
+    + row("Neutralised only: sent, then blocked at the response", "idLate", "counted as reached")
     + row("Stopped only by this Mac's DNS or proxy filter", "idNetwork", "the extension let these go")
     + row("Reached a server", "idReached", "", true)
     + row("Hosts that received one, summed over sites", "idHosts")
@@ -215,9 +221,11 @@ export function realSection(record, reviews = {}) {
     ? `${r.of < r.sample ? `The first ${r.of} of ${r.sample} sites` : `Each of ${r.of} sites`} from a sample dated ${esc(r.date)} ${r.of < r.sample ? "were" : "was"} visited on ${esc(r.started.slice(0, 10))} once in plain Chrome and once in Standard, each in a fresh headless profile${r.stopped ? ` (the run stopped there: ${esc(r.stopped)})` : ""}: the home page scrolled to the bottom, two inner pages scrolled the same way, then the home page again. ${r.sites} loaded in both.`
     : `${r.of < r.sample ? `The first ${r.of} of ${r.sample} home pages` : `Each of ${r.of} home pages`} from a fixed sample dated ${esc(r.date)} ${r.of < r.sample ? "were" : "was"} loaded on ${esc(r.started.slice(0, 10))} once in plain Chrome and once in Standard, each in a fresh headless profile${r.stopped ? ` (the run stopped there: ${esc(r.stopped)})` : ""}; ${r.sites} loaded in both.`;
   const waited = r.journey ? "each page waited until the network went quiet, at most 12 s" : `from navigation until ${Math.round(r.settleMs / 1000)} s after the load event, with no scrolls`;
+  const proven = r.compared ? `<h3>Trackers a second browser proves</h3>${r.proven.length ? `<div class="scroll"><table class="real who"><thead><tr><th>Party</th><th class="n">Sites</th><th>Request and the values that followed this browser</th></tr></thead><tbody>${r.proven.map((p) => `<tr>${who({...p, listed: false})}<td class="n">${p.sites.length}</td><td class="req">${p.requests.map((q) => `<code>${esc(q)}</code>`).join("<br>")}</td></tr>`).join("")}</tbody></table></div>` : `<p><b>None.</b></p>`}<p class="quiet">Each site is visited a second time in another fresh profile. A value counts only if the first profile repeats it on two pages of its visit and the second sends something else under the same key. A value computed from the machine itself, such as a fingerprint, looks the same in both and is not caught this way, and a value sent on only one page cannot be repeated.</p>` : "";
+  const layered = `<p class="quiet">Network layers during the loads: ${esc(r.layers.map((l) => `${l.state} (${num(l.loads)})`).join("; ") || "not recorded")}.</p>`;
   return `<h2>On real sites: what reaches third parties, Chrome against Standard</h2>
-<p>${loaded} This Mac's own DNS filter and proxy stay in front of Chrome in both, so what they stop is counted on its own lines, never as the extension's work: a party only they stopped still counts as receiving what the extension let go.</p>${summary}
-<h3>Trackers that still receive an identifier with Standard on</h3><p class="quiet">Every third party the extension let an identifier go to that is not one of the functional services below. The request type, its path (variable parts starred) and the names of the query parameters, cookies and body keys that carried the identifier; never their values.</p>${tracking}${cannot}
+${layered}<p>${loaded} Whatever network layers this Mac has stay in front of Chrome in both, so what they stop is counted on its own lines, never as the extension's work: a party only they stopped still counts as receiving what the extension let go.</p>${summary}
+${proven}<h3>Trackers that still receive an identifier with Standard on</h3><p class="quiet">Every third party the extension let an identifier go to that is not one of the functional services below. The request type, its path (variable parts starred) and the names of the query parameters, cookies and body keys that carried the identifier; never their values.</p>${tracking}${cannot}
 <h3>Functional services that still receive an identifier</h3><p class="quiet">Without these a visitor loses something: the check that they are not a bot, signing in, paying, the consent choice, the paywall, the site's own company, a signed video, a map. Review: <code>lab/data/real-sites-id-hosts.json</code>.</p>${functional}
 <h3>Per site, most trackers first</h3><p class="quiet">Chrome → Standard. Trackers that received an identifier, requests carrying one that reached a server, third-party requests that reached a server, and reference ad and tracker hosts reached.</p>
 <div class="scroll"><table class="real sites"><thead><tr><th>Site</th><th class="n">Trackers</th><th class="n">With an ID</th><th class="n">Requests</th><th class="n">Ad hosts</th></tr></thead><tbody>${sites}</tbody></table></div>
@@ -232,6 +240,10 @@ export function realLead(record, reviews = {}) {
   const r = realSummary(record, {reviews}), c = r.totals.chrome, s = r.totals.standard;
   if (!r.sites) return null;
   const fig = (label, k, key = false) => `<div class="fig-n${key ? " key" : ""}"><b>${num(s[k])}</b><span>${esc(label)}</span><small>Chrome: ${num(c[k])}</small></div>`;
+  // With a second browser to compare against, the headline is what it proves; the detector's count stands beside it.
+  if (r.compared) return {title: `On ${r.compared} real sites, Standard lets ${plural(s.provenTrackers, "tracker")} receive a value that follows this browser; plain Chrome, ${num(c.provenTrackers)}`,
+    figures: fig("trackers proven to receive an identifier", "provenTrackers", true) + fig("flagged by the detector alone", "idTrackers")
+      + fig("requests with an identifier prevented before sending", "idExtension") + fig("sent, then only neutralised at the response", "idLate")};
   return {title: `On ${r.sites} real sites, Standard lets ${plural(s.idTrackers, "tracker")} receive an identifier; plain Chrome, ${num(c.idTrackers)}`,
     figures: fig("trackers that received an identifier", "idTrackers", true) + fig("functional services that received one (sign-in, bot checks, payment and the like)", "idFunctional")
       + fig("third-party requests that reached a server", "reached") + fig("listed ad and tracker hosts reached", "listedReached")};
