@@ -28,6 +28,7 @@ const hooks = registerHooks({resolve(specifier, context, next) {
 }});
 const {loadRealSite, SAMPLE, freeGB} = await import(real);
 hooks.deregister();
+export {loadRealSite as loadAuditSite};
 const sample = JSON.parse(fs.readFileSync(SAMPLE, "utf8"));
 
 export function pickDetail(links, home, category) {
@@ -137,7 +138,7 @@ async function inspectPage(browser, page, failures, ref, shotBase, discover, con
     const candidates = contentContext != null ? [contentContext] : (contentContexts || []).filter(c => c.frameId === frameTree.frame.id).map(c => c.id);
     for (const id of candidates) try {
       const r = await browser.cdp("Runtime.evaluate", {contextId: id, returnByValue: true,
-        expression: "(()=>{const s=globalThis.__EGCosmetic?.status();return s?{observed:true,ready:!!s.site,on:!!s.generic?.on,pending:!!s.generic?.pending,workPending:!!s.workPending,hidden:s.hidden,error:s.generic?.error}: {observed:false}})()"}, page);
+        expression: "(()=>{const s=globalThis.__EGCosmetic?.status();return s?{observed:true,ready:!!s.site,on:!!s.generic?.on,pending:!!s.generic?.pending,workPending:!!s.workPending,hidden:s.hidden,error:s.generic?.error,limits:s.imported?.limits,shadowRoots:s.imported?.shadowRoots,shadowVisited:s.imported?.shadowVisited,protectedRules:s.protectedRules?.length,overbroadRules:s.overbroadRules?.length}: {observed:false}})()"}, page);
       if (r.result?.value?.observed) { contentContext = id; return r.result.value; }
     } catch {}
     return {observed: false};
