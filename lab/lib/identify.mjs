@@ -58,6 +58,8 @@ const RULES = [
   // The page's own tags and keywords, and the video platform's id for the publisher's account.
   ["page text", /^(?:keywords|article:tag)$/, (v) => /[ ,]/.test(v) && /\p{L}{3,}/u.test(v)],
   ["account id", /^sfid$/, (v) => /^001[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/.test(v)],
+  // A script's own checksum, repeated from its file name.
+  ["file hash", /^sign$/, (v, {path}) => /^[a-f0-9]{32}$/i.test(v) && String(path || "").includes(v)],
   ["image size", /^(?:im|imwidth|crop|resize|rect|fit)$/, (v) => /[x*:,()=]/i.test(v) && TRANSFORM.test(v.replace(/\s+/g, ""))],
   ["feature list", /^features?$/, (v) => FEATURES.test(v)],
   ["browser name", /^brand$/, (v) => /^(?:google chrome|chromium)$|not.{0,3}a.{0,3}brand/i.test(v)],
