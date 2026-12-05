@@ -306,6 +306,10 @@
   const SITE_MODES = Object.freeze(["relaxed", "standard", "strict", "noscript", "isolated"]);
   // Tracking hosts that stay reachable (embeds, share buttons, sign-in elsewhere on the same company's domains) and
   // so are not on the block lists: their third-party requests lose their cookies instead.
+  // Players other sites embed. Their frames go without cookies, and so does everything the frame asks of its own owner:
+  // the embed plays signed out, as under third-party cookie blocking. On the owner's own pages nothing changes.
+  const PLAYER_HOMES = Object.freeze([["youtube.com", ["youtube.com", "youtubekids.com", "google.com"]], ["youtube-nocookie.com", ["youtube-nocookie.com", "youtube.com", "google.com"]],
+    ["vimeo.com", ["vimeo.com"]], ["spotify.com", ["spotify.com"]], ["everlit.audio", ["everlit.audio"]]]);
   const TRACKER_COOKIE_HOSTS = Object.freeze(["facebook.com", "facebook.net", "instagram.com", "twitter.com", "x.com", "twimg.com", "linkedin.com",
     "licdn.com", "tiktok.com", "pinterest.com", "reddit.com", "youtube.com", "youtube-nocookie.com", "spotify.com", "everlit.audio", "vimeo.com", "doubleclick.net",
     "googlesyndication.com", "bing.com", "clarity.ms", "yandex.ru", "yandex.com", "snapchat.com", "quora.com", "amazon-adsystem.com", "criteo.com", "adnxs.com"]);
@@ -516,6 +520,8 @@
           resourceTypes: SUBRESOURCE_TYPES.filter((t) => t !== "websocket" && t !== "webtransport")}})),
         {id: cid++, priority: PRIORITY.clean, action: strip, condition: {excludedRequestDomains: [...FUNCTIONAL_HOSTS], domainType: "thirdParty",
           resourceTypes: UNLISTED_STRIP}},
+        ...PLAYER_HOMES.map(([player, homes]) => ({id: cid++, priority: PRIORITY.clean, action: strip, condition: {requestDomains: [player],
+          excludedTopDomains: [...homes], excludedRequestDomains: [...FUNCTIONAL_HOSTS], resourceTypes: SUBRESOURCE_TYPES.filter((t) => t !== "websocket" && t !== "webtransport")}})),
         // HSTS pins set by third parties are a supercookie: a tracker pins a pattern of its own subdomains, then reads
         // which ones the browser upgrades. Third-party responses lose Strict-Transport-Security, as in Safari; a
         // site's own HSTS, and the preload list, are untouched.
@@ -705,6 +711,12 @@
       {urlFilter: "||youtube.com/youtubei/v1/log_event", excludedTopDomains: ["youtube.com"], resourceTypes: X},
       {urlFilter: "||youtube.com/api/stats/qoe", excludedTopDomains: ["youtube.com"], resourceTypes: [...X, "image"]},
       {urlFilter: "||youtube.com/api/stats/atr", excludedTopDomains: ["youtube.com"], resourceTypes: [...X, "image"]},
+      // Signed out (the frame goes without cookies), an embed's playback reports only measure
+      {urlFilter: "||youtube.com/api/stats/playback", excludedTopDomains: ["youtube.com", "youtubekids.com", "google.com"], resourceTypes: [...X, "image"]},
+      {urlFilter: "||youtube.com/api/stats/watchtime", excludedTopDomains: ["youtube.com", "youtubekids.com", "google.com"], resourceTypes: [...X, "image"]},
+      {urlFilter: "||youtube.com/youtubei/v1/video_stats", excludedTopDomains: ["youtube.com", "youtubekids.com", "google.com"], resourceTypes: X},
+      // The report behind Microsoft's sign-in prompt on other sites; the prompt itself stays
+      {urlFilter: "||edge-auth.microsoft.com/metric", domainType: "thirdParty", resourceTypes: X},
       {urlFilter: "||spotify.com/gabo-receiver-service/", excludedTopDomains: ["spotify.com"], resourceTypes: X},
       // Experiment assignment keyed by a visitor id, asked of the parent company by its other sites
       {urlFilter: "||buzzfeed.com/v3/experiment_variants", excludedTopDomains: ["buzzfeed.com"], resourceTypes: X},

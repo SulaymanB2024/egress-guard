@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {outcome, byHost, realSummary, referenceLists, queryNames, cookieNames, bodyNames, redactPath, refusal, pickInner, sameOwner, blockedHere, loadCause, SAMPLE} from "../lib/realsites.mjs";
+import {outcome, servesOn, byHost, realSummary, referenceLists, queryNames, cookieNames, bodyNames, redactPath, refusal, pickInner, sameOwner, blockedHere, loadCause, SAMPLE} from "../lib/realsites.mjs";
 import {realSection, realLead} from "../lib/report.mjs";
 
 test("the sample is dated, about two hundred sites, each a home page with a category", () => {
@@ -57,6 +57,13 @@ test("an inner link that leaves for another business is not the site's page", ()
 test("an identifier either the learned detector or the hand rules see is counted", () => {
   assert.deepEqual(queryNames("https://t.example/p?uid=a8Fj29dkLq0Zx"), ["uid"], "short random ids the model passes over");
   assert.deepEqual(queryNames("https://t.example/p?_ga=GA1.2.1234567890.1700000000"), ["_ga"], "an analytics id the rules pass over");
+});
+
+test("a request whose only identifiers are a bot vendor's cookies is the bot check", () => {
+  assert.equal(servesOn({}, "https://a.example/", ["Script /cdn-cgi/x.js [cookie __cf_bm]", "XHR /y [cookie _cfuvid, cookie datadome]"]), "bot or fraud check");
+  assert.equal(servesOn({}, "https://a.example/", ["XHR /y [cookie __cf_bm, cookie visitor_id]"]), null);
+  assert.equal(servesOn({verdict: "leave", serves: "signed media", paths: ["^/v/"]}, "https://a.example/", ["Media /v/x [query sig]", "Image /favicon.ico [cookie __cf_bm]"]), "signed media");
+  assert.equal(servesOn({verdict: "leave", serves: "signed media", paths: ["^/v/"]}, "https://a.example/", ["Media /w/x [query sig]"]), null);
 });
 
 test("a request the extension blocked only after sending it counts as received", () => {
@@ -261,6 +268,11 @@ test("values every visitor sends alike are not identifiers, but an id under the 
   assert.deepEqual(queryNames("https://v.example/embed/x?wmode=opaque%3Fenablejsapi%3D1%26rel%3D0"), []);
   assert.deepEqual(queryNames("https://cdn.video.example/v2/sites/a8Fj/placements/hmicJcvf/embed.js?divId=botr_VmnBN7sf_hmicJcvf_div"), []);
   assert.deepEqual(queryNames("https://playlist.megaphone.fm/?p=FOXM5344109408&episodes=1"), []);
+  assert.deepEqual(queryNames("https://capture.tour.example/_next/static/x/_buildManifest.js?dpl=dpl_8sHq2LkV9pRx4Wc8Nb1Hd6"), []);
+  assert.deepEqual(queryNames("https://www.shop.example/_/App/data/batchexecute?bl=boq_shopping-uiserver_20261130.07_p0"), []);
+  assert.deepEqual(queryNames("https://x.stream.example/playlist.m3u8?ads.url=https://www.station.example/sponsored/Local-Steals9a"), []);
+  assert.deepEqual(queryNames("https://www.video.example/embed/videoseries?list=PLx9Qm7Tz2LkV9pRx4Wc8Nb1Hd6"), []);
+  assert.deepEqual(queryNames("https://t.example/collect?dpl=dpl_8sHq2LkV9pRx4Wc8Nb1Hd6"), ["dpl"], "the same name off a Next.js asset still counts");
   assert.deepEqual(queryNames("https://t.example/?p=FOXM5344109408&divId=botr_VmnBN7sf_hmicJcvf_div"), ["p", "divId"]);
   assert.deepEqual(queryNames("https://t.example/p?kit=6xK3dSBYKcSVTLCoeQqfX1RY&search=a8Fj29dkLq0Zx", "Image"), ["kit", "search"]);
   assert.deepEqual(bodyNames(JSON.stringify({filters: "user:a8Fj29dkLq0Zx"}), {path: "/collect"}), ["filters"]);
