@@ -18,11 +18,11 @@ no page-visible fingerprint spoof or unsupported browser flag is introduced.
 
 **Evidence.** On the built 126,828-byte packed policy, 296 exact host/name/order
 and path decisions match the previous implementation. Sixty interleaved
-fresh-context Node/V8 process-CPU pairs give first policy lookup 19.350 →
-7.210 ms (paired delta −12.877, 95% CI [−13.598, −11.576]); subsequent lookup
-0.124 → 0.126 ms (delta +0.001 [0.000, 0.002]). Link module startup 0.135 →
-0.084 ms (delta −0.051 [−0.053, −0.050]); initialization plus first activation
-has no resolved cost difference (−0.002 [−0.004, +0.007]). Reproduce with
+fresh-context Node/V8 process-CPU pairs give first policy lookup 12.402 →
+4.320 ms (paired delta −9.240, 95% CI [−9.320, −9.113]); subsequent lookup
+0.094 → 0.098 ms (delta +0.004 [0.004, 0.005]). Link module startup 0.104 →
+0.068 ms (delta −0.036 [−0.037, −0.035]); initialization plus first activation
+0.120 → 0.116 ms (delta −0.004 [−0.005, −0.003]). Reproduce with
 `node tests/browser/page-policy-bench.mjs ba34cb0 BUILT_CHROME/core/param-data.js`.
 Unit tests retain the complete first-click redirector/scanner behavior, source
 exception boundaries, field validation, mutation checks and all logical cell
