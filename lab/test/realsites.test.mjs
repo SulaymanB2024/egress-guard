@@ -64,6 +64,9 @@ test("a request whose only identifiers are a bot vendor's cookies is the bot che
   assert.equal(servesOn({}, "https://a.example/", ["XHR /y [cookie __cf_bm, cookie visitor_id]"]), null);
   assert.equal(servesOn({verdict: "leave", serves: "signed media", paths: ["^/v/"]}, "https://a.example/", ["Media /v/x [query sig]", "Image /favicon.ico [cookie __cf_bm]"]), "signed media");
   assert.equal(servesOn({verdict: "leave", serves: "signed media", paths: ["^/v/"]}, "https://a.example/", ["Media /w/x [query sig]"]), null);
+  const two = {verdict: "leave", serves: "sign-in", paths: ["^/account/"], also: [{serves: "signed media", paths: ["^/v/"]}]};
+  assert.equal(servesOn(two, "https://a.example/", ["XHR /account/x [body deviceId]", "Image /v/y [query sig]"]), "sign-in, signed media");
+  assert.equal(servesOn(two, "https://a.example/", ["XHR /account/x [body deviceId]", "Ping /collect [query uid]"]), null);
 });
 
 test("a request the extension blocked only after sending it counts as received", () => {
@@ -268,6 +271,8 @@ test("values every visitor sends alike are not identifiers, but an id under the 
   assert.deepEqual(queryNames("https://v.example/embed/x?wmode=opaque%3Fenablejsapi%3D1%26rel%3D0"), []);
   assert.deepEqual(queryNames("https://cdn.video.example/v2/sites/a8Fj/placements/hmicJcvf/embed.js?divId=botr_VmnBN7sf_hmicJcvf_div"), []);
   assert.deepEqual(queryNames("https://playlist.megaphone.fm/?p=FOXM5344109408&episodes=1"), []);
+  assert.deepEqual(bodyNames(JSON.stringify({conversation_ids: ["sp_AbC12345_post-9Qm7Tz2"], metadata: {keywords: "Health Policy, Women 2026 Survey"}})), []);
+  assert.deepEqual(queryNames("https://player.example/config?sfid=0010J00002BLrTtQAL"), []);
   assert.deepEqual(queryNames("https://capture.tour.example/_next/static/x/_buildManifest.js?dpl=dpl_8sHq2LkV9pRx4Wc8Nb1Hd6"), []);
   assert.deepEqual(queryNames("https://www.shop.example/_/App/data/batchexecute?bl=boq_shopping-uiserver_20261130.07_p0"), []);
   assert.deepEqual(queryNames("https://x.stream.example/playlist.m3u8?ads.url=https://www.station.example/sponsored/Local-Steals9a"), []);
