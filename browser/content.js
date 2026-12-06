@@ -29,6 +29,7 @@
   const KNOWN_AD_COMPONENTS = new Set(["amp-ad", "amp-sticky-ad"]);
   const essentialText = /^(?:log[ -]?in|sign[ -]?in|sign[ -]?up|my account|menu|search|cart|shopping cart|basket|checkout|check out|add to (?:cart|bag|basket)|subscribe|manage subscription|newsletter|donate|support us|(?:your )?privacy choices|cookie settings|(?:accept|reject) cookies|opt out)(?:\s|$|[(:])/i;
   const essentialHref = /\/(?:login|log-in|signin|sign-in|register|account|checkout|cart|basket|search|subscribe|subscription|donate|privacy|privacy-choices|consent)(?:[/?#]|$)/i;
+  const ignSite = /(?:^|\.)ign\.com$/i.test(root.location?.hostname || "");
   // Open-root discovery is limited to these reviewed MSN component hosts.
   const SHADOW_TAGS = ["entry-point", "me-stripe-tile", "cs-responsive-feed-layout", "cs-feed-layout", "cs-responsive-infopane", "views-native-ad", "above-river-block"];
   const MAX_SHADOW_ROOTS = 128, MAX_SHADOW_NODES = 20000, MAX_SHADOW_ROOT_NODES = 2048, MAX_SHADOW_DEPTH = 24;
@@ -103,7 +104,7 @@
   };
 
   /** Never hide page structure, media, forms or editors, or anything containing them or focus. */
-  function safe(node, adShell = false, automatic = false, reviewed = false) {
+  function safe(node, adShell = false, automatic = false, reviewed = false, disclosureButton = null) {
     if (!node.isConnected || !node.parentElement || inUi(node)) return false;
     if (PROTECTED_TAGS.has(node.localName) || protectedRole(node) || editable(node) || essentialLink(node) || (automatic && (unknownComponent(node) || node.assignedSlot))) return false;
     if (document.activeElement && document.activeElement !== document.body && node.contains(document.activeElement)) return false;
@@ -124,7 +125,7 @@
       // retain exactly the same protection as manual rules.
       if (adShell && reviewed && ownedAutomaticRow(child, node)) continue;
       if (adShell && generic && (generic.adFrame(child) || generic.adClose(child))) continue;
-      if (PROTECTED_INSIDE.has(child.localName) || protectedRole(child) || editable(child) || essentialLink(child) || (automatic && unknownComponent(child))) return false;
+      if ((PROTECTED_INSIDE.has(child.localName) && child !== disclosureButton) || protectedRole(child) || editable(child) || essentialLink(child) || (automatic && unknownComponent(child))) return false;
       const children = child.children;
       if (children.length + stack.length + seen > MAX_WALK) return false;
       for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
@@ -165,6 +166,36 @@
     const label = n.getAttribute("aria-label") || n.getAttribute("title") || smallText(n);
     return label === null || label.length > 4096 || essentialText.test(label.trim().replace(/\s+/g, " "));
   }
+
+  // IGN's observed paid feed card has a disclosure button, not a purchase or
+  // playback control. Exempt only that button from the native-card veto; the
+  // normal bounded walk still checks every descendant and all other controls.
+  function ignDisclosureButton(node) {
+    const host = root.location?.hostname || site;
+    if (!ignSite || !node.matches("div.content-item.promoted-item") || node.children.length !== 1) return null;
+    const link = node.children[0];
+    if (!link.matches("a.item-body")) return null;
+    try {
+      const url = new URL(link.getAttribute("href") || "", currentHref());
+      if (url.protocol !== "https:" || url.hostname !== host || !url.pathname.startsWith("/articles/")) return null;
+    } catch { return null; }
+    const stack = [link]; let button = null, seen = 0;
+    while (stack.length) {
+      const child = stack.pop();
+      if (++seen > MAX_SLOT_WALK || child.children.length + stack.length + seen > MAX_SLOT_WALK) return null;
+      if (child.localName === "button") { if (button) return null; button = child; }
+      for (const n of child.children) stack.push(n);
+    }
+    if (!button) return null;
+    const inner = button.parentElement, outer = inner?.parentElement;
+    if (!button.matches("button.sponsor-disclosure") || button.getAttribute("type") !== "button" ||
+        ["role", "form", "formaction", "aria-label", "title"].some(name => button.hasAttribute(name)) ||
+        inner?.localName !== "object" || inner.getAttribute("title") !== "Sponsored" || inner.children.length !== 1 ||
+        outer?.localName !== "object" || ![...outer.classList].includes("item-more-data") || outer.getAttribute("title") !== "Disclosure" || outer.children.length !== 1 ||
+        [inner, outer].some(n => n.hasAttribute("data") || n.hasAttribute("type")) || smallText(button, 80, 20)?.trim() !== "Promoted") return null;
+    return button;
+  }
+  const nativeCardSafe = node => safe(node, false, true, false, ignDisclosureButton(node));
 
   // No layout read for ordinary content. Called only beside a known ad marker,
   // after checking that the wrapper has no other branches or material text.
@@ -304,7 +335,7 @@
     const button = element("button");
     button.type = "button";
     const record = {node, placeholder, label, button, ruleId: rule.id, source: rule.source || "user", seed: rule.seed || null, fingerprint: rule.fingerprint || null, hidden: false, display: "", priority: ""};
-    button.addEventListener("click", () => { if (records.get(node) === record && (record.hidden || safe(node, false, record.source !== "user"))) setHidden(record, !record.hidden); });
+    button.addEventListener("click", () => { if (records.get(node) === record && (record.hidden || (record.source === "native" || record.source === "model" ? nativeCardSafe(node) : safe(node, false, record.source !== "user")))) setHidden(record, !record.hidden); });
     row.append(label, button);
     shadow.append(row);
     node.before(placeholder);
@@ -814,6 +845,10 @@
     // Watch style-only changes on known collapsed shells, not every animated
     // element of an otherwise clean page.
     for (const record of records.values()) if (record.silent && record.node.isConnected) observer.observe(record.node, {attributes: true, subtree: true, attributeFilter: ["style", "form", "tabindex"]});
+    // These attributes can turn a paid disclosure into an associated control
+    // or loaded object. Watch only the reviewed native cards that admit it.
+    for (const record of records.values()) if ((record.source === "native" || record.source === "model") && ignDisclosureButton(record.node))
+      observer.observe(record.node, {attributes: true, subtree: true, attributeFilter: ["form", "formaction", "data"]});
   }
   function enqueue(scope = document, complete = false) {
     if (complete || scope === document || dirtyRoots.size >= MAX_DIRTY_ROOTS) { fullScan = true; dirtyRoots.clear(); }
@@ -886,6 +921,14 @@
             if (hide(node, rule)) break;
           }
           else for (const rule of matches) if (protectedHits.size < 500) protectedHits.add(rule.id);
+          // This measured feed is beyond native discovery's document cap.
+          // Reuse the existing indexed walk, without widening that cap or
+          // admitting arbitrary publisher controls as paid placements.
+          if (!records.has(node) && ignSite && semantic && !semanticMuted && node.localName === "div" && node.matches("div.content-item.promoted-item") && !sensitivePage()) {
+            const data = describeCard(node);
+            if (data?.classification === "paid-placement" && data.confidence === "high")
+              hide(node, {id: `native-${++nextCandidate}`, source: "native", fingerprint: fingerprint(node)});
+          }
         }
       }
       const children = node.children || [];
@@ -924,14 +967,14 @@
           if (rule.source === "scoped" && rule.program) return procedural && procedural.matchProgram(record.seed || record.node, rule.program) === record.node;
           try { return (record.reviewed ? record.anchor : record.node).matches(rule.selector); } catch { return false; }
         };
-        if (!validShell || !safe(record.node, record.silent, record.source !== "user", record.reviewed) || (record.placeholder && record.placeholder.parentElement !== record.node.parentElement) ||
+        if (!validShell || !(semanticRecord ? nativeCardSafe(record.node) : safe(record.node, record.silent, record.source !== "user", record.reviewed)) || (record.placeholder && record.placeholder.parentElement !== record.node.parentElement) ||
             (slotRecord ? !collapseOn() : semanticRecord ? record.stale || fingerprint(record.node) !== record.fingerprint : !stillMatches())) release(record);
       } else if (task.kind === "generic") {
         if (!genericTask(task)) { taskAt--; break; }
       } else if (task.kind === "native") {
         if (semanticMuted || !genericWanted || genericPaused || sensitivePage()) continue;
         for (const node of collectCards(task.scope, true)) {
-          if (records.has(node) || revealed.has(node) || !safe(node, false, true)) continue;
+          if (records.has(node) || revealed.has(node) || !nativeCardSafe(node)) continue;
           const data = describeCard(node);
           if (data && data.classification === "paid-placement" && data.confidence === "high") {
             hide(node, {id: `native-${++nextCandidate}`, source: "native", fingerprint: fingerprint(node)});
@@ -1189,7 +1232,7 @@
       stack.push(...n.children);
     }
     const structure = {tag: node.localName, repeatedPeers: peers(node), hasLink, textLength: value.text.length, nestedCards};
-    const protectedNode = !safe(node, false, true);
+    const protectedNode = !nativeCardSafe(node);
     const result = semantic.classify({disclosures, structure, protected: protectedNode});
     return {
       kind: "card", disclosures: [...new Set(disclosures)].slice(0, 4).map((s) => s.slice(0, 80)),
@@ -1247,7 +1290,7 @@
       const c = candidates.get(label.id);
       if (!c || c.stale || c.href !== currentHref() || Date.now() - c.at > MAX_CANDIDATE_AGE || !c.node.isConnected || fingerprint(c.node) !== c.fingerprint) { rejected.push({id: label.id, reason: "stale"}); continue; }
       if (label.category !== "paid-placement") continue;
-      if (c.data.classification === "essential-commerce" || !safe(c.node, false, true) || revealed.has(c.node)) { rejected.push({id: label.id, reason: "protected"}); continue; }
+      if (c.data.classification === "essential-commerce" || !nativeCardSafe(c.node) || revealed.has(c.node)) { rejected.push({id: label.id, reason: "protected"}); continue; }
       if (!records.has(c.node) && hide(c.node, {id: `model-${label.id}`, source: "model", fingerprint: c.fingerprint})) applied++;
       candidates.delete(label.id);
     }
