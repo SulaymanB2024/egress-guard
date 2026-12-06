@@ -29,6 +29,9 @@
   // The measured three-card MSN sponsored river has 771 composed nodes.
   // Only its exact paid-only structure may use this larger physical bound.
   const MAX_PAID_RIVER_WALK = 1024;
+  // Observed nativead slots have 238 nodes and their own Sponsored field.
+  // This bound follows that independent paid qualification, never a brand.
+  const MAX_PAID_NATIVE_WALK = 320;
   const KNOWN_AD_COMPONENTS = new Set(["amp-ad", "amp-sticky-ad"]);
   const essentialText = /^(?:log[ -]?in|sign[ -]?in|sign[ -]?up|my account|menu|search|cart|shopping cart|basket|checkout|check out|add to (?:cart|bag|basket)|subscribe|manage subscription|newsletter|donate|support us|(?:your )?privacy choices|cookie settings|(?:accept|reject) cookies|opt out)(?:\s|$|[(:])/i;
   const essentialHref = /\/(?:login|log-in|signin|sign-in|register|account|checkout|cart|basket|search|subscribe|subscription|donate|privacy|privacy-choices|consent)(?:[/?#]|$)/i;
@@ -553,15 +556,21 @@
     }
     return !essentialText.test(text.trim().replace(/\s+/g, " "));
   }
-  function shadowSafe(node, empty, dependencies, allowBannerRole = false, maxNodes = MAX_SLOT_WALK) {
+  function shadowSafe(node, empty, dependencies, allowBannerRole = false, maxNodes = MAX_SLOT_WALK, paidNative = false) {
     if (!node?.isConnected || !node.parentNode || inUi(node) || shadowFocused(node)) return false;
     const depend = c => { const scope = treeRoot(c); if (scope?.host) dependencies.add(scope); };
     depend(node);
     const parents = shadowParents(node), seenParents = new Set();
+    let feedNavigation = null;
     while (parents.length) {
       const parent = parents.pop();
       if (seenParents.has(parent) || parent === document.body || parent === document.documentElement) continue;
-      if (seenParents.size >= MAX_GENERIC_DEPTH || !shadowCharge() || PROTECTED_CONTEXT.has(parent.localName) || editable(parent) || linkLike(parent) || contextRole(parent)) return false;
+      // MSN marks the whole measured feed as navigation. Only an already
+      // qualified native paid child may remain separate from that container;
+      // the navigation itself and every other interactive ancestor stay.
+      const feedAncestor = paidNative && !feedNavigation && parent.matches('div.desktop-feed[role="navigation"]');
+      if (seenParents.size >= MAX_GENERIC_DEPTH || !shadowCharge() || PROTECTED_CONTEXT.has(parent.localName) || editable(parent) || linkLike(parent) || contextRole(parent) && !feedAncestor) return false;
+      if (feedAncestor) feedNavigation = parent;
       seenParents.add(parent); depend(parent); parents.push(...shadowParents(parent));
     }
     // Inspect light, open-shadow and slotted content. Unknown components,
@@ -583,6 +592,7 @@
         continue;
       }
       if (c.nodeType !== 1 || SLOT_INERT.has(c.localName)) continue;
+      if (paidNative && c !== node && (c.localName === "article" || c.localName === "cs-responsive-card" || roleTokens(c).includes("article"))) return false;
       if (empty && (generic.adFrame(c) || generic.adClose(c))) continue;
       // Verified non-navigating ad labels.
       if (empty && c.localName === "a" && !c.hasAttribute("href") && !c.hasAttribute("role") && !editable(c) &&
@@ -649,7 +659,7 @@
     const parts = shadowBranches(inner);
     if (!parts || parts.length !== 2) return false;
     const [heading, view] = parts;
-    if (!heading.matches("h2.heading.c4") || smallText(heading, 100, 8)?.trim() !== "Sponsored Content" || !view.matches("views-native-ad.fetched")) return false;
+    if (!heading.matches("h2.heading.c4,h2.heading.c1") || smallText(heading, 100, 8)?.trim() !== "Sponsored Content" || !view.matches("views-native-ad.fetched")) return false;
     const viewRoot = openRoot(view), light = shadowBranches(view), contents = viewRoot && shadowBranches(viewRoot);
     if (!light || light.length || !contents || contents.length !== 1 || !contents[0].matches("div.native-ad-container")) return false;
     const cards = shadowBranches(contents[0]);
@@ -682,9 +692,9 @@
   }
   function shadowTarget(scope, inner, rule, info) {
     if (!inner?.isConnected || treeRoot(inner) !== scope || (scope !== document && !liveShadow(scope))) return null;
-    const accept = (node, empty, appearance = false, allowBannerRole = false, maxNodes = MAX_SLOT_WALK) => {
+    const accept = (node, empty, appearance = false, allowBannerRole = false, maxNodes = MAX_SLOT_WALK, paidNative = false) => {
       const dependencies = new Set(scope === document ? [] : [scope]);
-      return shadowSafe(node, empty, dependencies, allowBannerRole, maxNodes) && (!appearance || shellAppearance(node).clear) && reserveShadowDependencies(dependencies) ? {node, dependencies} : null;
+      return shadowSafe(node, empty, dependencies, allowBannerRole, maxNodes, paidNative) && (!appearance || shellAppearance(node).clear) && reserveShadowDependencies(dependencies) ? {node, dependencies} : null;
     };
     if (info.structure === "msn-banner") return accept(inner, true, true) || (adBannerOnly(inner) ? accept(inner, true, true, true) : null);
     if (info.structure === "rt-slot") {
@@ -706,7 +716,7 @@
     }
     if (info.structure === "native-card") {
       if (inner.localName !== "cs-responsive-card" || !openRoot(inner)) return null;
-      return accept(inner, true, true) || (paidNativeCard(inner) ? accept(inner, false, true) : null);
+      return accept(inner, true, true) || (paidNativeCard(inner) ? accept(inner, false, true, false, MAX_PAID_NATIVE_WALK, true) : null);
     }
     if (info.paid) {
       if (info.collapseHost && soleTileBranch(scope, inner)) { const target = accept(scope.host, false); if (target) return target; }
