@@ -38,6 +38,23 @@ function river(doc, label = "Sponsored Content") {
   t.root.append(el(doc, "style"), wrapper);
   return {...t, wrapper, heading, view, paidCard, leaf};
 }
+function denseRiver(doc, padding = 110) {
+  const t = river(doc), container = t.view.root.querySelector(".native-ad-container"), leaves = [];
+  t.heading.textContent = "Sponsored Content "; // measured trailing framework whitespace
+  for (const child of [...container.children]) child.remove();
+  for (let index = 0; index < 3; index++) {
+    const paid = attach(doc, "responsive-views-ad-card"), leaf = card(doc, `river-${index}`, "open", "");
+    leaf.setAttribute("role", "article");
+    const content = el(doc, "div", {cls: "content-card-container"});
+    content.append(el(doc, "img"), el(doc, "span", {cls: "attribution", text: "Partner"}),
+      el(doc, "a", {cls: "heading", href: "https://partner.example/offer", text: "A paid partner's offer"}), el(doc, "span", {text: "Sponsored"}));
+    // Real Dec 6 cards have 241/241/245 composed nodes, including framework
+    // markup. Keep similar density without copying public ads or their URLs.
+    for (let i = 0; i < padding; i++) { const span = el(doc, "span"); span.append(doc.createTextNode(" ")); content.append(span); }
+    leaf.shadowRoot.append(content); paid.root.append(leaf); container.append(paid.host); leaves.push(leaf);
+  }
+  return {...t, leaves};
+}
 function mutation(p, target, type = "childList", more = {}) { p.t.emit([{target, type, ...more}]); p.t.flush(); }
 function add(p, ...nodes) { p.doc.body.append(...nodes); mutation(p, p.doc.body, "childList", {addedNodes: nodes}); }
 
@@ -273,6 +290,28 @@ test("the exact sponsored river wrapper collapses only with its verified single 
   await p.send({type: "restore-page"}); assert.equal(hidden(paid.host), false);
   const selector = C.reviewedSiteRules().split("\n").find(s => s.includes("h2.heading.c4")).replace("#?#", "#@?#");
   const q = await fixture({data: data(selector)}), exempt = river(q.doc); add(q, exempt.host); assert.equal(hidden(exempt.host), false);
+});
+
+test("the measured three-card MSN paid row fits a scoped bound and restores for a late core control", async () => {
+  const p = await fixture(), row = denseRiver(p.doc); add(p, row.host);
+  assert.equal(hidden(row.host), true);
+  const control = el(p.doc, "button", {text: "Sign in"}), last = row.leaves[2].shadowRoot;
+  last.append(control); mutation(p, last, "childList", {addedNodes: [control]});
+  assert.equal(hidden(row.host), false, "inspect controls beyond the old 160-node sample");
+  control.remove(); mutation(p, last, "childList", {removedNodes: [control]}); assert.equal(hidden(row.host), true);
+  row.heading.textContent = "More stories"; mutation(p, row.heading); assert.equal(hidden(row.host), false);
+  row.heading.textContent = "Sponsored Content"; mutation(p, row.heading); assert.equal(hidden(row.host), true);
+  await p.send({type: "restore-page"}); assert.equal(hidden(row.host), false);
+});
+
+test("the larger paid-row walk still rejects oversized rows, text, closed content and mixed branches", async () => {
+  for (const kind of ["nodes", "text", "closed", "mixed"]) {
+    const p = await fixture(), row = denseRiver(p.doc, kind === "nodes" ? 180 : 110);
+    if (kind === "text") row.leaves[2].shadowRoot.append(el(p.doc, "p", {text: "x".repeat(2049)}));
+    if (kind === "closed") row.leaves[2].shadowRoot.append(el(p.doc, "unknown-private-widget"));
+    if (kind === "mixed") row.wrapper.append(el(p.doc, "p", {text: "Ordinary editorial content"}));
+    add(p, row.host); assert.equal(hidden(row.host), false, kind);
+  }
 });
 
 test("the exclusive paid river's reserved parent collapses and restores before editorial siblings", async () => {

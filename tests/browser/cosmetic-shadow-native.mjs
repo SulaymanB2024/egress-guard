@@ -46,10 +46,14 @@ for(const id of ["paid","organic","nav-tile"]) {
 entry.getElementById("native").attachShadow({mode:"open"}).innerHTML='<div class="native-ad-container" id="native-slot">Advertisement</div>';
 for(const id of ['river','river-protected','river-outer']) {
  const r=entry.getElementById(id).attachShadow({mode:'open'});
- r.innerHTML='<div><h2 class="heading c4">Sponsored Content</h2><views-native-ad class="fetched"></views-native-ad>'+(id==='river-protected'?'<form><button>Account</button></form>':'')+'</div>';
+ r.innerHTML='<div><h2 class="heading c4">Sponsored Content </h2><views-native-ad class="fetched"></views-native-ad>'+(id==='river-protected'?'<form><button>Account</button></form>':'')+'</div>';
  const view=r.querySelector('views-native-ad').attachShadow({mode:'open'});
- view.innerHTML='<div class="native-ad-container"><responsive-views-ad-card></responsive-views-ad-card></div>';
- view.querySelector('responsive-views-ad-card').attachShadow({mode:'open'}).innerHTML='<a href="/offer">Promotion</a>';
+ view.innerHTML='<div class="native-ad-container"></div>';
+ for(let i=0;i<3;i++) {
+  const card=document.createElement('responsive-views-ad-card');view.querySelector('.native-ad-container').append(card);
+  const root=card.attachShadow({mode:'open'});root.innerHTML='<cs-responsive-card role="article"></cs-responsive-card>';
+  root.querySelector('cs-responsive-card').attachShadow({mode:'open'}).innerHTML='<div class="content-card-container"><img><span class="attribution">Partner</span><a class="heading" href="/offer">A paid partner offer</a><span>Sponsored</span>'+ '<span> </span>'.repeat(110)+'</div>';
+ }
 }
 </script>`;
 const rtHTML = `<!doctype html><title>RT ad reservation fixture</title><header><nav id="rt-nav"><a href="/movies">Movies</a></nav><div id="header_and_leaderboard"><div id="top_leaderboard_wrapper" class="leaderboard_wrapper"><ad-unit id="top-unit"></ad-unit></div></div></header><main id="rt-main"><h1>Movie details</h1><aside id="rt-rail" class="adColumn"><div class="adColumn__content"><ad-unit id="rail-unit"></ad-unit></div></aside></main>
@@ -76,6 +80,11 @@ try {
   const found=await until(s=>["banner","articleBanner","display","native","nativePaid","paid","slot","river","riverOuter"].every(k=>s[k]===false),"reviewed MSN shadow and article ad slots hidden despite discovery saturation");
   for(const k of ["protected","closed","organic","nav","main","river-protected"])assert.equal(found[k],true,k);
   console.log("PASS protected, closed shadow, editorial, navigation and main content remain");
+  const lastRiverCard = `document.getElementById('entry').shadowRoot.getElementById('river').shadowRoot.querySelector('views-native-ad').shadowRoot.querySelectorAll('responsive-views-ad-card')[2].shadowRoot.querySelector('cs-responsive-card').shadowRoot`;
+  await browser.evaluate(page,`(()=>{const button=document.createElement('button');button.id='late-control';button.textContent='Sign in';${lastRiverCard}.append(button)})()`);
+  await until(s=>s.river,"late core control in the third dense paid card restores the row");
+  await browser.evaluate(page,`${lastRiverCard}.querySelector('#late-control').remove()`);
+  await until(s=>!s.river,"dense paid row is reconsidered after the core control is removed");
   await browser.evaluate(page,`(()=>{const e=document.getElementById('entry').shadowRoot.getElementById('river-reserve');const h=document.createElement('h2');h.textContent='More stories';e.append(h)})()`);
   await until(s=>s.riverOuter&&s.riverInner===false,"exclusive river reservation restores around an editorial sibling");
   const disclosure = `document.getElementById('entry').shadowRoot.getElementById('feed').shadowRoot.getElementById('displayAdCard').querySelector('display-ads').shadowRoot.querySelector('a')`;
