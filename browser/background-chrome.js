@@ -297,19 +297,26 @@
     ALARM, CONTINUE_MINUTES, CONTINUE_BASE, EMBED_BASE, PASS_BASE, PASS_MS,
     loadGenericOff, loadModes, saveModes, loadPauses, savePauses, effectiveModes, crossesIsolation, retireNoise, isThreat,
     broadcastSite: (site) => msg.broadcastSite(site), easing});
-  const {RECOVERY_ALARM, EMBED_MS, policy, knownTabs, prewarmContexts, clone, noteError, serial, sync, ready, apply, schedule, readTabs,
+  const {RECOVERY_ALARM, EMBED_MS, policy, knownTabs, prewarmContexts, clone, noteError, serial, sync, ready: policyReady, apply, schedule, readTabs,
     hardeningStatus, setHardeningNow, retryHardeningNow, preparedHostScope, preparationFor, preparationForUrl, isolationFor, prewarm,
     saveEndpointRevocations, continues, changeGrantsNow, changeGrants, dropEndpointsNow, dropEndpoints, nextGrantId, addContinue, dropContinues} = pol;
 
-  // ---- page scripts for one site (worker/scriptlets.js): YouTube's ads, wherever protection is on there -------------
-  // Read from storage, not memory, so a change seen through storage.onChanged is never judged on stale modes.
-  const scriptlets = root.EGWorkerScriptlets.create({chrome: C, keys: [MODES_KEY, PAUSE_KEY], standsDown: async (site) => {
-    const got = await C.storage.local.get([MODES_KEY, PAUSE_KEY]);
-    const mode = got[MODES_KEY] && got[MODES_KEY].sites ? got[MODES_KEY].sites[site] : null;
-    const until = got[PAUSE_KEY] && got[PAUSE_KEY].items ? got[PAUSE_KEY].items[site] : null;
-    return mode === "relaxed" || (Number.isFinite(until) && until > Date.now());
-  }});
-  ready.then(() => scriptlets.sync()).catch(() => {});
+  // ---- page scripts per site (worker/scriptlets.js) ----
+  // Saved preferences are read once for all registrations. The pause/Relaxed
+  // message path awaits native unregister before the existing reload action.
+  const scriptlets = root.EGWorkerScriptlets.create({chrome: C, keys: [MODES_KEY, PAUSE_KEY],
+    onResult: status => { policy.scriptlets = status; },
+    offSites: async () => {
+      const got = await C.storage.local.get([MODES_KEY, PAUSE_KEY]);
+      const saved = got[MODES_KEY]?.sites || {}, timed = got[PAUSE_KEY]?.items || {};
+      return new Set([...Object.keys(saved).filter(site => saved[site] === "relaxed"),
+        ...Object.keys(timed).filter(site => Number.isFinite(timed[site]) && timed[site] > Date.now())]);
+    }});
+  const ready = Promise.all([policyReady, scriptlets.sync()]).then(() => undefined);
+  async function syncSiteScriptlets() {
+    const result = await scriptlets.sync();
+    if (result.error) throw Error(result.error);
+  }
 
   // ---- is a host on the bundled malware and phishing list? ---------------------------------
   // Unpacked builds ask Chrome itself (testMatchOutcome). Packed builds lack that API, so the worker reads its own
@@ -346,6 +353,10 @@
     // Allow rules (your allow rules, timed exceptions, the lists' own exceptions, Relaxed sites) and header changes
     // also report matches; they blocked nothing.
     if (rule.rulesetId === "_dynamic") {
+      if (pol.ownsBankRule?.(rule.ruleId)) {
+        const list = pol.bankCategory(rule.ruleId);
+        return list ? {list} : null;
+      }
       if (Object.prototype.hasOwnProperty.call(pol.modeKinds, rule.ruleId)) return pol.modeKinds[rule.ruleId] ? {list: pol.modeKinds[rule.ruleId]} : null;
       return pol.allowIds.has(rule.ruleId) ? null : {list: "user", ruleId: pol.sources[rule.ruleId] || null};
     }
@@ -511,8 +522,8 @@
     OWN, dnr, LISTS, hosts, pausedUntil, store, cleaningOn, pol, policy, listKind, ready, apply, knownTabs, importedCosmetic, modeFor,
     crossesIsolation, ISOLATION_REPAIR_ERROR, loadEmbed, isThreat, blocked, addScannerPass, schedule, learn, learningOn, siteOfUrl, telemetryApi,
     saveAggSoon, PASS_BASE, bump, CONTINUE_MINUTES, addContinue, consent, learnerApi, learnerLoaded, readTabs, preparedHostScope, preparationForUrl,
-    preparationFor, weekTotals, rulesApi, isolationFor, savedModeFor, countsReady, counts, MAX_MODE_SITES, saveModes, copyClean, isolationSelected,
-    requestedPausedUntil, endPauses, MAX_PAUSES, PAUSE_MINUTES, savePauses, clearWorkers, MAX_ALLOWED_HOSTS, tiersApi, saveLearner, decoApi, fpApi,
+    preparationFor, weekTotals, rulesApi, isolationFor, savedModeFor, countsReady, counts, MAX_MODE_SITES, saveModes: async (...args) => { await saveModes(...args); await syncSiteScriptlets(); }, copyClean, isolationSelected,
+    requestedPausedUntil, endPauses, MAX_PAUSES, PAUSE_MINUTES, savePauses: async () => { await savePauses(); await syncSiteScriptlets(); }, clearWorkers, MAX_ALLOWED_HOSTS, tiersApi, saveLearner, decoApi, fpApi,
     MAX_GENERIC_OFF, GENERIC_KEY, EXCEPTION_MINUTES_MAX, dropEndpointsNow, serial, hardeningStatus, setHardeningNow, retryHardeningNow,
     browserPrivacy, recentBlocks, breakageSignal, decisionState, urlIndex, suspectOf, expectReload, easing, siteReset});
   const {handle, broadcast, broadcastSite} = msg;
