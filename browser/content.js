@@ -914,7 +914,9 @@
       if (records.size >= MAX_RECORDS) { genericLimits.add("hide-records"); return true; }
       if (task.visited >= MAX_GENERIC_NODES) { genericLimits.add("subtree-nodes"); return true; }
       const frame = task.stack[task.stack.length - 1], node = frame.node;
-      if (!node || !node.isConnected || inUi(node)) { task.stack.pop(); consumed++; task.visited++; continue; }
+      // Revisited frames only advance through children. Check UI ancestry on
+      // entry; each newly entered child and every hide still validate it.
+      if (!node || !node.isConnected || (frame.child === -1 && inUi(node))) { task.stack.pop(); consumed++; task.visited++; continue; }
       if (frame.child === -1) {
         frame.child = 0; task.visited++; genericVisited++; consumed++;
         if (discoverShadow && openRoot(node)) registerShadow(node, 1);

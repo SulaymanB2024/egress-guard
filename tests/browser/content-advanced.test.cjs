@@ -34,6 +34,37 @@ test("hidden nodes are released on protected content, editability, and focus cha
   }
 });
 
+test("yielded indexed traversal keeps live ancestry, late controls and disconnected branches safe", async () => {
+  for (const change of ["navigation", "form", "ui", "editor", "late-control", "late-ui", "detached"]) {
+    const p = await content({semantic: false, generic: true, data: compileCosmetics(["##.test-slot"]),
+      markup: '<div id="branch"><div id="early" class="test-slot">Ad</div><button id="control">Search</button>' + '<span>Ordinary story</span>'.repeat(240) + '<div id="late" class="test-slot">Ad</div></div>'});
+    const branch = p.doc.getElementById("branch"), early = p.doc.getElementById("early"), late = p.doc.getElementById("late");
+    assert.equal(p.hidden("early"), true, `${change}: traversal entered the branch`);
+    assert.equal(p.hidden("late"), false, `${change}: the later child has not been entered`);
+    assert.equal(p.api.status().workPending, true, `${change}: traversal yielded`);
+    let target = branch, mutation = {type: "attributes", attributeName: "role"};
+    if (change === "navigation") branch.setAttribute("role", "navigation");
+    if (change === "editor") { branch.setAttribute("contenteditable", "true"); mutation.attributeName = "contenteditable"; }
+    if (change === "form" || change === "ui") {
+      const parent = p.doc.createElement(change === "form" ? "form" : "egress-guard-dialog");
+      if (change === "ui") parent.setAttribute("data-eg-page-ui", "");
+      p.doc.body.append(parent); parent.append(branch); target = p.doc.body;
+      mutation = {type: "childList", addedNodes: [parent], removedNodes: [branch]};
+    }
+    if (change === "late-control") {
+      const input = p.doc.createElement("input"); input.setAttribute("aria-label", "Search"); late.append(input);
+      target = late; mutation = {type: "childList", addedNodes: [input]};
+    }
+    if (change === "late-ui") { late.setAttribute("data-eg-page-ui", ""); target = late; mutation.attributeName = "data-eg-page-ui"; }
+    if (change === "detached") { branch.remove(); target = p.doc.body; mutation = {type: "childList", removedNodes: [branch]}; }
+    p.t.emit([{target, ...mutation}]); p.t.flush();
+    assert.notEqual(late.style.getPropertyValue("display"), "none", `${change}: pending children remain protected`);
+    if (["navigation", "form", "ui", "editor"].includes(change)) assert.equal(p.hidden("early"), false, `${change}: earlier matches restore`);
+    if (change !== "detached") assert.equal(p.hidden("control"), false, `${change}: original Search control remains`);
+    assert.equal(p.api.status().workPending, false, `${change}: traversal settles`);
+  }
+});
+
 test("picker uses the selected card and refuses a shared-attribute generalization", async () => {
   const p = await content({markup: '<div id="chosen" class="card" data-kind="sponsored">Ad</div><div class="card" data-kind="organic">Organic</div>'});
   assert.equal(p.api.proposal(p.doc.getElementById("chosen")).count, 1);
