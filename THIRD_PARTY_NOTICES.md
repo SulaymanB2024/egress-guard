@@ -64,3 +64,9 @@ The domain learner (`learn/domain_*.py`, see `docs/learning-domain.md`) download
 | numpy, SciPy, scikit-learn, LightGBM | Training environment only | BSD-3-Clause (numpy, SciPy, scikit-learn), [MIT](https://github.com/microsoft/LightGBM/blob/master/LICENSE) (LightGBM) |
 
 Look-alike permutations are first-party code written from dnstwist's published fuzzer descriptions; no dnstwist code is included.
+
+### Local ad-slot model (`learn/ads/`)
+
+The offline trainer, feature extractor, candidate guard, and feed policy are original Egress Guard code (MIT). The separate uv environment has no third-party Python dependencies; no pretrained weights, public ML dataset, OCR service, or cloud/LLM labeler is included. Locally fitted weights, candidate observations, screenshots and human reviews are not distributed. Weak labels can use the verified cached EasyList cosmetic/host subset already attributed above ([GPL-3.0 or CC BY-SA 3.0](https://easylist.to/pages/licence.html), used under GPL-3.0); each crawl pins the local snapshot and retains its hash. Any derived local corpus remains local and retains that source's license; publisher page images/text remain their respective owners' material. The research papers linked in the ADR inform the original design; no paper figures, source code, datasets or model parameters are copied.
+
+Optional `learn/ads/ocr.swift` calls the installed macOS Vision text-recognition API ([Apple documentation](https://developer.apple.com/documentation/vision/recognizing-text-in-images?changes=lates_7)), which processes images on-device. Vision and its internal weights are proprietary Apple system components, used only on the owner's Mac under its installed macOS/SDK terms; neither framework nor weights are copied or redistributed. The locally compiled CLI and all crop results remain local.

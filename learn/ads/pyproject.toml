@@ -1,0 +1,9 @@
+[project]
+name = "egress-guard-ads"
+version = "0.1.0"
+description = "Local, offline ad-candidate learning; never part of the page critical path"
+requires-python = ">=3.11,<3.15"
+dependencies = []
+
+[tool.uv]
+package = false
