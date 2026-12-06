@@ -2,8 +2,11 @@
 const test = require("node:test"), assert = require("node:assert/strict");
 const {content, guard, event, walk, settle, read, vm} = require("./content-harness.cjs");
 const cosmetic = require("../../browser/core/cosmetic.js"), semantic = require("../../browser/core/semantic.js");
+const {compileCosmetics} = require("../../scripts/lib/cosmetic-compiler.cjs");
 const rule = (selector) => ({id: "custom", kind: "cosmetic", site: "publisher.example", selector});
 const feed = `<section id="feed"><article id="paid" class="card"><span>Sponsored</span><a href="/product">A useful product from a paid advertiser</a></article><article id="organic" class="card"><h2>Sponsored content explained</h2><a href="/article">An ordinary article about online advertising</a></article></section>`;
+// Sanitized Dec 6 public IGN shape: the paid disclosure is itself a button.
+const ignFeed = `<section id="feed"><div id="paid" class="content-item promoted-item"><a class="item-body" href="/articles/paid-story" target="_blank" rel="noopener noreferrer"><div class="item-thumbnail"><span><img alt="" aria-hidden="true" role="presentation" src="/paid.jpg"></span></div><span class="stack"><div class="item-title">A paid advertiser's new game and its illustrated world</div><object class="item-more-data" title="Disclosure"><object title="Sponsored"><button id="disclosure" type="button" class="sponsor-disclosure" tabindex="0"><div class="caption">Promoted <span role="presentation" aria-hidden="true"></span></div></button></object></object></span></a></div><div id="organic" class="content-item"><a class="item-body" href="/articles/ordinary-story"><div class="item-title">An ordinary editorial game review</div></a></div></section>`;
 
 test("busy unrelated mutations keep hides and settle without manual Resume", async () => {
   const p = await content({markup: '<div id="ad" class="paid-card">Ad</div><span id="ticker">0</span>', rules: [rule(".paid-card")]});
@@ -56,6 +59,64 @@ test("the built-in hiding switch used by site Pause releases native semantic rec
   assert.equal(p.hidden("paid"), true);
   p.api.setGeneric(false); p.t.flush(); assert.equal(p.hidden("paid"), false);
   p.api.setGeneric(true); p.t.flush(); assert.equal(p.hidden("paid"), true);
+});
+
+test("IGN's disclosed paid card hides without hiding its editorial peer and restores through Pause and undo", async () => {
+  const p = await content({markup: ignFeed, generic: true, host: "www.ign.com"}); p.t.flush();
+  assert.equal(p.hidden("paid"), true);
+  assert.equal(p.hidden("organic"), false);
+  p.api.setGeneric(false); p.t.flush(); assert.equal(p.hidden("paid"), false);
+  p.api.setGeneric(true); p.t.flush(); assert.equal(p.hidden("paid"), true);
+  p.api.semanticRestore(); assert.equal(p.hidden("paid"), false);
+  p.t.emit([{type: "childList", target: p.doc.getElementById("feed"), addedNodes: []}]); p.t.flush();
+  assert.equal(p.hidden("paid"), false);
+});
+
+test("the observed IGN paid card is reached beyond the bounded native document sample", async () => {
+  const prefix = `<section id="publisher-menu">${"<span>Publisher menu item</span>".repeat(2100)}</section>`;
+  const p = await content({markup: prefix + ignFeed, generic: true, data: compileCosmetics(["##.unrelated-ad"]), host: "www.ign.com"}); p.t.flush();
+  assert.equal(p.hidden("paid"), true);
+  assert.equal(p.hidden("organic"), false);
+  assert.equal(p.hidden("publisher-menu"), false);
+  assert.equal(p.api.status().workPending, false);
+});
+
+test("a paid disclosure button never exempts another site's cards or IGN's core controls", async () => {
+  const variants = [
+    ["another publisher", ignFeed, "publisher.example"],
+    ["lookalike host", ignFeed, "ign.com.publisher.example"],
+    ["no paid card marker", ignFeed.replace("content-item promoted-item", "content-item")],
+    ["unverified disclosure wrapper", ignFeed.replace('title="Sponsored"', 'title="Controls"')],
+    ["changed label", ignFeed.replace("Promoted <span", "Sign in <span")],
+    ["checkout link", ignFeed.replace("/articles/paid-story", "/checkout")],
+    ["sign-in link", ignFeed.replace("/articles/paid-story", "/signin")],
+    ["form-associated button", ignFeed.replace('type="button" class=', 'type="button" form="payment" class=')],
+    ["submit button", ignFeed.replace('type="button"', 'type="submit"')],
+    ["role control", ignFeed.replace('id="disclosure"', 'id="disclosure" role="button"')],
+    ["loaded object", ignFeed.replace('title="Sponsored"', 'title="Sponsored" data="/player"')],
+    ["additional control", ignFeed.replace('</a></div><div id="organic"', '<button>Open account</button></a></div><div id="organic"')],
+    ["form", ignFeed.replace('</a></div><div id="organic"', '<form><input></form></a></div><div id="organic"')],
+    ["video", ignFeed.replace('</a></div><div id="organic"', '<video></video></a></div><div id="organic"')],
+  ];
+  for (const [name, markup, host = "www.ign.com"] of variants) {
+    const p = await content({markup, generic: true, host}); p.t.flush();
+    assert.equal(p.hidden("paid"), false, name);
+    assert.equal(p.hidden("organic"), false, name);
+  }
+});
+
+test("IGN paid cards restore immediately when their disclosure or control purpose changes", async () => {
+  for (const change of ["label", "form", "object", "focus"]) {
+    const p = await content({markup: ignFeed, generic: true, host: "www.ign.com"}); p.t.flush();
+    assert.equal(p.hidden("paid"), true, change);
+    const button = p.doc.getElementById("disclosure");
+    let mutation;
+    if (change === "label") { button.children[0].textContent = "Open account"; mutation = {type: "childList", target: button.children[0], addedNodes: []}; }
+    if (change === "form") { button.setAttribute("form", "payment"); mutation = {type: "attributes", target: button, attributeName: "form"}; }
+    if (change === "object") { button.parentElement.setAttribute("data", "/video"); mutation = {type: "attributes", target: button.parentElement, attributeName: "data"}; }
+    if (change === "focus") { button.focus(); button.dispatchEvent(event("focusin")); mutation = {type: "attributes", target: button, attributeName: "tabindex"}; }
+    p.t.emit([mutation]); p.t.flush(); assert.equal(p.hidden("paid"), false, change);
+  }
 });
 
 test("an exact Sponsored word nested inside a headline is not a paid disclosure", async () => {
