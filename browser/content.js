@@ -26,6 +26,9 @@
   const SLOT_INERT = new Set(["script", "style", "template", "noscript", "link"]);
   const SLOT_NON_AD_CONTENT = new Set(["article", "h1", "h2", "h3", "h4", "h5", "h6", "picture", "img", "canvas", "svg", "object", "embed", "video", "audio"]);
   const MAX_SLOT_WALK = 160, MAX_SLOT_ANCESTORS = 3;
+  // The measured three-card MSN sponsored river has 771 composed nodes.
+  // Only its exact paid-only structure may use this larger physical bound.
+  const MAX_PAID_RIVER_WALK = 1024;
   const KNOWN_AD_COMPONENTS = new Set(["amp-ad", "amp-sticky-ad"]);
   const essentialText = /^(?:log[ -]?in|sign[ -]?in|sign[ -]?up|my account|menu|search|cart|shopping cart|basket|checkout|check out|add to (?:cart|bag|basket)|subscribe|manage subscription|newsletter|donate|support us|(?:your )?privacy choices|cookie settings|(?:accept|reject) cookies|opt out)(?:\s|$|[(:])/i;
   const essentialHref = /\/(?:login|log-in|signin|sign-in|register|account|checkout|cart|basket|search|subscribe|subscription|donate|privacy|privacy-choices|consent)(?:[/?#]|$)/i;
@@ -550,7 +553,7 @@
     }
     return !essentialText.test(text.trim().replace(/\s+/g, " "));
   }
-  function shadowSafe(node, empty, dependencies, allowBannerRole = false) {
+  function shadowSafe(node, empty, dependencies, allowBannerRole = false, maxNodes = MAX_SLOT_WALK) {
     if (!node?.isConnected || !node.parentNode || inUi(node) || shadowFocused(node)) return false;
     const depend = c => { const scope = treeRoot(c); if (scope?.host) dependencies.add(scope); };
     depend(node);
@@ -568,7 +571,7 @@
     while (stack.length) {
       const c = stack.pop();
       if (seen.has(c)) continue;
-      if (seen.size >= MAX_SLOT_WALK || !shadowCharge()) return false;
+      if (seen.size >= maxNodes || !shadowCharge()) return false;
       seen.add(c);
       if (c.nodeType === 3) {
         if (c.length > 2048 - textUnits) return false;
@@ -603,7 +606,7 @@
       if (scope) lists.push(scope.childNodes || []);
       if (c.localName === "slot" && c.assignedNodes) { try { lists.push(c.assignedNodes()); } catch { return false; } }
       for (const children of lists) {
-        if (children.length + stack.length + seen.size > MAX_SLOT_WALK) return false;
+        if (children.length + stack.length + seen.size > maxNodes) return false;
         for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
       }
     }
@@ -646,7 +649,7 @@
     const parts = shadowBranches(inner);
     if (!parts || parts.length !== 2) return false;
     const [heading, view] = parts;
-    if (!heading.matches("h2.heading.c4") || smallText(heading, 100, 8) !== "Sponsored Content" || !view.matches("views-native-ad.fetched")) return false;
+    if (!heading.matches("h2.heading.c4") || smallText(heading, 100, 8)?.trim() !== "Sponsored Content" || !view.matches("views-native-ad.fetched")) return false;
     const viewRoot = openRoot(view), light = shadowBranches(view), contents = viewRoot && shadowBranches(viewRoot);
     if (!light || light.length || !contents || contents.length !== 1 || !contents[0].matches("div.native-ad-container")) return false;
     const cards = shadowBranches(contents[0]);
@@ -679,9 +682,9 @@
   }
   function shadowTarget(scope, inner, rule, info) {
     if (!inner?.isConnected || treeRoot(inner) !== scope || (scope !== document && !liveShadow(scope))) return null;
-    const accept = (node, empty, appearance = false, allowBannerRole = false) => {
+    const accept = (node, empty, appearance = false, allowBannerRole = false, maxNodes = MAX_SLOT_WALK) => {
       const dependencies = new Set(scope === document ? [] : [scope]);
-      return shadowSafe(node, empty, dependencies, allowBannerRole) && (!appearance || shellAppearance(node).clear) && reserveShadowDependencies(dependencies) ? {node, dependencies} : null;
+      return shadowSafe(node, empty, dependencies, allowBannerRole, maxNodes) && (!appearance || shellAppearance(node).clear) && reserveShadowDependencies(dependencies) ? {node, dependencies} : null;
     };
     if (info.structure === "msn-banner") return accept(inner, true, true) || (adBannerOnly(inner) ? accept(inner, true, true, true) : null);
     if (info.structure === "rt-slot") {
@@ -693,7 +696,7 @@
       if (!soleRiverBranch(scope, inner)) return null;
       const host = scope.host, parent = host.parentElement;
       const branches = parent?.localName === "div" && !openRoot(parent) && shadowBranches(parent);
-      const target = accept(host, false);
+      const target = accept(host, false, false, false, MAX_PAID_RIVER_WALK);
       if (!target) return null;
       if (branches?.length === 1 && branches[0] === host) {
         if (protectedRole(parent) || parent.hasAttribute("tabindex") || parent.hasAttribute("aria-label") || shadowFocused(parent) || !shellAppearance(parent).clear) return null;
