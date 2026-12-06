@@ -83,7 +83,7 @@
   // sheet cannot reach. Admit only these observed root/selector pairs, not
   // arbitrary imported rules inside every component on every site.
   const MSN_PAID_TILE = ".me-stripe-tile-content:has(.me-stripe-title-subtitle:has-text(/^ad$/i))";
-  const MSN_PAID_RIVER = "h2.heading.c4:has-text(/^Sponsored Content$/):has(+ views-native-ad.fetched):upward(1)";
+  const MSN_PAID_RIVER = "h2.heading.c4:has-text(/^Sponsored Content\\s{0,4}$/):has(+ views-native-ad.fetched):upward(1)";
   const REVIEWED_SHADOW = Object.freeze([
     ["cs-responsive-feed-layout", "#displayAdCard", false, "native-card"],
     ["cs-responsive-feed-layout", 'cs-responsive-card[id^="nativead"]', false, "native-card"],
