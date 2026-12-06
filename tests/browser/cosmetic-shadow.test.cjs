@@ -38,8 +38,9 @@ function river(doc, label = "Sponsored Content") {
   t.root.append(el(doc, "style"), wrapper);
   return {...t, wrapper, heading, view, paidCard, leaf};
 }
-function denseRiver(doc, padding = 110) {
+function denseRiver(doc, padding = 110, modifier = "c4") {
   const t = river(doc), container = t.view.root.querySelector(".native-ad-container"), leaves = [];
+  t.heading.className = `heading ${modifier}`;
   t.heading.textContent = "Sponsored Content "; // measured trailing framework whitespace
   for (const child of [...container.children]) child.remove();
   for (let index = 0; index < 3; index++) {
@@ -54,6 +55,14 @@ function denseRiver(doc, padding = 110) {
     leaf.shadowRoot.append(content); paid.root.append(leaf); container.append(paid.host); leaves.push(leaf);
   }
   return {...t, leaves};
+}
+function denseNative(doc, id = "nativead-paid", label = "Sponsored", padding = 100) {
+  const n = card(doc, id, "open", ""), content = el(doc, "div", {cls: "content-card-container"});
+  n.setAttribute("role", "article");
+  const disclosure = el(doc, "a", {cls: "ad-label", href: "https://partner.example/about", text: label});
+  content.append(el(doc, "img"), el(doc, "a", {cls: "heading", href: "https://partner.example/offer", text: "A partner's offer"}));
+  for (let i = 0; i < padding; i++) { const span = el(doc, "span"); span.append(doc.createTextNode(" ")); content.append(span); }
+  content.append(disclosure); n.shadowRoot.append(content); return {node: n, content, disclosure};
 }
 function mutation(p, target, type = "childList", more = {}) { p.t.emit([{target, type, ...more}]); p.t.flush(); }
 function add(p, ...nodes) { p.doc.body.append(...nodes); mutation(p, p.doc.body, "childList", {addedNodes: nodes}); }
@@ -311,6 +320,62 @@ test("the larger paid-row walk still rejects oversized rows, text, closed conten
     if (kind === "closed") row.leaves[2].shadowRoot.append(el(p.doc, "unknown-private-widget"));
     if (kind === "mixed") row.wrapper.append(el(p.doc, "p", {text: "Ordinary editorial content"}));
     add(p, row.host); assert.equal(hidden(row.host), false, kind);
+  }
+});
+
+test("the phone c1 paid river retains the same structural and control protections", async () => {
+  const p = await fixture(), paid = denseRiver(p.doc, 80, "c1"), unrelated = denseRiver(p.doc, 80, "c2");
+  add(p, paid.host, unrelated.host); assert.equal(hidden(paid.host), true); assert.equal(hidden(unrelated.host), false);
+  const button = el(p.doc, "button", {text: "Continue reading"}); paid.leaves[2].shadowRoot.append(button);
+  mutation(p, paid.leaves[2].shadowRoot, "childList", {addedNodes: [button]}); assert.equal(hidden(paid.host), false);
+});
+
+test("dense native slots require their own Sponsored field and restore for a late core control", async () => {
+  const p = await fixture(), feed = attach(p.doc, "cs-feed-layout"), paid = denseNative(p.doc), ordinary = denseNative(p.doc, "nativead-publisher", "Partner news");
+  feed.root.append(paid.node, ordinary.node); add(p, feed.host);
+  assert.equal(hidden(paid.node), true); assert.equal(hidden(ordinary.node), false);
+  const input = el(p.doc, "input"); paid.content.append(input); mutation(p, paid.content, "childList", {addedNodes: [input]});
+  assert.equal(hidden(paid.node), false); input.remove(); mutation(p, paid.content, "childList", {removedNodes: [input]}); assert.equal(hidden(paid.node), true);
+  paid.disclosure.textContent = "Publisher"; mutation(p, paid.disclosure); assert.equal(hidden(paid.node), false);
+});
+
+test("native paid qualification keeps its physical bound, closed content and essential links", async () => {
+  for (const kind of ["oversized", "closed", "privacy"]) {
+    const p = await fixture(), feed = attach(p.doc, "cs-feed-layout"), paid = denseNative(p.doc, "nativead-case", "Sponsored", kind === "oversized" ? 180 : 100);
+    if (kind === "closed") paid.content.append(el(p.doc, "unknown-private-widget"));
+    if (kind === "privacy") paid.disclosure.setAttribute("href", "/privacy");
+    feed.root.append(paid.node); add(p, feed.host); assert.equal(hidden(paid.node), false, kind);
+  }
+});
+
+test("a qualified native paid child can leave the measured desktop navigation and its controls intact", async () => {
+  const p = await fixture(), nav = el(p.doc, "div", {cls: "desktop-feed"}), feed = attach(p.doc, "cs-feed-layout"), paid = denseNative(p.doc), publisher = denseNative(p.doc, "nativead-publisher", "Partner news");
+  nav.setAttribute("role", "navigation");
+  const action = el(p.doc, "button", {text: "Search"}), story = el(p.doc, "a", {href: "/story", text: "Read an ordinary story"});
+  feed.root.append(paid.node, publisher.node, story); nav.append(action, feed.host); add(p, nav);
+  assert.equal(hidden(paid.node), true);
+  for (const n of [nav, action, publisher.node, story]) assert.equal(hidden(n), false);
+  await p.send({type: "generic", on: false}); assert.equal(hidden(paid.node), false);
+  await p.send({type: "generic", on: true}); p.t.flush(); assert.equal(hidden(paid.node), true);
+  await p.send({type: "restore-page"}); assert.equal(hidden(paid.node), false);
+  await p.send({type: "resume"}); p.t.flush(); assert.equal(hidden(paid.node), true);
+  const form = el(p.doc, "form"); feed.root.append(form); form.append(paid.node);
+  mutation(p, feed.root); assert.equal(hidden(paid.node), false, "reparenting into a form restores the paid child");
+  feed.root.append(paid.node); form.remove(); mutation(p, feed.root); assert.equal(hidden(paid.node), true);
+  nav.setAttribute("role", "search"); mutation(p, nav, "attributes", {attributeName: "role"}); assert.equal(hidden(paid.node), false);
+});
+
+test("the native child exception never admits broad/deeper navigation or mixed/action content", async () => {
+  for (const kind of ["broad", "nav-tag", "deeper", "duplicate", "link", "mixed", "action"]) {
+    const p = await fixture(), nav = el(p.doc, kind === "nav-tag" ? "nav" : "div", {cls: kind === "broad" ? "primary-navigation" : "desktop-feed"}), feed = attach(p.doc, "cs-feed-layout"), paid = denseNative(p.doc);
+    nav.setAttribute("role", "navigation");
+    if (kind === "deeper" || kind === "duplicate") {
+      const inner = el(p.doc, "div", {cls: kind === "duplicate" ? "desktop-feed" : "other-navigation"}); inner.setAttribute("role", "navigation"); inner.append(paid.node); feed.root.append(inner);
+    } else if (kind === "link") { const link = el(p.doc, "a", {href: "/story"}); link.append(paid.node); feed.root.append(link); }
+    else feed.root.append(paid.node);
+    if (kind === "mixed") paid.content.append(el(p.doc, "article", {text: "A separate ordinary story"}));
+    if (kind === "action") paid.content.append(el(p.doc, "button", {text: "Add to cart"}));
+    nav.append(feed.host); add(p, nav); assert.equal(hidden(paid.node), false, kind); assert.equal(hidden(nav), false, kind);
   }
 });
 

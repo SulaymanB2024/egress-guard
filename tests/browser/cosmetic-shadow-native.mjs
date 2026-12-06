@@ -29,16 +29,26 @@ const displayLabel = host => host.attachShadow({mode:'open'}).innerHTML='<div cl
 displayLabel(entry.getElementById('banner').querySelector('display-ads'));
 displayLabel(document.getElementById('article-banner').querySelector('display-ads'));
 const feed=entry.getElementById("feed").attachShadow({mode:"open"});
-feed.innerHTML='<cs-responsive-card id="displayAdCard"></cs-responsive-card><cs-responsive-card id="nativead-river-1"></cs-responsive-card><cs-responsive-card id="nativead-paid"></cs-responsive-card><cs-responsive-card id="nativead-river-protected"></cs-responsive-card><cs-responsive-card id="nativead-river-closed"></cs-responsive-card>';
+feed.innerHTML='<cs-responsive-card id="displayAdCard"></cs-responsive-card><cs-responsive-card id="nativead-river-1"></cs-responsive-card><cs-responsive-card id="nativead-paid"></cs-responsive-card><cs-responsive-card id="nativead-publisher"></cs-responsive-card><cs-responsive-card id="nativead-river-protected"></cs-responsive-card><cs-responsive-card id="nativead-river-closed"></cs-responsive-card>';
 const display=feed.getElementById('displayAdCard');
 display.setAttribute('role','article');
 display.innerHTML='<div id="displayAdCard"><display-ads></display-ads></div>';
 displayLabel(display.querySelector('display-ads'));
 display.attachShadow({mode:'open'}).innerHTML='<div class="root"><slot></slot></div>';
 feed.getElementById('nativead-river-1').attachShadow({mode:"open"}).innerHTML='<div>Advertisement</div>';
-feed.getElementById('nativead-paid').attachShadow({mode:'open'}).innerHTML='<a href="/offer"><span class="attribution">Sponsored</span>Promotion</a>';
+const nativeMarkup=label=>'<div class="content-card-container"><img><a href="/offer">A partner offer</a>'+'<span> </span>'.repeat(100)+'<a href="/about" class="attribution ad-label">'+label+'</a></div>';
+feed.getElementById('nativead-paid').attachShadow({mode:'open'}).innerHTML=nativeMarkup('Sponsored');
+feed.getElementById('nativead-publisher').attachShadow({mode:'open'}).innerHTML=nativeMarkup('Partner news');
 feed.getElementById("nativead-river-protected").attachShadow({mode:"open"}).innerHTML='<form><input aria-label="Search"><button>Checkout</button></form>';
 feed.getElementById("nativead-river-closed").attachShadow({mode:"closed"}).innerHTML='<p>Uninspectable content</p>';
+const nativeNavigation=document.createElement('div');nativeNavigation.id='native-navigation';nativeNavigation.className='desktop-feed';nativeNavigation.setAttribute('role','navigation');
+nativeNavigation.innerHTML='<button id="feed-action">Search</button><cs-feed-layout id="nav-feed"></cs-feed-layout>';
+entry.append(nativeNavigation);
+const navFeed=entry.getElementById('nav-feed').attachShadow({mode:'open'});
+navFeed.innerHTML='<cs-responsive-card id="nativead-nav-paid"></cs-responsive-card><cs-responsive-card id="nativead-nav-publisher"></cs-responsive-card><a href="/story">Ordinary story</a>';
+navFeed.getElementById('nativead-nav-paid').attachShadow({mode:'open'}).innerHTML=nativeMarkup('Sponsored');
+navFeed.getElementById('nativead-nav-publisher').attachShadow({mode:'open'}).innerHTML=nativeMarkup('Partner news');
+entry.getElementById('feed-action').addEventListener('click',()=>{window.__feedActionWorked=true;});
 for(const id of ["paid","organic","nav-tile"]) {
  const label=id==="organic"?"News":"ad";
  entry.getElementById(id).attachShadow({mode:"open"}).innerHTML='<div class="me-stripe-tile-content"><a href="/story"><span class="me-stripe-title-subtitle">'+label+'</span>Link</a></div>';
@@ -59,7 +69,7 @@ for(const id of ['river','river-protected','river-outer']) {
 const rtHTML = `<!doctype html><title>RT ad reservation fixture</title><header><nav id="rt-nav"><a href="/movies">Movies</a></nav><div id="header_and_leaderboard"><div id="top_leaderboard_wrapper" class="leaderboard_wrapper"><ad-unit id="top-unit"></ad-unit></div></div></header><main id="rt-main"><h1>Movie details</h1><aside id="rt-rail" class="adColumn"><div class="adColumn__content"><ad-unit id="rail-unit"></ad-unit></div></aside></main>
 <script>for(const id of ['top-unit','rail-unit']) {const unit=document.getElementById(id);unit.append(document.createElement('div'));unit.attachShadow({mode:'open'}).innerHTML='<style></style><div><slot></slot><a class="hide">Advertise With Us</a><slot></slot></div>';}</script>`;
 const server=await startServer({certDir:path.join(work,"cert"),handle(req,res,url){
-  res.writeHead(200,{"content-type":"text/html"});res.end(url.hostname === "www.rottentomatoes.com" ? rtHTML : html);
+  res.writeHead(200,{"content-type":"text/html"});res.end(url.hostname === "www.rottentomatoes.com" ? rtHTML : url.pathname === "/phone-fixture" ? html.replaceAll('class="heading c4"','class="heading c1"') : html);
 }});
 const browser=launch({bin:DEFAULT_CHROME,profile,args:[`--host-resolver-rules=MAP * 127.0.0.1:${server.port}`,`--ignore-certificate-errors-spki-list=${server.spki}`,"--no-proxy-server","--disable-quic"],timeout:45000});
 try {
@@ -71,15 +81,29 @@ try {
   browser.on("Runtime.executionContextCreated",(p,s)=>{if(s===page&&(p.context.name.includes("Egress Guard")||p.context.origin.startsWith("chrome-extension://")))context=p.context.id;});
   browser.on("Runtime.executionContextDestroyed",(p,s)=>{if(s===page&&p.executionContextId===context)context=null;});
   await browser.cdp("Runtime.enable",{},page);await browser.cdp("Page.enable",{},page);
-  const state=()=>browser.evaluate(page,`(()=>{const e=document.getElementById("entry")?.shadowRoot;if(!e)return null;const f=e.getElementById("feed").shadowRoot;
+  const state=()=>browser.evaluate(page,`(()=>{const e=document.getElementById("entry")?.shadowRoot;if(!e)return null;const f=e.getElementById("feed").shadowRoot,n=e.getElementById('nav-feed').shadowRoot;
     const show=n=>!!n&&getComputedStyle(n).display!=="none";
     const tile=id=>{const t=e.getElementById(id);return show(t)&&show(t.shadowRoot.querySelector(".me-stripe-tile-content"));};
-    return {banner:show(e.getElementById("banner")),articleBanner:show(document.getElementById('article-banner')),display:show(f.getElementById("displayAdCard")),native:show(f.getElementById("nativead-river-1")),nativePaid:show(f.getElementById('nativead-paid')),protected:show(f.getElementById("nativead-river-protected")),closed:show(f.getElementById("nativead-river-closed")),paid:tile("paid"),organic:tile("organic"),nav:tile("nav-tile"),slot:show(e.getElementById("native").shadowRoot.getElementById("native-slot")),river:show(e.getElementById('river')),riverOuter:show(e.getElementById('river-reserve')),riverInner:show(e.getElementById('river-outer')),'river-protected':show(e.getElementById('river-protected')),main:show(document.getElementById("main"))};})()`);
+    return {banner:show(e.getElementById("banner")),articleBanner:show(document.getElementById('article-banner')),display:show(f.getElementById("displayAdCard")),native:show(f.getElementById("nativead-river-1")),nativePaid:show(f.getElementById('nativead-paid')),publisher:show(f.getElementById('nativead-publisher')),navQualified:show(n.getElementById('nativead-nav-paid')),navPublisher:show(n.getElementById('nativead-nav-publisher')),feedNavigation:show(e.getElementById('native-navigation')),feedAction:show(e.getElementById('feed-action')),protected:show(f.getElementById("nativead-river-protected")),closed:show(f.getElementById("nativead-river-closed")),paid:tile("paid"),organic:tile("organic"),nav:tile("nav-tile"),slot:show(e.getElementById("native").shadowRoot.getElementById("native-slot")),river:show(e.getElementById('river')),riverOuter:show(e.getElementById('river-reserve')),riverInner:show(e.getElementById('river-outer')),'river-protected':show(e.getElementById('river-protected')),main:show(document.getElementById("main"))};})()`);
   async function until(pred,label,read=state){let last;const end=Date.now()+45000;while(Date.now()<end){last=await read().catch(()=>null);if(last&&pred(last)){console.log("PASS",label);return last;}await sleep(250);}const status=context!=null?await browser.cdp("Runtime.evaluate",{contextId:context,expression:"globalThis.__EGCosmetic?.status()",returnByValue:true},page).catch(()=>null):null;throw Error(label+": "+JSON.stringify(last)+"; cosmetic policy "+JSON.stringify(status?.result?.value||"unavailable"));}
   await browser.cdp("Page.navigate",{url:"https://www.msn.com/shadow-fixture"},page);
-  const found=await until(s=>["banner","articleBanner","display","native","nativePaid","paid","slot","river","riverOuter"].every(k=>s[k]===false),"reviewed MSN shadow and article ad slots hidden despite discovery saturation");
-  for(const k of ["protected","closed","organic","nav","main","river-protected"])assert.equal(found[k],true,k);
+  const found=await until(s=>["banner","articleBanner","display","native","nativePaid","navQualified","paid","slot","river","riverOuter"].every(k=>s[k]===false),"reviewed MSN shadow and article ad slots hidden despite discovery saturation");
+  for(const k of ["publisher","navPublisher","feedNavigation","feedAction","protected","closed","organic","nav","main","river-protected"])assert.equal(found[k],true,k);
   console.log("PASS protected, closed shadow, editorial, navigation and main content remain");
+  const feedPoint=await browser.evaluate(page,`(()=>{const n=document.getElementById('entry').shadowRoot.getElementById('feed-action');n.scrollIntoView({block:'center'});const r=n.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+  await browser.cdp('Input.dispatchMouseEvent',{type:'mousePressed',...feedPoint,button:'left',clickCount:1},page);
+  await browser.cdp('Input.dispatchMouseEvent',{type:'mouseReleased',...feedPoint,button:'left',clickCount:1},page);
+  assert.equal(await browser.evaluate(page,'window.__feedActionWorked'),true);console.log('PASS measured feed navigation action remains functional');
+  const navRoot=`document.getElementById('entry').shadowRoot.getElementById('nav-feed').shadowRoot`;
+  await browser.evaluate(page,`(()=>{const root=${navRoot},form=document.createElement('form');form.id='repurposed-form';root.append(form);form.append(root.getElementById('nativead-nav-paid'));})()`);
+  await until(s=>s.navQualified,"native paid child restores after reparenting into a form");
+  await browser.evaluate(page,`(()=>{const root=${navRoot};root.append(root.getElementById('nativead-nav-paid'));root.getElementById('repurposed-form').remove();})()`);
+  await until(s=>!s.navQualified,"native paid child requalifies in the measured feed");
+  const nativePaidRoot = `document.getElementById('entry').shadowRoot.getElementById('feed').shadowRoot.getElementById('nativead-paid').shadowRoot`;
+  await browser.evaluate(page,`(()=>{const input=document.createElement('input');input.id='native-late-control';${nativePaidRoot}.append(input)})()`);
+  await until(s=>s.nativePaid,"a late core input restores the dense native slot");
+  await browser.evaluate(page,`${nativePaidRoot}.querySelector('#native-late-control').remove()`);
+  await until(s=>!s.nativePaid,"qualified dense native slot re-hides after the control is removed");
   const lastRiverCard = `document.getElementById('entry').shadowRoot.getElementById('river').shadowRoot.querySelector('views-native-ad').shadowRoot.querySelectorAll('responsive-views-ad-card')[2].shadowRoot.querySelector('cs-responsive-card').shadowRoot`;
   await browser.evaluate(page,`(()=>{const button=document.createElement('button');button.id='late-control';button.textContent='Sign in';${lastRiverCard}.append(button)})()`);
   await until(s=>s.river,"late core control in the third dense paid card restores the row");
@@ -115,6 +139,13 @@ try {
   await until(s=>s.header_and_leaderboard===false&&s['rt-rail']===false&&s['rt-nav']&&s['rt-main'],"RT measured empty leaderboard and rail collapse; navigation and movie details stay",rtState);
   await browser.evaluate(page,`document.getElementById('top-unit').shadowRoot.querySelector('a').setAttribute('href','/privacy')`);
   await until(s=>s.header_and_leaderboard&&s['rt-rail']===false,"RT reservation restores when disclosure becomes a privacy link",rtState);
+  await browser.cdp("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:false},page);
+  await browser.cdp("Page.navigate",{url:"https://www.msn.com/phone-fixture"},page);
+  await until(s=>!s.river&&!s.riverOuter&&!s.nativePaid&&!s.navQualified&&s.publisher&&s.navPublisher&&s.feedAction&&s.main&&s.nav,"phone c1 river and qualified native slots hide; publisher and primary controls remain");
+  if(context!=null) {
+    await browser.cdp("Runtime.evaluate",{contextId:context,expression:"globalThis.__EGCosmetic?.setGeneric(false)",returnByValue:true},page);
+    await until(s=>s.river&&s.nativePaid&&s.main,"phone site Pause restores both paid surfaces");
+  }
 }finally {
   await browser.close(); await removeProfile(profile); await server.close();fs.rmSync(work,{recursive:true,force:true});
 }

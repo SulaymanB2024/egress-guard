@@ -84,6 +84,7 @@
   // arbitrary imported rules inside every component on every site.
   const MSN_PAID_TILE = ".me-stripe-tile-content:has(.me-stripe-title-subtitle:has-text(/^ad$/i))";
   const MSN_PAID_RIVER = "h2.heading.c4:has-text(/^Sponsored Content\\s{0,4}$/):has(+ views-native-ad.fetched):upward(1)";
+  const MSN_PHONE_PAID_RIVER = MSN_PAID_RIVER.replace("h2.heading.c4", "h2.heading.c1");
   const REVIEWED_SHADOW = Object.freeze([
     ["cs-responsive-feed-layout", "#displayAdCard", false, "native-card"],
     ["cs-responsive-feed-layout", 'cs-responsive-card[id^="nativead"]', false, "native-card"],
@@ -94,8 +95,9 @@
     ["views-native-ad", ".native-ad-container", false],
     ["me-stripe-tile", MSN_PAID_TILE, true],
     ["above-river-block", MSN_PAID_RIVER, true, "river"],
+    ["above-river-block", MSN_PHONE_PAID_RIVER, true, "river"],
   ]);
-  const reviewedSiteRules = () => [...REVIEWED_SITE_SLOTS.map(([host, selector]) => `${host}##${selector}`), `msn.com#?#${MSN_PAID_TILE}`, `msn.com#?#${MSN_PAID_RIVER}`].join("\n");
+  const reviewedSiteRules = () => [...REVIEWED_SITE_SLOTS.map(([host, selector]) => `${host}##${selector}`), `msn.com#?#${MSN_PAID_TILE}`, `msn.com#?#${MSN_PAID_RIVER}`, `msn.com#?#${MSN_PHONE_PAID_RIVER}`].join("\n");
   const reviewedSlot = (host, selector) => REVIEWED_SITE_SLOTS.some(([scope, s]) => s === selector && matchesScope(host, scope));
   const isShadowSite = host => matchesScope(host, "msn.com") || matchesScope(host, "rottentomatoes.com");
   function shadowRule(host, shadowHostTag, selector) {
