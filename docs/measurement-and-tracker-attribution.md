@@ -63,6 +63,24 @@ means the review list omits matched destinations. The difference between
 `events_recorded` and `events_analyzed` counts the decisions excluded by the
 host filter. The unclassified sample remains limited to 12 names.
 
+### Checking a period before interpreting the result
+
+Read `state` first. A collecting result has no completed window yet. An
+unavailable result has null totals and a reason. The reasons distinguish an
+unreadable or inconsistent recording, unavailable attribution and a sample
+with only hidden or overflow decisions. Each is different from measuring zero
+matches in an eligible sample. Previously loaded stale source data stays
+identified as stale. No host sample is returned for a missing catalog.
+
+Compare `coverage.recorded_seconds` with `coverage.requested_seconds`.
+Recorded seconds measure the union of complete retained intervals. Overlapping
+time counts once. `missing_seconds` includes gaps and uncovered edges.
+`overlap_seconds` counts duplicate time and `window_status` says whether the
+requested interval is full or partial. This status is about time only. A full
+time interval can still have excluded hosts, overflow or a limited review list.
+An hour retained from a week supplies one hour of evidence, even if every
+recorded decision was classified.
+
 ## Attributing a destination
 
 Matching runs offline against one identified public Disconnect revision,

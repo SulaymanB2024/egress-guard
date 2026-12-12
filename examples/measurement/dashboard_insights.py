@@ -96,21 +96,26 @@ def _recorded(db, now, hours):
     db.execute("BEGIN")
     where = "w.started_at >= ? AND w.ended_at <= ?"
     params = now - hours * 3600, now
+    # Older ledgers lack the declared detail count. Reconcile it wherever the writer supplies it.
+    declared = any(row[1] == "detail_rows" for row in db.execute("PRAGMA table_info(domain_windows)"))
+    detail = "detail_rows" if declared else "NULL"
     windows = db.execute(
-        "SELECT started_at,ended_at,recorded,overflow,id FROM domain_windows w WHERE " + where +
+        f"SELECT started_at,ended_at,recorded,overflow,id,{detail} FROM domain_windows w WHERE " + where +
         " ORDER BY started_at,w.id LIMIT ?", (*params, WINDOW_LIMIT + 1)).fetchall()
     if not windows:
         return [], {}
     if len(windows) > WINDOW_LIMIT or any(
         not (moment(start) and moment(end) and start < end
-             and type(recorded) is int and recorded >= 0 and type(overflow) is int and overflow >= 0)
-        for start, end, recorded, overflow, _ in windows
+             and type(recorded) is int and recorded >= 0 and type(overflow) is int and overflow >= 0
+             and (not declared or (type(size) is int and 0 <= size <= MAX_KEYS_PER_WINDOW)))
+        for start, end, recorded, overflow, _, size in windows
     ):
         raise ValueError("Invalid recording windows")
 
     # The recording limit bounds the scan before any grouping. Corrupt or
     # incomplete windows must not be reported as a successful, smaller sample.
-    remaining = {key: [recorded, MAX_KEYS_PER_WINDOW] for _, _, recorded, _, key in windows}
+    remaining = {key: [recorded, size if declared else MAX_KEYS_PER_WINDOW]
+                 for _, _, recorded, _, key, size in windows}
     buckets = {}
     rows = db.execute(
         "SELECT c.window_id,c.host,c.event,c.decision,c.count "
@@ -130,9 +135,34 @@ def _recorded(db, now, hours):
             counts[1] += count
         if event == "tls_handshake":
             counts[2] += count
-    if any(balance or slots < 0 for balance, slots in remaining.values()):
+    if any(balance or slots < 0 or (declared and slots) for balance, slots in remaining.values()):
         raise ValueError("Decision counts disagree with the recording windows")
     return windows, buckets
+
+
+def _window_coverage(windows, hours):
+    """Measure the union of retained intervals, including neither gaps nor duplicate time."""
+    end = windows[0][0]
+    gaps = 0
+    lengths, overlaps = [], []
+    for start, stop, *_ in windows:
+        if start > end + 5:
+            gaps += 1
+        lengths.append(max(0, stop - max(start, end)))
+        overlaps.append(max(0, min(stop, end) - start))
+        end = max(end, stop)
+    requested = hours * 3600
+    recorded = min(requested, round(math.fsum(lengths), 3))
+    return {"requested_seconds": requested, "recorded_seconds": recorded,
+            "missing_seconds": round(requested - recorded, 3),
+            "overlap_seconds": round(math.fsum(overlaps), 3), "gaps": gaps,
+            "window_status": "full" if recorded == requested else "partial"}
+
+
+def _unavailable(report, reason):
+    """Do not turn an unmeasurable period into a successful zero-match report."""
+    report.update(available=False, state="unavailable", reason=reason, totals=dict.fromkeys(report["totals"]))
+    return report
 
 
 class HealthCache:
@@ -219,8 +249,7 @@ class Insights:
                     return report
                 windows, rows = _recorded(db, now, hours)
         except (sqlite3.Error, ValueError, TypeError, OverflowError):
-            report.update(state="unavailable")
-            return report
+            return _unavailable(report, "recording_unavailable")
         if not windows:
             return report
 
@@ -228,12 +257,10 @@ class Insights:
         coverage.update(events_recorded=sum(row[2] for row in windows),
                         overflow_events=sum(row[3] for row in windows),
                         domains_recorded=len(rows), hidden_events=0, windows=len(windows))
-        end = windows[0][1]
-        for start, stop, _, _, _ in windows[1:]:
-            if start > end + 5:
-                coverage["gaps"] += 1
-            end = max(end, stop)
-        report["window"].update({"from": windows[0][0], "to": end})
+        coverage.update(_window_coverage(windows, hours))
+        report["window"].update({"from": windows[0][0], "to": max(row[1] for row in windows)})
+        if not source or source.get("state") not in (None, "fresh", "stale"):
+            return _unavailable(report, "attribution_unavailable")
         report.update(available=True, state="available")
         owners = {}
         totals = report["totals"]
@@ -282,6 +309,8 @@ class Insights:
             if len(domains) > DOMAIN_LIMIT:
                 domains.pop()
 
+        if not coverage["events_analyzed"] and (coverage["events_recorded"] or coverage["overflow_events"]):
+            return _unavailable(report, "no_eligible_decisions")
         report["owners"] = visible = _visible_owners(owners)
         coverage.update(owners_total=len(owners), owners_shown=len(visible),
                         tracker_domains_total=sum(row["domains_count"] for row in owners.values()),

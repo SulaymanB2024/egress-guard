@@ -142,7 +142,7 @@ class TrackerSummaryTest(unittest.TestCase):
         self.assertEqual(review["state"], "unavailable")
         self.assertFalse(review["available"])
         self.assertEqual(review["owners"], [])
-        self.assertEqual(review["totals"]["matched"], 0)
+        self.assertIsNone(review["totals"]["matched"])
 
     def test_bad_rows_and_oversized_snapshots_do_not_produce_partial_success(self):
         self.add(-60, [("one.org.example", "tls_handshake", "blocked", 2),
@@ -209,3 +209,73 @@ class TrackerSummaryTest(unittest.TestCase):
                 resume.set()
             self.assertIs(first.result(), second.result())
             self.assertEqual(calls.call_count, 1)
+
+    def test_missing_catalog_never_claims_zero_and_stale_catalog_stays_identified(self):
+        self.add(0, [("tracker.org.example", "tls_handshake", "passed", 7)])
+        with patch.object(self.view.attribution, "source", return_value={"state": "missing"}), \
+                patch.object(self.view.attribution, "lookup", side_effect=AssertionError("missing catalog")):
+            review = self.view.intelligence()
+        self.assertFalse(review["available"])
+        self.assertEqual(review["reason"], "attribution_unavailable")
+        self.assertTrue(all(value is None for value in review["totals"].values()))
+        self.assertEqual(review["coverage"]["events_recorded"], 7)
+        self.assertNotIn("tracker.org.example", json.dumps(review))
+        self.now += 16
+        with patch.object(self.view.attribution, "source", return_value={"state": "stale"}):
+            fresh_read = self.view.intelligence()
+        self.assertTrue(fresh_read["available"])
+        self.assertEqual(fresh_read["totals"]["allowed"], 7)
+        self.assertEqual(fresh_read["sources"][0]["state"], "stale")
+
+    def test_unevaluable_samples_are_distinct_from_real_zero_matches(self):
+        for rows, overflow, measurable in [
+            ([], 0, True),
+            ([("unknown.org.example", "tls_handshake", "passed", 5)], 0, True),
+            ([("hidden.org.example", "tls_handshake", "passed", 3)], 0, False),
+            ([], 3, False),
+        ]:
+            with self.subTest(rows=rows, overflow=overflow):
+                with self.db:
+                    self.db.execute("DELETE FROM domain_counts")
+                    self.db.execute("DELETE FROM domain_windows")
+                self.add(0, rows, overflow=overflow)
+                review = self.new_view().intelligence()
+                self.assertEqual(review["available"], measurable)
+                self.assertEqual(review["totals"]["matched"], 0 if measurable else None)
+                if not measurable:
+                    self.assertEqual(review["reason"], "no_eligible_decisions")
+                    self.assertEqual(review["unattributed"], [])
+
+    def test_declared_detail_loss_is_visible_even_when_window_count_still_agrees(self):
+        self.add(0, [("tracker.org.example", "tls_handshake", "passed", 1),
+                     ("unknown.org.example", "tls_handshake", "passed", 12)])
+        with self.db:
+            self.db.execute("DELETE FROM domain_counts WHERE host='tracker.org.example'")
+            self.db.execute("UPDATE domain_counts SET count=13")
+        result = self.view.intelligence()
+        self.assertEqual(result["reason"], "recording_unavailable")
+        self.assertIsNone(result["totals"]["matched"])
+        self.assertEqual(result["owners"], [])
+
+    def test_recorded_time_counts_disjoint_intervals_once_and_leaves_out_gaps(self):
+        for end, duration in [(-120, 180), (-90, 150), (0, 60)]:
+            self.add(end, [], duration=duration)
+        short = self.view.intelligence(1)["coverage"]
+        self.assertEqual(short["requested_seconds"], 3600)
+        self.assertEqual(short["recorded_seconds"], 270)
+        self.assertEqual(short["overlap_seconds"], 120)
+        self.assertEqual(short["missing_seconds"], 3330)
+        self.assertEqual(short["gaps"], 1)
+        self.assertEqual(short["window_status"], "partial")
+
+    def test_same_retained_data_has_different_hour_and_week_coverage(self):
+        for end in range(-3540, 1, 60):
+            self.add(end, [("tracker.org.example", "http_request", "passed", 1)])
+        hour = self.view.intelligence(1)
+        week = self.view.intelligence(168)
+        self.assertEqual(hour["totals"], week["totals"])
+        self.assertEqual(hour["coverage"]["recorded_seconds"], 3600)
+        self.assertEqual(hour["coverage"]["window_status"], "full")
+        self.assertEqual(week["coverage"]["recorded_seconds"], 3600)
+        self.assertEqual(week["coverage"]["window_status"], "partial")
+        self.assertEqual(week["coverage"]["missing_seconds"], 167 * 3600)
