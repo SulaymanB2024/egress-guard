@@ -19,6 +19,7 @@ ROW_LIMIT = 420
 DOMAIN_LIMIT = 20
 OVERVIEW_LIMIT = 5
 QUERY_SECONDS = .6
+REVIEW_WALL_SECONDS = 2.4
 
 
 def nonnegative(value):
@@ -89,6 +90,17 @@ def _visible_owners(owners):
         for domain, row in heapq.nsmallest(room, extras, key=lambda pair: _destination_rank(pair[0])):
             row["domains"].append(domain)
     return visible
+
+
+def _review_deadline(wall=time.monotonic, cpu=getattr(time, "thread_time", time.process_time)):
+    """Keep the query work bound while allowing brief scheduling delays on a busy Mac."""
+    wall_stop = wall() + REVIEW_WALL_SECONDS
+    work_stop = cpu() + QUERY_SECONDS
+
+    def expired():
+        return int(wall() >= wall_stop or cpu() >= work_stop)
+
+    return expired
 
 
 def _recorded(db, now, hours):
@@ -215,12 +227,13 @@ class Insights:
             self.cache[key] = now, result
             return result
 
-    def _database(self):
+    def _database(self, *, review=False):
         db = sqlite3.connect((self.state / "ledger.sqlite3").resolve().as_uri() + "?mode=ro",
                              uri=True, timeout=.2)
         deadline = time.monotonic() + QUERY_SECONDS
         db.execute("PRAGMA query_only=ON")
-        db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 2500)
+        expired = _review_deadline() if review else lambda: int(time.monotonic() >= deadline)
+        db.set_progress_handler(expired, 2500)
         return db
 
     def intelligence(self, hours=24):
@@ -244,7 +257,7 @@ class Insights:
             "origin_app": "unknown", "origin_site": "unknown",
         }
         try:
-            with closing(self._database()) as db:
+            with closing(self._database(review=True)) as db:
                 if not db.execute("SELECT 1 FROM sqlite_master WHERE name='domain_windows'").fetchone():
                     return report
                 windows, rows = _recorded(db, now, hours)

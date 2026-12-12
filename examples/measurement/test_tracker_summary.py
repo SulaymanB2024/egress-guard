@@ -175,8 +175,8 @@ class TrackerSummaryTest(unittest.TestCase):
                 self.add(0, [("next.org.example", "tls_handshake", "passed", 19)])
                 writer_ran.append(True)
 
-        def reader():
-            db = open_reader()
+        def reader(**options):
+            db = open_reader(**options)
             db.set_trace_callback(interleave)
             return db
 
@@ -279,3 +279,26 @@ class TrackerSummaryTest(unittest.TestCase):
         self.assertEqual(week["coverage"]["recorded_seconds"], 3600)
         self.assertEqual(week["coverage"]["window_status"], "partial")
         self.assertEqual(week["coverage"]["missing_seconds"], 167 * 3600)
+
+    def test_scheduling_delay_does_not_spend_query_work_allowance(self):
+        wall, cpu = [0.0], [0.0]
+        expired = insights._review_deadline(lambda: wall[0], lambda: cpu[0])
+        wall[0], cpu[0] = .8, .13
+        self.assertEqual(expired(), 0)
+        wall[0], cpu[0] = 1.1, insights.QUERY_SECONDS
+        self.assertEqual(expired(), 1)
+
+    def test_review_keeps_a_hard_wall_deadline_even_when_the_thread_is_idle(self):
+        wall = [0.0]
+        expired = insights._review_deadline(lambda: wall[0], lambda: 0.0)
+        wall[0] = insights.REVIEW_WALL_SECONDS
+        self.assertEqual(expired(), 1)
+
+    def test_expired_review_is_unavailable_without_publishing_a_partial_count(self):
+        self.add(0, [(f"d{i}.org.example", "http_request", "passed", 1) for i in range(500)])
+        with patch.object(insights, "_review_deadline", return_value=lambda: 1) as deadline:
+            result = self.view.intelligence()
+        deadline.assert_called_once_with()
+        self.assertEqual(result["reason"], "recording_unavailable")
+        self.assertIsNone(result["totals"]["allowed"])
+        self.assertEqual(result["owners"], [])

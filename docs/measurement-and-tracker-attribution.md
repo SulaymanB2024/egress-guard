@@ -50,6 +50,12 @@ An inconsistent or oversized recording returns an unavailable result. Missing
 history is a separate collecting state. The reader releases the database before
 calling the host filter and offline attribution provider.
 
+SQLite progress checks stop a review read after 0.6 seconds of thread CPU
+time or 2.4 seconds of elapsed time, whichever comes first. Where thread CPU
+time is unavailable the reader uses process CPU time. This lets a busy device
+briefly deschedule the reader without consuming its entire query budget.
+The separate performance reader keeps its 0.6-second elapsed-time limit.
+
 Every eligible recorded destination contributes to the totals. The review list
 is a bounded subset. It keeps the 20 busiest groups and the five destinations
 with the highest passed counts, then prioritizes other passed decisions.
