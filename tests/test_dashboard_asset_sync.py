@@ -1,0 +1,65 @@
+"""Install static UI changes without disturbing the running Mac service."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SYNC = ROOT / 'scripts/sync-mac-control-center.py'
+SOURCE = ROOT / 'macos/control-center/dashboard'
+
+
+class AssetSyncTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.base = Path(folder.name)
+        self.runtime = self.base / 'runtime'
+        self.runtime.mkdir()
+        self.dashboard = self.runtime / 'dashboard'
+        self.sentinels = ['guard.py', 'dashboard_insights.py', 'dashboard_server.py', 'learn_store.py']
+        for name in self.sentinels:
+            (self.runtime / name).write_text('local-only')
+
+    def sync(self, *options):
+        return subprocess.run([sys.executable, '-B', str(SYNC), str(self.runtime), '--dashboard-only', *options],
+                              capture_output=True, text=True, timeout=10)
+
+    def test_install_and_readback_are_scoped_and_idempotent(self):
+        self.assertEqual(self.sync().returncode, 1)
+        self.assertFalse(self.dashboard.exists())
+        result = self.sync('--install')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('reload the dashboard', result.stdout)
+        self.assertEqual(self.sync().returncode, 0)
+        before = {}
+        expected = {'index.html', 'app.js', 'app.css', 'monitor.js', 'workspace.css',
+                    'fingerprint-lab.js', 'PRODUCT.md', 'DESIGN_REFERENCES.md'}
+        self.assertEqual(set(p.name for p in self.dashboard.iterdir()), expected)
+        for path in self.dashboard.iterdir():
+            self.assertEqual(path.read_bytes(), (SOURCE / path.name).read_bytes())
+            before[path] = path.stat().st_ino
+        self.assertEqual(self.sync('--install').returncode, 0)
+        self.assertEqual({path: path.stat().st_ino for path in before}, before)
+        self.assertEqual(set(p.name for p in self.runtime.iterdir()), set(self.sentinels) | {'dashboard'})
+        for name in self.sentinels:
+            self.assertEqual((self.runtime / name).read_text(), 'local-only')
+
+    def test_does_not_follow_a_redirected_parent(self):
+        outside = self.base / 'outside'
+        outside.mkdir()
+        self.dashboard.symlink_to(outside, target_is_directory=True)
+        self.assertEqual(self.sync('--install').returncode, 2)
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_late_nonregular_target_stops_before_any_write(self):
+        self.dashboard.mkdir()
+        marker = self.dashboard / 'index.html'
+        marker.write_text('unchanged')
+        link = self.dashboard / 'DESIGN_REFERENCES.md'
+        link.symlink_to(self.base / 'outside')
+        self.assertEqual(self.sync('--install').returncode, 2)
+        self.assertEqual(marker.read_text(), 'unchanged')
+        self.assertFalse((self.base / 'outside').exists())
+        self.assertEqual(set(self.dashboard.iterdir()), {marker, link})

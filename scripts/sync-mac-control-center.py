@@ -19,6 +19,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runtime", type=Path, help="Existing Mac runtime directory containing guard.py")
     parser.add_argument("--install", action="store_true", help="Copy reviewed source; default only checks for drift")
+    parser.add_argument("--dashboard-only", action="store_true",
+                        help="Sync only the static dashboard and its documentation. Leave runtime code untouched.")
     args = parser.parse_args()
     runtime = args.runtime.expanduser().resolve()
     if not (runtime / "guard.py").is_file() or not (runtime / "dashboard_insights.py").is_file():
@@ -34,12 +36,17 @@ def main():
                 (ROOT / "src/egress_guard/bounded_json.py", runtime / "bounded_json.py"),
                 (ROOT / "src/egress_guard/connection_observations.py", runtime / "connection_observations.py"),
                 (ROOT / "learn/store.py", runtime / "learn_store.py")]
+    dashboard = runtime / "dashboard"
+    if dashboard.is_symlink() or (dashboard.exists() and not dashboard.is_dir()):
+        parser.error("Choose a regular dashboard directory inside the runtime")
+    if args.dashboard_only:
+        mapping = [(source, target) for source, target in mapping if target.parent == dashboard]
     # Preflight every source before any write. Secrets and installation state have no mapping.
     for source, target in mapping:
         if not source.is_file() or source.is_symlink():
             parser.error(f"Missing regular source: {source.relative_to(ROOT)}")
-        if target.is_symlink():
-            parser.error(f"Refusing symlink destination: {target.name}")
+        if target.is_symlink() or (target.exists() and not target.is_file()):
+            parser.error(f"Refusing nonregular destination: {target.name}")
         if source.suffix == ".py":
             ast.parse(source.read_text(), filename=str(source))
     changed = [(source, target) for source, target in mapping
@@ -56,7 +63,10 @@ def main():
             finally:
                 if os.path.exists(temporary):
                     os.unlink(temporary)
-    print(f"{len(changed)} changed source files; " + ("installed (service restart separate)" if args.install else "check only"))
+    message = "check only"
+    if args.install:
+        message = "installed (reload the dashboard)" if args.dashboard_only else "installed (service restart separate)"
+    print(f"{len(changed)} changed source files; {message}")
     return 0 if args.install or not changed else 1
 
 if __name__ == "__main__":
