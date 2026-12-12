@@ -154,3 +154,76 @@ test("a native strip that wakes the worker is available for site-local repair", 
   assert.deepEqual(T.breakage(state.tiers, {site}).map((change) => change.key), [key]);
   assert.equal(T.tierOn(T.get(state.tiers, key), site), "T0");
 });
+
+function collectorFixture({getStores, getCookies, execute} = {}) {
+  const context = {URL, EGParams: require("../../browser/core/params.js")};
+  vm.runInNewContext(fs.readFileSync(require.resolve("../../browser/worker/collector-learning.js"), "utf8"), context);
+  const state = {decorations: D.createState(), collectors: C.createState(), tiers: T.createState()};
+  const events = {reads: 0, saves: 0, probes: 0};
+  let enabled = true, before;
+  const worker = context.EGWorkerCollectorLearning.create({
+    chrome: {
+      webRequest: {onBeforeRequest: {addListener(fn) { before ||= fn; }}},
+      cookies: {getAllCookieStores: getStores || (async () => [{id: "fixture", tabIds: [7]}]),
+        getAll: async () => { events.reads++; return getCookies ? getCookies() : [{name: "ref_uid", value: ID}]; }},
+      scripting: {executeScript: async () => { events.probes++; return execute ? execute() : [{documentId: "doc", result: [0]}]; }},
+    },
+    api: C, learner: L, tiers: T, hosts: H, decorations: D, getState: () => state, getLearner: () => L.createState(),
+    isEnabled: () => enabled, topOf: () => "news.example", save() { events.saves++; }, propose() {},
+  });
+  const reset = () => { enabled = false; worker.discardPending?.(); enabled = true; };
+  const navigate = () => worker.navigation(detail("news.example", {tabId: 7}), receiver("/r?ref_uid=" + ID), "collector.example", EPOCH);
+  return {worker, state, events, before, reset, navigate};
+}
+
+test("learning choices invalidate pending store lookup before any new cookie read", async () => {
+  const stores = Promise.withResolvers();
+  const f = collectorFixture({getStores: () => stores.promise});
+  const old = f.navigate();
+  f.reset();
+  stores.resolve([{id: "fixture", tabIds: [7]}]);
+  await old;
+  assert.equal(f.events.reads, 0);
+  await f.navigate();
+  assert.equal(f.events.reads, 1);
+  assert.equal(f.events.saves, 1);
+});
+
+test("a cookie lookup begun before opting out cannot teach the next learning period", async () => {
+  const cookies = Promise.withResolvers(), entered = Promise.withResolvers();
+  const f = collectorFixture({getCookies: () => { entered.resolve(); return cookies.promise; }});
+  const old = f.navigate();
+  await entered.promise;
+  f.reset();
+  cookies.resolve([{name: "ref_uid", value: ID}]);
+  await old;
+  assert.deepEqual(Object.keys(f.state.decorations.names), []);
+  assert.equal(f.events.saves, 0);
+  await f.navigate();
+  assert.deepEqual(Object.keys(f.state.decorations.names), ["ref_uid"]);
+});
+
+test("late document matches and buffered request bodies expire on a learning change", async () => {
+  const probe = Promise.withResolvers();
+  const f = collectorFixture({execute: () => probe.promise});
+  const url = receiver("/collect?visitor_id=" + ID);
+  const send = (d, target) => f.worker.observe(d, target, "news.example", "collector.example", Date.now());
+  const request = detail("news.example", {tabId: 7, requestId: "one", url: url.href});
+  send(request, url);
+  assert.equal(f.events.probes, 1);
+  const bodyUrl = receiver("/collect");
+  const body = {...request, requestId: "two", type: "ping", method: "POST", url: bodyUrl.href,
+    requestBody: {formData: {visitor_id: [ID]}}};
+  f.before(body);
+  f.reset();
+  probe.resolve([{documentId: "doc", result: [0]}]);
+  send(body, bodyUrl);
+  await new Promise(setImmediate);
+  assert.equal(f.events.saves, 0);
+  assert.equal(f.events.probes, 1);
+  f.before(body);
+  send(body, bodyUrl);
+  await new Promise(setImmediate);
+  assert.equal(f.events.probes, 2);
+  assert.equal(f.events.saves, 1);
+});
