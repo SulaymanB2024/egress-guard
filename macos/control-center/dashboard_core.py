@@ -38,6 +38,10 @@ CONTROL_FILE = "filter-controls.json"
 EXCEPTION_FILE = "tracker-exceptions.json"
 MANUAL_FILE = "block.txt"
 DOMAIN_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+# Lowercase DNS records with a letter-led final label cannot be IP literals.
+# Keep policy inputs and all other spellings on the normal IDNA validation path.
+_ACTIVITY_DOMAIN = re.compile(rf"(?:{DOMAIN_LABEL.pattern}\.)+(?=[a-z]){DOMAIN_LABEL.pattern}")
+_OPAQUE_LABEL = re.compile(r"[a-z0-9]{24,}")
 LOCAL_SUFFIXES = (".local", ".localhost", ".internal", ".lan", ".home.arpa", ".invalid", ".test")
 CANARY_DOMAINS = {"canarytokens.org", "canarytokens.com", "canarytokens.net"}
 FILTER_REASONS = {
@@ -151,15 +155,20 @@ def intersects(host, protected):
 
 
 def activity_host(value):
-    try:
-        host = dns_host(value)
-    except ValueError:
-        return None
+    if isinstance(value, str) and len(value) <= 253 and _ACTIVITY_DOMAIN.fullmatch(value):
+        if value.endswith(LOCAL_SUFFIXES):
+            return None
+        host = value
+    else:
+        try:
+            host = dns_host(value)
+        except ValueError:
+            return None
     # Thinkst's DNS canary label is itself a secret. Other long opaque
     # subdomains can also contain credentials, even when syntactically valid.
     if intersects(host, CANARY_DOMAINS) and host not in CANARY_DOMAINS:
         return None
-    if any(re.fullmatch(r"[a-z0-9]{24,}", label) for label in host.split(".")[:-1]):
+    if any(_OPAQUE_LABEL.fullmatch(label) for label in host.split(".")[:-1]):
         return None
     return host
 

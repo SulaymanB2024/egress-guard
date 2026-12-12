@@ -63,3 +63,32 @@ class AssetSyncTest(unittest.TestCase):
         self.assertEqual(marker.read_text(), 'unchanged')
         self.assertFalse((self.base / 'outside').exists())
         self.assertEqual(set(self.dashboard.iterdir()), {marker, link})
+
+    def sync_core(self, *options):
+        return subprocess.run([sys.executable, '-B', str(SYNC), str(self.runtime), '--core-only', *options],
+                              capture_output=True, text=True, timeout=10)
+
+    def test_core_only_update_preserves_local_modules_and_assets(self):
+        self.assertEqual(self.sync_core().returncode, 1)
+        self.assertFalse((self.runtime / 'dashboard_core.py').exists())
+        result = self.sync_core('--install')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('service restart separate', result.stdout)
+        self.assertEqual(self.sync_core().returncode, 0)
+        target = self.runtime / 'dashboard_core.py'
+        self.assertEqual(target.read_bytes(), (SOURCE.parent / 'dashboard_core.py').read_bytes())
+        self.assertEqual({p.name for p in self.runtime.iterdir()}, set(self.sentinels) | {target.name})
+        before = target.stat().st_ino
+        self.assertEqual(self.sync_core('--install').returncode, 0)
+        self.assertEqual(before, target.stat().st_ino)
+        for name in self.sentinels:
+            self.assertEqual((self.runtime / name).read_text(), 'local-only')
+
+    def test_core_only_refuses_ambiguous_scope_and_redirected_file(self):
+        self.assertEqual(self.sync_core('--install', '--dashboard-only').returncode, 2)
+        self.assertFalse(self.dashboard.exists())
+        target = self.runtime / 'dashboard_core.py'
+        self.assertFalse(target.exists())
+        target.symlink_to(self.runtime / 'guard.py')
+        self.assertEqual(self.sync_core('--install').returncode, 2)
+        self.assertEqual((self.runtime / 'guard.py').read_text(), 'local-only')

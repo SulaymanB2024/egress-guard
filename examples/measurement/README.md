@@ -11,7 +11,9 @@ of these examples.
   SQLite. A caller owns the collection schedule and private database.
 - `dashboard_insights.py` computes summaries from a caller-supplied health
   reader and a read-only database connection. The caller authenticates health
-  responses and gates access to hostname details.
+  responses, supplies the hostname privacy filter and gates access to details.
+  The review counts every eligible retained destination and separately bounds
+  the displayed groups and destinations. See the [coverage fields](../../docs/measurement-and-tracker-attribution.md#reading-a-busy-period).
 - `tracker_attribution.py` matches trusted, in-memory attribution records.
   Supply a public-suffix lookup that includes private boundaries, source
   attribution and any shared-hosting boundaries. The tests use reserved
@@ -25,6 +27,10 @@ History persistence, collection scheduling and authentication stay with the
 integrating application; this directory is not a running dashboard or daemon.
 History starts at rollout. A missing interval cannot be reconstructed from
 these summaries.
+
+The synthetic review tests include a rare passed decision below 2,001 busier
+destinations, a concurrent SQLite commit, per-window count mismatches, protected
+names and a review with more groups and destinations than fit on screen.
 
 Run the synthetic tests from the repository root with Python 3.12 or later
 on macOS or Linux:

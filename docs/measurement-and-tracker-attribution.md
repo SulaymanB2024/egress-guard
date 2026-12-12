@@ -37,6 +37,32 @@ response exposes aggregate timings and counters. Hostname detail is available
 through the Bearer-authenticated local dashboard. Domain summaries do not
 contain request paths, cookies, headers or bodies.
 
+## Reading a busy period
+
+The summary considers complete retained windows inside the requested hour, day
+or week. A busy period can exhaust the 100,000 detail rows well before a week.
+Check the actual first and last times, gaps, overflow and hidden counts before
+comparing periods. Overflow has no destination detail and cannot be attributed.
+
+The window headers and their decisions come from one read-only SQLite snapshot.
+The reader checks the captured counts for each window before grouping hosts.
+An inconsistent or oversized recording returns an unavailable result. Missing
+history is a separate collecting state. The reader releases the database before
+calling the host filter and offline attribution provider.
+
+Every eligible recorded destination contributes to the totals. The review list
+is a bounded subset. It keeps the 20 busiest groups and the five destinations
+with the highest passed counts, then prioritizes other passed decisions.
+Up to 64 groups can appear, with at most 20 destinations per group and 420
+combined rows. This shares the previous row budget across more groups.
+A group total includes its omitted destinations.
+
+Use `coverage.allowed_shown` and `coverage.blocked_shown` to reconcile the
+displayed rows with the corresponding matched totals. `coverage.truncated`
+means the review list omits matched destinations. The difference between
+`events_recorded` and `events_analyzed` counts the decisions excluded by the
+host filter. The unclassified sample remains limited to 12 names.
+
 ## Attributing a destination
 
 Matching runs offline against one identified public Disconnect revision,
