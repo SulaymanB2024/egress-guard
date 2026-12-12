@@ -33,7 +33,7 @@ test("only the separate native host receives normalized aggregate batches", asyn
   assert.equal((await learning.flushTelemetry()).sent, 1);
   assert.deepEqual(calls.map(c => c.host), ["org.egress_guard.learning", "org.egress_guard.learning"]);
   const row = calls[1].message.batch.observations[0];
-  assert.deepEqual(Object.keys(row.features.paths), [":reset:__id"]);
+  assert.deepEqual(Object.keys(row.features.paths), [T.encodeKey("/{other}/{other}")]);
   assert.equal(JSON.stringify(calls).includes("secret-value"), false);
 });
 test("a wrong capability response cannot receive browsing aggregates", async () => {

@@ -12,7 +12,7 @@
  *    "observations": [{"layer": "browser", "actor": <top site>, "host": <third party>, "count", "blocked", "features": {...}}],
  *    "feedback": [{"host", "signal", "site", "detail"}]}
  * Feature numbers add up in the store (keys ending _min / _max keep extremes), nested objects merge. Kept: request types,
- * normalized paths (up to MAX_PATHS per row, identifier segments removed), parameter names and counts. No full URLs. */
+ * structural path shapes (up to MAX_PATHS per row, no path text), parameter names and counts. No full URLs. */
 (function (root) {
   "use strict";
 
@@ -70,7 +70,13 @@
     return {text: new TextDecoder().decode(new Uint8Array(bytes)), truncated: false};
   }
 
-  const day = (now) => new Date(now).toISOString().slice(0, 10);
+  // Native ingest and the weekly popup both use local calendar days. A cookie
+  // decision can return after midnight or even after a newer observation.
+  function day(now) {
+    const d = new Date(now);
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
+  const rowKey = (date, site, party) => date + "\u0000" + site + "\u0000" + party;
 
   function create(now = Date.now()) { return {day: day(now), rows: new Map(), feedback: [], dropped: 0}; }
 
@@ -78,11 +84,12 @@
     if (typeof site !== "string" || !HOST.test(site) || typeof party !== "string" || !HOST.test(party)) return null;
     const ts = Math.floor(now / 1000);
     if (!Number.isFinite(ts) || ts < 0 || ts > MAX_FEATURE) return null;
-    const key = `${site}\u0000${party}`;
+    const date = day(now);
+    const key = rowKey(date, site, party);
     let r = agg.rows.get(key);
     if (!r) {
       if (agg.rows.size >= MAX_ROWS) { agg.dropped++; return null; }
-      r = {site, party, count: 0, blocked: 0, features: {first_ts_min: ts, last_ts_max: ts}};
+      r = {day: date, site, party, count: 0, blocked: 0, features: {first_ts_min: ts, last_ts_max: ts}};
       agg.rows.set(key, r);
     } else {
       // Cookie lookups can finish out of request order.
@@ -135,7 +142,32 @@
       return privateValue ? "_id" : part;
     }).join("/");
   }
-  const cleanPath = (path) => { const normalized = normalizePath(path); return normalized ? encodeKey(normalized.slice(0, 200)) : null; };
+  // Mirror learn/path_privacy.py at collection, before storage.session or
+  // native messaging. normalizePath above also serves the separate local
+  // collector's exact-route eligibility check and must not be used to export text.
+  const WORDS = new Set(("api assets auth beacon cart collect content data event events health image images " +
+    "index login logout page pages pixel public query register search session settings " +
+    "status telemetry track tracker user users verify").split(" "));
+  const TOKEN = /^\{(?:num|hex|uuid|word|other)\}$/;
+  const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+  function segmentType(raw) {
+    if (!raw || TOKEN.test(raw)) return raw;
+    let part = raw;
+    try { if (raw.includes("%")) part = decodeURIComponent(raw); } catch { return "{other}"; }
+    if (UUID.test(part)) return "{uuid}";
+    if (/^[0-9]+$/.test(part)) return "{num}";
+    if (WORDS.has(part.toLowerCase())) return "{word}";
+    if (/^[a-f0-9]{8,}$/i.test(part)) return "{hex}";
+    return "{other}";
+  }
+  function cleanPath(path) {
+    if (typeof path !== "string" || !path.startsWith("/") || path.length > 4096) return null;
+    const parts = path.split(/[?#]/, 1)[0].split("/", 34);
+    if (parts.length > 33) return null;
+    const encoded = encodeKey(parts.map(segmentType).join("/"));
+    // A truncated shape is ambiguous. Keep the observation, omit just this feature.
+    return encoded.endsWith("_zz") ? null : encoded;
+  }
 
   /**
    * A request that left the browser. {site, party, type, path, qnames (parameter names), ids (identifier-like values
@@ -205,11 +237,11 @@
   }
 
   /** A feedback event. Unknown signals are refused (the store would refuse them too). */
-  function feedback(agg, {host, signal, site = null, detail = null}) {
+  function feedback(agg, {host, signal, site = null}) {
     if (!SIGNALS.includes(signal) || typeof host !== "string" || !HOST.test(host)) return false;
     if (agg.feedback.length >= MAX_FEEDBACK) { agg.dropped++; return false; }
-    agg.feedback.push({host, signal, site: typeof site === "string" && HOST.test(site) ? site : null,
-      detail: typeof detail === "string" && detail ? detail.replace(/[^\x20-\x7e]/g, "?").slice(0, 200) : null});
+    // The native model uses signals only. Never queue a learned URL or free-form detail.
+    agg.feedback.push({host, signal, site: typeof site === "string" && HOST.test(site) ? site : null, detail: null});
     return true;
   }
 
@@ -226,7 +258,7 @@
     const obs = [], fb = [];
     for (const [key, r] of agg.rows) {
       if (obs.length >= BATCH_ROWS) break;
-      const text = JSON.stringify({layer: "browser", actor: r.site, host: r.party, count: r.count, blocked: r.blocked, features: r.features});
+      const text = JSON.stringify({day: r.day, layer: "browser", actor: r.site, host: r.party, count: r.count, blocked: r.blocked, features: r.features});
       if (size + text.length + 1 > maxBytes) break;
       obs.push(text); size += text.length + 1;
       agg.rows.delete(key);
@@ -250,7 +282,7 @@
   /** A new day starts a new aggregate; the caller sends what the old one holds first. */
   const stale = (agg, now = Date.now()) => agg.day !== day(now);
 
-  const api = Object.freeze({SCHEMA, MAX_BYTES, BATCH_ROWS, BATCH_FEEDBACK, HOST, KEY, SIGNALS, COMPANION, encodeKey, decodeKey, normalizePath, email, snapshot, create, request, blocked, decision, consent, feedback, drain, empty, stale, day});
+  const api = Object.freeze({SCHEMA, MAX_BYTES, BATCH_ROWS, BATCH_FEEDBACK, HOST, KEY, SIGNALS, COMPANION, encodeKey, decodeKey, normalizePath, email, snapshot, create, request, blocked, decision, consent, feedback, drain, empty, stale, day, rowKey});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.EGTelemetry = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
