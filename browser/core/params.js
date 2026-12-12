@@ -192,6 +192,42 @@
     return url.search.slice(1).split("&").some((part) => SENSITIVE_SET.has(decodeKey(part.split("=", 1)[0]).toLowerCase()));
   }
 
+  // A maintained key remains managed even where the policy exempts it or
+  // limits it to a different site. Heuristics and learned rules must never
+  // reinterpret a "keep" decision as "unknown". Defer all indexes until use.
+  let fixedNames;
+  function decorationPolicy() {
+    if (importedData == null || importedData.schema === 1 && importedData.generated === false &&
+        importedData.available === false && !importedData.disabled) return null;
+    const prepared = policy?.prepare(importedData);
+    return !prepared || prepared.disabled || importedData.disabled ? false : prepared;
+  }
+  function unknownName(name) {
+    const prepared = decorationPolicy();
+    if (prepared === false || prepared?.owns(name)) return false;
+    if (!fixedNames) fixedNames = new Set([...GLOBAL, ...KEPT, ...SCOPED.flatMap(s => s.params)].map(k => k.toLowerCase()));
+    const key = name.toLowerCase();
+    return !fixedNames.has(key) && !DECORATION_FUNCTIONAL.has(key) &&
+      !/(?:auth|session|password|csrf|xsrf|token|signature|credential|captcha|consent|opt.?out|gdpr|privacy|payment|checkout|cart|order|email|phone|login|sso|jwt|secret)/i.test(key) &&
+      !/^(?:product|variant|item|sku|listing|article|document|file|folder|project|workspace|event|course|class|job|application|booking|reservation|invoice|receipt|ticket|invite|share|resource)[_.-]?(?:id|uuid|key)$/i.test(key);
+  }
+  function decorationAllowed(url) {
+    if (!/^https?:$/.test(url.protocol) || excluded(url.hostname) || preservedUrl(url)) return false;
+    const prepared = decorationPolicy();
+    return prepared !== false && (!prepared || policy.pathAllowed(url.hostname, importedData));
+  }
+  function decorationRules() {
+    const prepared = decorationPolicy();
+    if (prepared === false || prepared && (prepared.pathExcludedLabels.length || prepared.pathExcludedLabelPrefixes.length)) return null;
+    if (!prepared) return {globalNames: GLOBAL.filter(name => !KEPT.includes(name)), excludedHosts: EXCLUDED_HOSTS};
+    const excludedHosts = new Set([...EXCLUDED_HOSTS, ...prepared.pathExcludedHosts]);
+    // Dynamic rules only have host exclusions. Merge a global remover only
+    // when it has no additional source exclusions or entity restrictions.
+    const safe = new Set(prepared.globals.filter(group => !group.excludeLabels.length && !group.excludeLabelPrefixes.length &&
+      group.exclude.every(host => excludedHosts.has(host))).flatMap(group => group.names));
+    return {globalNames: GLOBAL.filter(name => safe.has(name) && !KEPT.includes(name)), excludedHosts: [...excludedHosts]};
+  }
+
   // Unknown click-time values must be token-like, not words, dates, URLs or short counters.
   // A short, mixed 12+ hex identifier is also a recognized shape; longer hex and UUIDs need no entropy guess.
   function unknownToken(value) {
@@ -215,21 +251,16 @@
     let url;
     try { url = new URL(href); } catch { return href; }
     const from = siteOf(fromHost), to = siteOf(url.hostname);
-    if (!from || !to || from === to || !/^https?:$/.test(url.protocol) || excluded(url.hostname) || preservedUrl(url) ||
-        url.search.length < 2 || url.search.length > 8192) return href;
+    if (!from || !to || from === to || url.search.length < 2 || url.search.length > 8192 || !decorationAllowed(url)) return href;
     const fields = url.search.slice(1).split("&");
     if (fields.length > 64) return href;
     const signed = /^(?:x-amz-|x-goog-|expires$|policy$|key-pair-id$|auth$)/i;
     if (fields.some(part => signed.test(decodeKey(part.split("=", 1)[0])))) return href;
-    const known = namesFor(url.hostname);
     const kept = fields.filter(part => {
       const eq = part.indexOf("=");
       if (eq < 1) return true;
-      const key = decodeKey(part.slice(0, eq)), lower = key.toLowerCase();
-      if (!/^[A-Za-z0-9_.~-]{2,64}$/.test(key) || DECORATION_FUNCTIONAL.has(lower) ||
-          KEPT.some(k => k.toLowerCase() === lower) || known.has(key) ||
-          SCOPED.some(scope => scope.params.some(k => k.toLowerCase() === lower)) ||
-          /(?:auth|session|password|csrf|xsrf|token|signature|credential|captcha|consent|opt.?out|gdpr|privacy|payment|checkout|cart|order|email|phone|login|sso|jwt|secret)/i.test(key)) return true;
+      const key = decodeKey(part.slice(0, eq));
+      if (!/^[A-Za-z0-9_.~-]{2,64}$/.test(key) || !unknownName(key)) return true;
       return !unknownToken(decodeKey(part.slice(eq + 1)));
     });
     if (kept.length === fields.length) return href;
@@ -276,7 +307,7 @@
 
   const api = Object.freeze({GLOBAL, SCOPED, KEPT, PATH_RULES, AMAZON, GOOGLE, EXCLUDED_HOSTS, PRESERVE_PATH, PRESERVE_REGEX,
     AUTH_PATH, AUTH_REGEX, SENSITIVE_KEYS, SENSITIVE_QUERY_REGEX, PRESERVE_URL_REGEXES, BARE_QUERY_PART_REGEX,
-    namesFor, clean, cleanUnknownCrossSite, DECORATION_FUNCTIONAL, excluded, preservedPath, preservedUrl});
+    namesFor, clean, cleanUnknownCrossSite, DECORATION_FUNCTIONAL, unknownName, decorationAllowed, decorationRules, excluded, preservedPath, preservedUrl});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.EGParams = api;
 })(globalThis);

@@ -105,3 +105,78 @@ test("a named quarantine acknowledgment preserves every other complete-build gat
     assert.equal(fs.readFileSync(path.join(out, "chrome/last-good"), "utf8"), "unchanged");
   } finally { fs.rmSync(out, {recursive: true, force: true}); }
 });
+
+// Test the assembled worker, not just the static compiler. A policy-protected
+// name must never become "unknown" to the click cleaner or learner.
+test("clicks, learner and preexisting learned rules respect generated policy ownership", async () => {
+  const {build} = await load(), out = temp();
+  try {
+    const text = [
+      "$removeparam=fixture_tracking", "@@||safe.example^$removeparam=fixture_tracking",
+      "$removeparam=utm_source", "@@||safe.example^$removeparam=utm_source",
+      "@@||keep.example^$removeparam", "||shop.example^$removeparam=shop_click",
+      "$removeparam=preserve_this", "@@/unsupported*path$removeparam=preserve_this",
+      "$removeparam=bad_id", "$removeparam=bad_id,badfilter",
+      "@@||exempt.example^$removeparam=only_exception", "||example.org/page$removeparam=unsupported_id",
+    ].join("\n") + "\n";
+    const result = build({out, filters: {"url-tracking": {text, source}}});
+    assert.deepEqual(result.coverage.parameters.quarantined, ["preserve_this"]);
+    const ctx = vm.createContext({URL, TextEncoder, crypto: crypto.webcrypto});
+    vm.runInContext(fs.readFileSync(path.join(out, "chrome/background.js"), "utf8").split("// ---- background-chrome.js")[0], ctx);
+    const {EGParams: params, EGDecorations: decorations, EGHosts: hosts} = ctx;
+    const uid = "4f9a1c7e2b8d", domain = "publisher.example";
+    const clicked = url => params.clean(params.cleanUnknownCrossSite(url, domain, hosts.siteOf)).url;
+    const keep = ["fixture_tracking", "utm_source", "shop_click", "preserve_this", "bad_id", "only_exception", "unsupported_id"];
+    const url = "https://safe.example/read?" + keep.map(name => name + "=" + uid).join("&") + "&q=one%20two&bare#end";
+    assert.equal(clicked(url), url);
+    assert.equal(clicked(url.replace("fixture_tracking", "fixtur%65_tracking")), url.replace("fixture_tracking", "fixtur%65_tracking"));
+    assert.equal(clicked(url.replace("fixture_tracking", "FIXTURE_TRACKING")), url.replace("fixture_tracking", "FIXTURE_TRACKING"));
+    assert.equal(clicked("https://checkout.keep.example/r?novel_uid=" + uid), "https://checkout.keep.example/r?novel_uid=" + uid);
+    assert.equal(clicked("https://shop.example/r?novel_uid=" + uid + "&fixture_tracking=old&shop_click=old&fbclid=x&q=1"), "https://shop.example/r?q=1");
+    assert.equal(clicked("https://notsafe.example/r?fixture_tracking=old&utm_source=news"), "https://notsafe.example/r");
+    for (const name of keep) assert.equal(decorations.eligibleName(name), false, name);
+    const seen = decorations.createState();
+    assert.equal(decorations.candidates(url).length, 0);
+    assert.equal(decorations.candidates("https://keep.example/r?novel_uid=" + uid).length, 0);
+    assert.equal(decorations.candidates("https://shop.example/checkout?novel_uid=" + uid).length, 0);
+    decorations.observeNavigation(seen, {from: domain, to: "shop.example", found: [{name: "preserve_this", key: "1"}]});
+    assert.equal(Object.keys(seen.names).length, 0);
+    const rules = decorations.compile([...keep, "novel_uid"].map(subject => ({subject, off: []})), {firstId: 811000, priority: 9});
+    assert.equal(rules.length, 2);
+    for (const rule of rules) {
+      assert.ok(rule.condition.excludedRequestDomains.includes("keep.example"));
+      const removed = rule.action.redirect.transform.queryTransform.removeParams;
+      assert.ok(removed.includes("novel_uid") && removed.includes("fbclid"));
+      for (const name of keep) assert.ok(!removed.includes(name), name);
+    }
+  } finally { fs.rmSync(out, {recursive: true, force: true}); }
+});
+
+test("invalid or disabled policy never falls back to token heuristics or learned removals", () => {
+  const group = {names: ["managed"], include: [], exclude: []};
+  const valid = {schema: 1, generated: true, disabled: false, groups: [group]};
+  for (const data of [{...valid, disabled: true}, {...valid, groups: null}, {...valid, reservedNames: ["broken name"]},
+    {...valid, quarantined: ["invalid name"]}, {...valid, reservedNames: null}, {...valid, schema: 20}, {...valid, generated: false, available: true}]) {
+    const ctx = vm.createContext({URL, EGParamData: data});
+    for (const file of ["param-policy", "params", "decorations"]) {
+      vm.runInContext(fs.readFileSync(path.join(__dirname, "../../browser/core/" + file + ".js"), "utf8"), ctx);
+    }
+    const url = "https://shop.example/?novel_uid=4f9a1c7e2b8d&managed=1";
+    assert.equal(ctx.EGParams.cleanUnknownCrossSite(url, "other.example", h => h), url);
+    assert.equal(ctx.EGParams.clean(url).url, url);
+    assert.equal(ctx.EGDecorations.eligibleName("novel_uid"), false);
+    assert.equal(ctx.EGDecorations.compile([{subject: "novel_uid"}], {firstId: 1, priority: 9}).length, 0);
+  }
+});
+
+test("unrepresentable all-key entity exceptions disable learned rules only", () => {
+  const data = {schema: 1, generated: true, disabled: false, groups: [], pathExcludedLabelPrefixes: ["pay"]};
+  const ctx = vm.createContext({URL, EGParamData: data});
+  for (const file of ["param-policy", "params", "decorations"]) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "../../browser/core/" + file + ".js"), "utf8"), ctx);
+  }
+  const clean = host => ctx.EGParams.cleanUnknownCrossSite("https://" + host + "/?novel_uid=4f9a1c7e2b8d", "other.example", h => h);
+  assert.equal(clean("news.example"), "https://news.example/");
+  assert.equal(clean("checkout.payments.example"), "https://checkout.payments.example/?novel_uid=4f9a1c7e2b8d");
+  assert.equal(ctx.EGDecorations.compile([{subject: "novel_uid"}], {firstId: 1, priority: 9}).length, 0);
+});

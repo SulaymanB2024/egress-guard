@@ -17,7 +17,7 @@
   const B = root.chrome;
   const links = root.EGLinks;
   const params = root.EGParams;
-  let enabled = true;
+  let enabled = true, explicitUpdate = false;
   let pingsRemoved = 0, cleaned = 0, pending = 0, flushTimer = null;
   const seen = new WeakMap();          // link -> last clean href we wrote
 
@@ -61,9 +61,12 @@
   function onActivate(event) {
     if (!enabled) return;
     if (event.type === "keydown" && event.key !== "Enter") return;
-    const target = event.target;
-    if (!target || typeof target.closest !== "function") return;
-    const link = target.closest("a[href], area[href]");
+    // At the window, event.target may be the component host. Walk the
+    // visible event path in activation order so a shadow or slotted link
+    // takes precedence over an anchor wrapped around the component.
+    const link = typeof event.composedPath === "function"
+      ? event.composedPath().find(node => (node.localName === "a" || node.localName === "area") && node.hasAttribute("href"))
+      : event.target?.closest?.("a[href], area[href]");
     if (!link) return;
     apply(link);
     // A page handler that swaps the href during this same event (after this capture listener) is undone once the
@@ -71,6 +74,7 @@
     if (event.type === "mousedown" || event.type === "contextmenu") setTimeout(() => apply(link), 0);
   }
   function apply(link) {
+    if (!enabled) return; // a pause can land before the deferred pass
     if (link.hasAttribute("ping")) { link.removeAttribute("ping"); pingsRemoved++; }
     const clean = cleanHref(link);
     if (!clean) return;
@@ -95,7 +99,11 @@
   function onMessage(message, sender, sendResponse) {
     if (!message || typeof message !== "object") return false;
     if (message.type === "guard-status") { sendResponse({enabled, cleaned, pingsRemoved}); return false; }
-    if (message.type === "clean-enabled") { enabled = Boolean(message.on); sendResponse({enabled}); return false; }
+    if (message.type === "clean-enabled") {
+      explicitUpdate = true;
+      enabled = Boolean(message.on);
+      sendResponse({enabled}); return false;
+    }
     return false;
   }
   B.runtime.onMessage.addListener(onMessage);
@@ -355,7 +363,8 @@
 
   B.runtime.sendMessage({type: "guard-config"}).then((reply) => {
     if (!reply) return;
-    if (reply.clean === false) enabled = false;
+    // The initial read may finish after a newer Resume from the popup.
+    if (!explicitUpdate && reply.clean === false) enabled = false;
     if ((reply.mode === "strict" || reply.mode === "noscript") && Array.isArray(reply.embeds)) { embeds = reply.embeds; startStrict(); }
   }).catch(() => {});
 

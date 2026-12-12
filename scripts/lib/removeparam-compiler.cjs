@@ -681,7 +681,16 @@ function compileRemoveParams(textOrEmpty, {priority = 9, allowReduced = false, s
   stats.supplementalPolicy = {primaryRegex, finalRegex: rules.length, admittedPredicates: count, budgetCuts: entries.length - count,
     fixedBrakesPacked: !!rules.length && rules.filter((r) => r.action.type === "allow").length < params.PRESERVE_URL_REGEXES.length};
   stats.rules = rules.length;
-  stats.effectiveNames = new Set(data.groups.flatMap((g) => g.names)).size;
+  const effective = new Set(data.groups.flatMap((g) => g.names));
+  stats.effectiveNames = effective.size;
+  // A name rejected by the compiler (only an exception, badfilter, an
+  // unsupported scope, or over budget) is still owned by the source. Never
+  // let the token heuristic or a previously learned rule bring it back.
+  const reservedNames = sorted([...primaryRows, ...allRows].map(row => row.name).filter(name => name && !effective.has(name)));
+  if (reservedNames.length) {
+    data = {...data, reservedNames};
+    if (!policy.prepare(data)) throw Error("Generated parameter policy failed validation");
+  }
   stats.nativeEffectiveNames = new Set(rules.flatMap((r) => r.action.redirect?.transform?.queryTransform?.removeParams || [])).size;
   return {data, rules, stats, coverage, primaryCoverage, supplemental};
 }
