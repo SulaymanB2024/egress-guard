@@ -148,3 +148,40 @@ test("snapshot corruption, forged count baselines and oversized metadata are ref
     await assert.rejects(api.loadFilters(dir, {offline: true}), /Required filter EasyPrivacy/);
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 });
+
+test("clockless or future verified filters retry online and never suppress refresh", async () => {
+  const api = await load(), dir = temp();
+  try {
+    await api.loadFilters(dir, {fetchImpl: fetcher(api.FILTER_LISTS)});
+    const now = Math.floor(Date.now() / 1000);
+    const values = [undefined, String(now), now + 86400, 0, null, now - 86401];
+    const affected = api.FILTER_LISTS.slice(0, values.length);
+    const saved = new Map();
+    for (const [i, spec] of affected.entries()) {
+      const file = path.join(dir, spec.id + ".snapshot"), raw = fs.readFileSync(file);
+      const split = raw.indexOf(10);
+      const meta = JSON.parse(raw.subarray(api.FILTER_CACHE_MAGIC.length, split));
+      meta.fetched_at = values[i];
+      const bytes = Buffer.concat([Buffer.from(api.FILTER_CACHE_MAGIC + JSON.stringify(meta)), raw.subarray(split)]);
+      fs.writeFileSync(file, bytes);
+      saved.set(file, bytes);
+    }
+    const attempted = [];
+    const fetchImpl = async url => { attempted.push(url); throw new Error("offline"); };
+    const offline = await api.loadFilters(dir, {now, offline: true, fetchImpl});
+    assert.deepEqual(attempted, []);
+    const fallback = await api.loadFilters(dir, {now, fetchImpl});
+    assert.deepEqual(attempted, affected.map(spec => spec.url));
+    for (const spec of affected) {
+      assert.equal(offline[spec.id].source.stale, true, spec.id);
+      assert.equal(fallback[spec.id].source.stale, true, spec.id);
+      assert.equal(fallback[spec.id].text, offline[spec.id].text);
+    }
+    for (const [file, bytes] of saved) assert.deepEqual(fs.readFileSync(file), bytes);
+    const recovered = await api.loadFilters(dir, {fetchImpl: fetcher(api.FILTER_LISTS, "recovered")});
+    for (const spec of affected) {
+      assert.equal(recovered[spec.id].source.stale, false);
+      assert.equal(recovered[spec.id].source.sha256, digest(Buffer.from(bodyFor(spec, "recovered"))));
+    }
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+});

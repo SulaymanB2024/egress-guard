@@ -31,6 +31,8 @@ The browser extension itself reads packaged filter data. The build downloads Eas
 | `--tier pro\|pro.plus\|ultimate` | Select the tracker list; default `pro.plus`. |
 | `--threat-tier full\|medium` | Select the required threat tier; default `full`. |
 | `--offline` | Use cached browser lists without downloading. |
+| `--require-fresh` | Keep the last build if a required local copy is missing, expired or has an invalid retrieval time. Also available for `scripts/package-companion.mjs`. |
+| `--check-freshness CHROME_DIR` | Print a dated JSON report from a built Chrome directory. This standalone command reads only the build receipt. |
 | `--out DIR` | Choose the output folder. |
 | `--allow-missing` | Explicitly permit a reduced build. |
 | `--allow-parameter-quarantine NAME` | Acknowledge one reviewed parameter name that must remain untouched; all required-source and other completeness checks still apply. Repeat for separately reviewed names. The receipt stays reduced. |
@@ -56,6 +58,18 @@ node scripts/build-browser.mjs --allow-parameter-quarantine analytics_trace_id
 ```
 
 That acknowledgment cannot permit missing threat feeds, a disabled parameter policy, ambiguous all-parameter exceptions or another newly quarantined name. The popup and build receipt continue to report the one-name reduction. An updated upstream list can require a new review.
+
+### Check the sources before a release
+
+```sh
+node scripts/build-browser.mjs --check-freshness dist-browser/chrome
+```
+
+The command exits 0 when every selected source is fresh. It exits 1 for missing, expired or invalid dates and for older builds without per-source dates. It reads `rules/build.json` and checks the original retrieval times against the current clock. The report says nothing about which build an open browser has loaded.
+
+A domain list expires after 48 hours and a browser filter after 24 hours. Both intervals start when the local copy was verified. A publisher may retain an older upstream date even after a successful refresh. The `olderPublications` field reports those domain lists separately. A recent fetch alone cannot establish whether a publisher changed its data.
+
+For expired domain lists, run `egress-guard refresh` first. For expired browser filters, rebuild with network access. The builder also retries filters with missing, nonnumeric or future retrieval times. A failed download can reuse a verified copy with its original age. Add `--require-fresh` to the build and packaging commands to prevent publishing that fallback after it expires. Existing source and quarantine checks still apply. Packaging uses `zip` and `unzip` to create and check a temporary archive before replacing the previous ZIP.
 
 Each browser filter is committed as one private `<id>.snapshot` containing bounded metadata and the exact verified body. A failed write or interrupted update leaves either the prior or new complete snapshot. Legacy `.txt`/`.json` pairs remain readable until the first successful snapshot refresh; an invalid existing snapshot cannot be masked by an old pair. Interrupted private staging folders are ignored. Ordinary output-publication failures restore the previous Chrome and Firefox folders; if rollback itself fails, the builder preserves its backup folder and reports its location.
 

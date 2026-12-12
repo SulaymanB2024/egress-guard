@@ -63,6 +63,28 @@ test("packaging acknowledges only reviewed parameter quarantines and preserves e
     `egress-guard-chrome-${result.version}/rules/build.json`], {encoding: "utf8"});
   assert.equal(archivedReceipt, original, "the reviewed reduction must remain visible in the downloaded receipt");
   const originalZip = fs.readFileSync(result.zip);
+
+  await t.test("a stale source blocks strict packaging even when this quarantine was reviewed", () => {
+    const older = structuredClone(receipt);
+    const source = older.coverage.sourceDates.find(row => row.id === "easyprivacy");
+    source.retrievedAt -= 86401;
+    assert.deepEqual(older.coverage.stale, [], "the cached build verdict is now out of date");
+    fs.writeFileSync(receiptPath, JSON.stringify(older));
+    try {
+      assert.throws(() => packageCompanion({from, out, requireFresh: true, allowParameterQuarantine: [name]}), /fresh.*easyprivacy/i);
+      assert.deepEqual(fs.readFileSync(result.zip), originalZip);
+    } finally { fs.writeFileSync(receiptPath, original); }
+  });
+
+  await t.test("failed compression retains the previous archive and removes staging files", () => {
+    const script = path.join(root, "scripts/package-companion.mjs");
+    const before = fs.readdirSync(out);
+    assert.throws(() => execFileSync(process.execPath, [script, "--from", from, "--out", out, "--require-fresh",
+      "--allow-parameter-quarantine", name], {env: {...process.env, PATH: tmp}, stdio: "pipe"}),
+    error => error.status === 1 && /zip.*ENOENT/.test(error.stderr));
+    assert.deepEqual(fs.readdirSync(out), before);
+    assert.deepEqual(fs.readFileSync(result.zip), originalZip);
+  });
   const failures = [
     ["an unacknowledged new quarantine", c => { c.parameters.quarantined.push("new_tracking"); c.parameters.reviewedQuarantined.push("new_tracking"); }],
     ["a new unreviewed name even when acknowledged", c => c.parameters.quarantined.push("new_tracking"), [name, "new_tracking"]],
