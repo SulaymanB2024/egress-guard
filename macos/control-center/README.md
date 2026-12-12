@@ -15,6 +15,11 @@ python3 scripts/sync-mac-control-center.py /absolute/existing-runtime
 python3 scripts/sync-mac-control-center.py /absolute/existing-runtime --install
 ```
 
+For a dashboard-only update, add `--dashboard-only` to both commands. This
+checks or updates only static assets and documentation under `dashboard/`.
+The running server reads those files on each request. Reload the dashboard
+to see the change. No service restart is needed for this mode.
+
 The installer copies only named source files. It never copies keys, rules, logs,
 certificates or data, and never restarts a service. Restart only the existing
 Mac dashboard service after its tests pass. Existing browser sessions must
