@@ -38,14 +38,21 @@
 
   function watchMeta(doc) {
     for (const meta of doc.querySelectorAll("meta[name]")) fixMeta(meta);
-    const seen = (node) => {
-      if (node.nodeName === "META") fixMeta(node);
-      else if (node.querySelectorAll) for (const meta of node.querySelectorAll("meta[name]")) fixMeta(meta);
-    };
     const observer = new root.MutationObserver((records) => {
+      // Nodes may be populated after insertion but before this delivery. Scan
+      // each connected subtree once, even for a deep synchronous render.
+      const pending = new Set();
       for (const r of records) {
         if (r.type === "attributes") { if (r.target.nodeName === "META") fixMeta(r.target); continue; }
-        for (const node of r.addedNodes) seen(node);
+        for (const node of r.addedNodes) {
+          if (node.nodeName === "META") fixMeta(node);
+          else if (node.firstElementChild && node.querySelectorAll && node.isConnected !== false) pending.add(node);
+        }
+      }
+      for (const node of pending) {
+        let parent = node.parentElement;
+        while (parent && !pending.has(parent)) parent = parent.parentElement;
+        if (!parent) for (const meta of node.querySelectorAll("meta[name]")) fixMeta(meta);
       }
     });
     observer.observe(doc, {childList: true, subtree: true, attributes: true, attributeFilter: ["content", "name"]});

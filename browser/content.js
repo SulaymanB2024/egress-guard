@@ -88,6 +88,51 @@
   const currentHref = () => root.location && typeof root.location.href === "string" ? root.location.href : "";
   let lastHref = currentHref();
 
+  // One top-frame lease shared with the later link guard in Chrome's isolated
+  // world. Nothing is stored by the page. The worker owns tab scope and reloads.
+  let compatibility = null, compatibilityTimer = null, compatibilityBroadcast = false;
+  const MAX_COMPATIBILITY_MS = 10 * 60 * 1000;
+  function exactOrigin(message) {
+    if (root.top !== root) return false;
+    try {
+      const url = new URL(currentHref());
+      return url.protocol === "https:" && !url.username && !url.password && url.origin === message.compatibilityOrigin &&
+        url.hostname.replace(/\.$/, "") === message.compatibilityHost;
+    } catch { return false; }
+  }
+  function stopCompatibility() {
+    if (!compatibility) return;
+    clearTimeout(compatibilityTimer);
+    compatibilityTimer = null;
+    compatibility = null;
+    if (observer && !paused) enqueue(document, true);
+  }
+  function compatibilityActive() {
+    if (!compatibility) return false;
+    const now = Date.now();
+    if (now < compatibility.started || now >= compatibility.compatibilityUntil || !exactOrigin(compatibility)) stopCompatibility();
+    return Boolean(compatibility);
+  }
+  function updateCompatibility(message, initial = false) {
+    if (!message || initial && compatibilityBroadcast || !exactOrigin(message)) return {ok: false};
+    const {compatibilityUntil, compatibilityHost, compatibilityOrigin} = message;
+    const now = Date.now();
+    if (!Number.isSafeInteger(compatibilityUntil) || compatibilityUntil !== 0 &&
+        (compatibilityUntil <= now || compatibilityUntil - now > MAX_COMPATIBILITY_MS)) return {ok: false};
+    if (!initial) compatibilityBroadcast = true;
+    if (compatibilityUntil === 0) stopCompatibility();
+    else {
+      clearTimeout(compatibilityTimer);
+      compatibility = {compatibilityUntil, compatibilityHost, compatibilityOrigin, started: now};
+      const lease = compatibility;
+      compatibilityTimer = setTimeout(() => { if (compatibility === lease) stopCompatibility(); }, compatibilityUntil - now);
+      // Only automatic classification is suspended. User hides, explicitly
+      // reviewed model choices and ad-list decisions stay in force.
+      for (const record of [...records.values()]) if (record.source === "native") release(record);
+    }
+    return {ok: true, compatibilityUntil, compatibilityHost, compatibilityOrigin};
+  }
+
   function element(tag, text, className) {
     const node = document.createElement(tag);
     if (text) node.textContent = text;
@@ -841,6 +886,7 @@
   }
   function noticeLocation() {
     if (lastHref === currentHref()) return false;
+    compatibilityActive();
     lastHref = currentHref(); invalidateCandidates(); refreshImported();
     for (const record of [...records.values()]) if (record.source === "native" || record.source === "model") release(record);
     tasks = []; taskAt = 0; fullScan = true; dirtyRoots.clear(); shadowDirty.clear(); clearShadowQueues();
@@ -893,7 +939,7 @@
     for (const scope of scopes) {
       for (const rule of live.values()) if (!rule.relational) tasks.push({kind: "rule", scope, rule});
       if (indexedOn() || collapseOn() || shadowOn()) tasks.push({kind: "generic", scope, stack: [{node: scope === document ? document.documentElement : scope, child: -1}], visited: 0});
-      if (semantic && genericWanted && !genericPaused && !semanticMuted) tasks.push({kind: "native", scope});
+      if (semantic && genericWanted && !genericPaused && !semanticMuted && !compatibilityActive()) tasks.push({kind: "native", scope});
     }
     if (!lightScan && shadowDirty.size) for (const {rule} of composedSlots.values()) tasks.push({kind: "rule", scope: document, rule});
     // Site-only procedural work follows CSS/token discovery, sharing the same
@@ -937,7 +983,7 @@
           // This measured feed is beyond native discovery's document cap.
           // Reuse the existing indexed walk, without widening that cap or
           // admitting arbitrary publisher controls as paid placements.
-          if (!records.has(node) && ignSite && semantic && !semanticMuted && node.localName === "div" && node.matches("div.content-item.promoted-item") && !sensitivePage()) {
+          if (!records.has(node) && ignSite && semantic && !semanticMuted && !compatibilityActive() && node.localName === "div" && node.matches("div.content-item.promoted-item") && !sensitivePage()) {
             const data = describeCard(node);
             if (data?.classification === "paid-placement" && data.confidence === "high")
               hide(node, {id: `native-${++nextCandidate}`, source: "native", fingerprint: fingerprint(node)});
@@ -985,7 +1031,7 @@
       } else if (task.kind === "generic") {
         if (!genericTask(task)) { taskAt--; break; }
       } else if (task.kind === "native") {
-        if (semanticMuted || !genericWanted || genericPaused || sensitivePage()) continue;
+        if (semanticMuted || !genericWanted || genericPaused || compatibilityActive() || sensitivePage()) continue;
         for (const node of collectCards(task.scope, true)) {
           if (records.has(node) || revealed.has(node) || !nativeCardSafe(node)) continue;
           const data = describeCard(node);
@@ -1080,7 +1126,7 @@
     }
   }
 
-  function setRules(list) {
+  function setRules(list, reportStatus = true) {
     noticeLocation();
     rules = Array.isArray(list) ? list.filter((r) => r && r.kind === "cosmetic" && typeof r.selector === "string" && typeof r.id === "string") : [];
     protectedHits.clear();
@@ -1089,7 +1135,7 @@
     tasks = []; taskAt = 0; fullScan = true; dirtyRoots.clear(); shadowDirty.clear(); clearShadowQueues();
     clearTimeout(timer); timer = null;
     scan();
-    return status();
+    if (reportStatus) return status();
   }
 
   function applyGeneric() {
@@ -1121,7 +1167,7 @@
     }
   }
 
-  function setGeneric(on) {
+  function setGeneric(on, reportStatus = true) {
     genericWanted = Boolean(on); applyGeneric();
     if (!genericWanted) {
       // Whole-site Pause uses this same switch. Previously selected semantic hides
@@ -1131,7 +1177,8 @@
       clearShadowDiscovery();
       invalidateCandidates(); observe();
     }
-    enqueue(document, true); return status();
+    enqueue(document, true);
+    if (reportStatus) return status();
   }
 
   /** Ad slots the built-in stylesheet hides right now (counted only when the popup asks). */
@@ -1162,6 +1209,7 @@
     const values = [...records.values()];
     return {
       site, paused, reason: pausedReason, rules: rules.length,
+      compatibilityUntil: compatibilityActive() ? compatibility.compatibilityUntil : 0,
       hidden: values.filter((r) => r.hidden).length, shown: values.filter((r) => !r.hidden).length,
       protectedRules: [...protectedHits], overbroadRules: [...overbroad], picking: Boolean(pick),
       generic: generic ? {available: true, on: Boolean(genericStyle), wanted: genericWanted, slots: genericCount(), error: styleError, pending: styleQueued > 0, scopedRules: scoped.length} : {available: false},
@@ -1472,6 +1520,14 @@
   }
   B.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (sender && sender.id && B.runtime.id && sender.id !== B.runtime.id) return undefined;
+    if (message?.type === "compatibility-changed") {
+      if (!B.runtime.id || sender?.id !== B.runtime.id || sender.tab ||
+          sender.url && !sender.url.startsWith("chrome-extension://" + B.runtime.id + "/")) return undefined;
+      const ack = updateCompatibility(message);
+      if (!chromeStyle) return Promise.resolve(ack);
+      sendResponse(ack);
+      return false;
+    }
     const reply = onMessage(message);
     if (!reply || !chromeStyle) return reply;
     reply.then(sendResponse, () => sendResponse(null));
@@ -1487,12 +1543,16 @@
     site = reply && reply.site ? reply.site : null;
     hostScoped = reply && Array.isArray(reply.scoped) ? reply.scoped.filter(validScoped).slice(0, 200) : null;
     refreshImported();
-    if (reply && reply.generic === false) setGeneric(false);
-    const apply = () => setRules(reply && reply.rules);
+    if (reply && reply.generic === false) setGeneric(false, false);
+    if (reply?.compatibilityUntil) updateCompatibility(reply, true);
+    // No caller consumes the boot status. Counting every CSS selector is an
+    // on-demand popup operation, not part of starting protection.
+    const apply = () => setRules(reply && reply.rules, false);
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", apply, {once: true});
     else apply();
   }).catch(() => {});
 
   root.__EGCosmetic = Object.freeze({ready, setRules, setGeneric, restorePage, resume, status, startPicker, stopPicker, proposal, commit, undo,
-    semanticCandidates, semanticApply, semanticRestore});
+    semanticCandidates, semanticApply, semanticRestore,
+    compatibilityActive, initialCompatibility: reply => updateCompatibility(reply, true)});
 })(globalThis);

@@ -47,7 +47,7 @@
         return value;
       };
       const globals = [], byHost = new Map();
-      const owned = new Set();
+      const owned = new Set(), byName = new Map();
       for (const key of list(data.quarantined === undefined ? [] : data.quarantined, NAME, 12000)) owned.add(key.toLowerCase());
       for (const key of list(data.reservedNames === undefined ? [] : data.reservedNames, NAME, 24000)) owned.add(key.toLowerCase());
       for (const raw of data.groups) {
@@ -56,7 +56,11 @@
           exclude: list(raw.exclude, HOST, 3000), excludeLabels: list(raw.excludeLabels || [], LABEL, 32),
           excludeLabelPrefixes: list(raw.excludeLabelPrefixes || [], PREFIX, 32)});
         if (!group.names.length) throw Error("policy-empty-group");
-        for (const key of group.names) owned.add(key.toLowerCase());
+        for (const key of group.names) {
+          owned.add(key.toLowerCase());
+          if (!byName.has(key)) byName.set(key, []);
+          byName.get(key).push(group);
+        }
         if (!group.include.length) globals.push(group);
         for (const host of group.include) {
           if (!byHost.has(host)) byHost.set(host, []);
@@ -67,7 +71,22 @@
       const pathExcludedLabels = list(data.pathExcludedLabels || [], LABEL, 32);
       const pathExcludedLabelPrefixes = list(data.pathExcludedLabelPrefixes || [], PREFIX, 32);
       result = {disabled: data.disabled, globals, byHost, pathExcludedHosts, pathExcludedLabels, pathExcludedLabelPrefixes,
-        owns: name => owned.has(name.toLowerCase())};
+        owns: name => owned.has(name.toLowerCase()),
+        // The hot click path needs the few keys on one URL, not the entire set
+        // for a host. Never cache destinations or values from browsing.
+        matches: (host, key) => {
+          const groups = byName.get(key);
+          if (!groups) return false;
+          const h = lower(host);
+          if (!HOST.test(h)) return false;
+          return groups.some(group => {
+            if (group.include.length && !covers(h, group.include) || covers(h, group.exclude)) return false;
+            if (!group.excludeLabels.length && !group.excludeLabelPrefixes.length) return true;
+            const labels = h.split(".");
+            return !group.excludeLabels.some(label => labels.includes(label)) &&
+              !group.excludeLabelPrefixes.some(prefix => labels.some(label => label.startsWith(prefix)));
+          });
+        }};
     } catch (_) { /* A malformed generated policy cannot authorize any removal. */ }
     cache.set(data, result);
     return result;
