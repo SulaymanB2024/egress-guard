@@ -89,9 +89,10 @@
     }
     async function readRepairs() {
       if (repairReady) return;
-      repairReady = true;
-      if (!C.storage?.session?.get || !C.storage.session.set || !C.tabs?.get || !C.tabs?.sendMessage) return;
+      // A navigation during the cold read must still queue behind this work.
+      // An empty map is authoritative only once the session has been loaded.
       try {
+        if (!C.storage?.session?.get || !C.storage.session.set || !C.tabs?.get || !C.tabs?.sendMessage) return;
         const saved = (await C.storage.session.get(REPAIR))[REPAIR];
         const now = Date.now();
         if (Array.isArray(saved)) for (const entry of saved.slice(0, MAX_REPAIRS)) {
@@ -102,6 +103,7 @@
         }
         repairStorage = true;
       } catch { repairs.clear(); }
+      finally { repairReady = true; }
     }
     function saveRepairs() {
       pruneRepairs();

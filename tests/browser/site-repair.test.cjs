@@ -23,7 +23,7 @@ function open(session={}, options={}) {
         if(options.ack) return options.ack(m,live);
         return {...m,ok:true};
       }},
-    storage:{session:{get:async (key)=>{reads++; if(options.readError)throw Error("read");return {[key]:session[key]};},
+    storage:{session:{get:async (key)=>{reads++; options.onRead?.(); if(options.readError)throw Error("read");return {[key]:session[key]};},
       set:async data=>{writes++; if(options.writeError)throw Error("write");Object.assign(session,copy(data));}}},
   };
   const context = {URL,setTimeout,clearTimeout,Date:{now:()=>time},EGWorkerConsent:{TYPES:new Set()}};
@@ -70,6 +70,16 @@ test("no other tab, port, protocol, subdomain, frame or page-sent message can us
   for(const sender of [{...POP,url:URL1,tab,frameId:0},{...POP,url:OWN+"popup.html.fake"},{...POP,frameId:1},{...POP,id:"other"}])
     assert.ok((await w.set(false,{},sender)).error);
   assert.equal(w.seen.length,1);
+});
+test("leaving the origin while a waking worker reads a saved repair cancels it",async()=>{
+  const store={};
+  await open(store).set();
+  let changed;
+  const worker=open(store,{onRead:()=>{changed=worker.chrome.tabs.onUpdated.fire(7,{url:"https://payments.example/"});}});
+  await worker.page();
+  await changed;
+  assert.equal((await worker.page()).compatibilityUntil,undefined);
+  assert.equal((await open(store).page()).compatibilityUntil,undefined);
 });
 test("a closed, replaced or navigated tab never inherits its old repair on returning",async()=>{
   for(const how of ["onUpdated","onRemoved","onReplaced"]){

@@ -39,8 +39,13 @@ Click the shield in Chrome's toolbar on any site:
 
 - **The number** is what was blocked on this page. Below it, what was stopped and why: trackers, ads, cookie
   prompts, tracking links.
-- **Pause** relaxes protection on this site for 15 minutes when something there doesn’t work. Malware and phishing
-  blocking stays on.
+- If you see **Fix this site** in Chrome, try it before pausing. **Start site repair** keeps unfamiliar link details
+  and reveals items automatically classified as ads. It leaves ad lists, known tracker blocking, fingerprint rules and
+  your own hides in place. It won't reload a form. It lasts up to ten minutes on the exact HTTPS origin in this tab.
+  Select **End site repair** to undo it sooner. Leaving the origin ends it too. A site refusal or a DNS or proxy block
+  needs separate diagnosis. This control is in the source build and may be missing from your installed version.
+- **Pause** relaxes protection on the site across tabs for 15 minutes and reloads this page. In builds with site repair,
+  look under **Details & settings**. Malware and phishing blocking stays on.
 - **Details & settings** opens the protection levels, activity, and learned trackers. Each learned tracker has an **Allow** action.
 
 If a site is dangerous (on a malware or phishing list), Chrome shows Egress Guard's warning page instead of loading it.

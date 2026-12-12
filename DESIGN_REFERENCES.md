@@ -109,3 +109,13 @@ The owner on 0.12.2: the palette felt "broodish" and the grey page background sh
 | 2026-12-05 | [Brave Shields](https://support.brave.app/hc/en-us/articles/360022806212-How-do-I-use-Shields-while-browsing) | [Existing capture](docs/design/references/20261204-brave-shields-help.png) | Site-local lifetime controls under advanced settings | A silent automatic reset toggle | Reset entry, explicit confirmation | Codex tracing |
 | 2026-12-05 | [Firefox protection panel](https://support.mozilla.org/en-US/kb/enhanced-tracking-protection-firefox-desktop) | [Existing capture](docs/design/references/20261204-v2-firefox-blocked-allowed.png) | Explain allowed and blocked outcomes with a recovery action | Broad warnings above every control | Learned report rows, Allow | Codex tracing |
 | 2026-12-05 | [uBlock Origin logger](https://github.com/gorhill/uBlock/wiki/The-logger) | [Existing capture](docs/design/references/20261204-ublock-logger.png) | Show the exact endpoint and decision scope | Full raw URLs, dense request logs | Site-scoped report rows and origin disclosure | Codex tracing |
+
+## Site repair and diagnosis, December 11
+
+The request is a faster, less disruptive way to recover one site while keeping the rest of browsing protected. The browser uses [the shared tokens](docs/design/tokens.css). Captures are retained from the products below, reviewed again at popup size.
+
+| Date | Reference | Screenshot | Take | Avoid | Used in | Added by |
+|---|---|---|---|---|---|---|
+| 2026-12-11 | [Brave Shields](https://brave.com/shields/) | [Shield](docs/design/references/brave-shields-panel.jpg) | Put the remedy beside the affected host. | A binary switch that gives no indication of scope. | Site repair and its end time | Codex |
+| 2026-12-11 | [Ghostery](https://chromewebstore.google.com/detail/ghostery-tracker-ad-block/mlomiejdfkolichcflejclcbmpeaniij) | [Panel](docs/design/references/ghostery-popup-overview.jpg) | Keep time limits visible and give counts a quiet structure. | The multicolour wheel and product promotion. | Site summary and timed state | Codex |
+| 2026-12-11 | [Little Snitch 6](https://obdev.at/press/pr/2024-05-21-Objective-Development-Releases-Little-Snitch-6.html) | [Control Center](docs/design/references/littlesnitch6-control-center.jpg) | Make the state unmistakable, keep details secondary and pair one chart with short labels. | Small icon-only buttons and decorative traffic traces. | Browser controls and weekly report | Codex |

@@ -90,7 +90,7 @@
 
   // One top-frame lease shared with the later link guard in Chrome's isolated
   // world. Nothing is stored by the page. The worker owns tab scope and reloads.
-  let compatibility = null, compatibilityTimer = null, compatibilityBroadcast = false;
+  let compatibility = null, compatibilityTimer = null, compatibilityRevision = 0;
   const MAX_COMPATIBILITY_MS = 10 * 60 * 1000;
   function exactOrigin(message) {
     if (root.top !== root) return false;
@@ -114,12 +114,12 @@
     return Boolean(compatibility);
   }
   function updateCompatibility(message, initial = false) {
-    if (!message || initial && compatibilityBroadcast || !exactOrigin(message)) return {ok: false};
+    if (!message || initial && compatibilityRevision !== 0 || !exactOrigin(message)) return {ok: false};
     const {compatibilityUntil, compatibilityHost, compatibilityOrigin} = message;
     const now = Date.now();
     if (!Number.isSafeInteger(compatibilityUntil) || compatibilityUntil !== 0 &&
         (compatibilityUntil <= now || compatibilityUntil - now > MAX_COMPATIBILITY_MS)) return {ok: false};
-    if (!initial) compatibilityBroadcast = true;
+    if (!initial) compatibilityRevision++;
     if (compatibilityUntil === 0) stopCompatibility();
     else {
       clearTimeout(compatibilityTimer);
@@ -1536,6 +1536,25 @@
 
   applyGeneric();
   if (typeof root.addEventListener === "function") for (const event of ["popstate", "hashchange", "pageshow"]) root.addEventListener(event, noticeLocation);
+  if (root.top === root && chromeStyle && typeof root.addEventListener === "function") {
+    // A back/forward-cache restore reuses the old JS heap without running
+    // startup again. Clear the hint before freezing. Only a fresh response
+    // for this visit may restore it, never a reply overtaken by Undo.
+    root.addEventListener("pagehide", event => {
+      if (!event.isTrusted || !event.persisted) return;
+      compatibilityRevision++;
+      stopCompatibility();
+    }, true);
+    root.addEventListener("pageshow", async event => {
+      if (!event.isTrusted || !event.persisted) return;
+      const revision = ++compatibilityRevision;
+      stopCompatibility();
+      try {
+        const reply = await B.runtime.sendMessage({type: "guard-config"});
+        if (revision === compatibilityRevision && reply?.compatibilityUntil) updateCompatibility(reply);
+      } catch { /* No worker confirmation. Keep normal cleaning. */ }
+    }, true);
+  }
   document.addEventListener("focusin", () => {
     for (const record of [...records.values()]) if (record.shadow ? shadowFocused(record.node) : document.activeElement && record.node.contains(document.activeElement)) release(record);
   }, true);

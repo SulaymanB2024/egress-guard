@@ -4,7 +4,9 @@ const assert = require("node:assert/strict");
 const params = require("../../browser/core/params.js");
 const policy = require("../../browser/core/param-policy.js");
 const {content, vm, read, settle, parseHTML} = require("./content-harness.cjs");
-const token = "Ap9H2q_nXYkEw81Pz6M0u";
+// A clearly synthetic opaque route, with enough distinct characters to
+// exercise the non-hex identifier classifier.
+const token = "Example-ABC-123-456";
 const origin = "https://publisher.example";
 const message = (until, url = origin) => ({type: "compatibility-changed", compatibilityOrigin: url,
   compatibilityHost: new URL(url).hostname, compatibilityUntil: until});
@@ -63,6 +65,45 @@ test("temporary repair is exact HTTPS top-origin only, expires, and preserves us
   assert.equal(p.api.compatibilityActive(), false);
   assert.equal(p.hidden("paid"), true);
   assert.equal(p.hidden("manual"), true);
+});
+
+test("a cached page needs fresh worker confirmation and a late reply cannot override undo", async () => {
+  const events = {}, pending = [];
+  let receive;
+  const ctx = vm.createContext({
+    document: parseHTML("<html><head></head><body></body></html>"), URL, Date, console,
+    setTimeout: () => 0, clearTimeout() {}, location: {href: origin + "/a", hostname: "publisher.example"},
+    addEventListener(type, fn) { (events[type] ??= []).push(fn); },
+    chrome: {runtime: {id: "internal", getManifest: () => ({}), onMessage: {addListener(fn) { receive = fn; }},
+      sendMessage: m => m.type === "guard-config" ? new Promise(resolve => pending.push(resolve)) : Promise.resolve({rules: []})}}
+  });
+  vm.runInContext("globalThis.top = globalThis", ctx);
+  for (const file of ["core/selectors.js", "core/picker.js", "content.js"]) vm.runInContext(read("browser/" + file), ctx);
+  const fire = type => (events[type] || []).forEach(fn => fn({persisted: true, isTrusted: true}));
+  const api = ctx.__EGCosmetic;
+  await api.ready;
+  const grant = message(Date.now() + 500000);
+  api.initialCompatibility(grant);
+  assert.equal(api.compatibilityActive(), true);
+  fire("pagehide");
+  assert.equal(api.compatibilityActive(), false);
+  fire("pageshow");
+  api.initialCompatibility(grant);
+  assert.equal(api.compatibilityActive(), false, "old boot reply cannot restore after navigation");
+  pending.shift()(grant);
+  await settle();
+  assert.equal(api.compatibilityActive(), true, "a same-origin return may resume the original expiry");
+  fire("pagehide");
+  fire("pageshow");
+  pending.shift()({});
+  await settle();
+  assert.equal(api.compatibilityActive(), false, "a cancelled repair stays off");
+  fire("pagehide");
+  fire("pageshow");
+  receive(message(0), {id: "internal"}, reply => assert.equal(reply.ok, true));
+  pending.shift()(grant);
+  await settle();
+  assert.equal(api.compatibilityActive(), false, "a late reply loses to Undo");
 });
 
 test("only the extension worker can enable repair and a stale startup reply cannot undo an explicit stop", async () => {
