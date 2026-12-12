@@ -53,8 +53,11 @@
     let learnerState = null, learnerTimer = null;
     let learning = null, learningTimer = null;   // {tiers, decorations, fpCookies}
     let agg = telemetryApi ? telemetryApi.create() : null, siteBlocks = {}, aggTimer = null;
+    let settingsReadable = true;
     const learnerLoaded = !learnerApi ? Promise.resolve(null) : C.storage.local.get([LEARNER_KEY, LEARNING_KEY]).then((stored) => {
       learnerState = learnerApi.validState(stored[LEARNER_KEY]);
+      // Preserve a known opt-out even if unrelated parts of the old schema are malformed.
+      if (stored[LEARNER_KEY]?.off) learnerState.off = true;
       learnerApi.prune(learnerState);
       const saved = stored[LEARNING_KEY] || {};
       learning = {tiers: tiersApi ? tiersApi.validState(saved.tiers) : null, decorations: decoApi ? decoApi.validState(saved.decorations) : null,
@@ -79,34 +82,88 @@
       if (collectorApi) collectorApi.prune(learning.collectors);
       return learnerState;
     }, () => {
+      // A read error cannot establish consent. Do not persist fallback defaults.
+      settingsReadable = false;
       learnerState = learnerApi.createState();
+      learnerState.off = true;
       learning = {tiers: tiersApi ? tiersApi.createState() : null, decorations: decoApi ? decoApi.createState() : null, fpCookies: fpApi ? fpApi.createState() : null,
         collectors: collectorApi ? collectorApi.createState() : null};
       return learnerState;
     });
-    const aggLoaded = !telemetryApi ? Promise.resolve() : C.storage.session.get(AGG_KEY).then((stored) => {
+    let generation = 0;
+    const AGG_SCHEMA = 3; // No raw path segments or free-form feedback. Never re-export an older session.
+    const learningOn = () => Boolean(learnerState && !learnerState.off);
+    const aggLoaded = !telemetryApi ? Promise.resolve() : Promise.all([C.storage.session.get(AGG_KEY), learnerLoaded]).then(([stored]) => {
       const saved = stored[AGG_KEY];
-      if (!saved || saved.schema !== 2) return; // Older temporary aggregates may contain unredacted path segments.
+      if (!saved || saved.schema !== AGG_SCHEMA || generation || (learnerApi && !learningOn())) return;
       if (saved.agg && saved.agg.day === agg.day) {
-        for (const r of (saved.agg.rows || []).slice(0, 6000)) if (r && r.site && r.party && !agg.rows.has(`${r.site}\u0000${r.party}`)) agg.rows.set(`${r.site}\u0000${r.party}`, r);
-        agg.feedback.push(...(saved.agg.feedback || []).slice(0, 500));
+        for (const r of (saved.agg.rows || []).slice(0, 6000)) {
+          if (!r || !r.day || !r.site || !r.party || agg.rows.size >= 6000) continue;
+          const key = telemetryApi.rowKey(r.day, r.site, r.party);
+          if (!agg.rows.has(key)) agg.rows.set(key, r);
+        }
+        agg.feedback.push(...(saved.agg.feedback || []).slice(0, 500 - agg.feedback.length));
       }
       if (saved.siteBlocks && typeof saved.siteBlocks === "object") siteBlocks = {...saved.siteBlocks, ...siteBlocks};
     }).catch(() => {});
     function saveLearner(now) {
-      if (learnerTimer && !now) return;
+      if (!settingsReadable || (learnerTimer && !now)) return;
       clearTimeout(learnerTimer);
       learnerTimer = setTimeout(() => { learnerTimer = null; C.storage.local.set({[LEARNER_KEY]: learnerState, [LEARNING_KEY]: learning}).catch(() => {}); }, now ? 0 : 15000);
     }
     // The aggregate outlives a stopped worker in session storage (memory only; never written to disk).
-    function saveAggSoon() {
-      if (aggTimer) return;
-      aggTimer = setTimeout(() => {
-        aggTimer = null;
-        C.storage.session.set({[AGG_KEY]: {schema: 2, agg: {day: agg.day, rows: [...agg.rows.values()], feedback: agg.feedback}, siteBlocks}}).catch(() => {});
-      }, 10000);
+    async function saveAgg() {
+      clearTimeout(aggTimer); aggTimer = null;
+      if (!agg) return;
+      await C.storage.session.set({[AGG_KEY]: {schema: AGG_SCHEMA,
+        agg: {day: agg.day, rows: [...agg.rows.values()], feedback: agg.feedback}, siteBlocks: learningOn() ? siteBlocks : {}}});
     }
-    const learningOn = () => Boolean(learnerState && !learnerState.off);
+    function saveAggSoon() {
+      if (!agg || aggTimer || (learnerApi && !learningOn())) return;
+      aggTimer = setTimeout(() => saveAgg().catch(() => {}), 10000);
+    }
+    // Invalidate pending work synchronously. Re-enabling must never authorize a
+    // receiver discovery or cookie read that started under the previous choice.
+    function discardPending() {
+      generation++;
+      collector?.discardPending?.();
+      if (agg) agg = telemetryApi.create();
+      siteBlocks = {};
+      partyCookie.clear(); jarSeen.clear(); fpMemory?.clear(); navFired.clear();
+      for (const page of pages.values()) {
+        page.decorations.clear(); page.fired.clear(); page.blocks.length = 0; page.prev = null;
+      }
+    }
+    async function setEnabled(on) {
+      await learnerLoaded;
+      if (!learnerState || !settingsReadable || typeof on !== "boolean") return false;
+      if (on && learningOn()) return true;
+      clearTimeout(learnerTimer); learnerTimer = null;
+      learnerState.off = true;
+      discardPending();
+      if (!on) {
+        // Persist the opt-out even if session cleanup fails. Never acknowledge
+        // success before both writes finish. The live worker remains off.
+        const [choice, clear] = await Promise.allSettled([
+          C.storage.local.set({[LEARNER_KEY]: learnerState, [LEARNING_KEY]: learning}), saveAgg()]);
+        if (choice.status === "rejected") saveLearner(true);
+        return choice.status === "fulfilled" && clear.status === "fulfilled";
+      }
+      try {
+        // Clear any previous session before making a new opt-in durable.
+        await saveAgg();
+        const next = {...learnerState};
+        delete next.off;
+        await C.storage.local.set({[LEARNER_KEY]: next, [LEARNING_KEY]: learning});
+        delete learnerState.off;
+        return true;
+      } catch { return false; }
+    }
+    C.permissions?.onRemoved?.addListener((change) => {
+      if (!change.permissions?.includes("nativeMessaging")) return;
+      discardPending();
+      saveAgg().catch(() => {});
+    });
     // This week's results for the popup (core/weekly.js): counts per local day, no sites, kept in this profile only.
     // A cookie prompt or an email link is rare and written at once. Blocks, cleaned links and removed cookies arrive
     // dozens per page, so they are written together 300 ms after the first, well inside the 30 s Chrome keeps a worker
@@ -150,12 +207,12 @@
     }
     /** A decision fired on `site` (in shadow, or acting): counted, remembered for breakage on this page, reported. */
     function fired(key, site, tabId, party, now) {
-      if (!tiersApi || !learning) return null;
+      if (!tiersApi || !learning || !learningOn()) return null;
       const tier = tiersApi.fire(learning.tiers, key, site, now);
       if (!tier) return null;
       const page = pages.get(tabId);
       if (page) page.fired.add(key);
-      if (agg && learningOn()) telemetryApi.decision(agg, {site, party, kind: key.slice(0, key.indexOf(":")), tier, now});
+      if (agg) telemetryApi.decision(agg, {site, party, kind: key.slice(0, key.indexOf(":")), tier, now});
       saveLearner(false);
       return tier;
     }
@@ -184,6 +241,7 @@
       if ((!fpApi && !cleanCookie) || !C.cookies || !C.cookies.getAll || now - (jarSeen.get(site) || 0) < JAR_TTL) return;
       if (jarSeen.size >= MAX_MEMO) jarSeen.clear();
       jarSeen.set(site, now);
+      const started = learningOn() ? generation : null;
       C.cookies.getAll({domain: site}).then((jar) => {
         for (const c of jar.slice(0, 200)) {
           if (c.partitionKey || siteOfHost(c.domain.replace(/^\./, "")) !== site) continue;
@@ -193,7 +251,7 @@
           if (cleanCookie && !c.httpOnly && root.EGCookies?.classify(c.name, c.domain)) {
             cleanCookie(c).catch(() => {});
           }
-          if (fpApi && learningOn()) fpApi.noteCookie(fpMemory, {site, name: c.name, value: c.value, domain: c.domain, httpOnly: c.httpOnly});
+          if (fpApi && started === generation && learningOn()) fpApi.noteCookie(fpMemory, {site, name: c.name, value: c.value, domain: c.domain, httpOnly: c.httpOnly});
         }
       }, () => {});
     }
@@ -233,7 +291,7 @@
       if (collector && top) collector.observe(d, url, top, party, now);
       if (!top || top === party) return;
       // Learned decisions that would act (shadow) or act without blocking (strip) on this request.
-      if (learning && learning.tiers.decisions[`party:${party}`]) fired(`party:${party}`, top, d.tabId, party, now);
+      if (learning?.tiers?.decisions[`party:${party}`]) fired(`party:${party}`, top, d.tabId, party, now);
       if (urlIndex.size) { const u = learnedUrl(url, party); if (u) fired(u.key, top, d.tabId, party, now); }
       if (!learningOn()) return;
       const ids = learnerApi.queryIdentifiers(url);
@@ -258,9 +316,14 @@
           }
         }
       }
+      const started = generation;
       const cookie = partyCookieEvidence(party, now);
       if (typeof cookie === "boolean") learnRecord(top, party, d.type, cookie, ids, url, now);
-      else cookie.then((found) => { if (learningOn()) learnRecord(top, party, d.type, found, ids, url, now); });
+      else cookie.then((found) => {
+        if (started !== generation || !learningOn()) return;
+        learnRecord(top, party, d.type, found, ids, url, now);
+        saveAggSoon();
+      });
       saveAggSoon();
     }
     /** A recent network intervention for the existing repair and demotion flow. */
@@ -291,7 +354,7 @@
       rememberIntervention(top, d.tabId, url.hostname, now);
       if (collector) collector.blocked(d, url, top, party, now);
       if (top !== party) {
-        if (learning && learning.tiers.decisions[`party:${party}`] && (category === "learned" || category === "unknown")) fired(`party:${party}`, top, d.tabId, party, now);
+        if (learning?.tiers?.decisions[`party:${party}`] && (category === "learned" || category === "unknown")) fired(`party:${party}`, top, d.tabId, party, now);
         const u = urlIndex.size ? learnedUrl(url, party) : null;
         if (u) fired(u.key, top, d.tabId, party, now);
         if (agg && learningOn()) telemetryApi.blocked(agg, {site: top, party, type: d.type, category, host: url.hostname, path: url.pathname, now});
@@ -306,10 +369,10 @@
      * A breakage signal on `site`: reported to the store (one feedback event per host involved) and held against the learned
      * decisions that fired there (core/tiers.js). Recompiles the policy when a decision stops acting somewhere.
      */
-    function breakageSignal(site, signal, {hosts: involved = [], keys = null, detail = null} = {}) {
-      if (!site) return;
+    function breakageSignal(site, signal, {hosts: involved = [], keys = null} = {}) {
+      if (!site || !learningOn()) return;
       if (agg) {
-        for (const host of [...new Set(involved)].slice(0, 8)) telemetryApi.feedback(agg, {host, signal, site, detail});
+        for (const host of [...new Set(involved)].slice(0, 8)) telemetryApi.feedback(agg, {host, signal, site});
         saveAggSoon();
       }
       if (!tiersApi || !learning) return;
@@ -356,11 +419,16 @@
       await aggLoaded;
       await learnerLoaded;
       if (tiersApi && learning && learningOn()) telemetryApi.snapshot(agg, tiersApi.counts(learning.tiers), now);
-      const old = agg;
-      if (telemetryApi.stale(agg, now)) agg = telemetryApi.create(now);
+      const old = agg, started = generation;
+      // Seal this transaction before any I/O. A failed or slow native call
+      // cannot consume observations that arrive for the next alarm.
+      agg = telemetryApi.create(now);
       let sent = 0;
-      const enabled = () => !learnerApi || learningOn();
-      const local = enabled() && await localLearningAvailable();
+      const enabled = () => started === generation && (!learnerApi || learningOn());
+      // Retire the saved snapshot before handing it to a separate process.
+      // Dropping a batch is preferable to replaying it after a worker restart.
+      try { await saveAgg(); } catch { return {sent}; }
+      const local = enabled() && !telemetryApi.empty(old) && await localLearningAvailable();
       for (let i = 0; local && enabled() && i < 8; i++) {
         const body = telemetryApi.drain(old);
         if (!body) break;
@@ -370,15 +438,14 @@
           sent++;
         } catch { break; }
       }
-      // Whatever did not go out is dropped: the store is a convenience, never a queue that grows while the guard is away.
-      if (old === agg) { agg.rows.clear(); agg.feedback.length = 0; }
-      await C.storage.session.set({[AGG_KEY]: {schema: 2, agg: {day: agg.day, rows: [...agg.rows.values()], feedback: agg.feedback}, siteBlocks}}).catch(() => {});
+      // The detached batch is discarded even on failure. Only fresh events survive.
+      if (started === generation && !telemetryApi.empty(agg)) await saveAgg().catch(() => {});
       return {sent};
     }
     /** The periodic pass: promote decisions that earned it, send telemetry, keep state small. */
     async function learningTick(now = Date.now()) {
       await learnerLoaded;
-      if (tiersApi && learning) {
+      if (tiersApi && learning && learningOn()) {
         const changes = tiersApi.tick(learning.tiers, now);
         if (changes.length) {
           // Persist an earned tier before installing the native rule. Chrome keeps dynamic rules while the worker sleeps.
@@ -435,8 +502,7 @@
         page.prev = null;
         if (!recent.length) return;
         suspects.set(d.tabId, {site: prev.site, hosts: [...new Set(recent.map((b) => b.host))].slice(0, 8), at: now});
-        learnerLoaded.then(() => breakageSignal(prev.site, "reload_after_block", {hosts: recent.map((b) => b.host), keys: prev.fired.size ? [...prev.fired] : null,
-          detail: `reload ${Math.round((now - recent[recent.length - 1].at) / 100) / 10} s after a block`})).catch(() => {});
+        learnerLoaded.then(() => breakageSignal(prev.site, "reload_after_block", {hosts: recent.map((b) => b.host), keys: prev.fired.size ? [...prev.fired] : null})).catch(() => {});
       }, {url: [{schemes: ["http", "https"]}]});
     }
     if (C.alarms) {
@@ -450,7 +516,7 @@
      * policy recompiled if that decision was acting.
      */
     function visited(url, now) {
-      if (!learnerState) return;
+      if (!learningOn()) return;
       let site;
       try { site = siteOfHost(new URL(url).hostname); } catch { return; }
       if (!site || !learnerApi.visit(learnerState, site, now)) { if (site) saveLearner(); return; }
@@ -481,7 +547,7 @@
 
     return {
       learnerApi, tiersApi, telemetryApi, decoApi, fpApi, collectorApi, collector, LEARNED_URLS, LEARNED_BASE, DECORATION_BASE, URL_OVERRIDE_BASE, COLLECTOR_BASE, LEARN_ALARM, EMAIL_DIRECT,
-      tabTop, partyCookie, matchedCategory, urlIndex, fpMemory, learnerLoaded, saveLearner, saveAggSoon, learningOn, countWeek, weekTotals,
+      tabTop, partyCookie, matchedCategory, urlIndex, fpMemory, learnerLoaded, saveLearner, saveAggSoon, learningOn, setEnabled, countWeek, weekTotals,
       siteOfHost, siteOfUrl, fired, recentBlocks, breakageSignal, flushTelemetry, learningTick, decisionState, suspectOf, expectReload,
       // State that is reassigned (on load, on a new day): read it through these, never keep a copy.
       get learnerState() { return learnerState; },

@@ -376,7 +376,7 @@
           await learnerLoaded;
           if (!learnerApi.undo(learn.learnerState, party)) return {error: "Not a learned tracker."};
           if (tiersApi && learn.learning) tiersApi.undo(learn.learning.tiers, tiersApi.keyOf("party", party));
-          noteUndo(party, message.tabUrl, "party");
+          noteUndo(party, message.tabUrl);
           saveLearner(true); await afterChange();
           return {ok: true};
         }
@@ -394,7 +394,7 @@
           tiersApi.undo(learn.learning.tiers, key);
           if (message.kind === "param" && decoApi) decoApi.undo(learn.learning.decorations, message.subject);
           if (message.kind === "cookie" && fpApi) fpApi.undo(learn.learning.fpCookies, message.subject);
-          noteUndo(undoHost, message.tabUrl, `${message.kind} ${message.subject}`.slice(0, 120));
+          noteUndo(undoHost, message.tabUrl);
           saveLearner(true); await afterChange();
           return {ok: true};
         }
@@ -405,11 +405,9 @@
         }
         case "learner-set": {
           if (!learnerApi || typeof message.on !== "boolean") return {error: "Bad request."};
-          await learnerLoaded;
-          if (message.on) delete learn.learnerState.off; else learn.learnerState.off = true;
-          saveLearner(true);
+          const saved = await learn.setEnabled(message.on);
           await afterChange();   // learned decisions stop (or resume) acting at once
-          return {ok: true};
+          return saved ? {ok: true} : {error: "Learning is off for now. Chrome could not save your choice."};
         }
         case "remove-rule": { const ok = await store.removeRule(message.id); if (ok) await afterChange(); return {ok}; }
         case "set-generic": {
@@ -520,15 +518,14 @@
       const recent = recentBlocks(site);
       if (!recent.length && !always) return;
       const involved = host ? [host] : recent.map((b) => b.host);
-      const ago = recent.length ? Math.round((Date.now() - recent[recent.length - 1].at) / 1000) : null;
-      learnerLoaded.then(() => breakageSignal(site, signal, {hosts: involved, detail: ago === null ? null : `${ago} s after a block`})).catch(() => {});
+      learnerLoaded.then(() => breakageSignal(site, signal, {hosts: involved})).catch(() => {});
       // Curated rules that keep breaking this site are eased here (worker/easing.js).
       if (easing) easing.signal(site, signal, {hosts: involved, named: host}).catch(() => {});
     }
-    function noteUndo(host, tabUrl, kind) {
-      if (!learn.agg || typeof host !== "string" || !host) return;
+    function noteUndo(host, tabUrl) {
+      if (!learningOn() || !learn.agg || typeof host !== "string" || !host) return;
       const site = typeof tabUrl === "string" ? siteOfUrl(tabUrl) : null;
-      telemetryApi.feedback(learn.agg, {host, signal: "undo", site, detail: `learned ${kind}`.replace(/[^\x20-\x7e]/g, "?")});
+      telemetryApi.feedback(learn.agg, {host, signal: "undo", site});
       saveAggSoon();
     }
     async function learnerSummary() {
