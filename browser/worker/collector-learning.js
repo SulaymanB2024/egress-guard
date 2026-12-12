@@ -5,7 +5,16 @@
   function create({chrome: C, api, learner, tiers, decorations, fp, hosts, getState, getLearner, ready, isEnabled, topOf, propose, fired, save, sync, intervention}) {
     const pendingBodies = new Map(), documentBudget = new Map(), recentCookies = new Map();
     const MAX_PENDING = 64, MAX_DOCUMENTS = 256, MAX_PROBES = 4, RECENT_COOKIE_MS = 5000;
-    let inFlight = 0;
+    let inFlight = 0, generation = 0;
+    // A later opt-in cannot authorize data observed before an opt-out. Keep
+    // outstanding probes charged against their concurrency/document limits
+    // until they finish, but ignore their replies and discard staged samples.
+    function discardPending() {
+      generation++;
+      pendingBodies.clear();
+      recentCookies.clear();
+    }
+    const current = started => started === generation && isEnabled();
     const siteOf = (origin) => { try { return hosts.siteOf(new URL(origin).hostname); } catch { return null; } };
     const routeFor = (d, url, top) => api.routeFor(d, url, top || siteOf(d.initiator));
     function beforeRequest(d) {
@@ -45,7 +54,7 @@
       const stores = await C.cookies.getAllCookieStores().catch(() => []);
       return stores.find((store) => store.tabIds.includes(tabId))?.id || null;
     }
-    async function knownMatches(d, top, fields) {
+    async function knownMatches(d, top, fields, started) {
       if (!recentCookies.size) return [];
       let source;
       try { source = new URL(d.initiator); } catch { return []; }
@@ -54,16 +63,17 @@
         (!row.secure || source.protocol === "https:") && (source.hostname === row.host || !row.hostOnly && source.hostname.endsWith(`.${row.host}`)));
       if (!recent.length) return [];
       const storeId = await cookieStore(d.tabId);
-      if (storeId === null) return [];
+      if (storeId === null || !current(started)) return [];
       const tokenHashes = new Set((await Promise.all(recent.filter((row) => row.storeId === storeId).map((row) => row.tokens))).flat());
+      if (!current(started)) return [];
       const hashes = await Promise.all(fields.map((field) => digest(field.value))).catch(() => []);
       return hashes.flatMap((hash, i) => tokenHashes.has(hash) ? [i] : []);
     }
-    async function probe(d, top, route, fields) {
+    async function probe(d, top, route, fields, started) {
       const proof = C.scripting?.executeScript ? C.scripting.executeScript({target: {tabId: d.tabId, documentIds: [d.documentId]},
         func: api.matchInDocument, args: [d.initiator, fields, route.first], world: "ISOLATED", injectImmediately: true})
         .then((results) => results[0]?.documentId === d.documentId ? results[0].result : null, () => null) : Promise.resolve(null);
-      const [matches, known] = await Promise.all([proof, knownMatches(d, top, fields)]);
+      const [matches, known] = await Promise.all([proof, knownMatches(d, top, fields, started)]);
       // No result (navigation or an inaccessible document) is not a negative sample.
       if (!Array.isArray(matches) && !known.length) return null;
       return new Set([...(matches || []), ...known].filter((i) => Number.isInteger(i) && i >= 0 && i < fields.length));
@@ -122,8 +132,9 @@
       documentBudget.set(d.documentId, budget + 1);
       inFlight++;
       const fields = [...query, ...bodyFields];
-      probe(d, top, route, fields).then((matched) => {
-        if (!matched || !isEnabled()) return;
+      const started = generation;
+      probe(d, top, route, fields, started).then((matched) => {
+        if (!matched || !current(started)) return;
         const source = new URL(d.initiator).hostname;
         for (let i = 0; i < query.length; i++) {
           if (matched.has(i)) record(route, query[i].name, top, source, d.documentId, party, d.tabId, now);
@@ -159,7 +170,10 @@
     }
     if (C.webRequest?.onBeforeRedirect) C.webRequest.onBeforeRedirect.addListener((d) => {
       if (getState()) redirect(d);
-      else ready.then(() => redirect(d)).catch(() => {});
+      else {
+        const started = generation;
+        ready.then(() => { if (current(started)) redirect(d); }).catch(() => {});
+      }
     }, {urls: ["http://*/*", "https://*/*"]});
     if (C.webRequest?.onErrorOccurred) C.webRequest.onErrorOccurred.addListener((d) => pendingBodies.delete(d.requestId), {urls: ["http://*/*", "https://*/*"], types: ["ping", "xmlhttprequest"]});
 
@@ -172,10 +186,11 @@
       if (!from || learner.related(from, to) || !learner.learnable(from) || !learner.learnable(to)) return;
       const fields = api.queryFields(url).filter(({name}) => decorations.eligibleName(name));
       if (!fields.length) return;
+      const started = generation;
       const storeId = await cookieStore(d.tabId);
-      if (storeId === null) return;
+      if (storeId === null || !current(started)) return;
       const jar = await C.cookies.getAll({url: d.initiator, storeId}).catch(() => []);
-      if (!isEnabled()) return;
+      if (!current(started)) return;
       const matched = fields.filter(({value}) => jar.slice(0, 200).some((c) => {
         if (c.httpOnly || c.partitionKey || !api.safeStorageName(c.name)) return false;
         let stored;
@@ -186,7 +201,7 @@
       for (const name of decorations.observeStoredNavigation(getState().decorations, {from, to, found: matched, now})) propose("param", name, "T1", now);
       save(false);
     }
-    return {observe, blocked, navigation, noteKnownCookie};
+    return {observe, blocked, navigation, noteKnownCookie, discardPending};
   }
   root.EGWorkerCollectorLearning = Object.freeze({create});
 })(globalThis);
