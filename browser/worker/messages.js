@@ -63,6 +63,133 @@
     const senderTopHost = (sender) => (sender.tab && sender.frameId === 0 && !extensionUrl(sender, "") ? hosts.hostOfUrl(sender.url || sender.tab.url) : null);
     const plain = (rule) => ({...rule, ...(rule.types ? {types: [...rule.types]} : {})});
 
+    // Site repair is a local content-script hint. It never changes request
+    // rules, coaching signals, consent, fingerprinting, cookies or site modes.
+    // Only canonical origins go into session storage. No URLs, paths or query
+    // values. Load once per worker, never one storage call per click or frame.
+    const REPAIR = "tabCompatibilityV1", REPAIR_MS = 10 * 60000, MAX_REPAIRS = 24;
+    const repairs = new Map();
+    let repairReady = false, repairStorage = false;
+    function scopedAddress(value) {
+      try {
+        const u = new URL(value);
+        if (u.protocol !== "https:" || u.username || u.password || !u.hostname || u.hostname.endsWith(".")) return null;
+        const host = hosts.hostOfUrl(u.href);
+        if (host !== u.hostname || !hosts.canScopeSite(hosts.siteOf(host))) return null;
+        return {compatibilityOrigin: u.origin, compatibilityHost: host};
+      } catch { return null; }
+    }
+    function validLease(entry, now) {
+      return entry && Number.isSafeInteger(entry.started) && entry.started <= now &&
+        entry.until === entry.started + REPAIR_MS && entry.until > now;
+    }
+    function pruneRepairs() {
+      const now = Date.now();
+      for (const [id, entry] of repairs) if (!validLease(entry, now)) repairs.delete(id);
+    }
+    async function readRepairs() {
+      if (repairReady) return;
+      repairReady = true;
+      if (!C.storage?.session?.get || !C.storage.session.set || !C.tabs?.get || !C.tabs?.sendMessage) return;
+      try {
+        const saved = (await C.storage.session.get(REPAIR))[REPAIR];
+        const now = Date.now();
+        if (Array.isArray(saved)) for (const entry of saved.slice(0, MAX_REPAIRS)) {
+          if (!validLease(entry, now) || !Number.isSafeInteger(entry.id) || entry.id < 0 ||
+              typeof entry.origin !== "string" || scopedAddress(entry.origin)?.compatibilityOrigin !== entry.origin) continue;
+          const {id, origin, started, until} = entry;
+          repairs.set(id, {id, origin, started, until});
+        }
+        repairStorage = true;
+      } catch { repairs.clear(); }
+    }
+    function saveRepairs() {
+      pruneRepairs();
+      return C.storage.session.set({[REPAIR]: [...repairs.values()]});
+    }
+    async function forgetRepair(id, url) {
+      await readRepairs();
+      const entry = repairs.get(id);
+      if (!entry || (validLease(entry, Date.now()) && scopedAddress(url)?.compatibilityOrigin === entry.origin)) return;
+      repairs.delete(id);
+      await saveRepairs();
+    }
+    // Remove on leaving the exact origin, even if the user returns within
+    // ten minutes. Listeners are synchronous registrations for MV3 wake-up.
+    function changedTab(id, url) {
+      if (repairReady && !repairs.has(id)) return;
+      return serial(() => forgetRepair(id, url)).catch(() => {});
+    }
+    C.tabs?.onRemoved?.addListener(id => changedTab(id));
+    C.tabs?.onReplaced?.addListener((_next, retired) => changedTab(retired));
+    C.tabs?.onUpdated?.addListener((id, info) => {
+      if (typeof info?.url === "string") return changedTab(id, info.url);
+    });
+    async function leaseFor(id, url, popup = false) {
+      await readRepairs();
+      if (!repairStorage || !Number.isSafeInteger(id) || id < 0 || (!popup && !repairs.has(id))) return {};
+      const address = scopedAddress(url);
+      if (!address) return {};
+      const entry = repairs.get(id);
+      if (entry && !validLease(entry, Date.now())) {
+        repairs.delete(id);
+        await saveRepairs().catch(() => {});
+      }
+      const active = validLease(entry, Date.now()) && entry.origin === address.compatibilityOrigin;
+      if (!popup && !active) return {};
+      return {...address, compatibilityUntil: active ? entry.until : 0, ...(popup ? {compatibilityAvailable: true} : {})};
+    }
+    async function tellPage(id, address, until) {
+      let timer;
+      try {
+        const reply = await Promise.race([
+          C.tabs.sendMessage(id, {type: "compatibility-changed", ...address, compatibilityUntil: until}, {frameId: 0}),
+          new Promise(resolve => { timer = setTimeout(() => resolve(null), 1500); }),
+        ]);
+        return reply?.ok === true && reply.compatibilityUntil === until &&
+          reply.compatibilityOrigin === address.compatibilityOrigin && reply.compatibilityHost === address.compatibilityHost;
+      } catch { return false; } finally { clearTimeout(timer); }
+    }
+    async function setRepair(message, sender) {
+      const {tabId: id, tabUrl, on} = message;
+      const address = scopedAddress(tabUrl);
+      if (!address || !Number.isSafeInteger(id) || id < 0 || typeof on !== "boolean" ||
+          sender.url?.split(/[?#]/, 1)[0] !== OWN + "popup.html" || (sender.frameId != null && sender.frameId !== 0)) {
+        return {error: "Open the extension on a secure website to use site repair."};
+      }
+      await readRepairs();
+      if (!repairStorage) return {error: "This browser could not save a temporary site repair."};
+      const matches = async () => {
+        const current = await C.tabs.get(id).catch(() => null);
+        return current?.id === id && current.url === tabUrl && !current.incognito && !current.discarded &&
+          (!current.pendingUrl || current.pendingUrl === tabUrl);
+      };
+      if (!await matches()) return {error: "The page changed. Open Egress Guard again on the page you want to repair."};
+      pruneRepairs();
+      const {compatibilityHost: host, compatibilityOrigin: origin} = address;
+      const site = hosts.siteOf(host);
+      if (on && (isolationSelected(site) || pausedUntil(site) || !["standard", "strict"].includes(modeFor(site, host)))) {
+        return {error: "Site repair is available in Standard and Strict protection."};
+      }
+      const earlier = repairs.get(id);
+      if (earlier && earlier.origin !== origin) return {error: "The site changed. Reopen the popup."};
+      if (on && !earlier && repairs.size >= MAX_REPAIRS) return {error: "End a previous site repair first."};
+      const started = Date.now(), until = on ? earlier?.until || started + REPAIR_MS : 0;
+      if (on) repairs.set(id, earlier || {id, origin, started, until});
+      else repairs.delete(id);
+      try { await saveRepairs(); } catch {
+        if (earlier) repairs.set(id, earlier); else repairs.delete(id);
+        return {error: "Could not save the change in this browser session. Try again."};
+      }
+      if (!(await tellPage(id, address, until)) || !(await matches())) {
+        repairs.delete(id);
+        await saveRepairs().catch(() => {});
+        if (on) await tellPage(id, address, 0);
+        return {error: "The page did not confirm the change. Refresh it when safe, then reopen the popup."};
+      }
+      return {ok: true, ...address, compatibilityUntil: until};
+    }
+
     function broadcastTab(tabId, host) {
       // A paused site gets no cosmetic rules (its hidden elements come back); its rules return when the pause ends.
       C.tabs.sendMessage(tabId, {type: "rules-changed", rules: pausedUntil(hosts.siteOf(host)) ? [] : store.activeFor(host).cosmeticRules.map(plain)}).catch(() => {});
@@ -110,7 +237,7 @@
           if (!pageHost) return {rules: []};
           if (pausedUntil(hosts.siteOf(pageHost))) return {site: hosts.siteOf(pageHost), rules: [], generic: false};
           return {site: hosts.siteOf(pageHost), rules: store.activeFor(pageHost).cosmeticRules.map(plain), generic: !shared.genericOff.has(hosts.siteOf(pageHost)),
-            scoped: await importedCosmetic.forHost(pageHost)};
+            scoped: await importedCosmetic.forHost(pageHost), ...await leaseFor(sender.tab.id, sender.url || sender.tab.url)};
         case "add-cosmetic": {
           if (!pageHost) return {error: "Not a page."};
           const result = await attempt(() => store.addRule({kind: "cosmetic", site: hosts.siteOf(pageHost), selector: message.selector, note: "Added with Block this element"}));
@@ -126,7 +253,8 @@
         case "guard-config": {
           if (!pageHost) return {clean: false};
           const mode = modeFor(hosts.siteOf(pageHost), pageHost);
-          return {clean: cleaningOn(hosts.siteOf(pageHost)), mode, embeds: mode === "strict" || mode === "noscript" ? dnr.EMBEDS.map((e) => ({id: e.id, name: e.name, domains: [...e.domains]})) : []};
+          return {clean: cleaningOn(hosts.siteOf(pageHost)), mode, ...await leaseFor(sender.tab.id, sender.url || sender.tab.url),
+            embeds: mode === "strict" || mode === "noscript" ? dnr.EMBEDS.map((e) => ({id: e.id, name: e.name, domains: [...e.domains]})) : []};
         }
         case "cosmetic-style": {
           if (!pageHost || typeof message.on !== "boolean" || !C.scripting || !root.EGCosmeticList) return {error: "Cosmetic stylesheet is unavailable."};
@@ -249,6 +377,7 @@
           if (preparation.state !== "prepared") return {error: "Strict site policy was not confirmed. Consult the policy receipt.", preparation};
           return {ok: true, preparation};
         }
+        case "set-compatibility": return setRepair(message, sender);
         case "popup-state": {
           const host = hosts.hostOfUrl(message.tabUrl);
           const lists = listsSummary();
@@ -260,6 +389,7 @@
           const report = await blocked.report(message.tabId);
           return {
             host, site: hosts.siteOf(host), lists, ...report, generic: !shared.genericOff.has(hosts.siteOf(host)),
+            ...await leaseFor(message.tabId, message.tabUrl, true),
             rebuilt: Boolean((await C.storage.session.get("rebuilt").catch(() => ({}))).rebuilt),
             requestRules: active.requestRules.map(plain), cosmeticRules: active.cosmeticRules.map(plain),
             exceptions: active.exceptions.filter((e) => e.tabId === message.tabId).map((e) => ({...e, msLeft: Math.max(0, e.expiresAt - now)})),
