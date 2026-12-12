@@ -19,8 +19,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runtime", type=Path, help="Existing Mac runtime directory containing guard.py")
     parser.add_argument("--install", action="store_true", help="Copy reviewed source; default only checks for drift")
-    parser.add_argument("--dashboard-only", action="store_true",
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--dashboard-only", action="store_true",
                         help="Sync only the static dashboard and its documentation. Leave runtime code untouched.")
+    scope.add_argument("--core-only", action="store_true",
+                       help="Sync only dashboard_core.py. Leave static assets and other runtime modules untouched.")
     args = parser.parse_args()
     runtime = args.runtime.expanduser().resolve()
     if not (runtime / "guard.py").is_file() or not (runtime / "dashboard_insights.py").is_file():
@@ -41,6 +44,8 @@ def main():
         parser.error("Choose a regular dashboard directory inside the runtime")
     if args.dashboard_only:
         mapping = [(source, target) for source, target in mapping if target.parent == dashboard]
+    elif args.core_only:
+        mapping = [(adapter / "dashboard_core.py", runtime / "dashboard_core.py")]
     # Preflight every source before any write. Secrets and installation state have no mapping.
     for source, target in mapping:
         if not source.is_file() or source.is_symlink():

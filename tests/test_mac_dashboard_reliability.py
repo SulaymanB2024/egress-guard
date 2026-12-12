@@ -165,6 +165,29 @@ class PolicyLoadTests(unittest.TestCase):
                             ("_canaries", []), ("_maintenance", []), ("_security", [])):
             setattr(self.app, name, Mock(return_value=value))
 
+    def test_canonical_activity_filter_preserves_sensitive_name_checks(self):
+        with patch.object(self.core, "dns_host", side_effect=AssertionError("unexpected normalization")):
+            for host in ("printer.local", "service.home.arpa", "host.invalid", "host.internal",
+                         "token.canarytokens.com", "nested.token.canarytokens.net",
+                         "a" * 24 + ".service.example", "short." + "7" * 24 + ".example"):
+                with self.subTest(host=host):
+                    self.assertIsNone(self.core.activity_host(host))
+            for host in ("service.example", "a.b-c.example", "canarytokens.org", "a" * 23 + ".example"):
+                with self.subTest(host=host):
+                    self.assertEqual(self.core.activity_host(host), host)
+
+    def test_noncanonical_names_use_the_existing_normalizer(self):
+        for host, expected in (
+            ("A.Example.", "a.example"), ("bücher.example", "xn--bcher-kva.example"),
+            ("service.1a", "service.1a"), ("example", None), ("local.", None),
+            ("HOST.LOCAL.", None), ("TOKEN.CANARYTOKENS.ORG.", None),
+            ("127.0.0.1", None), ("::1", None), ("a" * 64 + ".example", None),
+            ("a..example", None), ("a_b.example", None), (None, None), (11, None),
+        ):
+            with self.subTest(host=host), patch.object(self.core, "dns_host", wraps=self.core.dns_host) as check:
+                self.assertEqual(self.core.activity_host(host), expected)
+                check.assert_called_once_with(host)
+
     def test_slow_policy_build_never_holds_settings_lock_at_any_entrypoint(self):
         for entrypoint in ("domain", "classifier", "block"):
             with self.subTest(entrypoint=entrypoint):

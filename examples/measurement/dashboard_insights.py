@@ -1,6 +1,8 @@
 """Bounded local summaries of guard timings and recorded domain decisions."""
 
+import bisect
 from contextlib import closing
+import heapq
 import json
 import math
 from pathlib import Path
@@ -8,8 +10,14 @@ import sqlite3
 import threading
 import time
 
+from domain_rollups import MAX_DETAIL_ROWS, MAX_KEYS_PER_WINDOW
+
 HOURS = (1, 24, 168)
-HOST_LIMIT = 2000
+WINDOW_LIMIT = 10_080
+OWNER_LIMIT = 64
+ROW_LIMIT = 420
+DOMAIN_LIMIT = 20
+OVERVIEW_LIMIT = 5
 QUERY_SECONDS = .6
 
 
@@ -49,6 +57,84 @@ def histogram(value):
             "p95_upper_ns": quantile(.95), "max_ns": maximum}
 
 
+def _destination_rank(row):
+    """Review passed decisions first, then break ties by overall volume and name."""
+    return -row["allowed"], -row["matched"], row["host"]
+
+
+def _visible_owners(owners):
+    """Keep high-volume groups and the largest passed destinations within one detail budget."""
+    # Preserve the previous 20 busiest groups even when many small groups have passes.
+    busiest = heapq.nsmallest(20, owners.values(), key=lambda row: (-row["matched"], row["owner"]))
+    leaders = heapq.nsmallest(
+        OVERVIEW_LIMIT,
+        ((_destination_rank(domain), owner["owner"]) for owner in owners.values()
+         for domain in owner["domains"] if domain["allowed"]),
+    )
+    pinned = {row["owner"] for row in busiest} | {name for _, name in leaders}
+
+    def rank(owner):
+        passed = sum(domain["allowed"] for domain in owner["domains"])
+        return -passed, -owner["matched"], owner["owner"]
+
+    visible = heapq.nsmallest(OWNER_LIMIT, owners.values(), key=lambda row: (row["owner"] not in pinned, rank(row)))
+    visible.sort(key=rank)
+    # Reserve a row for every shown group and its best domain. Keep the combined
+    # number of rows at or below the previous maximum (20 groups + 400 domains).
+    room = ROW_LIMIT - 2 * len(visible)
+    extras = [(domain, row) for row in visible for domain in row["domains"][1:]]
+    if len(extras) > room:
+        for row in visible:
+            del row["domains"][1:]
+        for domain, row in heapq.nsmallest(room, extras, key=lambda pair: _destination_rank(pair[0])):
+            row["domains"].append(domain)
+    return visible
+
+
+def _recorded(db, now, hours):
+    """Read one consistent snapshot and reconcile each window before counting it."""
+    db.execute("BEGIN")
+    where = "w.started_at >= ? AND w.ended_at <= ?"
+    params = now - hours * 3600, now
+    windows = db.execute(
+        "SELECT started_at,ended_at,recorded,overflow,id FROM domain_windows w WHERE " + where +
+        " ORDER BY started_at,w.id LIMIT ?", (*params, WINDOW_LIMIT + 1)).fetchall()
+    if not windows:
+        return [], {}
+    if len(windows) > WINDOW_LIMIT or any(
+        not (moment(start) and moment(end) and start < end
+             and type(recorded) is int and recorded >= 0 and type(overflow) is int and overflow >= 0)
+        for start, end, recorded, overflow, _ in windows
+    ):
+        raise ValueError("Invalid recording windows")
+
+    # The recording limit bounds the scan before any grouping. Corrupt or
+    # incomplete windows must not be reported as a successful, smaller sample.
+    remaining = {key: [recorded, MAX_KEYS_PER_WINDOW] for _, _, recorded, _, key in windows}
+    buckets = {}
+    rows = db.execute(
+        "SELECT c.window_id,c.host,c.event,c.decision,c.count "
+        "FROM domain_counts c JOIN domain_windows w ON w.id=c.window_id WHERE " + where +
+        " LIMIT ?", (*params, MAX_DETAIL_ROWS + 1))
+    for number, (key, host, event, decision, count) in enumerate(rows, 1):
+        if (number > MAX_DETAIL_ROWS or not isinstance(host, str) or not 0 < len(host) <= 253
+                or type(count) is not int or count <= 0 or event not in ("tls_handshake", "http_request")
+                or decision not in ("blocked", "passed")):
+            raise ValueError("Invalid recorded decision")
+        window = remaining[key]
+        window[0] -= count
+        window[1] -= 1
+        counts = buckets.setdefault(host, [0, 0, 0])
+        counts[0] += count
+        if decision == "blocked":
+            counts[1] += count
+        if event == "tls_handshake":
+            counts[2] += count
+    if any(balance or slots < 0 for balance, slots in remaining.values()):
+        raise ValueError("Decision counts disagree with the recording windows")
+    return windows, buckets
+
+
 class HealthCache:
     """Cache readings from a caller-provided, authenticated reader."""
 
@@ -75,7 +161,9 @@ class Insights:
         self.health_reader, self.clock = health_reader, clock
         self.attribution = attribution
         self.cache = {}
-        self.lock = threading.Lock()
+        # An attribution scan must not hold up an independent performance read.
+        self.summary_lock = threading.Lock()
+        self.performance_lock = threading.Lock()
 
     def lookup(self, host):
         attribution = self.attribution
@@ -86,7 +174,7 @@ class Insights:
                 "reason": "Owner metadata is not available."}
 
     def _cached(self, key, loader, seconds):
-        with self.lock:
+        with self.performance_lock if key == "performance" else self.summary_lock:
             now = self.clock()
             cached = self.cache.get(key)
             if cached and 0 <= now - cached[0] < seconds:
@@ -113,6 +201,7 @@ class Insights:
     def _intelligence(self, now, hours):
         attribution = self.attribution
         source = attribution.source() if attribution else None
+        lookup = self.lookup
         report = {
             "available": False, "state": "collecting", "checked_at": now,
             "window": {"from": None, "to": None, "kind": "recorded_windows", "requested_hours": hours},
@@ -128,54 +217,44 @@ class Insights:
             with closing(self._database()) as db:
                 if not db.execute("SELECT 1 FROM sqlite_master WHERE name='domain_windows'").fetchone():
                     return report
-                where = "w.started_at >= ? AND w.ended_at <= ?"
-                params = now - hours * 3600, now
-                windows = db.execute(
-                    "SELECT started_at,ended_at,recorded,overflow FROM domain_windows w WHERE " + where +
-                    " ORDER BY started_at LIMIT 10080", params).fetchall()
-                if not windows:
-                    return report
-                domains = db.execute(
-                    "SELECT COUNT(DISTINCT c.host) FROM domain_counts c JOIN domain_windows w ON w.id=c.window_id WHERE " + where,
-                    params).fetchone()[0]
-                rows = db.execute(
-                    "SELECT c.host,SUM(c.count) AS events,"
-                    "SUM(CASE WHEN c.decision='blocked' THEN c.count ELSE 0 END),"
-                    "SUM(CASE WHEN c.decision='passed' THEN c.count ELSE 0 END),"
-                    "SUM(CASE WHEN c.event='tls_handshake' THEN c.count ELSE 0 END),"
-                    "SUM(CASE WHEN c.event='http_request' THEN c.count ELSE 0 END) "
-                    "FROM domain_counts c JOIN domain_windows w ON w.id=c.window_id WHERE " + where +
-                    " GROUP BY c.host ORDER BY events DESC,c.host LIMIT ?", (*params, HOST_LIMIT + 1)).fetchall()
-        except sqlite3.Error:
+                windows, rows = _recorded(db, now, hours)
+        except (sqlite3.Error, ValueError, TypeError, OverflowError):
             report.update(state="unavailable")
+            return report
+        if not windows:
             return report
 
         coverage = report["coverage"]
-        coverage.update(events_recorded=sum(nonnegative(row[2]) for row in windows),
-                        overflow_events=sum(nonnegative(row[3]) for row in windows),
-                        domains_recorded=nonnegative(domains), truncated=len(rows) > HOST_LIMIT)
-        coverage["gaps"] = sum(later[0] > earlier[1] + 5 for earlier, later in zip(windows, windows[1:]))
-        report["window"].update({"from": windows[0][0], "to": windows[-1][1]})
+        coverage.update(events_recorded=sum(row[2] for row in windows),
+                        overflow_events=sum(row[3] for row in windows),
+                        domains_recorded=len(rows), hidden_events=0, windows=len(windows))
+        end = windows[0][1]
+        for start, stop, _, _, _ in windows[1:]:
+            if start > end + 5:
+                coverage["gaps"] += 1
+            end = max(end, stop)
+        report["window"].update({"from": windows[0][0], "to": end})
         report.update(available=True, state="available")
         owners = {}
         totals = report["totals"]
-        for host, events, blocked, passed, tls, http in rows[:HOST_LIMIT]:
+        for host, (events, blocked, tls) in sorted(rows.items(), key=lambda pair: (-pair[1][0], pair[0])):
+            passed, http = events - blocked, events - tls
             host = self.host_filter(host)
             if not host:
                 coverage["hidden_domains"] += 1
+                coverage["hidden_events"] += events
                 continue
-            events, blocked, passed = map(nonnegative, (events, blocked, passed))
             coverage["domains_analyzed"] += 1
             coverage["events_analyzed"] += events
             totals["events"] += events
-            detail = self.lookup(host)
+            detail = lookup(host)
             owner = detail.get("owner")
             listed = detail.get("classification") == "listed_tracker"
             if owner:
                 totals["owner_known"] += events
             else:
                 totals["unmatched"] += events
-                if len(report["unattributed"]) < 12:
+                if len(report["unattributed"]) < 12 and detail.get("reason") != "invalid_or_private_host":
                     report["unattributed"].append({"host": host, "events": events, "blocked": blocked, "allowed": passed})
             if not listed or not owner:
                 totals["other"] += events
@@ -183,22 +262,33 @@ class Insights:
             totals["matched"] += events
             totals["blocked"] += blocked
             totals["allowed"] += passed
-            row = owners.setdefault(owner, {"owner": owner, "matched": 0, "blocked": 0, "allowed": 0,
-                                             "observed": 0, "domains": []})
+            if owner not in owners:
+                owners[owner] = {"owner": owner, "matched": 0, "blocked": 0, "allowed": 0,
+                                 "observed": 0, "domains": [], "domains_count": 0}
+            row = owners[owner]
             row["matched"] += events
             row["blocked"] += blocked
             row["allowed"] += passed
-            row["domains"].append({"host": host, "matched": events, "blocked": blocked, "allowed": passed,
-                                   "observed": 0, "categories": detail.get("categories", []),
-                                   "matched_domain": detail.get("matched_domain"), "evidence": detail.get("evidence"),
-                                   "reason": detail.get("reason", ""), "tls_handshakes": nonnegative(tls),
-                                   "http_requests": nonnegative(http)})
-        ranked = sorted(owners.values(), key=lambda row: (-row["matched"], row["owner"]))
-        coverage.update(owners_total=len(ranked), owners_shown=min(20, len(ranked)))
-        for row in ranked:
-            row["domains_count"] = len(row["domains"])
-            row["domains"] = sorted(row["domains"], key=lambda item: (-item["matched"], item["host"]))[:20]
-        report["owners"] = ranked[:20]
+            row["domains_count"] += 1
+            # Every visible decision counts above. Bound only the detail records retained for display.
+            domains = row["domains"]
+            if len(domains) == DOMAIN_LIMIT and (-passed, -events, host) >= _destination_rank(domains[-1]):
+                continue
+            domain = {"host": host, "matched": events, "blocked": blocked, "allowed": passed,
+                      "observed": 0, "categories": detail.get("categories", []),
+                      "matched_domain": detail.get("matched_domain"), "evidence": detail.get("evidence"),
+                      "reason": detail.get("reason", ""), "tls_handshakes": tls, "http_requests": http}
+            bisect.insort(domains, domain, key=_destination_rank)
+            if len(domains) > DOMAIN_LIMIT:
+                domains.pop()
+
+        report["owners"] = visible = _visible_owners(owners)
+        coverage.update(owners_total=len(owners), owners_shown=len(visible),
+                        tracker_domains_total=sum(row["domains_count"] for row in owners.values()),
+                        tracker_domains_shown=sum(len(row["domains"]) for row in visible),
+                        blocked_shown=sum(d["blocked"] for row in visible for d in row["domains"]),
+                        allowed_shown=sum(d["allowed"] for row in visible for d in row["domains"]))
+        coverage["truncated"] = coverage["tracker_domains_total"] > coverage["tracker_domains_shown"]
         return report
 
     def performance(self):

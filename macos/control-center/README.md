@@ -20,6 +20,11 @@ checks or updates only static assets and documentation under `dashboard/`.
 The running server reads those files on each request. Reload the dashboard
 to see the change. No service restart is needed for this mode.
 
+Use `--core-only` for a reviewed change confined to `dashboard_core.py`.
+The check and install leave all other modules and dashboard assets untouched.
+This mode requires the same separate dashboard service restart as a full
+runtime update. Choose one scope per invocation.
+
 The installer copies only named source files. It never copies keys, rules, logs,
 certificates or data, and never restarts a service. Restart only the existing
 Mac dashboard service after its tests pass. Existing browser sessions must
