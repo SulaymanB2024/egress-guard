@@ -22,9 +22,10 @@
   function clean(value, now = Date.now()) {
     const out = create();
     if (!value || typeof value !== "object" || value.schema !== 1 || !value.days || typeof value.days !== "object") return out;
-    const keep = new Set(window(now));
-    for (const [day, counts] of Object.entries(value.days)) {
-      if (!keep.has(day) || !counts || typeof counts !== "object") continue;
+    for (const day of window(now)) {
+      if (!Object.hasOwn(value.days, day)) continue;
+      const counts = value.days[day];
+      if (!counts || typeof counts !== "object") continue;
       const row = {};
       for (const name of NAMES) if (Number.isInteger(counts[name]) && counts[name] > 0) row[name] = Math.min(counts[name], MAX);
       if (Object.keys(row).length) out.days[day] = row;
@@ -45,7 +46,9 @@
   /** Sums over the last seven days, every name present (zero when nothing happened). */
   function totals(state, now = Date.now()) {
     const out = Object.fromEntries(NAMES.map((name) => [name, 0]));
-    for (const day of window(now)) for (const name of NAMES) out[name] += (state && state.days && state.days[day] && state.days[day][name]) || 0;
+    for (const row of Object.values(clean(state, now).days)) {
+      for (const [name, count] of Object.entries(row)) out[name] += count;
+    }
     return out;
   }
 

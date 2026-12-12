@@ -159,8 +159,17 @@
     const full = site.getAttribute("title");
     if (!LAYOUT || !full || !/^[a-z0-9.-]+$/i.test(full)) return;
     site.textContent = full;
-    const max = Math.floor(site.getBoundingClientRect().width / monoWidth(site.parentNode));
-    site.textContent = fitHost(full, max);
+    // The header is proportional. Find the longest whole-label fit in the rendered font.
+    const available = site.clientWidth;
+    if (!available || site.scrollWidth <= available) return;
+    let lo = 6, hi = full.length - 1;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      site.textContent = fitHost(full, mid);
+      if (site.scrollWidth <= available) lo = mid;
+      else hi = mid - 1;
+    }
+    site.textContent = fitHost(full, lo);
   }
 
   // ---- rows -----------------------------------------------------------------------------------------------------
@@ -240,6 +249,7 @@
 
   // ---- tabs (ARIA tabs pattern: arrows, Home and End move and select; one tab stop) -----------------------------
   let currentTab = "page";
+  let displayedPage = null;
   function setAdvanced(open, focus = false) {
     advanced = Boolean(open);
     document.body.setAttribute("data-advanced", String(advanced));
@@ -526,7 +536,10 @@
     ];
     $("rules").replaceChildren(...rules);
     $("exceptions").replaceChildren(...state.exceptions.map((e) => row({host: e.host, path: e.path, line2: `${typeName(e.type)} · ${minutesLeft(e.msLeft)}`},
-      [["End now", () => act({type: "remove-exception", id: e.id}), `Remove exception for ${e.host}${e.path}`, true]])));
+      [["End now", async () => {
+        await act({type: "remove-exception", id: e.id});
+        if (currentTab === "blocked" && document.activeElement === document.body) $("tab-blocked").focus();
+      }, `Remove exception for ${e.host}${e.path}`, true]])));
     // Timed exceptions sit at the top of Blocked: they are what you loosened, and they run out.
     $("exceptions-group").hidden = !state.exceptions.length;
   }
@@ -834,6 +847,7 @@
     $("semantic-item").hidden = IS_FIREFOX || !page;
     $("semantic-review").disabled = !page || sitePaused;
     $("restore").disabled = !page;
+    displayedPage = page ? {paused, site: page.site, id: page.semantic?.documentId} : null;
     $("restore-label").textContent = paused ? "Resume hiding" : "Restore everything hidden here";
     fitVisible();
   }
@@ -1060,8 +1074,13 @@
   }
 
   async function restoreOrResume() {
+    // If the page changed while the popup was open, refresh the label instead of reversing the user's choice.
+    const shown = displayedPage;
     const page = await tabMessage({type: "status"});
-    await tabMessage({type: page && page.paused ? "resume" : "restore-page"});
+    if (shown && page && shown === displayedPage && page.paused === shown.paused &&
+        page.site === shown.site && page.semantic?.documentId === shown.id) {
+      await tabMessage({type: shown.paused ? "resume" : "restore-page"});
+    }
     await render();
   }
 

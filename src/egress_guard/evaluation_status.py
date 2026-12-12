@@ -5,21 +5,18 @@ Missing, invalid, incomplete and stale reports cannot become a passing result.
 """
 from __future__ import annotations
 
-from datetime import datetime
 import json
-import math
 import os
 from pathlib import Path
 import stat
 import time
 try:
-    from .evaluation_outcome import PROFILES, complete_checks, summarize
+    from .evaluation_outcome import PROFILES, STALE_SECONDS, complete_checks, observation_time as _moment, summarize
     from .fingerprint_report import read_fingerprint_summary
 except ImportError:  # source-only legacy Mac adapter
-    from evaluation_outcome import PROFILES, complete_checks, summarize
+    from evaluation_outcome import PROFILES, STALE_SECONDS, complete_checks, observation_time as _moment, summarize
     from fingerprint_report import read_fingerprint_summary
 
-STALE_SECONDS = 36 * 3600
 MAX_BYTES = 1024 * 1024
 CHECK_STATES = {"PASS", "FAIL", "LEAK", "ERROR", "NOT_TESTED"}
 
@@ -38,18 +35,6 @@ def _read(path):
         return None
 
 
-def _moment(value):
-    if isinstance(value, str):
-        try:
-            date = datetime.fromisoformat(value.replace("Z", "+00:00"))
-            if date.tzinfo is None:
-                return None
-            value = date.timestamp()
-        except (ValueError, OverflowError):
-            return None
-    return value if type(value) in (int, float) and math.isfinite(value) and value > 0 else None
-
-
 def _text(value, limit=300):
     return " ".join(value.split())[:limit] if isinstance(value, str) else ""
 
@@ -66,7 +51,8 @@ def read_evaluations(state, *, now=None):
     generated = _moment(data.get("generated_at"))
     checks = data.get("checks")
     profiles = data.get("profiles")
-    if (data.get("schema") != 1 or not generated or generated > now + 300
+    runs = data.get("profile_runs", {})
+    if (data.get("schema") != 1 or not generated or generated > now + 300 or not isinstance(runs, dict)
             or not isinstance(profiles, list) or not 1 <= len(profiles) <= len(PROFILES)
             or any(not isinstance(profile, str) or profile not in PROFILES for profile in profiles)
             or len(set(profiles)) != len(profiles)
@@ -79,9 +65,27 @@ def read_evaluations(state, *, now=None):
             or len({row["id"] for row in checks}) != len(checks)):
         result["detail"] = "The local evaluation report is invalid. Run the suite again."
         return result
+    # Legacy reports have only a header time. Never let a newer header or
+    # profile refresh an older observation from a retained run.
+    run_times = {}
+    for profile in profiles:
+        if profile in runs:
+            run = runs[profile]
+            stamp = _moment(run.get("generated_at")) if isinstance(run, dict) else None
+            if not stamp or stamp > now + 300:
+                result["detail"] = "The local evaluation report has invalid dates. Run the suite again."
+                return result
+            run_times[profile] = stamp
     checks = complete_checks(checks)
+    for row in checks:
+        checked = _moment(row.get("generated_at", run_times.get(row["profile"], generated)))
+        if not checked or checked > now + 300:
+            result["detail"] = "The local evaluation report has invalid dates. Run the suite again."
+            return result
+        row["generated_at"] = checked
+    generated = min(generated, *run_times.values(), *(row["generated_at"] for row in checks))
     # Recompute the outcome from individual checks; a forged or inconsistent summary is never trusted.
-    status, summary = summarize(checks)
+    status, summary = summarize(checks, now=now, generated_at=generated)
     counts = {key: summary[key.lower()] for key in CHECK_STATES}
     stale = now - generated > STALE_SECONDS
     suites = []
@@ -91,7 +95,7 @@ def read_evaluations(state, *, now=None):
                        "state": raw_status, "status": raw_status, "profile": _text(row.get("profile"), 40),
                        "passed": int(raw_status == "PASS"), "failed": int(raw_status in ("FAIL", "ERROR")),
                        "skipped": int(raw_status == "NOT_TESTED"), "leaks": int(raw_status == "LEAK"),
-                       "checked_at": _moment(row.get("generated_at")) or generated, "detail": _text(row.get("detail"))})
+                       "checked_at": row["generated_at"], "detail": _text(row.get("detail"))})
     result.update(state="stale" if stale else "available", available=True, status=status, generated_at=generated, stale=stale,
                   profiles=profiles,
                   age_seconds=max(0, now - generated), suites=suites,
@@ -105,11 +109,14 @@ def read_evaluations(state, *, now=None):
         lab["stale"] = now - lab_at > STALE_SECONDS
         result["fingerprint_lab"] = lab
     result["mixed_sources"] = data.get("mixed_sources") is True
-    runs = data.get("profile_runs")
-    if isinstance(runs, dict):
-        result["profile_runs"] = {profile: {"generated_at": _moment(row.get("generated_at")),
-                                              "status": _text(row.get("status"), 30)}
-                                  for profile, row in runs.items() if profile in PROFILES and isinstance(row, dict)}
+    if "profile_runs" in data:
+        result["profile_runs"] = {}
+        for profile, stamp in run_times.items():
+            rows = [row for row in checks if row["profile"] == profile]
+            result["profile_runs"][profile] = {
+                "generated_at": stamp,
+                "status": summarize(rows, now=now, generated_at=stamp)[0],
+            }
     return result
 
 

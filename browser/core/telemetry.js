@@ -21,13 +21,15 @@
   const MAX_ROWS = 6000, MAX_FEEDBACK = 500, MAX_PATHS = 8, MAX_QNAMES = 16, MAX_KEYS = 24;
   // The native receiver refuses a whole batch for one entry outside these (learn/ingest.py).
   const BATCH_ROWS = 2000, BATCH_FEEDBACK = 200;
+  const MAX_REQUESTS = 1_000_000, MAX_FEATURE = 1e12;
   const HOST = /^(?=.{1,253}$)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{1,63}$/;
   const KEY = /^[A-Za-z0-9_.:-]{1,64}$/;
   // learn/store.py SIGNALS (tests/browser/telemetry.test.cjs keeps them in step).
   const SIGNALS = Object.freeze(["allow", "undo", "pause", "relax", "exception", "user_block", "retry_storm", "reload_after_block",
     "blocked_still_working"]);
   const BEACON_TYPES = new Set(["ping", "csp_report"]);
-  const NAME = /^[A-Za-z0-9_.~!$'()*+\[\]:@-]{1,64}$/;
+  // A decoded query key can itself be an email address.
+  const NAME = /^[A-Za-z0-9_.~!$'()*+\[\]:-]{1,64}$/;
 
   /**
    * Feature keys may hold only letters, digits and _.:- (at most 64). Paths and parameter names are written reversibly:
@@ -74,22 +76,39 @@
 
   function row(agg, site, party, now) {
     if (typeof site !== "string" || !HOST.test(site) || typeof party !== "string" || !HOST.test(party)) return null;
+    const ts = Math.floor(now / 1000);
+    if (!Number.isFinite(ts) || ts < 0 || ts > MAX_FEATURE) return null;
     const key = `${site}\u0000${party}`;
     let r = agg.rows.get(key);
     if (!r) {
       if (agg.rows.size >= MAX_ROWS) { agg.dropped++; return null; }
-      r = {site, party, count: 0, blocked: 0, features: {first_ts_min: Math.floor(now / 1000), last_ts_max: 0}};
+      r = {site, party, count: 0, blocked: 0, features: {first_ts_min: ts, last_ts_max: ts}};
       agg.rows.set(key, r);
+    } else {
+      // Cookie lookups can finish out of request order.
+      r.features.first_ts_min = Math.min(r.features.first_ts_min, ts);
+      r.features.last_ts_max = Math.max(r.features.last_ts_max, ts);
     }
-    r.features.last_ts_max = Math.floor(now / 1000);
     return r;
   }
   function add(obj, key, n = 1, max = MAX_KEYS) {
-    if (typeof key !== "string" || !KEY.test(key)) return;
+    if (typeof key !== "string" || !KEY.test(key) || !Number.isInteger(n) || n <= 0) return;
     if (!(key in obj) && Object.keys(obj).length >= max) return;
-    obj[key] = (obj[key] || 0) + n;
+    const next = (obj[key] || 0) + n;
+    if (next <= MAX_FEATURE) obj[key] = next;
   }
-  const sub = (r, name) => r.features[name] || (r.features[name] = {});
+  // Names such as "constructor" are ordinary counters, including for the key budget.
+  const sub = (r, name) => r.features[name] || (r.features[name] = Object.create(null));
+
+  function requestRow(agg, site, party, type, now) {
+    const r = row(agg, site, party, now);
+    if (!r) return null;
+    if (r.count >= MAX_REQUESTS) { agg.dropped++; return null; }
+    r.count++;
+    add(sub(r, "types"), type || "other");
+    return r;
+  }
+
   const PRIVATE_PARENT = /^(?:users?|accounts?|members?|customers?|patients?|profiles?|u|auth|oauth2?|sso|login|access|codes?|keys?|apikey|credentials?|reset|password-reset|reset-password|recover|recovery|tokens?|sessions?|invite|invites|invitations|activate|activation|verify|verification)$/i;
   const PUBLIC_ACCOUNT = /^(?:me|self|current)$/i;
   /** Retain endpoint structure while redacting common identifier patterns. Decode before classifying, before truncation. */
@@ -123,10 +142,8 @@
    * in the query), cookie (the party holds an identifying cookie), now}.
    */
   function request(agg, {site, party, type, host = null, path = null, qnames = [], ids = 0, cookie = false, now = Date.now()}) {
-    const r = row(agg, site, party, now);
+    const r = requestRow(agg, site, party, type, now);
     if (!r) return;
-    r.count++;
-    add(sub(r, "types"), type || "other");
     if (cookie) r.features.id_cookie = (r.features.id_cookie || 0) + 1;
     if (ids) r.features.id_query = (r.features.id_query || 0) + 1;
     // A beacon is a ping or report, or an image or XHR whose only job is to carry an identifier (a pixel, a collect call).
@@ -134,16 +151,18 @@
     const p = cleanPath(path);
     if (p) add(sub(r, "paths"), p, 1, MAX_PATHS);
     if (typeof host === "string" && host) add(sub(r, "hosts"), host.slice(0, 253), 1, MAX_PATHS);
-    for (const name of qnames.slice(0, MAX_QNAMES)) if (NAME.test(name)) add(sub(r, "qnames"), encodeKey(name), 1, MAX_QNAMES);
+    if (Array.isArray(qnames)) {
+      for (const name of qnames.slice(0, MAX_QNAMES)) {
+        if (typeof name === "string" && NAME.test(name)) add(sub(r, "qnames"), encodeKey(name), 1, MAX_QNAMES);
+      }
+    }
   }
 
   /** A request a rule blocked. category: the list or "learned"; "unknown" when Chrome does not say. */
   function blocked(agg, {site, party, type, category = "unknown", host = null, path = null, now = Date.now()}) {
-    const r = row(agg, site, party, now);
+    const r = requestRow(agg, site, party, type, now);
     if (!r) return;
-    r.count++;
     r.blocked++;
-    add(sub(r, "types"), type || "other");
     add(sub(r, "blocked_by"), category || "unknown");
     const p = cleanPath(path);
     if (p) add(sub(r, "blocked_paths"), p, 1, MAX_PATHS);
@@ -175,11 +194,12 @@
   // the maximum of keys ending _max rather than adding them).
   const COMPANION = "companion.invalid";
   function snapshot(agg, counts, now = Date.now()) {
+    if (!counts) return;
     const r = row(agg, COMPANION, COMPANION, now);
-    if (!r || !counts) return;
-    r.count = 0;
+    if (!r) return;
     for (const state of ["shadow", "active", "demoted", "undone"]) {
-      const n = Number(counts[state]) || 0;
+      const value = counts[state];
+      const n = Number.isInteger(value) && value >= 0 && value <= MAX_FEATURE ? value : 0;
       r.features[`decisions_${state}_max`] = Math.max(r.features[`decisions_${state}_max`] || 0, n);
     }
   }

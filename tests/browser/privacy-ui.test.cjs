@@ -155,8 +155,8 @@ test("the report uses the actual seven-day store and retained evidence, not a fa
   assert.match(allText(view.$("cleanup")), /2dangerous sites stopped/);
   assert.match(allText(view.$("cleanup")), /4tracking links cleaned/);
   assert.doesNotMatch(allText(view.$("cleanup")), /cookie/, "zeros are left out");
-  assert.equal(allText(view.$("following-h")), "1 company caught following you across sites", "only this week's cookie or shared-id evidence");
-  assert.match(allText(view.$("following-lede")), /1 of them is now cut off/);
+  assert.equal(allText(view.$("following-h")), "1 domain linked to tracking IDs", "only this week's cookie or shared-id evidence");
+  assert.equal(allText(view.$("following-lede")), "1 with cookie stripping");
   assert.match(allText(view.$("learning-lede")), /1 learned protection started working this week/);
   assert.match(allText(view.$("lab-caption")), /3 fewer trackers got an ID/);
   assert.match(allText(view.$("lists-note")), /Block lists updated/);
@@ -169,4 +169,22 @@ test("the report uses the actual seven-day store and retained evidence, not a fa
   const empty = await ui({localReport:{},matches:true});
   assert.equal(allText(empty.$("week-blocked")), "–");
   assert.equal(empty.$("following-section").hidden, true, "no companies are shown before any are recorded");
+});
+
+test("the domain report separates blocking from stripping and shows when it truncates the list", async () => {
+  const now = Date.now(), parties = {}, decisions = {};
+  for (const [i, tier] of ["T2", "T1", "T0", "T2", "T1", "T2", "T0"].entries()) {
+    const domain = `tracker${i}.example`;
+    parties[domain] = {sites: {one: {at: now, why: ["cookie"]}}, action: i === 5 ? "strip" : "block"};
+    decisions[`party:${domain}`] = {tier, since: now};
+  }
+  const view = await ui({localReport: {
+    egressGuardLearner: {schema: 1, parties, off: true},
+    egressGuardLearning: {tiers: {schema: 1, decisions}}
+  }});
+  assert.equal(allText(view.$("following-h")), "7 domains linked to tracking IDs");
+  assert.equal(allText(view.$("following-lede")), "2 with request blocking · 3 with cookie stripping · Learning is off · Showing 6 of 7");
+  assert.deepEqual(Array.from(view.$("parties").children, li => allText(li.querySelector(".verdict"))),
+    ["Block requests", "Strip cookies", "Watching", "Block requests", "Strip cookies", "Strip cookies"]);
+  assert.equal(allText(view.$("reach-key-cut")), "Block or cookie rule");
 });

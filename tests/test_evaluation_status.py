@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import tempfile
@@ -5,6 +6,7 @@ import unittest
 
 from egress_guard.evaluation_status import read_evaluations, read_learning_health
 from egress_guard.evaluation_outcome import PROFILES
+from egress_guard.evaluation_store import publish
 
 
 class EvaluationStatusTests(unittest.TestCase):
@@ -49,6 +51,59 @@ class EvaluationStatusTests(unittest.TestCase):
         self.assertEqual(read_evaluations(self.state, now=self.now)["state"], "stale")
         self.write([{"status": "PASS"}], generated_at=self.now + 1000)
         self.assertEqual(read_evaluations(self.state, now=self.now)["state"], "unavailable")
+
+    def test_quick_refresh_cannot_rescue_stale_passes(self):
+        now = datetime.now(timezone.utc)
+        old = {"profiles": list(PROFILES), "generated_at": (now - timedelta(hours=37)).isoformat(),
+               "checks": [{"id": name, "profile": name, "status": "PASS"} for name in PROFILES]}
+        publish(old, self.path.parent)
+        quick = {"profiles": ["quick"], "generated_at": now.isoformat(),
+                 "checks": [{"id": "quick", "profile": "quick", "status": "PASS"}]}
+        publish(quick, self.path.parent)
+        self.assertEqual(quick["status"], "INCOMPLETE")
+        self.assertEqual(quick["profile_runs"]["quick"]["status"], "PASS")
+        self.assertEqual(quick["profile_runs"]["browser"]["status"], "INCOMPLETE")
+        report = read_evaluations(self.state, now=now.timestamp())
+        self.assertTrue(report["stale"])
+        self.assertEqual(report["status"], "INCOMPLETE")
+        self.assertEqual(report["summary"]["passed"], len(PROFILES))
+
+    def test_stale_coverage_preserves_failure_and_exposure_priority(self):
+        for state, expected in [("PASS", "INCOMPLETE"), ("FAIL", "FAIL"), ("ERROR", "FAIL"), ("LEAK", "ATTENTION")]:
+            checks = [{"profile": name, "status": state if name == "core" else "PASS"} for name in PROFILES]
+            self.write(checks, profiles=list(PROFILES), generated_at=self.now - 37 * 3600)
+            self.assertEqual(read_evaluations(self.state, now=self.now)["status"], expected)
+
+    def test_fresh_header_cannot_refresh_old_check_or_profile(self):
+        for source in ("check", "profile"):
+            old = self.now - 37 * 3600
+            checks = [{"profile": name, "status": "PASS"} for name in PROFILES]
+            runs = {name: {"generated_at": self.now, "status": "PASS"} for name in PROFILES}
+            if source == "check":
+                checks[0]["generated_at"] = old
+            else:
+                runs["quick"]["generated_at"] = old
+                checks[0]["generated_at"] = self.now
+            self.write(checks, profiles=list(PROFILES), profile_runs=runs)
+            report = read_evaluations(self.state, now=self.now)
+            self.assertEqual(report["state"], "stale")
+            self.assertEqual(report["status"], "INCOMPLETE")
+            self.assertEqual(report["generated_at"], old)
+            self.assertEqual(report["profile_runs"]["quick"]["status"], "INCOMPLETE")
+
+    def test_invalid_explicit_check_time_never_falls_back_to_fresh_header(self):
+        for stamp in ("invalid", self.now + 301, 10 ** 400, None):
+            checks = [{"profile": name, "status": "PASS", "generated_at": stamp} for name in PROFILES]
+            self.write(checks, profiles=list(PROFILES))
+            self.assertEqual(read_evaluations(self.state, now=self.now)["state"], "unavailable")
+
+    def test_exact_age_limit_is_current_and_newer_checks_keep_their_dates(self):
+        checks = [{"profile": name, "status": "PASS", "generated_at": self.now} for name in PROFILES]
+        self.write(checks, profiles=list(PROFILES), generated_at=self.now - 36 * 3600)
+        self.assertEqual(read_evaluations(self.state, now=self.now)["status"], "PASS")
+        report = read_evaluations(self.state, now=self.now + 1)
+        self.assertEqual(report["status"], "INCOMPLETE")
+        self.assertEqual(report["suites"][0]["checked_at"], self.now)
 
     def test_unknown_or_malformed_status_is_unavailable(self):
         for checks in [[{"status": "PASS"}, {"status": "success"}], [{"status": []}], [None], "PASS"]:
