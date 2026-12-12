@@ -91,6 +91,11 @@
     "payment_intent", "payment_intent_client_secret", "setup_intent", "client_secret", "checkout", "invoice", "amount", "currency",
     "t", "ts", "time", "timestamp", "date", "w", "h", "width", "height", "format", "size", "file", "path", "doc", "docid", "share",
     "list", "index", "start", "offset", "limit", "sort", "filter", "tab", "view", "mode", "theme", "client_id", "clientid", "scope",
+    // Meeting credentials, opaque redirect state, pagination and revision identifiers.
+    "pwd", "pwdhash", "passcode", "pin", "authkey", "resid", "rkey", "redirecturl", "redirectto", "redirect_to",
+    "cursor", "after", "before", "pagetoken", "page_token", "continuation", "continuationtoken", "viewstate",
+    "base", "head", "challenge", "verifier", "actioncode", "joincode", "invitecode", "invite_code", "ticketcode",
+    "confno", "locator", "ical", "hashkey", "client_name", "userguid", "joinmeetingid",
     "response_type", "response_mode", "prompt", "login_hint", "domain_hint", "acr_values", "code_challenge", "code_verifier", "jwt", "expires", "policy", "key-pair-id"]);
 
   // Hosts where no parameter is ever removed: sign-in, payment, cloud consoles and advertiser / affiliate / email-platform
@@ -209,7 +214,7 @@
     const key = name.toLowerCase();
     return !fixedNames.has(key) && !DECORATION_FUNCTIONAL.has(key) &&
       !/(?:auth|session|password|csrf|xsrf|token|signature|credential|captcha|consent|opt.?out|gdpr|privacy|payment|checkout|cart|order|email|phone|login|sso|jwt|secret)/i.test(key) &&
-      !/^(?:product|variant|item|sku|listing|article|document|file|folder|project|workspace|event|course|class|job|application|booking|reservation|invoice|receipt|ticket|invite|share|resource)[_.-]?(?:id|uuid|key)$/i.test(key);
+      !/^(?:product|variant|item|sku|listing|article|document|file|folder|project|workspace|event|course|class|job|application|booking|reservation|invoice|receipt|ticket|invite|share|resource|meeting|group|team|channel|drive|export|asset|object|calendar|attachment|record|view|space|thread|message|video|book|section|assignment|assessment|question|exam|member|organizer|request|room|conversation|reader|form|answer|filter|company|requisition|list|graph|route|catalog|post|draft|board|organization|presentation|student|response|transaction|transfer|account|accounting|workflow|flow|payment|verification|login|document|case|service|tenant|customer|original|letter)[_.-]?(?:id|uuid|key)$/i.test(key);
   }
   function decorationAllowed(url) {
     if (!/^https?:$/.test(url.protocol) || excluded(url.hostname) || preservedUrl(url)) return false;
@@ -285,13 +290,15 @@
       data.schema !== 1 || data.generated !== false || data.available !== false)) return {url: href, removed: []};
     const removed = [];
     if (url.search.length > 1) {
-      const names = namesFor(url.hostname, data);
+      const prepared = data?.generated === true ? policy.prepare(data) : null;
+      const names = prepared ? null : namesFor(url.hostname, data);
       const kept = [];
       for (const part of url.search.slice(1).split("&")) {
         if (!part) { kept.push(part); continue; }
         const eq = part.indexOf("=");
         const key = decodeKey(eq < 0 ? part : part.slice(0, eq));
-        if (names.has(key)) removed.push(key); else kept.push(part);
+        const remove = prepared ? !KEPT.includes(key) && prepared.matches(url.hostname, key) : names.has(key);
+        if (remove) removed.push(key); else kept.push(part);
       }
       if (removed.length) url.search = kept.length ? `?${kept.join("&")}` : "";
     }

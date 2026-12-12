@@ -1,4 +1,4 @@
-/* Popup: the everyday view is this site's state, recorded stops by kind, known gaps and one pause/resume action.
+/* Popup: the everyday view shows site protection, recorded stops, known gaps and a scoped recovery action.
  * Details & settings reveals the protection levels, reasons, address list, local learning and defaults.
  * Tabs follow the ARIA tabs pattern. Layout and wording follow docs/design/DESIGN.md section 12 and
  * docs/design/principles.md.
@@ -56,6 +56,8 @@
   let categories = {};
   let lastState = null;
   let advanced = false;
+  let repairing = false, repairVisible = false, changingRepair = false, repairTimer;
+  let renderId = 0;
 
   function el(tag, text, className) {
     const node = document.createElement(tag);
@@ -251,6 +253,7 @@
   let currentTab = "page";
   let displayedPage = null;
   function setAdvanced(open, focus = false) {
+    if (repairing) setRepairPanel(false);
     advanced = Boolean(open);
     document.body.setAttribute("data-advanced", String(advanced));
     $("tabs").hidden = !advanced;
@@ -748,8 +751,130 @@
     refresh().catch(() => {});
   }
 
+  function setRepairPanel(open, focus = false) {
+    if (open && !repairVisible) return;
+    if (open && advanced) setAdvanced(false);
+    repairing = Boolean(open);
+    $("panel-page").setAttribute("data-repair", String(repairing));
+    $("repair-back").hidden = !repairing;
+    $("repair-panel").hidden = !repairing;
+    $("repair-toggle").setAttribute("aria-expanded", String(repairing));
+    $("repair-toggle").hidden = !repairVisible || repairing;
+    $("advanced-toggle").hidden = repairing;
+    if (LAYOUT) document.querySelector("main").scrollTop = 0;
+    if (focus) $(repairing ? "repair-back" : "repair-toggle").focus();
+    fitVisible();
+  }
+
+  function renderRepair(state, page) {
+    const until = state?.compatibilityUntil || 0;
+    const active = until > Date.now();
+    repairVisible = Boolean(state?.site && state.compatibilityAvailable && !IS_FIREFOX && !tab.incognito &&
+      (active || (typeof state.paused !== "number" && ["standard", "strict"].includes(state.mode) && !isolationSelected(state))));
+    $("panel-page").setAttribute("data-repair-available", String(repairVisible));
+    $("repair-toggle").hidden = !repairVisible || repairing;
+    $("repair-notice").hidden = !repairVisible || !active;
+    if (repairTimer) { clearTimeout(repairTimer); repairTimer = null; }
+    if (!repairVisible) {
+      if (repairing) setRepairPanel(false);
+      return;
+    }
+    const confirmed = Boolean(page && page.compatibilityUntil === until);
+    const clockText = active ? clock(until) : "";
+    $("repair-origin").textContent = state.compatibilityOrigin;
+    $("repair-label").textContent = active ? "Site repair" : "Fix this site";
+    $("repair-until").textContent = confirmed ? "Site repair until " + clockText : "Site repair unconfirmed";
+    $("repair-heading").textContent = active
+      ? confirmed ? "Active until " + clockText : "Site repair not confirmed"
+      : page ? "This tab only · 10 minutes" : "No response from this page";
+    $("repair-description").textContent = !page
+      ? "Check the address and the browser’s error message first. Egress Guard can’t change a page it can’t reach."
+      : "Show possible ads. Keep extra link details. Ad lists, tracker and fingerprint rules stay on.";
+    $("repair-scope").textContent = active
+      ? "This tab only. Leaving this site ends repair."
+      : "This won’t reload your page.";
+    $("repair-scope").hidden = !page && !active;
+    $("repair-start").hidden = active || !page;
+    $("repair-stop").hidden = !active;
+    const matches = Array.isArray(state.blocked) && state.blocked.length > 0;
+    const appTypes = new Set(["main_frame", "script", "sub_frame", "stylesheet", "xmlhttprequest", "websocket"]);
+    const appRows = matches ? state.blocked.filter(b => appTypes.has(b.type)).length : 0;
+    const countsOnly = state.feedback === "counts" && Object.values(state.counts || {}).some(n => n > 0);
+    $("repair-evidence").textContent = appRows
+      ? fmt(appRows) + " " + plural(appRows, "page resource matched a rule.", "page resources matched rules.") + " The cause is unconfirmed."
+      : matches || countsOnly ? "A rule matched. The cause is unconfirmed."
+      : "There’s no detailed browser block to inspect.";
+    $("repair-blocks").hidden = !matches && !countsOnly;
+    if (active && typeof setTimeout === "function") {
+      repairTimer = setTimeout(() => {
+        if (lastState === state) renderRepair(state, page);
+      }, Math.max(1, Math.min(600000, until - Date.now() + 1)));
+    }
+  }
+
+  async function changeRepair(on) {
+    if (changingRepair || !repairing || !repairVisible) return;
+    changingRepair = true;
+    $("repair-start").disabled = $("repair-stop").disabled = true;
+    try {
+      // A worker can save a change and then disappear before it replies.
+      // Bound the wait and allow only a fresh read, never a second write.
+      // Avoid send() here so a late reply cannot overwrite the new status.
+      const result = await readWithin(B.runtime.sendMessage({
+        type: "set-compatibility", on, tabId: tab.id, tabUrl: tab.url
+      }), 4000);
+      if (!result) return showReadDelay(true);
+      if (!result?.ok) {
+        showError(result?.error || "The browser didn’t confirm the change.");
+        return;
+      }
+      await render();
+    } catch { showReadDelay(true); }
+    finally {
+      changingRepair = false;
+      $("repair-start").disabled = $("repair-stop").disabled = false;
+      // Chrome ignores focus() on disabled buttons. Follow the page's
+      // confirmed state, including the case where the change was refused.
+      if (repairing) {
+        const action = $("repair-stop").hidden ? $("repair-start") : $("repair-stop");
+        (action.hidden ? $("repair-back") : action).focus();
+      }
+    }
+  }
+
+  // Start the two independent reads together. Never retry a change when
+  // Chrome is busy, and never let an old reply overwrite a newer view.
+  async function readWithin(read, ms) {
+    let timer;
+    try {
+      if (typeof setTimeout !== "function") return await read;
+      return await Promise.race([read, new Promise(resolve => { timer = setTimeout(() => resolve(null), ms); })]);
+    } catch { return null; } finally { if (timer) clearTimeout(timer); }
+  }
+  function showReadDelay(uncertainChange = false) {
+    ++renderId;
+    lastState = null;
+    renderRepair(null, null);
+    if (advanced) setAdvanced(false);
+    showError("");
+    $("delay-text").textContent = uncertainChange
+      ? "The browser didn’t confirm the change. Check the current state before trying again."
+      : "The extension hasn’t answered yet. Check its status before trying again.";
+    $("read-delay").hidden = false;
+    $("panel-page").hidden = true;
+    $("advanced-toggle").hidden = true;
+    $("read-retry").focus();
+  }
   async function render() {
-    const state = await send({type: "popup-state"});
+    const request = ++renderId;
+    $("read-delay").hidden = true;
+    const pageRead = readWithin(tabMessage({type: "status"}), 1400);
+    const state = await readWithin(B.runtime.sendMessage({type: "popup-state", tabId: tab.id, tabUrl: tab.url}), 2600);
+    if (request !== renderId) return;
+    if (!state || state.error) return showReadDelay();
+    $("panel-page").hidden = currentTab !== "page";
+    $("advanced-toggle").hidden = repairing;
+    showError("");
     lastState = state;
     const lists = (state && state.lists) || [];
     categories = (state && state.categories) || {};
@@ -762,6 +887,7 @@
     renderConsent(state);
     $("rebuilt").hidden = !(state && state.rebuilt === true);
     if (!state || !state.site) {
+      renderRepair(null, null);
       const where = String(tab && tab.url || "").replace(/^([a-z-]+:\/\/[^/?#]*).*$/i, "$1");
       $("site").textContent = where || "Not a web page";
       $("site").removeAttribute("title");
@@ -790,13 +916,14 @@
     const sums = renderBlocked(state, lists);
     renderRules(state);
 
-    const page = await tabMessage({type: "status"});
+    const page = await pageRead;
+    if (request !== renderId) return;
     if (!page) $("hidden").textContent = "The companion has not loaded on this page yet. Reload it after installing.";
     else if (page.paused) $("hidden").textContent = `${page.reason} Hiding is off until you resume.`;
     else {
       const notes = [];
-      if (page.protectedRules.length) notes.push(`${page.protectedRules.length} rule(s) skipped protected content`);
-      if (page.overbroadRules.length) notes.push(`${page.overbroadRules.length} rule(s) matched too much and were skipped`);
+      if (page.protectedRules?.length) notes.push(`${page.protectedRules.length} rule(s) skipped protected content`);
+      if (page.overbroadRules?.length) notes.push(`${page.overbroadRules.length} rule(s) matched too much and were skipped`);
       if (page.imported && (page.imported.degradedFamilies || []).length) notes.push("Imported " + page.imported.degradedFamilies.join(" and ") + " hiding is unavailable on this page");
       if (page.imported && (page.imported.limits || []).length) notes.push("Page-work limits were reached; some cosmetic matches may remain");
       $("hidden").textContent = `${page.hidden} element${page.hidden === 1 ? "" : "s"} hidden, ${page.shown} shown by you.${notes.length ? ` ${notes.join("; ")}.` : ""}`;
@@ -806,6 +933,7 @@
     const paused = Boolean(page && page.paused);   // element hiding restored on this page (Blocked › Restore)
     // Timed pause of the whole site: one callout with the filled Resume; the stale-lists callout waits.
     const sitePaused = typeof state.paused === "number";
+    renderRepair(state, page);
     renderBroke(state, sitePaused);
     renderEased(state, sitePaused);
     $("paused").hidden = !sitePaused;
@@ -826,6 +954,7 @@
     else if (preparation && preparation.state === "held") setStatus("reduced", "Preparing");
     else if (preparation && preparation.state === "unknown") setStatus("reduced", "Degraded");
     else if (IS_FIREFOX && typeof state.mode !== "string") setStatus("reduced", "Manual rules");
+    else if (state.compatibilityAvailable && !page) setStatus("neutral", "No page reply", true);
     else setStatus(state.rebuilt === true || policyState.reduced || contentIssue ? "reduced" : "protected", state.rebuilt === true || policyState.reduced || contentIssue ? "Reduced" : "Protected");
     renderCause(state, policyState, contentIssue);
 
@@ -953,7 +1082,7 @@
 
   /**
    * The page was reloaded within seconds of a block here, so it may have broken: say what was blocked and offer the
-   * one fix that always works, Pause (which reloads the page). Hidden once paused or after the tab moves on.
+   * offer controls. Timing alone cannot attribute a site failure to a block.
    */
   function renderBroke(state, sitePaused) {
     const suspect = state && state.suspect, box = $("broke");
@@ -1093,13 +1222,30 @@
       root.close();
     });
     bindMacProtection();
+    $("read-retry").addEventListener("click", async () => {
+      $("read-retry").disabled = true;
+      try {
+        tab = await currentTabOf();
+        await render();
+        if (lastState) $(repairVisible ? "repair-toggle" : "advanced-toggle").focus();
+      } finally {
+        $("read-retry").disabled = false;
+        if (!lastState && !$("read-delay").hidden) $("read-retry").focus();
+      }
+    });
     for (const id of TABS) $(`tab-${id}`).addEventListener("click", () => selectTab(id));
     $("advanced-toggle").addEventListener("click", () => setAdvanced(!advanced, true));
+    for (const id of ["repair-toggle", "repair-manage"]) $(id).addEventListener("click", () => setRepairPanel(true, true));
+    $("repair-back").addEventListener("click", () => setRepairPanel(false, true));
+    $("repair-blocks").addEventListener("click", () => selectTab("blocked", true));
+    $("repair-start").addEventListener("click", () => changeRepair(true));
+    $("repair-stop").addEventListener("click", () => changeRepair(false));
     $("glance").addEventListener("click", () => selectTab("learning", true));
     $("tabs").addEventListener("keydown", onTabKey);
     document.addEventListener("keydown", (event) => {
       // Escape closes the open sheet (the endpoint form), and focus returns to what opened it.
       if (event.key === "Escape" && !$("add-rule").hidden) { event.preventDefault(); openForm(false); }
+      else if (event.key === "Escape" && repairing) { event.preventDefault(); setRepairPanel(false, true); }
       else if (event.key === "Escape" && advanced) { event.preventDefault(); setAdvanced(false, true); }
     });
     $("pick").addEventListener("click", async () => { await tabMessage({type: "start-picker"}); root.close(); });

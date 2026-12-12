@@ -55,3 +55,25 @@ test("frame meta hygiene starts without the top-frame PSL and host helpers", () 
   assert.equal(frame.name, "functional-frame");
   assert.equal(frame.EGHosts, undefined);
 });
+
+test("one observer delivery scans only populated outer branches while protecting dynamic and direct referrer tags", () => {
+  let receive, scans = 0;
+  const doc = {querySelectorAll: () => []};
+  const ctx = {document: doc, top: {}, MutationObserver: class { constructor(fn) { receive = fn; } observe() {} }};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../../browser/page-hygiene.js"), "utf8"), ctx);
+  const meta = () => ({nodeName: "META", name: "referrer", content: "unsafe-url", getAttribute(k) { return this[k]; },
+    setAttribute(k, v) { this[k] = v; }});
+  const nested = meta(), direct = meta(), changed = meta();
+  let parent = null;
+  const records = [];
+  for (let i = 0; i < 500; i++) {
+    const node = {nodeName: "DIV", firstElementChild: {}, parentElement: parent, querySelectorAll() { scans++; return [nested]; }};
+    records.push({type: "childList", addedNodes: [node]});
+    parent = node;
+  }
+  records.push({type: "childList", addedNodes: [direct, {nodeName: "SPAN", querySelectorAll() { scans++; return []; }}]});
+  records.push({type: "attributes", target: changed});
+  receive(records);
+  assert.equal(scans, 1);
+  for (const m of [direct, nested, changed]) assert.equal(m.content, H.SAFE);
+});

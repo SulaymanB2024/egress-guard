@@ -52,7 +52,9 @@
       if (r.url) href = r.url;
     }
     if (!links.scannerOf(href)) {
-      href = params.cleanUnknownCrossSite(href, root.location.hostname, root.EGHosts?.siteOf);
+      if (!root.__EGCosmetic?.compatibilityActive?.()) {
+        href = params.cleanUnknownCrossSite(href, root.location.hostname, root.EGHosts?.siteOf);
+      }
       href = params.clean(href).url;
     }
     return href !== link.href ? href : null;
@@ -363,6 +365,7 @@
 
   B.runtime.sendMessage({type: "guard-config"}).then((reply) => {
     if (!reply) return;
+    if (reply.compatibilityUntil) root.__EGCosmetic?.initialCompatibility?.(reply);
     // The initial read may finish after a newer Resume from the popup.
     if (!explicitUpdate && reply.clean === false) enabled = false;
     if ((reply.mode === "strict" || reply.mode === "noscript") && Array.isArray(reply.embeds)) { embeds = reply.embeds; startStrict(); }

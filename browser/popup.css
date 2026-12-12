@@ -183,3 +183,105 @@ button.row .line1, button.row .line2 { display: block; }
 .threat-callout { margin-top: 0; display: flex; align-items: flex-start; justify-content: flex-start; gap: var(--s3); border-left: 0; border-radius: var(--r-surface); color: var(--state); }
 .threat-callout .icon { width: 20px; height: 20px; margin-top: 0; }
 #mode-summary:empty { display: none; }
+
+/* The browser action is a compact instrument. The host, status and recovery
+   remain available when the active site is missing its content script. */
+body { --popup-w: 388px; --bar-h: 56px; --footer-h: 64px; background: var(--ground); }
+.bar { padding-inline: var(--s4); gap: var(--s2); }
+.insignia { color: var(--ink); }
+.insignia-path { stroke: var(--raised); stroke-width: 2.2; stroke-linecap: round; }
+.brand { font-size: var(--t-body); line-height: var(--lh-body); color: var(--ink); letter-spacing: -.025em; }
+.bar .report-entry { color: var(--muted); gap: var(--s1); }
+.report-entry svg, .repair-toggle svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.site-name { min-width: 0; flex: 1; }
+#panel-page { padding-top: 0; }
+.site-heading { margin: 0; background: var(--well); padding: var(--s3) var(--s4); border-radius: var(--r-card) var(--r-card) 0 0; border: none; align-items: start; }
+.context-label, .summary > .label { display: block; font: var(--w-strong) var(--t-caption)/var(--lh-caption) var(--font-sans); color: var(--muted); }
+.site.host { margin-top: var(--s1); width: calc(100% + 100px); max-width: calc(var(--popup-w) - var(--s8)); }
+.site-heading .status { font-size: var(--t-caption); line-height: var(--lh-caption); gap: var(--s1); }
+.site-heading .dot { width: 7px; height: 7px; }
+#panel-page:has(#page-view[hidden]) .site-heading, #panel-page[data-repair="true"] .site-heading { border-radius: var(--r-card); }
+#panel-page:has(.cause:not([hidden]), #strict-preparation:not([hidden]), #repair-notice:not([hidden])) .site-heading { border-radius: var(--r-card); margin-bottom: var(--s2); }
+.cause { padding: var(--s2); }
+.summary { gap: var(--s2); }
+.summary .answer-card, .summary .badge-only { background: var(--well); padding: 0 var(--s4) var(--s4); border-radius: 0 0 var(--r-card) var(--r-card); }
+#panel-page:has(.cause:not([hidden]), #strict-preparation:not([hidden]), #repair-notice:not([hidden])) .answer-card { border-radius: var(--r-card); padding-top: var(--s3); }
+.answer .big { font-feature-settings: "tnum" 1; font-weight: var(--w-strong); letter-spacing: -.06em; }
+.answer .words { font-size: var(--t-body); line-height: var(--lh-body); font-weight: var(--w-strong); color: var(--muted); }
+.answer .solo { color: var(--ink); }
+.summary > .label { margin-top: var(--s2); }
+.companies { gap: 0; }
+.company { min-height: var(--hit-touch); }
+.company .who { flex-direction: row; gap: var(--s2); align-items: baseline; }
+.company .name { flex: 1; min-width: 0; }
+.company .purposes { gap: var(--s2); }
+.company .count { min-width: var(--s5); text-align: right; }
+.company .purpose { color: var(--muted); }
+.summary-foot .see-all { font-size: var(--t-body); color: var(--accent-ink); }
+.summary-foot { gap: 0; }
+.summary .also { padding-bottom: var(--s2); }
+.popup-footer { display: flex; align-items: center; gap: var(--s3); min-height: var(--footer-h); padding: var(--s2) var(--s4); }
+.popup-footer:has(#advanced-toggle[hidden]) { display: none; }
+.popup-footer .advanced-toggle { min-height: var(--hit-touch); padding-inline: var(--s2); gap: var(--s2); justify-content: space-between; border-radius: var(--r-surface); color: var(--ink); font-weight: var(--w-strong); }
+.popup-footer .repair-toggle { flex: 1 0 46%; min-height: var(--hit-touch); background: var(--fill-primary); color: var(--on-primary); border-color: transparent; border-radius: var(--r-surface); }
+.popup-footer .repair-toggle:hover { box-shadow: inset 0 0 0 32px color-mix(in srgb,var(--on-primary) 12%,transparent); }
+/* Keep the site-wide pause in Details. It affects other tabs and reloads
+   this one, so it does not belong beside the single-tab repair. */
+body:not([data-advanced="true"]) #panel-page[data-repair-available="true"] #site-control { display: none; }
+body:not([data-advanced="true"]) #panel-page[data-repair-available="true"] .control:not(:has(p:not([hidden]):is(#worker-note, #isolation-note))) { display: none; }
+#panel-page[data-repair="true"] #page-view > :not(#repair-panel) { display: none; }
+#panel-page[data-repair="true"] .site-heading { display: none; }
+main:has(#panel-page[data-repair="true"]) { max-height: calc(var(--popup-h) - var(--bar-h)); }
+.repair-panel { display: grid; gap: var(--s2); }
+.repair-panel h2 { font: var(--w-strong) var(--t-headline)/var(--lh-headline) var(--font-sans); letter-spacing: -.035em; text-wrap: balance; }
+.repair-panel h3 { font: var(--w-strong) var(--t-body)/var(--lh-body) var(--font-sans); }
+.repair-panel .host { color: var(--muted); overflow-wrap: anywhere; margin-bottom: var(--s2); }
+.repair-choice { display: grid; gap: var(--s2); background: var(--well); border-radius: var(--r-card); padding: var(--s4); }
+.repair-choice .btn { min-height: var(--hit-touch); margin-top: var(--s1); border-radius: var(--r-surface); }
+.repair-scope, .repair-trace p { font-size: var(--t-caption); line-height: var(--lh-caption); color: var(--muted); }
+.repair-trace { margin-block: var(--s2); }
+.repair-trace p { margin-top: var(--s1); }
+.repair-panel .link { justify-self: start; color: var(--accent-ink); min-height: var(--hit-touch); font-weight: var(--w-strong); text-decoration: none; }
+.repair-panel .link:hover { text-decoration: underline; }
+.repair-notice { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); padding-inline: var(--s3); margin-bottom: var(--s2); border-radius: var(--r-surface); background: var(--accent-tint); color: var(--accent-ink); font-size: var(--t-caption); font-weight: var(--w-strong); }
+.repair-notice .link { min-height: var(--hit-touch); }
+#pause-scope { margin-top: var(--s1); }
+@media (max-width: 360px) {
+  .company .who { flex-direction: column; gap: 0; align-items: stretch; }
+  .popup-footer { gap: var(--s1); padding-inline: var(--s2); }
+  .site.host { max-width: calc(100vw - var(--s8)); }
+}
+/* A repair is a reversible choice. Keep the one filled action for Resume. */
+#repair-start { background: var(--raised); color: var(--accent-ink); border-color: currentColor; }
+.bar:has(#repair-back:not([hidden])) :is(.brand,.insignia) { display: none; }
+.bar .back-link { min-height: var(--hit-touch); text-decoration: none; font-weight: var(--w-strong); }
+.bar .back-link span { margin-right: var(--s1); }
+.bar .back-link:hover { color: var(--accent-ink); }
+.repair-panel { gap: var(--s1); }
+.repair-choice { padding: var(--s3) var(--s4); }
+.repair-trace { margin: var(--s2) 0 var(--s1); }
+.repair-panel .host { margin-bottom: var(--s2); }
+.repair-panel .link { font-size: var(--t-caption); }
+.repair-trace p { line-height: var(--lh-caption); }
+.repair-trace p:has(+ .link:not([hidden])) { margin-bottom: calc(-1 * var(--s1)); }
+.activity-face { position: relative; }
+.filter-mark { display: none; position: absolute; right: var(--s3); top: 0; color: var(--accent-ink); pointer-events: none; }
+.filter-cut { stroke: var(--ground); stroke-width: 3.5; stroke-linecap: round; }
+#panel-page:has(#status[data-state="protected"]) .activity-face:has(.answer .big:not([hidden])) .filter-mark { display: block; }
+#panel-page:has(#status[data-state="protected"]) .answer:has(.big:not([hidden])) { padding-right: calc(var(--s8) + var(--s7)); min-height: 52px; }
+#panel-page:has(#status[data-state="protected"]) :is(.site-heading, .answer-card, .badge-only) { background: color-mix(in srgb, var(--accent-tint) 68%, var(--well)); }
+#panel-page:has(#status[data-state="protected"]) .answer .big { color: var(--ink); }
+.site-heading .status[data-state="protected"] { color: var(--protected); }
+#panel-page[data-repair-available="true"]:has(#repair-notice:not([hidden])) .filter-mark { top: var(--s2); }
+@media (max-width: 360px) {
+  .filter-mark { width: 76px; height: 48px; }
+  #panel-page:has(#status[data-state="protected"]) .answer:has(.big:not([hidden])) { padding-right: calc(var(--s8) + var(--s4)); }
+}
+.read-delay { display: grid; gap: var(--s3); margin: var(--s4); padding: var(--s4); background: var(--well); border-radius: var(--r-surface); }
+#read-retry { min-height: var(--hit-touch); }
+@media (max-width: 360px) {
+  .repair-choice { padding: var(--s3); }
+  .repair-panel h2 { font-size: var(--t-title); line-height: var(--lh-title); }
+  .repair-trace { margin-block: var(--s1) 0; }
+  .repair-panel .host { margin-bottom: var(--s1); }
+}

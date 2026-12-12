@@ -9,9 +9,13 @@
 </head>
 <body>
 <header class="bar">
-  <span class="mark" aria-hidden="true"></span>
+  <button id="repair-back" type="button" class="link back-link" hidden><span aria-hidden="true">←</span> Back to site</button>
+  <svg class="insignia" viewBox="0 0 24 26" width="23" height="25" aria-hidden="true">
+    <path fill="currentColor" d="M12 1 22 5v7c0 6-5 10-10 13C7 22 2 18 2 12V5z"/>
+    <path class="insignia-path" d="M7 10h10M7 14h7M9 18h3"/>
+  </svg>
   <span class="brand">Egress Guard</span>
-  <button type="button" class="btn quiet report-entry" id="report-open">Privacy report <span aria-hidden="true">›</span></button>
+  <button type="button" class="btn quiet report-entry" id="report-open">Privacy report <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12 12 4M5 4h7v7"/></svg></button>
 </header>
 <div id="tabs" class="tabs" role="tablist" aria-label="Protection details" hidden>
   <button type="button" role="tab" id="tab-page" aria-controls="panel-page" aria-selected="true">This site</button>
@@ -22,10 +26,14 @@
 
 <main>
 <p id="error" class="inline-error" role="alert" hidden></p>
+<div class="read-delay" id="read-delay" hidden>
+  <p role="status" id="delay-text">The extension hasn’t answered yet. Check its status before trying again.</p>
+  <button type="button" id="read-retry" class="btn">Check again</button>
+</div>
 
 <section id="panel-page" class="panel" role="tabpanel" aria-labelledby="tab-page">
   <div class="site-heading">
-    <p id="site" class="site host">Loading…</p>
+    <div class="site-name"><span class="context-label">This site</span><p id="site" class="site host">Loading…</p></div>
     <p id="status" class="status t-headline" data-state="neutral" role="status"><span class="dot hollow" id="status-dot" aria-hidden="true"></span><span class="word" id="status-word">Checking…</span></p>
   </div>
   <p id="mac-protection" class="cause t-caption" role="status" data-state="reduced" hidden><span id="mac-protection-text"></span> <button type="button" class="link" id="mac-protection-continue">Continue degraded</button></p>
@@ -35,7 +43,40 @@
     <button type="button" class="btn" id="prepare-site" hidden>Prepare this site</button>
   </div>
   <div id="page-view">
-    <section id="summary" class="summary" aria-label="This page"></section>
+    <section id="repair-panel" class="repair-panel" aria-labelledby="repair-title" hidden>
+      <h2 id="repair-title">Site repair</h2>
+      <p id="repair-origin" class="host"></p>
+      <div class="repair-choice">
+        <h3 id="repair-heading">Try site repair for 10 minutes</h3>
+        <p id="repair-description"></p>
+        <p class="repair-scope" id="repair-scope">Only this address in this tab. No automatic reload.</p>
+        <button id="repair-start" class="btn" type="button" aria-describedby="repair-description repair-scope">Start site repair</button>
+        <button id="repair-stop" class="btn" type="button" hidden>End site repair</button>
+      </div>
+      <div class="repair-trace">
+        <h3>Still blocked?</h3>
+        <p id="repair-evidence"></p>
+        <button class="link" type="button" id="repair-blocks">Review browser activity <span aria-hidden="true">→</span></button>
+        <p>Check Monitor on your Mac for DNS or proxy blocks. The site can also deny access.</p>
+      </div>
+    </section>
+    <div class="repair-notice" id="repair-notice" role="status" hidden>
+      <span id="repair-until"></span><button type="button" class="link" id="repair-manage">Manage</button>
+    </div>
+    <div class="activity-face">
+      <section id="summary" class="summary" aria-label="This page"></section>
+      <svg class="filter-mark" viewBox="0 0 116 64" width="116" height="64" fill="none" aria-hidden="true">
+        <g stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+          <path opacity=".35" d="M1 11h26q6 0 11 5l12 12q4 4 10 4h51M1 53h26q6 0 11-5l12-12q4-4 10-4"/>
+          <path d="M12 32h28m52 0h15"/>
+          <path opacity=".6" d="M18 22h12l8 8m-20 12h12l8-8M85 21h7l6-6h12M85 43h7l6 6h12"/>
+        </g>
+        <g fill="currentColor"><circle cx="8" cy="32" r="2.5"/><circle cx="15" cy="22" r="2"/><circle cx="15" cy="42" r="2"/><circle cx="110" cy="32" r="2.5"/></g>
+        <path d="M43 11 66 3l23 8v16q0 20-23 34-23-14-23-34Z" fill="currentColor" opacity=".12"/>
+        <path d="M48 15 66 8l18 7v12q0 16-18 28-18-12-18-28Z" fill="currentColor"/>
+        <path class="filter-cut" d="M58 24h16m-16 7h12m-9 7h6"/>
+      </svg>
+    </div>
     <div id="rebuilt" class="callout" data-state="reduced" role="status" hidden>
       <p><strong class="state-text">Newer lists have been built.</strong> Reload Egress Guard in chrome://extensions to use them.</p>
     </div>
@@ -44,7 +85,7 @@
       <button type="button" class="btn" id="policy-retry">Retry</button>
     </div>
     <div id="broke" class="callout" data-state="reduced" role="status" hidden>
-      <p><strong class="state-text">Possible breakage.</strong> <span id="broke-text"></span></p>
+      <p><strong class="state-text">Recent block.</strong> <span id="broke-text"></span></p>
       <button type="button" class="btn" id="broke-pause">Pause and reload</button>
     </div>
     <div id="eased" class="callout" data-state="reduced" role="status" hidden>
@@ -55,9 +96,9 @@
       <button type="button" class="btn primary" id="resume">Resume</button>
     </div>
     <p id="paused-note" class="paused-note t-caption muted" hidden>Malware and phishing blocking stays on.</p>
-    <div class="control" id="protection">
+    <div class="control" id="protection" hidden>
       <div class="head" id="site-control">
-        <div><h2>Page not working?</h2><p class="t-caption muted" id="mode-summary">Checking…</p></div>
+        <div><h2>Pause across this site</h2><p class="t-caption muted" id="mode-summary">Checking…</p><p id="pause-scope" class="t-caption muted">Relaxes filtering in all its tabs. Reloads this page.</p></div>
         <button type="button" class="btn" id="pause" aria-describedby="pause-desc" title="For 15 minutes: Relaxed level, no element hiding and no link or cookie cleaning on this site, and the page reloads. Malware and phishing blocking stays on.">Pause 15 min</button>
         <span id="pause-desc" hidden>Pauses protection on this site for 15 minutes and reloads the page. Malware and phishing blocking stays on.</span>
       </div>
@@ -184,6 +225,10 @@
 </section>
 </main>
 <footer class="popup-footer">
+  <button type="button" id="repair-toggle" class="btn repair-toggle" aria-controls="repair-panel" aria-expanded="false" hidden>
+    <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h3m4 0h7M3 15h7m4 0h3"/><circle cx="8" cy="5" r="2"/><circle cx="12" cy="15" r="2"/></svg>
+    <span id="repair-label">Fix this site</span>
+  </button>
   <button type="button" id="advanced-toggle" class="advanced-toggle" aria-expanded="false" aria-controls="tabs mode-options page-details"><span id="advanced-label">Details &amp; settings</span><span class="disclosure-arrow" aria-hidden="true">⌄</span></button>
 </footer>
 <script src="core/marks.js"></script>
