@@ -1,4 +1,4 @@
-/* One request total in every feedback mode that supplies numbers. Company rows
+/* One rule-match total in every feedback mode that supplies numbers. Company rows
  * are a breakdown, never a count of people or proof of tracking intent. */
 (function (root) {
   "use strict";
@@ -83,7 +83,7 @@
     const wrap = el("div", "purpose-split");
     const bar = el("div", "split");
     bar.setAttribute("role", "img");
-    bar.setAttribute("aria-label", "Blocked requests by purpose: " + parts.map((k) => `${fmt(split[k])} ${WORD[k].toLowerCase()}`).join(", "));
+    bar.setAttribute("aria-label", "Rule matches by purpose: " + parts.map((k) => `${fmt(split[k])} ${WORD[k].toLowerCase()}`).join(", "));
     for (const k of parts) {
       const seg = el("i");
       seg.dataset.purpose = k;
@@ -111,9 +111,9 @@
     total.id = "blocked-count";
     total.hidden = !sum;
     if (sum) {
-      h.append(total, el("span", "words", blocked.length >= 100 ? "recorded blocks" : plural(sum, "block on this page", "blocks on this page")));
+      h.append(total, el("span", "words", blocked.length >= 100 ? "recorded matches" : plural(sum, "rule match", "rule matches")));
     } else {
-      h.append(el("span", "words solo", "No blocks recorded."));
+      h.append(el("span", "words solo", "No matches recorded."));
       card.append(total);
     }
     card.append(h);
@@ -127,7 +127,7 @@
 
     if (listed.length) {
       const ul = el("ul", "companies");
-      ul.setAttribute("aria-label", "Sources of blocked activity");
+      ul.setAttribute("aria-label", "Top destinations by rule matches");
       // A dangerous site's warning takes the room of all but the first company.
       for (const c of listed.slice(0, warn ? 1 : ROWS)) {
         const li = el("li", "company");
@@ -135,11 +135,11 @@
         main.append(el("span", "name", c.name), purposeWords(c));
         const n = el("span", "count num", fmt(c.count));
         n.dataset.count = String(c.count);
-        n.title = `${fmt(c.count)} ${plural(c.count, "request", "requests")} blocked`;
+        n.title = `${fmt(c.count)} ${plural(c.count, "rule match", "rule matches")}`;
         li.append(CO.markNode(c), main, n);
         ul.append(li);
       }
-      box.append(ul);
+      box.append(el("span", "label", "Top destinations"), ul);
     }
     const foot = el("div", "summary-foot");
     if (sum && !hasAllowance) {
@@ -160,7 +160,7 @@
     const metric = el("h1", "answer");
     const value = el("span", "big num", fmt(total));
     value.id = "blocked-count";
-    metric.append(value, el("span", "words", plural(total, "block on this page", "blocks on this page")));
+    metric.append(value, el("span", "words", plural(total, "rule match", "rule matches")));
     const ul = el("ul", "kinds");
     const entries = Object.entries(sums).filter(([, n]) => n > 0).sort((a, b) => (b[0] === "threats") - (a[0] === "threats") || b[1] - a[1]);
     for (const [id, n] of entries.slice(0, ROWS + (sums.threats > 0 ? 1 : 0))) {
@@ -184,7 +184,7 @@
     const allowed = allowances(state);
     if (state.feedback === "badge") {
       const p = el("p", "badge-only");
-      p.append(el("span", "words solo", "Check the toolbar button"), el("span", "label", "Chrome shows the blocked total there."));
+      p.append(el("span", "words solo", "Check the toolbar button"), el("span", "label", "Chrome shows the count there."));
       box.append(p, Object.assign(el("span", "", "–"), {id: "blocked-count", hidden: true}));   // no count in this build
     } else if (state.feedback === "counts") {
       renderCounts(box, sums, labelOf, state);
@@ -216,7 +216,7 @@
       const total = Number(action.dataset.total);
       const listed = [...box.querySelectorAll(".company:not([hidden]) .count")]
         .reduce((sum, row) => sum + Number(row.dataset.count), 0);
-      const label = listed && listed < total ? `View all ${fmt(total)} blocks` : "View activity";
+      const label = listed && listed < total ? `View all ${fmt(total)} matches` : "View activity";
       if (action.firstChild.nodeValue !== label) action.firstChild.nodeValue = label;
     }
   }
