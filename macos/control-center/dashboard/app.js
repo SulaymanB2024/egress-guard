@@ -241,6 +241,9 @@ function expiredSession() {
   events = null;
   exactActivityHost = false;
   records.clear();
+  window.EGMonitor.clear();
+  $('exposure-content').replaceChildren();
+  $('exposure-period').textContent = '';
   clearLookup();
   clearEventContext();
   for (const id of ['activity-rows', 'attention-list', 'proxies', 'canaries', 'filters', 'maintenance', 'security',
@@ -1080,8 +1083,8 @@ function exposureNumber(value, label, large = false) {
 }
 
 function renderExposure(data) {
-  window.EGMonitor.update({exposure: data});
   if (!changed('exposure', data)) return;
+  window.EGMonitor.update({exposure: data});
   const content = $('exposure-content');
   $('exposure-period').textContent = periodLabel(data?.window) || (data?.state === 'collecting' ? 'Collecting the first interval' : 'Recorded window unavailable');
   if (data?.state !== 'available' || !data.totals) {
@@ -1368,11 +1371,15 @@ function refreshSummaries() {
 
 // ---------- Domain lookup ----------
 
-function renderLookupActions() {
+function canChangeRule(action) {
   const controls = writable() ? status.controls || {} : {};
-  $('allow').hidden = !lookupResult?.can_allow || !durationOptions(controls.allow_minutes).length;
-  $('block').hidden = !lookupResult?.can_block || controls.block !== true;
-  $('unblock').hidden = !lookupResult?.can_unblock || controls.unblock !== true;
+  return action === 'allow' ? durationOptions(controls.allow_minutes).length > 0 : controls[action] === true;
+}
+
+function renderLookupActions() {
+  $('allow').hidden = !lookupResult?.can_allow || !canChangeRule('allow');
+  $('block').hidden = !lookupResult?.can_block || !canChangeRule('block');
+  $('unblock').hidden = !lookupResult?.can_unblock || !canChangeRule('unblock');
   $('lookup-actions').hidden = $('allow').hidden && $('block').hidden && $('unblock').hidden;
 }
 
@@ -1665,6 +1672,7 @@ $('activity-host').addEventListener('input', () => {
 });
 $('exposure-hours').addEventListener('change', () => {
   records.delete('exposure');
+  window.EGMonitor.update({exposure: undefined});
   $('exposure-period').textContent = 'Reading the selected period…';
   $('exposure-content').replaceChildren(element('p', 'Reading the selected period…', 'empty-line'));
   void refreshExposure();
@@ -1758,5 +1766,5 @@ async function initialize() {
   }, 20000);
 }
 
-window.EGMonitor.attach({api, action: openAction});
+window.EGMonitor.attach({api, action: openAction, canChangeRule});
 void initialize();

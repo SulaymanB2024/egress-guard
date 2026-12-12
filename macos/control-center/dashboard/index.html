@@ -60,18 +60,29 @@
             <section class="monitor-destinations" aria-label="Recorded destinations">
               <div class="monitor-controls">
                 <form id="monitor-search-form" class="monitor-search-form">
-                  <label class="sr-only" for="monitor-search">Search or inspect a hostname</label>
-                  <input id="monitor-search" class="field" type="search" placeholder="Search destinations" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="253">
+                  <label class="sr-only" for="monitor-search">Search by hostname or tracker owner. Enter a full hostname to inspect it.</label>
+                  <input id="monitor-search" class="field" type="search" placeholder="Find a host or owner" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="253">
                   <button type="submit" class="btn">Inspect</button>
                 </form>
                 <div id="monitor-filters" class="monitor-filters" role="group" aria-label="Destination view">
-                  <button type="button" data-filter="all" aria-pressed="true">All recent</button>
+                  <button type="button" data-filter="all" aria-pressed="true">All</button>
                   <button type="button" data-filter="passed" aria-pressed="false">Passed</button>
                   <button type="button" data-filter="blocked" aria-pressed="false">Blocked</button>
-                  <button type="button" data-filter="review" aria-pressed="false">Needs review</button>
+                  <button type="button" data-filter="review" aria-pressed="false">Review <span id="monitor-review-count" class="num"></span></button>
                 </div>
               </div>
-              <div class="monitor-list-head"><span id="monitor-count">Reading destinations…</span><span>Recorded</span></div>
+              <section id="monitor-review" class="monitor-review" aria-labelledby="monitor-review-title" hidden>
+                <div class="review-heading">
+                  <div>
+                    <h2 id="monitor-review-title" class="t-title">Tracker matches that passed</h2>
+                    <p id="monitor-review-summary" class="muted caption" role="status"></p>
+                  </div>
+                  <label class="sr-only" for="monitor-hours">Tracker review period</label>
+                  <select id="monitor-hours" class="field"></select>
+                </div>
+                <p id="monitor-review-note" class="muted caption" hidden></p>
+              </section>
+              <div class="monitor-list-head"><span id="monitor-count">Reading destinations…</span><span id="monitor-unit">Recorded</span></div>
               <div id="monitor-list" class="monitor-list" aria-label="Destinations"></div>
               <p id="monitor-empty" class="empty-line" hidden></p>
               <footer class="monitor-footer"><p id="monitor-scope" class="muted caption"></p><a href="#insight-trackers" class="text-link caption">Explore tracker owners →</a></footer>
