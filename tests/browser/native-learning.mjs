@@ -118,7 +118,7 @@ with sqlite3.connect("file:" + urllib.parse.quote(sys.argv[1]) + "?mode=ro", uri
   const saved = snapshot();
   assert.equal(saved.rows.length, 1);
   assert.deepEqual(saved.rows[0].slice(1, 6), ["browser", "site.example", "tracker.example", 3, 1]);
-  assert.deepEqual(saved.paths, ["/account/_id", "/collect", "/p/_id/events"]);
+  assert.deepEqual(saved.paths, ["/{other}/{other}", "/{other}/{uuid}/{word}", "/{word}"]);
   assert.equal(saved.feedback.length, 1);
   assert.equal(saved.feedback[0][5], null);
   for (const privateValue of ["alice", "550e8400-e29b-41d4-a716-446655440000"]) assert(!saved.dump.includes(privateValue));
@@ -130,6 +130,29 @@ with sqlite3.connect("file:" + urllib.parse.quote(sys.argv[1]) + "?mode=ro", uri
   assert.deepEqual(await send({schema: 1, command: "ingest", batch: malformed}), {schema: 1, ok: false, error: "invalid-batch"});
   assert.deepEqual(snapshot(), saved, "whole-batch validation must precede every persistent effect");
   pass("Chrome-delivered malformed batch is refused without changing the stored observations or feedback");
+  // Exercise the bundled browser producer as well as the receiver's legacy input path.
+  const fromWorker = await browser.evaluate(worker.sessionId, `(() => {
+    const T = globalThis.EGTelemetry, agg = T.create();
+    const item = {site: "paper.example", party: "metrics.example", type: "image"};
+    T.request(agg, {...item, path: "/groups/joanne"});
+    T.request(agg, {...item, path: "/groups/charlie"});
+    T.blocked(agg, {...item, path: "/users/123", category: "trackers"});
+    T.feedback(agg, {host: item.party, site: item.site, signal: "undo", detail: "private free text"});
+    return JSON.parse(T.drain(agg));
+  })()`);
+  assert.doesNotMatch(JSON.stringify(fromWorker), /joanne|charlie|groups|users|private free text/);
+  assert.deepEqual(fromWorker.observations[0].features.paths, {":_7bother_7d:_7bother_7d": 2});
+  assert.deepEqual(fromWorker.observations[0].features.blocked_paths, {":_7bword_7d:_7bnum_7d": 1});
+  assert.equal(fromWorker.feedback[0].detail, null);
+  assert.deepEqual(await send({schema: 1, command: "ingest", batch: fromWorker}),
+    {schema: 1, ok: true, accepted: {observations: 1, feedback: 1}});
+  const updated = snapshot();
+  const produced = updated.rows.find(row => row[2] === "paper.example");
+  assert.deepEqual(produced.slice(0, 6), [fromWorker.observations[0].day, "browser", "paper.example", "metrics.example", 3, 1]);
+  assert.deepEqual(JSON.parse(produced[6]), fromWorker.observations[0].features);
+  assert.equal(updated.feedback.length, 2);
+  assert.doesNotMatch(updated.dump, /joanne|charlie|private free text/);
+  pass("Bundled Chrome producer reduces paths and feedback before native delivery and preserves dated counts in SQLite");
   console.log(`${results.length}/${results.length} native learning checks passed (fixture required permission; production prompt unqualified)`);
 } finally {
   if (browser) await browser.close();

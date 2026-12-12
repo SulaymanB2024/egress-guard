@@ -4,15 +4,20 @@ Browser protection works without an account, the Mac proxy, or external enrichme
 
 ## Browser learning
 
-The extension keeps aggregate counts for a site and third party: request types, blocked counts, destination hosts,
-parameter names, normalized endpoint paths, and whether identifier evidence was present. Query values and cookie
-values are not part of these aggregates. The collector and receiver redact common path identifiers, including UUIDs,
-email addresses, account IDs, opaque tokens, and values under account/reset/auth routes. This is pattern-based
-normalization, not a guarantee that every arbitrary short identifier can be distinguished from a static route name.
-Normalized placeholders cannot authorize an exact-path learned blocking rule.
+The companion groups observations by the local day of the request, top site and third party. It records
+request types, blocked counts, destination hosts, parameter names and whether it saw evidence of an identifier.
+These aggregates can still reveal which sites you use.
 
-Learning inside the browser is unchanged when sharing is unavailable. Temporary daily aggregates use Chrome session
-storage; older temporary aggregates from before path redaction are not restored.
+The companion replaces each path segment with a type before saving a temporary batch or calling the native
+receiver. For example, `/users/314` becomes `/{word}/{num}`. The five types are word, number, hexadecimal,
+UUID and other. Long paths that cannot fit the feature limit are omitted. The batch excludes raw path text,
+query values, cookie values and feedback prose. The separate browser rule engine can still use exact eligible
+endpoints locally. A path shape alone never authorizes a blocking rule.
+
+Chrome session storage holds pending aggregates in memory. Turning learning off clears pending batches and
+invalidates late cookie lookups and native discovery. Re-enabling learning starts a fresh batch. A send already
+handed to the receiver may complete. The setting does not erase prior native history or saved browser rules.
+If the worker cannot read the setting, it keeps learning off for that session.
 
 ## Optional local sharing
 
@@ -33,8 +38,8 @@ the same command using `unregister` instead of `register`.
 
 The receiver rejects unknown commands, fields, feature groups, invalid hostnames, non-finite numbers, duplicate JSON
 fields, oversized frames, and invalid counts before writing. The whole batch is validated first; observations and
-feedback commit in one SQLite transaction. Arbitrary feedback prose is discarded. A failed batch is dropped by the
-extension instead of being queued or automatically retried.
+feedback commit in one SQLite transaction. The receiver repeats the path privacy check and discards any legacy feedback prose.
+A failed batch is dropped. New observations arriving during a send stay separate for the next flush.
 
 The host uses a private launcher, exact Chrome-origin registration, bounded read deadline and fixed local database.
 Native messaging avoids a network proxy; it does not isolate malicious software already running as the same OS user.
