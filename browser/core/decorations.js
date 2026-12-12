@@ -26,16 +26,13 @@
   const THRESHOLD = 3;
   const MAX_NAMES = 400, MAX_SITES = 12, MAX_VALUES = 32, MAX_VALUE_SITES = 4, MAX_PER_URL = 16, MAX_RULE_NAMES = 200;
   const STALE_DAYS = 30, DAY = 86400000;
-  const NAME = /^[A-Za-z0-9_.~!$'()*+\[\]:@-]{2,64}$/;
+  const NAME = /^[A-Za-z0-9_.~!$'()+\[\]:@-]{2,64}$/;
   // Parameters a page or a sign-in flow needs, whatever their values look like.
   const FUNCTIONAL = params.DECORATION_FUNCTIONAL;
-  const KEPT = new Set((params ? params.KEPT : []).map((n) => n.toLowerCase()));
-  const STRIPPED = new Set((params ? [...params.GLOBAL, ...params.SCOPED.flatMap((s) => s.params)] : []).map((n) => n.toLowerCase()));
 
   function eligibleName(name) {
     if (typeof name !== "string" || !NAME.test(name)) return false;
-    const lower = name.toLowerCase();
-    return !Object.prototype.hasOwnProperty.call(Object.prototype, name) && !FUNCTIONAL.has(lower) && !/^(?:x-amz-|x-goog-)/i.test(lower) && !KEPT.has(lower) && !STRIPPED.has(lower);
+    return !Object.prototype.hasOwnProperty.call(Object.prototype, name) && !/^(?:x-amz-|x-goog-)/i.test(name) && params.unknownName(name);
   }
 
   function createState() { return {schema: 1, names: {}}; }
@@ -68,7 +65,7 @@
   function candidates(url) {
     let parsed = url;
     if (!(typeof URL !== "undefined" && url instanceof URL)) { try { parsed = new URL(url); } catch { return []; } }
-    if (!parsed.search) return [];
+    if (!parsed.search || !params.decorationAllowed(parsed)) return [];
     const out = [];
     for (const [name, value] of parsed.searchParams) {
       if (out.length >= MAX_PER_URL) break;
@@ -86,6 +83,7 @@
     if (!to || (from && learner.related(from, to)) || !learner.learnable(to)) return [];
     const learnedNow = [];
     for (const {name, key} of found) {
+      if (!eligibleName(name)) continue;
       const n = entry(state, name, now);
       if (n.undone) continue;
       let list = n.values[key];
@@ -162,18 +160,21 @@
   /**
    * DNR rules removing the enforced decorations from page navigations, merged with the parameter policy: the same shape
    * as core/dnr.js compileParams (one "?name=" and one "&name=" urlFilter per name, GET main frames, the policy's
-   * excluded hosts), and every rule removes the policy's global names as well, so whichever rule wins the race leaves a
-   * clean address. Sites where a decoration was lifted after breakage keep it (excludedRequestDomains).
+   * excluded hosts). Only global names with no additional source restriction are merged into the redirect.
+   * Sites where a decoration was lifted after breakage keep it (excludedRequestDomains).
    * enforced: [{subject (name), off: [sites]}].
    */
-  function compile(enforced, {firstId, priority, state = null, globalNames = params ? params.GLOBAL.filter((n) => !params.KEPT.includes(n)) : [],
-    excludedHosts = params ? params.EXCLUDED_HOSTS : []}) {
+  function compile(enforced, {firstId, priority, state = null, globalNames, excludedHosts}) {
     if (!Number.isSafeInteger(firstId) || !Number.isSafeInteger(priority)) throw new Error("decoration rules need an id and a priority");
     const chosen = enforced.filter((e) => eligibleName(e.subject)).slice(0, MAX_RULE_NAMES).map((e) => {
       const stored = state?.names[e.subject]?.sourceScope;
       return {...e, sourceScope: Array.isArray(stored) ? stored.filter((site) => hosts && hosts.siteOf(site) === site && hosts.canScopeSite(site)).slice(0, MAX_SITES) : null};
     }).filter((e) => e.sourceScope === null || e.sourceScope.length);
     if (!chosen.length) return [];
+    const defaults = params.decorationRules();
+    if (!defaults) return [];
+    globalNames ??= defaults.globalNames;
+    excludedHosts ??= defaults.excludedHosts;
     // A name lifted on some site is removed only by its own rules, which skip that site; every other rule removes the
     // global names and the names that are lifted nowhere.
     const common = chosen.filter((e) => !(e.off || []).length && e.sourceScope === null).map((e) => e.subject);

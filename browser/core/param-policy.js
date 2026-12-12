@@ -47,12 +47,16 @@
         return value;
       };
       const globals = [], byHost = new Map();
+      const owned = new Set();
+      for (const key of list(data.quarantined === undefined ? [] : data.quarantined, NAME, 12000)) owned.add(key.toLowerCase());
+      for (const key of list(data.reservedNames === undefined ? [] : data.reservedNames, NAME, 24000)) owned.add(key.toLowerCase());
       for (const raw of data.groups) {
         if (!raw || typeof raw !== "object") throw Error("policy-group");
         const group = Object.freeze({names: list(raw.names, NAME, 5000), include: list(raw.include, HOST, 2000),
           exclude: list(raw.exclude, HOST, 3000), excludeLabels: list(raw.excludeLabels || [], LABEL, 32),
           excludeLabelPrefixes: list(raw.excludeLabelPrefixes || [], PREFIX, 32)});
         if (!group.names.length) throw Error("policy-empty-group");
+        for (const key of group.names) owned.add(key.toLowerCase());
         if (!group.include.length) globals.push(group);
         for (const host of group.include) {
           if (!byHost.has(host)) byHost.set(host, []);
@@ -62,7 +66,8 @@
       const pathExcludedHosts = list(data.pathExcludedHosts || [], HOST, 3000);
       const pathExcludedLabels = list(data.pathExcludedLabels || [], LABEL, 32);
       const pathExcludedLabelPrefixes = list(data.pathExcludedLabelPrefixes || [], PREFIX, 32);
-      result = {disabled: data.disabled, globals, byHost, pathExcludedHosts, pathExcludedLabels, pathExcludedLabelPrefixes};
+      result = {disabled: data.disabled, globals, byHost, pathExcludedHosts, pathExcludedLabels, pathExcludedLabelPrefixes,
+        owns: name => owned.has(name.toLowerCase())};
     } catch (_) { /* A malformed generated policy cannot authorize any removal. */ }
     cache.set(data, result);
     return result;

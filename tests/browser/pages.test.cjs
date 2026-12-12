@@ -14,23 +14,23 @@ const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(setImmediate); };
 
 // ---- page-guard.js ----------------------------------------------------------------------------------------------
-function guard({host = "publisher.example", mode = "standard", io = null, computed = null} = {}) {
+function guard({host = "publisher.example", mode = "standard", io = null, computed = null, initialClean = true} = {}) {
   const doc = new Document();
   const html = doc.createElement("html"); doc.append(html);
   const body = doc.createElement("body"); html.append(body);
-  const sent = [];
+  const sent = [], listeners = {};
   const chrome = {runtime: {sendMessage: async (m) => {
     sent.push(JSON.parse(JSON.stringify(m)));
-    if (m.type === "guard-config") return {clean: true, mode, embeds: [{id: "youtube", name: "YouTube", domains: ["youtube.com"]}]};
+    if (m.type === "guard-config") return {clean: initialClean, mode, embeds: [{id: "youtube", name: "YouTube", domains: ["youtube.com"]}]};
     if (m.type === "load-embed") return {ok: true};
     return {ok: true};
-  }, onMessage: {addListener() {}}}};
+  }, onMessage: {addListener(fn) { listeners.message = fn; }}}};
   const ctx = vm.createContext({document: doc, chrome, URL, setTimeout, clearTimeout, console, Date,
     location: {href: `https://${host}/page`, hostname: host}, history: {state: null, replaceState() {}},
-    addEventListener() {}, getComputedStyle: computed || (() => ({display: "block", visibility: "visible", opacity: "1", filter: "none"})),
+    addEventListener(type, fn) { listeners[type] = fn; }, getComputedStyle: computed || (() => ({display: "block", visibility: "visible", opacity: "1", filter: "none"})),
     ...(io ? {IntersectionObserver: io} : {})});
   for (const f of ["browser/core/psl-data.js", "browser/core/hosts.js", "browser/core/links.js", "browser/core/params.js", "browser/page-guard.js"]) vm.runInContext(read(f), ctx, {filename: f});
-  return {doc, ctx, sent, api: ctx.__EGPageGuard};
+  return {doc, ctx, sent, listeners, api: ctx.__EGPageGuard};
 }
 const link = (href, attrs = {}) => ({href, getAttribute: (n) => (n in attrs ? attrs[n] : null)});
 
@@ -75,6 +75,61 @@ test("click-time unknown decorations: cross-site token shapes only, preserved ra
   assert.equal(guard({host: "a.github.io"}).api.cleanHref(link("https://b.github.io/p?ref_uid=" + id)), "https://b.github.io/p");
   assert.equal(api.cleanHref(link("https://auth0.com/a?ref_uid=" + id)), null);
   assert.equal(api.cleanHref(link(target + "/checkout?ref_uid=" + id)), null);
+});
+
+test("functional IDs survive click cleanup next to an unrelated tracker", () => {
+  const {api} = guard();
+  for (const key of ["product_id", "item-id", "courseId", "documentID", "file_id", "folder_key", "application_uuid"]) {
+    const url = "https://shop.example/p?" + key + "=936da01f-9abd-4d9d-80c7-02af85c822a8";
+    assert.equal(api.cleanHref(link(url)), null, key);
+    assert.equal(api.cleanHref(link(url + "&fbclid=x&ref_uid=4f9a1c7e2b8d#read")), url + "#read", key);
+  }
+});
+
+test("composed activations clean the nearest open-shadow link, including pings and Enter, without touching outer links", () => {
+  const {doc, listeners, api} = guard();
+  const url = "https://shop.example/p?id=1";
+  const make = tag => {
+    const a = doc.createElement(tag);
+    Object.defineProperty(a, "href", {get() { return this.getAttribute("href"); }});
+    a.setAttribute("href", url + "&fbclid=tracking"); a.setAttribute("ping", "/ping"); return a;
+  };
+  const outer = make("a"), host = {closest: () => outer};
+  for (const type of ["mousedown", "click", "auxclick", "contextmenu", "keydown"]) {
+    const inner = make(type === "auxclick" ? "area" : "a");
+    const composedPath = () => [doc.createElement("span"), inner, {}, host, outer, doc];
+    listeners[type]({type, key: "Enter", target: host, composedPath});
+    assert.equal(inner.href, url, type);
+    assert.equal(inner.hasAttribute("ping"), false);
+    assert.equal(outer.hasAttribute("ping"), true);
+    assert.equal(outer.href, url + "&fbclid=tracking");
+    listeners[type]({type, key: "Enter", target: host, composedPath});
+  }
+  assert.equal(api.status().cleaned, 5);
+  assert.equal(api.status().pingsRemoved, 5);
+  listeners.keydown({type: "keydown", key: "Space", target: host, composedPath: () => [host, outer]});
+  assert.equal(outer.hasAttribute("ping"), true);
+  listeners.click({type: "click", target: host});
+  assert.equal(outer.href, url, "ordinary path still works without composedPath");
+});
+
+test("pausing before the deferred mousedown pass keeps the site's replacement link intact", async () => {
+  const {listeners} = guard();
+  const a = {href: "https://shop.example/start", hasAttribute() { return false; }, setAttribute(_, value) { this.href = value; }};
+  listeners.mousedown({type: "mousedown", target: {closest: () => a}});
+  a.href = "https://shop.example/changed?fbclid=x";
+  listeners.message({type: "clean-enabled", on: false}, {}, () => {});
+  await new Promise(resolve => setTimeout(resolve, 8));
+  assert.equal(a.href, "https://shop.example/changed?fbclid=x");
+});
+
+test("a delayed configuration read does not cancel a newer Resume", async () => {
+  const initial = guard({initialClean: false});
+  const resumed = guard({initialClean: false});
+  resumed.listeners.message({type: "clean-enabled", on: true}, {}, () => {});
+  await settle();
+  assert.equal(initial.api.status().enabled, false);
+  assert.equal(resumed.api.status().enabled, true);
 });
 
 test("placeholder: the host carries !important styles and all:initial; a click counts only when the button is visibly there", async () => {
