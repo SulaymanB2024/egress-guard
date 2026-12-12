@@ -1,7 +1,7 @@
 /* Egress Guard design tokens and base components.
    One file for every web surface (popup, warning and interstitial pages, embed placeholder, dashboard, scorecard)
    and the reference values for the SwiftUI app (see DESIGN.md, "macOS mapping").
-   Rules live in docs/design/DESIGN.md. Nothing here may add a colour that is not a state, ink or ground. */
+   Rules live in docs/design/DESIGN.md. Nothing here may add a colour that is not a state, a purpose, ink or ground. */
 
 :root {
   color-scheme: light dark;
@@ -21,13 +21,13 @@
   --w-regular: 400; --w-strong: 600;
 
   /* Ground and ink (light). */
-  --paper: #f5f5f7;      /* page ground */
+  --paper: #f6f7f9;      /* page ground */
   --raised: #ffffff;     /* controls, popover body, the one raised surface per view */
-  --sunken: #eaeaed;     /* segmented-control track, bar tracks, skeletons */
-  --ink: #202022;        /* text, 14.2:1 on paper */
-  --muted: #626269;      /* secondary text, 5.7:1 on paper */
+  --sunken: #eef0f3;     /* segmented-control track, bar tracks, skeletons */
+  --ink: #15171c;        /* text, 17:1 on white */
+  --muted: #5a606c;      /* secondary text, 6.3:1 on white */
   --faint: #929299;      /* graphics only (allowed bars, ticks), 3.4:1; never text */
-  --line: #dddde2;       /* hairline between repeating rows only; decorative, no contrast duty */
+  --line: #e6e8ec;       /* hairline between repeating rows only; decorative, no contrast duty */
   --edge: #85858d;       /* control boundary (inputs, secondary buttons), 3.4:1 */
   --fill-primary: #242426;  /* charcoal: the one primary button per view, brand mark */
   --on-primary: #ffffff;    /* 12.3:1 on forest */
@@ -35,18 +35,45 @@
   --select: rgba(32, 32, 34, .07); /* hovered or selected row; not a state */
 
   /* State: the only hues. Each passes 4.5:1 as text on paper and raised. */
-  --protected: #235843;     /* 7.5:1 */
+  --protected: #15803d;     /* 5.0:1 on white */
   --reduced: #82521d;       /* 6.1:1 */
   --unprotected: #913f37;   /* 6.5:1 */
   --threat: var(--unprotected);
   --neutral: var(--muted);
-  --protected-tint: #e3eee6;  /* protected text on it 6.9:1 */
+  --protected-tint: #e8f7ee;  /* protected text on it 6.9:1 */
   --reduced-tint: #f4ead9;    /* reduced text on it 5.6:1 */
   --threat-tint: #f5e6e2;     /* unprotected text on it 5.8:1 */
+
+  /* Purpose: what a blocked request was for. Marks, bars and the letter in a company's mark; text passes 4.5:1. */
+  --ads: #ff8a1f;           /* advertising, orange; marks and bars. Text uses --ads-ink (5.2:1) */
+  --ads-tint: #fff1e4;
+  --track: #8b5cf6;         /* tracking and measurement, violet; text --track-ink (7.1:1) */
+  --track-tint: #f1ebfe;
+  --record: #f43f5e;        /* session recording and fingerprinting, rose; text --record-ink (6.3:1) */
+  --record-tint: #feeaee;
+  --plate: #ffffff;         /* the tile behind a company's own icon, light in both schemes so every icon reads */
+  --ads-ink: #c2410c;       /* a purpose named in text */
+  --track-ink: #6d28d9;
+  --record-ink: #be123c;
+
+  /* Surfaces and accent for the companion pages: a white page, cards lifted by a soft shadow, one blue accent for what
+     Egress Guard did (chart bars, the ring, cut lines). Green stays the Protected state only. */
+  --ground: #ffffff;   /* report and welcome page */
+  --card: #ffffff;    /* a card on the ground */
+  --hero: #ffffff;          /* the popup's answer panel, lifted like a card */
+  --well: #f4f6f8;     /* icon tiles and picture wells inside a card */
+  --shadow-hero: 0 0 0 1px rgba(16, 24, 40, .06), 0 1px 2px rgba(16, 24, 40, .04), 0 10px 28px -14px rgba(16, 24, 40, .18);
+  --accent: #0a72ef;
+  --accent-ink: #0060d1;  /* accent as text, 4.5:1 on card */
+  --accent-tint: #eaf3ff;
+  --accent-soft: #c6ddfc;  /* the other bars beside an accent bar */
 
   /* Shape, elevation, motion. */
   --r-control: 6px;
   --r-surface: 10px;
+  --r-card: 16px;     /* report and welcome cards; the popup's summary card */
+  --r-mark: 8px;      /* a company mark at 32px (scale with it) */
+  --shadow-card: 0 0 0 1px rgba(16, 24, 40, .06), 0 1px 2px rgba(16, 24, 40, .04), 0 8px 24px -12px rgba(16, 24, 40, .10);
   --shadow-pop: 0 8px 24px rgba(32, 32, 34, .14), 0 0 0 .5px rgba(32, 32, 34, .18);
   --dur-fast: 120ms; --dur: 200ms; --ease: cubic-bezier(.2, 0, 0, 1);
   --hit: 28px;        /* desktop minimum target */
@@ -55,24 +82,44 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --paper: #18181a;
-    --raised: #242426;
-    --sunken: #111113;
-    --ink: #ededee;        /* 14.7:1 */
-    --muted: #aaaab0;      /* 7.2:1 */
+    --paper: #111214;
+    --raised: #1a1b1e;
+    --sunken: #24262a;
+    --ink: #f2f3f5;        /* 16:1 on raised */
+    --muted: #a3a8b3;      /* 7.4:1 */
     --faint: #7c7c83;      /* graphics only, 4.6:1 */
-    --line: #353539;
+    --line: #2c2e33;
     --edge: #777780;       /* 3.6:1 */
     --fill-primary: #ededee;
     --on-primary: #18181a; /* 13.6:1 */
     --focus: #c7c7cd;
     --select: rgba(237, 237, 238, .08);
-    --protected: #7fb89c;  /* 8.0:1 */
+    --protected: #4ade80;  /* 10:1 */
     --reduced: #d6a25f;    /* 8.0:1 */
     --unprotected: #e08a7f;/* 7.0:1 */
-    --protected-tint: #16271f;
+    --protected-tint: #10291c;
     --reduced-tint: #2b2216;
     --threat-tint: #2e1b18;
+    --ads: #ffa04d;
+    --ads-tint: #2e2112;
+    --track: #a78bfa;
+    --track-tint: #221a3a;
+    --record: #fb7185;
+    --record-tint: #33161c;
+    --plate: #f2f3f5;
+    --ads-ink: #ffb877;
+    --track-ink: #c4b5fd;
+    --record-ink: #fda4af;
+    --ground: #0e0f11;
+    --card: #18191c;
+    --hero: #1e2024;
+    --well: #222428;
+    --accent: #4b9dff;
+    --accent-ink: #7ab6ff;
+    --accent-tint: #10233d;
+    --accent-soft: #23446e;
+    --shadow-card: 0 0 0 1px rgba(255, 255, 255, .07);
+    --shadow-hero: 0 0 0 1px rgba(255, 255, 255, .08);
     --shadow-pop: 0 8px 24px rgba(0, 0, 0, .5), 0 0 0 .5px rgba(255, 255, 255, .12);
   }
 }

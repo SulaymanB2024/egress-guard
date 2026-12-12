@@ -57,35 +57,46 @@ class ConnectionObservations:
                 deadline = time.monotonic() + .6
                 db.execute("PRAGMA query_only=ON")
                 db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 2000)
+                # Retention can prune windows between SELECTs. Keep coverage and totals
+                # on the same read snapshot until this connection closes.
+                db.execute("BEGIN")
                 tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 processes = []
                 if "destinations" in tables:
                     processes = db.execute(
-                        "SELECT process,first_ts,last_ts FROM destinations WHERE host=? AND last_ts>=? "
-                        "ORDER BY last_ts DESC LIMIT 16", (host, since)).fetchall()
+                        "SELECT process,last_ts FROM destinations WHERE host=? AND last_ts BETWEEN ? AND ? "
+                        "ORDER BY last_ts DESC LIMIT 16", (host, since, now)).fetchall()
                 windows = []
                 if {"domain_windows", "domain_counts"} <= tables:
-                    windows = db.execute(
+                    # Validate before filtering on end time. SQLite would silently
+                    # exclude a malformed end and make missing counts look like zero.
+                    candidates = db.execute(
                         "SELECT id,started_at,ended_at,overflow FROM domain_windows "
-                        "WHERE started_at>=? AND ended_at<=? ORDER BY started_at LIMIT 10081", (since, now)).fetchall()
-                    if len(windows) > 10080:
-                        return result
+                        "WHERE started_at>=? OR started_at IS NULL ORDER BY started_at LIMIT 10081", (since,))
+                    for index, window in enumerate(candidates):
+                        _, start, end, _ = window
+                        if index >= 10080 or not _moment(start) or not _moment(end) or start >= end:
+                            return result
+                        if end <= now:
+                            windows.append(window)
                 rows = []
                 if windows:
                     rows = db.execute(
-                        "SELECT c.decision,SUM(c.count),MIN(w.started_at),MAX(w.ended_at) "
+                        "SELECT c.decision,SUM(c.count),MIN(w.started_at),MAX(w.ended_at), "
+                        "MAX(typeof(c.count) != 'integer' OR c.count < 0) AS invalid_count "
                         "FROM domain_counts c JOIN domain_windows w ON c.window_id=w.id "
                         "WHERE c.host=? AND w.started_at>=? AND w.ended_at<=? "
                         "AND c.decision IN ('passed','blocked') GROUP BY c.decision", (host, since, now)).fetchall()
         except sqlite3.Error:
             return result
+        # SUM skips NULLs and can hide a negative count behind a positive one.
+        if any(row[4] for row in rows):
+            return result
         result.update(state="collecting", detail="No completed proxy window contains this destination yet.")
         if windows:
-            if any(type(row[1]) is not int or row[1] < 0 for row in rows):
-                return result
             counts = {row[0]: row[1] for row in rows}
-            first = min((row[2] for row in rows if _moment(row[2])), default=None)
-            last = max((row[3] for row in rows if _moment(row[3])), default=None)
+            first = min((row[2] for row in rows), default=None)
+            last = max((row[3] for row in rows), default=None)
             partial = (windows[0][1] > since + 120 or windows[-1][2] < now - 120
                        or any(row[3] for row in windows)
                        or any(later[1] > earlier[2] + 5 for earlier, later in zip(windows, windows[1:])))
@@ -98,7 +109,7 @@ class ConnectionObservations:
         # Destination counters span their entire retained lifetime. They supply
         # app/last-contact evidence, never invented last-24-hour pass counts.
         names = {row["name"] for row in result["processes"]}
-        for process, first, last in processes:
+        for process, last in processes:
             name = _name(process)
             if name not in names:
                 result["processes"].append({"name": name, "passed": None, "blocked": None})

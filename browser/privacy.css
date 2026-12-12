@@ -1,5 +1,4 @@
-/* The week as an answer: one number and its chart, then what was cleaned up, who was following you and what got better.
-   Cards on a 12-column grid; one card per idea. Presentation only. */
+/* The weekly result and company list lead. Keep their supporting facts on the page ground. */
 [data-purpose="ads"]       { --p: var(--ads);         --p-tint: var(--ads-tint);    --p-ink: var(--ads-ink); }
 [data-purpose="tracking"]  { --p: var(--track);       --p-tint: var(--track-tint);  --p-ink: var(--track-ink); }
 [data-purpose="recording"] { --p: var(--record);      --p-tint: var(--record-tint); --p-ink: var(--record-ink); }
@@ -7,57 +6,57 @@ body { background: var(--ground); }
 .report-bar { max-width: 1168px; margin: 0 auto; padding: var(--s5) var(--s5) 0; display: flex; align-items: center; gap: var(--s2); }
 .report-bar .mark { width: 14px; height: 16px; }
 .report-bar .brand { font-weight: var(--w-strong); }
-.report-bar .btn { margin-left: auto; min-height: var(--hit-touch); color: var(--muted); font-weight: var(--w-regular); text-decoration: none; }
-.report-bar .btn:hover { color: var(--ink); }
-.privacy { max-width: 1168px; margin: 0 auto; padding: var(--s5) var(--s5) var(--s8); display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--s5); align-content: start; }
-.privacy > section { grid-column: span 12; padding: var(--s6); border-radius: var(--r-card); background: var(--card); box-shadow: var(--shadow-card); min-width: 0; }
-.privacy > .hero { grid-column: span 8; }
-.privacy > .cleanup { grid-column: span 4; display: flex; flex-direction: column; }
-.cleanup .facts { flex: 1; justify-content: space-evenly; }
-.privacy > .following { grid-column: span 7; }
-.privacy > .better { grid-column: span 5; }
-.privacy > details, .privacy > .report-foot { grid-column: span 12; }
+.report-bar .btn { margin-left: auto; min-height: var(--hit-touch); color: var(--accent-ink); font-weight: var(--w-regular); text-decoration: none; white-space: normal; }
+.report-bar .btn:hover { text-decoration: underline; }
+.privacy { max-width: 1168px; margin: 0 auto; padding: var(--s5) var(--s5) var(--s8); display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--s5) var(--s7); }
+.privacy > * { min-width: 0; }
+.privacy > section { padding: var(--s5) 0; }
+.privacy > .hero, .privacy > .following { padding: var(--s5); border-radius: var(--r-card); background: var(--card); box-shadow: var(--shadow-card); }
+.privacy > .hero { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-content: center; column-gap: var(--s5); }
+.privacy > .cleanup { align-self: center; }
+.privacy > details, .privacy > .report-foot, .hero:has(+ .cleanup[hidden]), .following[hidden] + .better { grid-column: 1 / -1; }
+body:has(.cleanup[hidden] + .following[hidden]) :is(.report-bar, .privacy) { max-width: 832px; }
 .privacy h2 { font-size: var(--t-title); line-height: var(--lh-title); font-weight: var(--w-strong); letter-spacing: -.01em; text-wrap: balance; }
 .privacy .lede { margin-top: var(--s1); color: var(--muted); max-width: 52ch; }
 .privacy .num { font-variant-numeric: tabular-nums; }
 .icon { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 
 /* The answer. */
-.kicker { color: var(--muted); }
+.kicker { color: var(--muted); align-self: end; }
+.hero:has(.week-chart[hidden]) { grid-template-columns: minmax(0, 1fr); }
 #hero-title { display: flex; flex-direction: column; gap: var(--s1); margin-top: var(--s3); font-weight: var(--w-strong); }
-.hero-number { font-size: var(--t-display); line-height: var(--lh-display); letter-spacing: -.045em; margin-left: -2px; }
+.hero-number { font-size: var(--t-display); line-height: var(--lh-display); letter-spacing: -.045em; margin-left: -2px; overflow-wrap: anywhere; }
 .hero-words { font-size: var(--t-headline); line-height: var(--lh-headline); letter-spacing: -.02em; max-width: 30ch; text-wrap: balance; }
 #hero-title[data-empty="true"] .hero-number { display: none; }
 
 /* The week: seven columns on one baseline. The busiest day carries the colour; today is outlined because it is not over. */
-.week-chart { margin: var(--s6) 0 0; --bar: var(--accent-soft); }
-.week-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--s3); align-items: end; }
-.week-days li { display: grid; grid-template-rows: auto var(--chart-h, 176px) auto; gap: var(--s2); justify-items: center; min-width: 0; }
+.week-chart { grid-area: 1 / 2 / 3 / 3; --chart-h: 128px; --bar: var(--accent-soft); }
+.week-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--s1); align-items: end; }
+.week-days li { display: grid; grid-template-rows: auto var(--chart-h) auto; gap: var(--s2); justify-items: center; min-width: 0; }
 .week-days .value { color: var(--muted); font-size: var(--t-caption); line-height: var(--lh-caption); }
 .week-days li[data-peak="true"] .value { color: var(--accent-ink); font-weight: var(--w-strong); }
 .week-days .col { display: flex; align-items: flex-end; justify-content: center; width: 100%; height: 100%; border-bottom: 1px solid var(--line); }
-.week-days .bar { display: block; width: 100%; max-width: 64px; height: var(--h); border-radius: 6px 6px 2px 2px; background: var(--bar); }
+.week-days .bar { display: block; width: 100%; max-width: 32px; height: var(--h); border-radius: 6px 6px 2px 2px; background: var(--bar); }
 .week-days li[data-peak="true"] .bar { background: var(--accent); }
 .week-days li[data-today="true"] .bar { background: transparent; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, var(--card)); }
 .week-days .day { color: var(--muted); font-size: var(--t-caption); line-height: var(--lh-caption); }
 .week-days li[data-today="true"] .day { color: var(--ink); font-weight: var(--w-strong); }
-.peak { margin-top: var(--s4); color: var(--muted); }
+.peak { margin-top: var(--s3); color: var(--muted); font-size: var(--t-caption); line-height: var(--lh-caption); }
 
 /* Cleaned up: one fact per line, each with its own icon. */
 .facts { display: flex; flex-direction: column; gap: var(--s1); margin-top: var(--s4); }
-.fact { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; column-gap: var(--s3); min-height: 56px; }
-.fact .icon { width: 40px; height: 40px; padding: var(--s2); border-radius: 12px; background: var(--well); color: var(--ink); }
+.fact { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; column-gap: var(--s3); min-height: 40px; }
+.fact .icon { color: var(--muted); }
 .fact .what { grid-column: 2; grid-row: 1; color: var(--ink); }
-.fact .n { grid-column: 3; grid-row: 1; font-size: var(--t-headline); line-height: var(--lh-headline); font-weight: var(--w-strong); letter-spacing: -.02em; }
-.fact[data-state="threat"] .icon { background: var(--threat-tint); color: var(--unprotected); }
-.fact[data-state="threat"] .n { color: var(--unprotected); }
+.fact .n { grid-column: 3; grid-row: 1; font-size: var(--t-title); line-height: var(--lh-title); font-weight: var(--w-strong); letter-spacing: -.02em; }
+.fact[data-state="threat"] .icon, .fact[data-state="threat"] .n { color: var(--unprotected); }
 
 /* Following you: the list beside its picture. */
-.following { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: var(--s6); align-items: start; }
+.following { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: var(--s5); align-items: center; }
 .parties { margin-top: var(--s4); display: flex; flex-direction: column; gap: var(--s1); }
 .party { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; column-gap: var(--s3); min-height: 48px; }
 .party .who { display: flex; flex-direction: column; min-width: 0; }
-.party .name { font-weight: var(--w-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.party .name { font-weight: var(--w-strong); overflow-wrap: anywhere; }
 .party .where { color: var(--muted); font-size: var(--t-caption); line-height: var(--lh-caption); }
 .party .verdict { padding: 2px var(--s2); border-radius: 999px; background: var(--sunken); color: var(--muted); font-size: var(--t-caption); line-height: var(--lh-caption); font-weight: var(--w-strong); white-space: nowrap; }
 .party[data-state="blocked"] .verdict, .party[data-state="stripped"] .verdict { background: var(--accent-tint); color: var(--accent-ink); }
@@ -94,7 +93,7 @@ body { background: var(--ground); }
 .better { display: flex; flex-direction: column; }
 .learning { margin-top: var(--s1); }
 .flow { display: flex; gap: var(--s1); margin-top: var(--s4); }
-.step { flex: var(--share) 1 0; min-width: 88px; display: flex; flex-direction: column; gap: 2px; }
+.step { flex: var(--share) 1 0; min-width: min(88px, 31%); display: flex; flex-direction: column; gap: 2px; }
 .step::before { content: ""; display: block; height: 8px; margin-bottom: var(--s2); border-radius: 4px; background: color-mix(in srgb, var(--ink) 22%, transparent); }
 .step[data-step="stripped"]::before { background: var(--accent-soft); }
 .step[data-step="blocked"]::before { background: var(--accent); }
@@ -102,6 +101,7 @@ body { background: var(--ground); }
 .step .word { font-weight: var(--w-strong); }
 .step .when { color: var(--muted); font-size: var(--t-caption); line-height: var(--lh-caption); }
 .lab { margin: var(--s6) 0 0; padding-top: var(--s5); box-shadow: 0 -1px 0 var(--line); }
+.learning[hidden] + .lab { margin-top: var(--s3); padding-top: 0; box-shadow: none; }
 .lab figcaption { max-width: 56ch; color: var(--muted); }
 .lab figcaption strong { color: var(--ink); }
 .lab-bars { display: flex; flex-direction: column; gap: var(--s3); margin-top: var(--s4); }
@@ -113,9 +113,9 @@ body { background: var(--ground); }
 .lab-bars [data-bar="guard"] .label, .lab-bars [data-bar="guard"] .n { color: var(--ink); font-weight: var(--w-strong); }
 .lab-bars .n { text-align: right; }
 
-.report-disclosure { padding: 0 var(--s6); border-radius: var(--r-card); background: var(--card); box-shadow: var(--shadow-card); }
-.report-disclosure summary { cursor: pointer; padding: var(--s5) 0; font-weight: var(--w-strong); min-height: var(--hit-touch); }
-.report-foot { color: var(--muted); font-size: var(--t-caption); line-height: var(--lh-caption); padding: 0 var(--s2); }
+.report-disclosure { border-top: 1px solid var(--line); scroll-margin-top: var(--s2); }
+.report-disclosure summary { cursor: pointer; padding: var(--s4) 0; font-weight: var(--w-strong); min-height: var(--hit-touch); }
+.report-foot { color: var(--muted); font-size: var(--t-caption); line-height: var(--lh-caption); }
 
 /* Existing controls retain their read-back, apply, retry, and release flows. */
 .profile-settings { max-width: 76ch; display: flex; flex-direction: column; gap: var(--s5); padding-bottom: var(--s5); }
@@ -133,21 +133,24 @@ body { background: var(--ground); }
 .profile-settings button:disabled { cursor: default; opacity: .5; }
 .profile-settings #hardening-choices { display: flex; flex-direction: column; gap: var(--s3); }
 .profile-settings #hardening-choices .control { flex-direction: row; }
-@media (max-width: 960px) {
-  .privacy > .hero, .privacy > .cleanup, .privacy > .following, .privacy > .better { grid-column: span 12; }
-  .cleanup .facts { display: grid; flex: none; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); column-gap: var(--s5); }
+@media (max-width: 1080px) {
+  .privacy { grid-template-columns: minmax(0, 1fr); max-width: 832px; }
+  .report-bar { max-width: 832px; }
+  .privacy > .cleanup, .privacy > .better { padding: var(--s2) var(--s4); }
+  .cleanup .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(264px, 1fr)); column-gap: var(--s6); }
 }
-@media (max-width: 720px) {
+@media (max-width: 660px) {
   .report-bar { padding: var(--s3) var(--s4) 0; }
-  .privacy { padding: var(--s3) var(--s3) var(--s7); gap: var(--s3); }
-  .privacy > section { padding: var(--s5) var(--s4); }
-  .report-disclosure { padding: 0 var(--s4); }
-  .week-days { gap: var(--s1); }
-  .week-chart { --chart-h: 128px; margin-top: var(--s5); }
-  .cleanup .facts { grid-template-columns: 1fr; }
-  .following { grid-template-columns: 1fr; gap: var(--s2); }
-  .following-text { display: contents; }
-  .following .reach-wrap { order: 3; justify-self: center; margin: var(--s3) 0; }
-  .following .parties { order: 4; margin-top: 0; }
+  .privacy { padding: var(--s3) var(--s3) var(--s7); }
+  .privacy > .hero, .privacy > .following { padding: var(--s5) var(--s4); grid-template-columns: minmax(0, 1fr); }
+  .week-chart { grid-area: auto; --chart-h: 96px; margin-top: var(--s5); }
+  .cleanup .facts { grid-template-columns: minmax(0, 1fr); margin-top: var(--s2); }
+  .following .reach-wrap { justify-self: center; }
   .lab-bars li { grid-template-columns: 112px minmax(0, 1fr) 24px; }
+}
+@media (max-width: 380px) {
+  .report-bar { gap: var(--s1); }
+  .report-bar .btn { font-size: var(--t-caption); }
+  .privacy > .hero, .privacy > .following, .privacy > .cleanup, .privacy > .better { padding-inline: var(--s2); }
+  .party { column-gap: var(--s2); }
 }

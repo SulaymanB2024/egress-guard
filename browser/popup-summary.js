@@ -1,13 +1,13 @@
-/* The popup's answer for this page: which companies were kept off it and what each wanted. Presentation only.
- * One card holds the answer (how many companies, a picture of them held outside the page, and one bar split by what
- * their requests were for); the companies follow as rows with their own marks. All page-derived strings are set with
- * textContent. */
+/* One request total in every feedback mode that supplies numbers. Company rows
+ * are a breakdown, never a count of people or proof of tracking intent. */
 (function (root) {
   "use strict";
   const CO = root.EGCompanies;
   const PURPOSES = ["ads", "tracking", "recording", "threat"];
   const WORD = {ads: "Ads", tracking: "Tracking", recording: "Recording", threat: "Malware"};
-  const ROWS = 3, RING = 6;
+  const ROWS = 3;
+  // An unmatched list or a user's own rule supplies no evidence of a specific purpose.
+  const ATTRIBUTED = new Set(["threats", "easylist", "easyprivacy", "cname", "replay", "fp-trackers", "beacons"]);
   const fmt = (n) => Number(n || 0).toLocaleString("en-US");
   const plural = (n, one, many) => (n === 1 ? one : many);
   function el(tag, cls, text) {
@@ -20,7 +20,7 @@
   function purposeWords(c) {
     const p = el("span", "purposes");
     for (const k of c.threat ? ["threat"] : c.purposes) {
-      const w = el("span", "purpose", c.own && k === "tracking" ? "Disguised tracker" : CO.LABEL[k]);
+      const w = el("span", "purpose", CO.LABEL[k]);
       w.dataset.purpose = k;
       p.append(w);
     }
@@ -53,63 +53,28 @@
     return el("p", "allowed", `${fmt(n)} ${plural(n, "address is", "addresses are")} allowed for a few minutes at your request.`);
   }
 
-  function threatCallout(companies) {
-    const bad = companies.filter((c) => c.threat);
-    if (!bad.length) return null;
+  function threatCallout(blocked) {
+    const hosts = [...new Set(blocked.filter((b) => b.list === "threats").map((b) => b.host))];
+    if (!hosts.length) return null;
     const box = el("div", "callout threat-callout");
     box.dataset.state = "threat";
     if (root.EGIcons) box.append(root.EGIcons.icon("threat"));
     const p = el("p");
-    const host = el("span", "nowrap", bad.map((c) => c.domain).join(", "));
-    p.append(el("strong", "state-text", "Dangerous site stopped. "), host, document.createTextNode(" is on a malware and phishing list."));
+    // The full list has every address. Keep the unbroken label short on the popup.
+    const single = hosts.length === 1;
+    const label = single && hosts[0] && hosts[0].length <= 25 ? hosts[0] : `${fmt(hosts.length)} ${plural(hosts.length, "host", "hosts")}`;
+    p.append(el("strong", "state-text", single ? "Threat blocked. " : "Threats blocked. "), el("span", "nowrap", label),
+      document.createTextNode(` ${single ? "is" : "are"} on a malware and phishing list.`));
     box.append(p);
     return box;
   }
 
-  /** The way into the full list, carrying the request total (#blocked-count). */
-  function seeAll(sum, open) {
-    const b = el("button", "link see-all");
-    b.type = "button";
-    const n = el("span", "num", fmt(sum));
-    n.id = "blocked-count";
-    b.append(document.createTextNode(sum ? "See the full list of " : ""), n, document.createTextNode(" blocked"));
-    if (sum && root.EGIcons) b.append(root.EGIcons.icon("arrow"));
-    b.hidden = !sum;
-    b.addEventListener("click", open);
-    return b;
-  }
-
-  /**
-   * The picture: this page in the middle, a ring for the protection around it, and the blocked companies outside the
-   * ring. Up to six marks; more show as "+N" in the last place.
-   */
-  function orbit(listed, site) {
-    const fig = el("div", "orbit");
-    fig.setAttribute("aria-hidden", "true");
-    const page = el("span", "orbit-page");
-    page.append(el("i"), el("i"), el("i"));
-    const ring = el("span", "orbit-ring");
-    fig.append(ring, page);
-    // Only marks that still read at ring size go round the page; "+N" stands for everyone else.
-    const marks = root.EGMarks, legible = listed.filter((c) => marks && marks.small(c.name));
-    const shown = legible.length >= listed.length ? legible.slice(0, listed.length > RING ? RING - 1 : RING) : legible.slice(0, RING - 1);
-    const rest = listed.length - shown.length;
-    const slots = shown.length + (rest ? 1 : 0);
-    const step = 360 / Math.max(slots, 1);
-    const start = slots === 1 ? -45 : -90;
-    shown.forEach((c, i) => {
-      const m = CO.markNode(c);
-      m.className += " orbit-mark";
-      m.style.setProperty("--a", `${start + i * step}deg`);
-      fig.append(m);
-    });
-    if (rest) {
-      const more = el("span", "mark-tile orbit-mark more", `+${rest}`);
-      more.style.setProperty("--a", `${start + shown.length * step}deg`);
-      fig.append(more);
-    }
-    if (site) fig.dataset.site = site;
-    return fig;
+  function seeAll(open, label = "View activity") {
+    const button = el("button", "link see-all", label);
+    button.type = "button";
+    if (root.EGIcons) button.append(root.EGIcons.icon("arrow"));
+    button.addEventListener("click", open);
+    return button;
   }
 
   function purposeBar(split) {
@@ -137,37 +102,39 @@
     return wrap;
   }
 
-  function renderPage(box, {companies, sum, split, state, page, open}) {
-    const listed = companies.filter((c) => !c.threat);
+  function renderPage(box, {blocked, sum, split, state, page, open, hasAllowance}) {
+    // Group only after separating list matches. One flagged host need not represent its siblings.
+    const listed = CO.group(blocked.filter((b) => b.list !== "threats" && ATTRIBUTED.has(b.list)), state.site);
     const card = el("div", "answer-card");
-    const top = el("div", "answer-top");
     const h = el("h1", "answer");
-    if (listed.length) {
-      h.append(el("span", "big num", fmt(listed.length)), el("span", "words", `${plural(listed.length, "company", "companies")} blocked from tracking you`));
+    const total = el("span", "big num", fmt(sum));
+    total.id = "blocked-count";
+    total.hidden = !sum;
+    if (sum) {
+      h.append(total, el("span", "words", blocked.length >= 100 ? "recorded blocks" : plural(sum, "block on this page", "blocks on this page")));
     } else {
-      if (root.EGIcons) h.append(root.EGIcons.icon("shield"));
-      h.append(el("span", "words solo", "Nothing to block on this page."));
+      h.append(el("span", "words solo", "No blocks recorded."));
+      card.append(total);
     }
-    top.append(h);
-    if (listed.length) top.append(orbit(listed, state.site));
-    card.append(top);
-    const bar = sum ? purposeBar(split) : null;
+    card.append(h);
+    const bar = sum && split ? purposeBar(split) : null;
     if (bar) card.append(bar);
     if (!listed.length && !bar) card.className += " quiet";
     box.append(card);
 
-    const warn = threatCallout(companies);
+    const warn = threatCallout(blocked);
     if (warn) box.append(warn);
 
     if (listed.length) {
       const ul = el("ul", "companies");
-      ul.setAttribute("aria-label", "Blocked companies");
+      ul.setAttribute("aria-label", "Sources of blocked activity");
       // A dangerous site's warning takes the room of all but the first company.
       for (const c of listed.slice(0, warn ? 1 : ROWS)) {
         const li = el("li", "company");
         const main = el("span", "who");
         main.append(el("span", "name", c.name), purposeWords(c));
         const n = el("span", "count num", fmt(c.count));
+        n.dataset.count = String(c.count);
         n.title = `${fmt(c.count)} ${plural(c.count, "request", "requests")} blocked`;
         li.append(CO.markNode(c), main, n);
         ul.append(li);
@@ -175,22 +142,25 @@
       box.append(ul);
     }
     const foot = el("div", "summary-foot");
-    foot.append(seeAll(sum, open));
+    if (sum && !hasAllowance) {
+      const link = seeAll(open);
+      if (blocked.length < 100) link.dataset.total = String(sum);
+      foot.append(link);
+    }
     const tail = warn ? null : sentence(extras(state, page), "Also ");
     if (tail) foot.append(tail);
-    box.append(foot);
-    const a = allowances(state);
-    if (a) box.append(a);
+    if ((sum && !hasAllowance) || tail) box.append(foot);
+
   }
 
   /** Counts-only builds name no addresses: the purpose rows are all there is. */
   function renderCounts(box, sums, labelOf, state) {
     const total = Object.values(sums).reduce((a, b) => a + b, 0);
     const card = el("div", "answer-card");
-    const metric = el("p", "metric focal");
-    const value = el("span", "value t-display num", fmt(total));
+    const metric = el("h1", "answer");
+    const value = el("span", "big num", fmt(total));
     value.id = "blocked-count";
-    metric.append(value, el("span", "label", `${plural(total, "request", "requests")} blocked on this page`));
+    metric.append(value, el("span", "words", plural(total, "block on this page", "blocks on this page")));
     const ul = el("ul", "kinds");
     const entries = Object.entries(sums).filter(([, n]) => n > 0).sort((a, b) => (b[0] === "threats") - (a[0] === "threats") || b[1] - a[1]);
     for (const [id, n] of entries.slice(0, ROWS + (sums.threats > 0 ? 1 : 0))) {
@@ -199,10 +169,10 @@
       li.append(el("span", "key"), el("span", "name", labelOf(id)), el("span", "num", fmt(n)));
       ul.append(li);
     }
-    card.append(metric, ul);
+    card.append(metric);
+    if (entries.length) card.append(ul);
     box.append(card);
-    const a = allowances(state);
-    if (a) box.append(a);
+
   }
 
   /**
@@ -211,34 +181,44 @@
    */
   function render(box, {state, page, sums, labelOf, open}) {
     box.replaceChildren();
+    const allowed = allowances(state);
     if (state.feedback === "badge") {
       const p = el("p", "badge-only");
-      p.append(el("span", "words solo", "Blocking is on."), el("span", "label", " Chrome shows this page’s count on the toolbar button."));
+      p.append(el("span", "words solo", "Check the toolbar button"), el("span", "label", "Chrome shows the blocked total there."));
       box.append(p, Object.assign(el("span", "", "–"), {id: "blocked-count", hidden: true}));   // no count in this build
-      return;
+    } else if (state.feedback === "counts") {
+      renderCounts(box, sums, labelOf, state);
+    } else {
+      const blocked = state.blocked || [];
+      const sum = blocked.reduce((n, b) => n + (Number(b.count) || 0), 0);
+      const split = blocked.every(b => ATTRIBUTED.has(b.list)) ? CO.byPurpose(blocked) : null;
+      renderPage(box, {blocked, sum, split, state, page, open, hasAllowance: Boolean(allowed)});
     }
-    if (state.feedback === "counts") return renderCounts(box, sums, labelOf, state);
-    const blocked = state.blocked || [];
-    const companies = CO.group(blocked, state.site);
-    const sum = blocked.reduce((n, b) => n + (Number(b.count) || 0), 0);
-    renderPage(box, {companies, sum, split: CO.byPurpose(blocked), state, page, open});
+    if (allowed) box.append(allowed, seeAll(open, "Review temporary access"));
   }
 
   /**
    * Keep the everyday view inside the popup's height budget without scrolling: drop company rows from the bottom
-   * (keeping one), then the "Also" sentence, then the legend, as callouts (paused, reduced, a breakage) take room. Every dropped
-   * fact is still under "See the full list". `main` is the scrolling element.
+   * (keeping one), then the "Also" sentence, then the legend, as callouts (paused, reduced, a breakage) take room. Full addresses stay available in the blocked list. `main` is the scrolling element.
    */
   const BUDGET = 520;   // the whole popup, header and footer included (DESIGN.md)
   // Hides, never removes: every call starts from the full summary, so a call made while the popup is still laying out
   // cannot leave it short once the layout settles.
   function fit(box, main) {
     if (!box || !main || !main.clientHeight) return;
-    const optional = [...[...box.querySelectorAll(".company")].slice(1).reverse(), ...[".also", ".legend", ".allowed"].map((sel) => box.querySelector(sel))].filter(Boolean);
+    const optional = [...[...box.querySelectorAll(".company")].slice(1).reverse(), ...[".also", ".legend"].map((sel) => box.querySelector(sel))].filter(Boolean);
     for (const n of optional) if (n.dataset.fit === "hidden") { n.hidden = false; delete n.dataset.fit; }
     const chrome = document.body.getBoundingClientRect().height - main.clientHeight;
     const over = () => main.scrollHeight > Math.min(main.clientHeight, BUDGET - chrome) + 1;
-    for (const n of optional) { if (!over()) return; if (!n.hidden) { n.hidden = true; n.dataset.fit = "hidden"; } }
+    for (const n of optional) { if (!over()) break; if (!n.hidden) { n.hidden = true; n.dataset.fit = "hidden"; } }
+    const action = box.querySelector(".see-all[data-total]");
+    if (action && action.firstChild) {
+      const total = Number(action.dataset.total);
+      const listed = [...box.querySelectorAll(".company:not([hidden]) .count")]
+        .reduce((sum, row) => sum + Number(row.dataset.count), 0);
+      const label = listed && listed < total ? `View all ${fmt(total)} blocks` : "View activity";
+      if (action.firstChild.nodeValue !== label) action.firstChild.nodeValue = label;
+    }
   }
 
   root.EGSummary = Object.freeze({render, fit});

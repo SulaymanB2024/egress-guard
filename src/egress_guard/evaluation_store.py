@@ -2,7 +2,6 @@
 from datetime import datetime, timezone
 import fcntl
 import json
-import math
 import os
 from pathlib import Path
 import stat
@@ -10,7 +9,7 @@ import tempfile
 import time
 import uuid
 
-from .evaluation_outcome import PROFILES, STATUSES, complete_checks, summarize
+from .evaluation_outcome import PROFILES, STATUSES, complete_checks, observation_time, summarize
 
 MAX_REPORT = 1024 * 1024
 
@@ -38,24 +37,26 @@ def _payload(report):
 
 
 def _moment(value):
-    try:
-        date = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        stamp = date.timestamp()
-        if date.tzinfo is None or not math.isfinite(stamp) or stamp <= 0 or stamp > time.time() + 300:
-            raise ValueError("Invalid observation timestamp")
-        return stamp
-    except (AttributeError, TypeError, OverflowError) as error:
-        raise ValueError("Invalid observation timestamp") from error
+    stamp = observation_time(value)
+    if stamp is None or stamp > time.time() + 300:
+        raise ValueError("Invalid observation timestamp")
+    return stamp
 
 
 def _snapshot(report, profile):
-    generated = report["generated_at"]; _moment(generated)
+    generated = report.get("generated_at")
+    _moment(generated)
     if not isinstance(report.get("checks"), list) or not isinstance(report.get("source", {}), dict):
         raise ValueError("Invalid profile record")
-    rows = [{**row, "generated_at": generated} for row in report.get("checks", []) if isinstance(row, dict) and row.get("profile") == profile]
+    # Only undated checks inherit the run time. Explicit dates survive both
+    # legacy migration and every subsequent reload of the profile.
+    rows = [{"generated_at": generated, **row} for row in report["checks"]
+            if isinstance(row, dict) and row.get("profile") == profile]
     if (not 1 <= len(rows) <= 500 or any(row.get("status") not in STATUSES or not isinstance(row.get("id"), str) or not 1 <= len(row["id"]) <= 160 for row in rows)
             or len({row["id"] for row in rows}) != len(rows)):
         raise ValueError("Invalid profile observations")
+    for row in rows:
+        _moment(row["generated_at"])
     snapshot = {"schema": 1, "generated_at": generated, "run_id": report.get("run_id"), "profiles": [profile],
                 "source": report.get("source", {}), "interpretation": report.get("interpretation", "Controlled development observations."),
                 "checks": rows, "exposures": [row for row in report.get("exposures", []) if isinstance(row, dict) and row.get("profile") == profile]}
@@ -67,7 +68,7 @@ def _snapshot(report, profile):
         for key in ("browser_artifact", "browser_regex"):
             if key in report:
                 snapshot[key] = report[key]
-    snapshot["status"], snapshot["summary"] = summarize(rows)
+    snapshot["status"], snapshot["summary"] = summarize(rows, generated_at=generated)
     return snapshot
 
 
@@ -128,10 +129,12 @@ def publish(report, directory):
                 if prior.get("schema") == 1 and profile in prior.get("profiles", []):
                     try:
                         history = prior.get("profile_runs", {})
-                        meta = history.get(profile, {}) if isinstance(history, dict) else {}
-                        if not isinstance(meta, dict):
-                            meta = {}
-                        inherited = {**prior, **{key: meta.get(key, prior.get(key)) for key in ("generated_at", "run_id", "source")}}
+                        if not isinstance(history, dict):
+                            raise ValueError("Invalid profile history")
+                        meta = history.get(profile, {})
+                        if not isinstance(meta, dict) or (profile in history and "generated_at" not in meta):
+                            raise ValueError("Invalid profile observation date")
+                        inherited = {**prior, **{key: meta[key] for key in ("generated_at", "run_id", "source") if key in meta}}
                         records[profile] = _snapshot(inherited, profile)
                     except (ValueError, TypeError):
                         pass
@@ -161,8 +164,9 @@ def publish(report, directory):
                     merged[key] = record[key]
         merged["mixed_sources"] = len(source_keys) > 1
         merged["source"] = records[selected[-1]].get("source", {}) if not merged["mixed_sources"] else {"revision": None, "dirty": None, "mixed": True}
+        merged["generated_at"] = min(merged["generated_at"], *(row["generated_at"] for row in merged["checks"]), key=_moment)
         merged["checks"] = complete_checks(merged["checks"])
-        merged["status"], merged["summary"] = summarize(merged["checks"])
+        merged["status"], merged["summary"] = summarize(merged["checks"], generated_at=merged["generated_at"])
         old = {row.get("id"): row.get("status") for row in prior.get("checks", []) if isinstance(row, dict) and isinstance(row.get("id"), str)}
         merged["changes"] = [{"id": row["id"], "before": old[row["id"]], "after": row["status"]}
                              for row in merged["checks"] if row["id"] in old and old[row["id"]] != row["status"]]

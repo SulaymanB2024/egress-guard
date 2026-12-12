@@ -16,6 +16,7 @@ values are never passed to this module. The only other stored value is a drop co
 
 from __future__ import annotations
 
+from contextlib import closing
 import queue
 import sqlite3
 import threading
@@ -254,6 +255,7 @@ class Ledger:
         connection = None
         configured = -1
         pending: list[tuple] = []
+        shutdown_retry = False
         next_sweep = 0.0
         try:
             while not self._stop.is_set() or pending or not self._queue.empty():
@@ -297,6 +299,19 @@ class Ledger:
                         connection.close()
                         connection = None
                     if self._stop.wait(0.25):
+                        # A close during an error or backoff must still give the
+                        # outstanding batch one last chance to commit.
+                        if not shutdown_retry:
+                            shutdown_retry = True
+                            continue
+                        # Admission is closed. Release queued hosts and report the
+                        # loss in memory even if SQLite remains unavailable.
+                        with self._admission:
+                            lost = sum(generation == self._generation for generation, _ in pending)
+                            lost += self._queue.qsize()
+                            self._queue = queue.Queue(self._queue.maxsize)
+                            with self._counter_lock:
+                                self._dropped += lost
                         break
         finally:
             with self._changed:
@@ -314,7 +329,7 @@ def read_activity(path: Path, limit: int = 50) -> dict:
     result: dict = {"events": [], "limit": limit, "history": "full", "dropped": 0}
     if not path.is_file() or path.is_symlink():
         return result
-    with sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True, timeout=0.25) as connection:
+    with closing(sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True, timeout=0.25)) as connection:
         meta = dict(connection.execute("SELECT key, value FROM meta").fetchall()) \
             if connection.execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone() else {}
         history = meta.get("history") if meta.get("history") in HISTORY_MODES else "full"
