@@ -130,6 +130,9 @@ Browser intelligence: the companion optionally sends per-site aggregates and fee
 environment `learn/browser`) through the off-by-default `learned-browser-T1/T2` rulesets. The learned-browser feeds hold a
 host or an exact host/path per line. Page-load cost is measured by `tests/browser/learner-perf.mjs`.
 
+The browser keeps structural path types and observation counts for the local day each request occurred.
+It detaches the current batch before native delivery, so a slow or failed call leaves newer observations alone.
+Turning learning off clears pending batches and cancels the remaining steps of any older flush.
 The receiver, its validation, and transaction are in `learn/ingest.py` and `src/egress_guard/learning_host.py`.
 It is separate from the read-only receipt host. There is no HTTP fallback; missing native registration or permission
 leaves browser learning local. See [privacy data flow](privacy-data-flow.md) for setup, retention, path redaction, and
