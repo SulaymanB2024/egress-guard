@@ -13,7 +13,9 @@ of these examples.
   reader and a read-only database connection. The caller authenticates health
   responses, supplies the hostname privacy filter and gates access to details.
   The review counts every eligible retained destination and separately bounds
-  the displayed groups and destinations. See the [coverage fields](../../docs/measurement-and-tracker-attribution.md#reading-a-busy-period).
+  the displayed groups and destinations. Check the result state before using
+  totals. Missing attribution or a wholly hidden sample yields unavailable
+  counts. See the [coverage fields](../../docs/measurement-and-tracker-attribution.md#reading-a-busy-period).
 - `tracker_attribution.py` matches trusted, in-memory attribution records.
   Supply a public-suffix lookup that includes private boundaries, source
   attribution and any shared-hosting boundaries. The tests use reserved
