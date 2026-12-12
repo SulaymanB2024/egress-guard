@@ -13,6 +13,8 @@ The ledger keeps at most ``ledger.MAX_EVENTS`` rows and ``retention_days`` of hi
 """
 from __future__ import annotations
 
+from bisect import bisect_right
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
@@ -86,7 +88,8 @@ def read_insights(path: Path, now: float | None = None) -> dict:
         result = _base("full", now)
         result.update(_zero_full(now))
         return result
-    with sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True, timeout=0.25) as connection:
+    with closing(sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True, timeout=0.25)) as connection:
+        connection.execute("BEGIN")  # Read all panels from the same SQLite snapshot.
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         meta = dict(connection.execute("SELECT key, value FROM meta").fetchall()) if "meta" in tables else {}
         history = meta.get("history") if meta.get("history") in HISTORY_MODES else "full"
@@ -135,9 +138,10 @@ def _floor(meta: dict, oldest, now: float, capped: bool) -> float | None:
     created = _number(meta.get("created"))
     if created is None:
         created = oldest  # Ledgers made before the creation time was recorded.
-    elif oldest is not None:
+    # A UTC day key predates the actual first event. Keep the precise creation time when known.
+    elif oldest is not None and meta.get("history") != "aggregate":
         created = min(created, oldest)
-    if created is None:
+    if created is None or (capped and oldest is None):
         return None
     floor = float(created)
     retention = _number(meta.get("retention_days"))
@@ -164,72 +168,62 @@ def _zero_full(now: float) -> dict:
 
 
 def _full(connection: sqlite3.Connection, now: float, meta: dict) -> dict:
-    local_now, dates, days, hours = _windows(now)
+    local_now, _, days, hours = _windows(now)
     result = _zero_full(now)
     week_start = int(days[0])
     today_start = int(days[-1])
     yesterday_start = int(days[-2])
     same_time_end = int(_same_time_yesterday(local_now, yesterday_start))
 
-    oldest, newest, rows = connection.execute("SELECT MIN(ts), MAX(ts), COUNT(*) FROM events").fetchone()
-    capped = rows >= MAX_EVENTS
-    result["coverage"] = {"oldest": _iso(oldest) if oldest else None, "newest": _iso(newest) if newest else None,
+    # Future-dated rows are outside this snapshot, but still consume ledger capacity.
+    oldest, newest, rows, stored = connection.execute(
+        "SELECT MIN(ts), MAX(ts), COUNT(*), (SELECT COUNT(*) FROM events) FROM events WHERE ts <= ?",
+        (now,)).fetchone()
+    capped = stored >= MAX_EVENTS
+    result["coverage"] = {"oldest": _iso(oldest) if oldest is not None else None,
+                          "newest": _iso(newest) if newest is not None else None,
                           "rows": rows, "row_cap": MAX_EVENTS, "capped": capped}
     # A period is complete only when the ledger existed, kept history that long, and (when capped)
     # still holds rows reaching back to its start.
     floor = _floor(meta, oldest, now, capped)
     reaches = lambda start: floor is not None and floor <= start
 
-    # Hourly buckets, aligned to the local hour, cover the whole week; days are sums of hours.
-    # Align the origin to the hour grid and put it at or before the start of the week.
-    gap = max(0, hours[0] - week_start)
-    origin = hours[0] - (gap + 3599) // 3600 * 3600
-    buckets: dict[int, dict] = {}
+    # A one-hour bucket can straddle local midnight after a half-hour DST change.
+    # Assign each retained event to both grids independently.
+    hourly, daily = result["hourly"], result["daily"]
+    for series, starts in ((hourly, hours), (daily, days)):
+        for item, start in zip(series, starts):
+            item["complete"] = reaches(start)
     category_today: dict[str, int] = {}
     category_week: dict[str, int] = {}
-    query = """SELECT (ts - ?) / 3600 AS bucket, decision, source, COUNT(*) FROM events
-               WHERE ts >= ? AND ts <= ? GROUP BY bucket, decision, source LIMIT ?"""
-    for bucket, decision, source, count in connection.execute(query, (origin, origin, int(now) + 60, SCAN_LIMIT)):
+    query = "SELECT ts, decision, source FROM events WHERE ts BETWEEN ? AND ? LIMIT ?"
+    for ts, decision, source in connection.execute(query, (week_start, now, SCAN_LIMIT)):
         if decision not in ("blocked", "allowed"):
             continue
-        start = origin + bucket * 3600
-        totals = buckets.setdefault(start, _empty_totals())
-        totals[decision] += count
-        if decision == "blocked" and start >= week_start:
+        daily[bisect_right(days, ts) - 1][decision] += 1
+        if ts >= hours[0]:
+            hourly[bisect_right(hours, ts) - 1][decision] += 1
+        if decision == "blocked":
             key = category(source)
-            category_week[key] = category_week.get(key, 0) + count
-            if start >= today_start:
-                category_today[key] = category_today.get(key, 0) + count
+            category_week[key] = category_week.get(key, 0) + 1
+            if ts >= today_start:
+                category_today[key] = category_today.get(key, 0) + 1
 
-    def total(start: int, end: int) -> dict:
-        values = _empty_totals()
-        for bucket_start, counts in buckets.items():
-            if start <= bucket_start < end:
-                values["blocked"] += counts["blocked"]
-                values["allowed"] += counts["allowed"]
-        return values
-
-    hourly = []
-    for start in hours:
-        hourly.append({"start": _iso(start), **buckets.get(start, _empty_totals()), "complete": reaches(start)})
-    daily = []
-    for index, day in enumerate(days):
-        start = int(day)
-        end = int(days[index + 1]) if index + 1 < len(days) else int(now) + 3600
-        daily.append({"start": _iso(start), "day": dates[index].isoformat(), **total(start, end),
-                      "complete": reaches(start)})
-    # Same-time-yesterday is exact rather than hour-bucketed.
+    # Include the matching wall-clock second, just as today's totals include now.
     same_time = dict(connection.execute(
-        "SELECT decision, COUNT(*) FROM events WHERE ts >= ? AND ts < ? GROUP BY decision",
+        "SELECT decision, COUNT(*) FROM events WHERE ts BETWEEN ? AND ? GROUP BY decision",
         (yesterday_start, same_time_end)).fetchall())
-    today_totals = dict(connection.execute(
-        "SELECT decision, COUNT(*) FROM events WHERE ts >= ? GROUP BY decision", (today_start,)).fetchall())
+    for decision in ("blocked", "allowed"):
+        result["today"][decision] = daily[-1][decision]
+        result["yesterday"][decision] = daily[-2][decision]
+    result["yesterday"]["complete"] = daily[-2]["complete"]
 
     def tops(start: int) -> list[dict]:
         rows = connection.execute(
             """SELECT host, source, COUNT(*) AS hits, MAX(ts) FROM events
-               WHERE decision = 'blocked' AND ts >= ? GROUP BY host, source ORDER BY hits DESC, host LIMIT ?""",
-            (start, TOP_LIMIT * 3)).fetchall()
+               WHERE decision = 'blocked' AND ts BETWEEN ? AND ?
+               GROUP BY host, source ORDER BY hits DESC, host LIMIT ?""",
+            (start, now, TOP_LIMIT * 3)).fetchall()
         merged: dict[str, dict] = {}
         for host, source, hits, last in rows:
             item = merged.setdefault(host, {"host": host, "count": 0, "category": category(source), "last": last})
@@ -243,16 +237,11 @@ def _full(connection: sqlite3.Connection, now: float, meta: dict) -> dict:
     threat_sources = tuple(source for source, key in SOURCE_CATEGORY.items() if key == "threats")
     marks = ",".join("?" * len(threat_sources))
     threat_rows = connection.execute(
-        f"SELECT ts, host, source FROM events WHERE decision = 'blocked' AND ts >= ? AND source IN ({marks}) "
-        f"ORDER BY ts DESC LIMIT ?", (week_start, *threat_sources, THREAT_LIMIT)).fetchall()
+        f"SELECT ts, host, source FROM events WHERE decision = 'blocked' AND ts BETWEEN ? AND ? AND source IN ({marks}) "
+        f"ORDER BY ts DESC LIMIT ?", (week_start, now, *threat_sources, THREAT_LIMIT)).fetchall()
     result.update({
-        "today": {"blocked": today_totals.get("blocked", 0), "allowed": today_totals.get("allowed", 0),
-                  "start": _iso(today_start)},
-        "yesterday": {**total(yesterday_start, today_start), "complete": reaches(yesterday_start)},
         "same_time_yesterday": {"blocked": same_time.get("blocked", 0), "allowed": same_time.get("allowed", 0),
                                 "complete": reaches(yesterday_start)},
-        "hourly": hourly,
-        "daily": daily,
         "categories": {"today": _categories(category_today), "week": _categories(category_week)},
         "top_blocked": {"today": tops(today_start), "week": tops(week_start)},
         "threats": {"today": category_today.get("threats", 0), "week": category_week.get("threats", 0),
@@ -286,13 +275,16 @@ def _aggregate(connection: sqlite3.Connection, now: float, meta: dict) -> dict:
     by_day: dict[int, dict] = {}
     category_today: dict[str, int] = {}
     category_week: dict[str, int] = {}
-    oldest, newest, rows = connection.execute("SELECT MIN(day), MAX(day), COUNT(*) FROM daily").fetchone()
+    oldest, newest, rows, stored = connection.execute(
+        "SELECT MIN(day), MAX(day), COUNT(*), (SELECT COUNT(*) FROM daily) FROM daily WHERE day <= ?",
+        (days[-1],)).fetchone()
     result["coverage"] = {"oldest": _iso(oldest) if oldest is not None else None,
                           "newest": _iso(newest) if newest is not None else None,
-                          "rows": rows, "row_cap": MAX_EVENTS, "capped": rows >= MAX_EVENTS}
+                          "rows": rows, "row_cap": MAX_EVENTS, "capped": stored >= MAX_EVENTS}
     for day, decision, source, count in connection.execute(
-            "SELECT day, decision, source, SUM(count) FROM daily WHERE day >= ? GROUP BY day, decision, source LIMIT ?",
-            (days[0], SCAN_LIMIT)):
+            "SELECT day, decision, source, SUM(count) FROM daily WHERE day BETWEEN ? AND ? "
+            "GROUP BY day, decision, source LIMIT ?",
+            (days[0], days[-1], SCAN_LIMIT)):
         if decision not in ("blocked", "allowed"):
             continue
         totals = by_day.setdefault(day, _empty_totals())
@@ -306,8 +298,8 @@ def _aggregate(connection: sqlite3.Connection, now: float, meta: dict) -> dict:
     def tops(start: int) -> list[dict]:
         rows = connection.execute(
             """SELECT host, source, SUM(count) AS hits, MAX(day) FROM daily
-               WHERE decision = 'blocked' AND host != '' AND day >= ? GROUP BY host, source
-               ORDER BY hits DESC, host LIMIT ?""", (start, TOP_LIMIT * 3)).fetchall()
+               WHERE decision = 'blocked' AND host != '' AND day BETWEEN ? AND ? GROUP BY host, source
+               ORDER BY hits DESC, host LIMIT ?""", (start, days[-1], TOP_LIMIT * 3)).fetchall()
         merged: dict[str, dict] = {}
         for host, source, hits, last in rows:
             item = merged.setdefault(host, {"host": host, "count": 0, "category": category(source), "last": last,

@@ -47,7 +47,10 @@
     const parties = knownLearner ? Object.entries(learner.parties).filter(([, p]) => record(p) && record(p.sites)).map(([domain, p]) => {
       const sites = Object.values(p.sites).filter(e => record(e) && recent(e.at, start, now) && Array.isArray(e.why) &&
         e.why.some(why => why === "cookie" || why === "shared-id")).length;
-      return {domain, sites, total: Number.isInteger(p.total) ? p.total : sites, state: TIER_STATE[tierOf.get(domain)] || "seen"};
+      // A party may be downgraded to stripping even while its tier is T2 (see learner.compile).
+      const tier = tierOf.get(domain);
+      const state = tier === "T2" && p.action === "strip" ? "stripped" : TIER_STATE[tier] || "seen";
+      return {domain, sites, total: Number.isInteger(p.total) ? p.total : sites, state};
     }).filter(p => p.sites > 0).sort((a, b) => b.total - a.total || b.sites - a.sites || a.domain.localeCompare(b.domain)) : null;
     // Context comes only from the toolbar's existing list metadata.
     const sources = record(context) && recent(context.at, now - 86400000, now) && Array.isArray(context.sources) ?
@@ -107,16 +110,20 @@
     $("cleanup-section").hidden = !facts.length;
   }
 
-  const STATE_WORD = {blocked: "Blocked", stripped: "Cookies removed", watching: "Watching", seen: "Watching"};
+  const STATE_WORD = {blocked: "Block requests", stripped: "Strip cookies", watching: "Watching", seen: "Seen"};
   function renderParties(parties, learningOff) {
     const shown = (parties || []).slice(0, 6);
     $("following-section").hidden = !shown.length;
     if (!shown.length) return;
     const blocked = parties.filter(p => p.state === "blocked").length, stripped = parties.filter(p => p.state === "stripped").length;
-    $("following-h").textContent = `${fmt(parties.length)} ${plural(parties.length, "company", "companies")} caught following you across sites`;
-    const acted = blocked + stripped;
-    $("following-lede").textContent = acted ? `${fmt(acted)} of them ${plural(acted, "is", "are")} now cut off.` +
-      (learningOff ? " Learning is off." : "") : learningOff ? "Learning is off." : "Each one is watched before Egress Guard steps in.";
+    // One entry per domain. Stored rules are not a receipt for a blocked request.
+    $("following-h").textContent = `${fmt(parties.length)} ${plural(parties.length, "domain", "domains")} linked to tracking IDs`;
+    const rules = [];
+    if (blocked) rules.push(`${fmt(blocked)} with request blocking`);
+    if (stripped) rules.push(`${fmt(stripped)} with cookie stripping`);
+    if (learningOff) rules.push("Learning is off");
+    if (shown.length < parties.length) rules.push(`Showing ${shown.length} of ${fmt(parties.length)}`);
+    $("following-lede").textContent = rules.join(" · ") || "No learned rules yet.";
     const companies = shown.map(p => {
       const hit = root.EGCompanies && root.EGCompanies.lookup(p.domain);
       return {...p, name: hit ? hit.name : p.domain};
@@ -132,11 +139,8 @@
     renderReach(companies);
   }
   const mark = c => root.EGCompanies && root.EGCompanies.markNode ? root.EGCompanies.markNode(c) : el("span", "mark-tile", c.name[0]);
-  const CUT = new Set(["blocked", "stripped"]);
-  /**
-   * The picture for "following you": you in the middle, Egress Guard's ring around you, each company outside it. A
-   * company still watched reaches through the ring (dashed line); one that is cut off stops at it.
-   */
+  const HAS_RULE = new Set(["blocked", "stripped"]);
+  // A bar marks a learned request or cookie rule. The list names which one.
   function renderReach(companies) {
     const fig = $("reach-figure");
     if (!fig || typeof document.createElementNS !== "function") return;
@@ -150,7 +154,7 @@
     const nodes = [];
     const step = 360 / Math.max(companies.length, 1);
     companies.forEach((c, i) => {
-      const deg = -90 + i * step, rad = deg * Math.PI / 180, cut = CUT.has(c.state);
+      const deg = -90 + i * step, rad = deg * Math.PI / 180, cut = HAS_RULE.has(c.state);
       const line = document.createElementNS(NS, "line");
       const from = R - 18, to = cut ? RING + 12 : 22;
       const at = r => [(C + r * Math.cos(rad)).toFixed(1), (C + r * Math.sin(rad)).toFixed(1)];
@@ -159,7 +163,6 @@
       line.setAttribute("class", cut ? "cut" : "open");
       svg.append(line);
       if (cut) {
-        // A short bar across the line, just outside the ring: stopped here.
         const stop = document.createElementNS(NS, "line"), r = RING + 8, dx = 6 * -Math.sin(rad), dy = 6 * Math.cos(rad);
         const [sx, sy] = at(r);
         stop.setAttribute("x1", (+sx - dx).toFixed(1)); stop.setAttribute("y1", (+sy - dy).toFixed(1));
@@ -177,8 +180,8 @@
     fig.replaceChildren(svg, you, ...nodes);
     fig.setAttribute("aria-hidden", "true");
     // The key names only the kinds of line the picture shows.
-    if ($("reach-key-open")) $("reach-key-open").hidden = !companies.some((c) => !CUT.has(c.state));
-    if ($("reach-key-cut")) $("reach-key-cut").hidden = !companies.some((c) => CUT.has(c.state));
+    if ($("reach-key-open")) $("reach-key-open").hidden = !companies.some((c) => !HAS_RULE.has(c.state));
+    if ($("reach-key-cut")) $("reach-key-cut").hidden = !companies.some((c) => HAS_RULE.has(c.state));
   }
 
   function renderLearning(learning) {
