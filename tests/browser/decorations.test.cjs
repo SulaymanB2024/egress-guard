@@ -10,8 +10,14 @@ const UID = "Qx7Lm2Pz9Rk4Tw8Vb3Nc", OTHER = "Hd5Fs8Jk2Lq9Wm4Rt7Yz";
 const nav = (s, from, to, query) => D.observeNavigation(s, {from, to, found: D.candidates(new URL(`https://${to}/landing?${query}`)), now: NOW});
 
 test("candidates: identifier-like values under eligible names only", () => {
-  const found = D.candidates(`https://shop.example/p?mc_xid=${UID}&q=${UID}&code=${UID}&utm_source=newsletter&x=${UID}&page=2&ref=${UID}`);
-  assert.deepEqual(found.map((f) => f.name), ["mc_xid"], "search, OAuth code, one-letter and page-state names are not decorations");
+  const found = D.candidates(`https://shop.example/p?mc_xid=${UID}&q=${UID}&utm_source=newsletter&x=${UID}&page=2&ref=${UID}`);
+  assert.deepEqual(found.map((f) => f.name), ["mc_xid"], "search, one-letter and page-state names are not decorations");
+  for (const key of ["code", "state", "signature", "X-Amz-Signature"]) {
+    assert.deepEqual(D.candidates(`https://shop.example/p?mc_xid=${UID}&${key}=${UID}`), [], "sensitive links must not teach any field");
+  }
+  for (const key of ["product_id", "fileId", "folder-key", "jobId", "application_uuid", "courseId", "documentID", "order_ref", "access_token_id", "email_hash", "wild*card"]) {
+    assert.equal(D.eligibleName(key), false, key);
+  }
   assert.deepEqual(D.candidates("https://shop.example/p?mc_xid=short"), []);
   assert.deepEqual(D.candidates("not a url"), []);
   for (const kept of P.KEPT) assert.equal(D.eligibleName(kept), false, `${kept} is kept by the parameter policy`);

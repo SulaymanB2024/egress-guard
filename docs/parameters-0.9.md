@@ -82,6 +82,10 @@ Chrome content scripts and the worker load the same generated `param-data.js`, f
 
 The source `param-data.js` file is an explicit development placeholder. An absent policy or that placeholder uses the legacy data. A malformed **generated** policy disables cleaning; it never falls back to legacy rules that lack the imported exceptions. The runtime independently enforces fixed excluded hosts, protected names and sensitive-URL brakes, even if generated names contain a protected entry.
 
+At click time, the unknown-token heuristic defers to the maintained policy for **every** literal name it controls, even outside a scoped remover's destination. The generated `reservedNames` list retains literal keys that have no effective remover after exclusions, quarantine, disabled filters or budget cuts. Unknown-token detection cannot reintroduce them. Signing and payment links are also excluded from decoration learning. The learner rechecks eligibility when compiling existing decisions. Learned redirects inherit the all-key host exclusions and omit any global name with additional restrictions. An all-key label exclusion cannot be expressed by this dynamic rule format, so it suppresses learned redirects.
+
+The top-frame click guard uses the visible event path to reach anchors in open shadow trees and slots. Closed roots and nested frame links outside that path are beyond this check. The optional `node tests/browser/chrome-links.mjs --extension /path/to/built/chrome` check uses a throwaway profile and a loopback fixture. Pass it an isolated copy of the build because Chrome may write its own metadata. It checks actual click targets, link addresses and ping attributes. The driver disables outgoing pings, so use the result only for DOM behavior.
+
 The Firefox companion remains on its existing manual/content support path and does not receive the imported Chrome query policy.
 
 ## Redirect correctness and fixed brakes
