@@ -17,6 +17,8 @@ import crypto from "node:crypto";
 import {createRequire} from "node:module";
 import {fileURLToPath} from "node:url";
 import {spawnSync} from "node:child_process";
+import {clockStatus, FILTER_MAX_AGE, freshnessReport, requireFreshSources} from "./lib/source-freshness.mjs";
+export {freshnessReport};
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -164,7 +166,6 @@ export const FILTER_LISTS = Object.freeze([
     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt", minimum: 50000,
     header: "publisher", homepage: "https://github.com/hagezi/dns-blocklists", license: HAGEZI_LICENSE},
 ]);
-const FILTER_MAX_AGE = 24 * 3600;
 const MAX_FILTER_BYTES = 16 * 1024 * 1024;
 const filterByteLimit = spec => spec.maxBytes || MAX_FILTER_BYTES;
 // An upstream list is unpinned: a fresh copy whose size, entry count or exception count moved by more than this factor
@@ -399,7 +400,7 @@ function writeCachedFilter(dir, spec, value) {
  * The URL filter lists for a build: cached copies younger than a day, otherwise a fresh download (verified, then
  * cached). A failed download falls back to the cache with a warning; with neither, that list is left out.
  */
-export async function loadFilters(dir, {offline = false, allowMissing = false, log = () => {}, fetchImpl = globalThis.fetch, now = Date.now() / 1000, acceptChange = [], redistributable = false} = {}) {
+export async function loadFilters(dir, {offline = false, allowMissing = false, log = () => {}, fetchImpl = globalThis.fetch, now, acceptChange = [], redistributable = false} = {}) {
   fs.mkdirSync(dir, {recursive: true, mode: 0o700});
   const out = {};
   for (const spec of FILTER_LISTS) {
@@ -407,7 +408,7 @@ export async function loadFilters(dir, {offline = false, allowMissing = false, l
     let cached = null;
     try { cached = readCachedFilter(dir, spec); } catch (error) { if (error.code !== "ENOENT") log(`${spec.id} cache unusable: ${error.message}`); }
     let use = cached;
-    if (!offline && (!cached || now - cached.meta.fetched_at > FILTER_MAX_AGE)) {
+    if (!offline && (!cached || clockStatus(cached.meta.fetched_at, FILTER_MAX_AGE, now ?? Date.now() / 1000) !== "fresh")) {
       let fresh = null;
       try {
         fresh = await downloadFilter(spec, fetchImpl);
@@ -427,7 +428,7 @@ export async function loadFilters(dir, {offline = false, allowMissing = false, l
     }
     out[spec.id] = {text: use.body.toString("utf8"), source: {id: spec.id, name: spec.name, url: spec.url, license: spec.license,
       sha256: use.meta.sha256, bytes: use.meta.bytes, fetched_at: use.meta.fetched_at, version: use.meta.version, last_modified: use.meta.last_modified,
-      stale: !Number.isFinite(use.meta.fetched_at) || now - use.meta.fetched_at > FILTER_MAX_AGE}};
+      stale: clockStatus(use.meta.fetched_at, FILTER_MAX_AGE, now ?? Date.now() / 1000) !== "fresh"}};
   }
   return out;
 }
@@ -805,22 +806,26 @@ export function publishBuild(stage, out, rename = fs.renameSync) {
 }
 
 /** Build both browsers. Returns a summary. `lists` null means "no built-in lists". */
-export function buildCoverage(lists, filters, compilation = null, cosmeticData = null, parameterData = null, {redistributable = false} = {}) {
-  const missing = [], stale = [];
+export function buildCoverage(lists, filters, compilation = null, cosmeticData = null, parameterData = null, {redistributable = false, now = Date.now() / 1000} = {}) {
+  const sourceDates = [];
+  const stamp = value => Number.isFinite(value) ? value : null;
   for (const [kind, specs] of Object.entries(feedSpecs("pro.plus"))) {
     const sources = lists && lists[kind] && lists[kind].sources || [];
     const required = lists && lists[kind] && lists[kind].required || specs.map(spec => spec.id);
     for (const id of required) {
       const found = sources.find(source => source.id === id);
-      if (!found) missing.push(id);
-      else if (!Number.isFinite(found.updated_at) || Date.now() / 1000 - found.updated_at > 48 * 3600) stale.push(found.id);
+      sourceDates.push({id, kind: "feed", present: Boolean(found), retrievedAt: stamp(found?.updated_at),
+        publishedAt: stamp(found?.published_at)});
     }
   }
   for (const spec of FILTER_LISTS) {
     if (redistributable && spec.localOnly) continue;
-    if (!filters || !filters[spec.id]) missing.push(spec.id);
-    else if (filters[spec.id].source.stale) stale.push(spec.id);
+    const found = filters?.[spec.id];
+    sourceDates.push({id: spec.id, kind: "filter", present: Boolean(found), retrievedAt: stamp(found?.source?.fetched_at)});
   }
+  const sourceCount = Object.values(feedSpecs("pro.plus")).flat().length +
+    FILTER_LISTS.filter(spec => !redistributable || !spec.localOnly).length;
+  const {missing, stale} = freshnessReport({sourceDates, sourceCount}, now);
   const ineffective = compilation ? FILTER_LISTS.filter(spec => (!spec.kind || spec.kind === "network") && filters && filters[spec.id] &&
     (!compilation[spec.id] || !(compilation[spec.id].coverage?.enforcedRows + compilation[spec.id].coverage?.duplicateRows > 0 ||
       compilation[spec.id].blockingRules > 0))).map(spec => spec.id) : [];
@@ -836,7 +841,7 @@ export function buildCoverage(lists, filters, compilation = null, cosmeticData =
   } : null;
   if (cosmeticCoverage) cosmeticCoverage.reduced = cosmeticCoverage.disabledFamilies.length > 0 || cosmeticCoverage.quarantinedSelectors > 0;
   const parameterCoverage = parameterData ? {...parameterData.coverage, compilation: parameterData.stats} : null;
-  return {schema: 1, complete: !missing.length && !ineffective.length && !development && !(cosmeticCoverage && cosmeticCoverage.reduced) && !(parameterCoverage && parameterCoverage.reduced), missing, stale: [...new Set(stale)],
+  return {schema: 1, complete: !missing.length && !ineffective.length && !development && !(cosmeticCoverage && cosmeticCoverage.reduced) && !(parameterCoverage && parameterCoverage.reduced), missing, stale: [...new Set(stale)], sourceDates, sourceCount,
     localOnlySources: FILTER_LISTS.filter(f => f.localOnly && filters?.[f.id]).map(f => f.id),
     omittedLocalOnly: redistributable ? FILTER_LISTS.filter(f => f.localOnly).map(f => f.id) : [],
     ineffective, development, filterSyntax: "supported-subset", compilation: compilation || {},
@@ -918,7 +923,7 @@ export function compileLearnedUrls(learned) {
   return {rulesets, body};
 }
 
-export function build({out = path.join(ROOT, "dist-browser"), lists = null, filters = null, requireComplete = false, learned = null,
+export function build({out = path.join(ROOT, "dist-browser"), lists = null, filters = null, requireComplete = false, requireFresh = false, learned = null,
   allowParameterQuarantine = [], chunk = dnr.DEFAULT_CHUNK, maxRulesetBytes = MAX_RULESET_BYTES,
   optimizeRegex = false, re2Python = "python3", redistributable = false} = {}) {
   if (redistributable && FILTER_LISTS.some(f => f.localOnly && filters?.[f.id])) throw Error("Redistributable builds must omit local-only filter sources");
@@ -929,6 +934,7 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
       allowParameterQuarantine.some(name => typeof name !== "string" || !/^[A-Za-z0-9_.~!$'()*+\[\]:@-]{1,128}$/.test(name))) {
     throw new Error("Parameter-quarantine acknowledgments must be bounded literal parameter names");
   }
+  if (requireFresh) requireFreshSources(buildCoverage(lists, filters, null, null, null, {redistributable}));
   const prepared = prepareFilterPolicy(filters);
   const cosmeticData = cosmetics.compileCosmetics([cosmetics.reviewedSiteRules(), ...FILTER_LISTS.filter(f => !f.kind && filters && filters[f.id]).map(f => filters[f.id].text)]);
   let compiledParams;
@@ -1140,7 +1146,8 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
     // worker's cold-start bundle or every popup state response. Preserve
     // source counters and all readiness flags, but omit raw rejected filter
     // examples and nested loss reasons from hot runtime metadata.
-    const runtimeCoverage = {...coverage, compilation: Object.fromEntries(Object.entries(coverage.compilation).map(([sourceId, stats]) => {
+    const {sourceDates, ...runtimeFlags} = coverage;
+    const runtimeCoverage = {...runtimeFlags, compilation: Object.fromEntries(Object.entries(coverage.compilation).map(([sourceId, stats]) => {
       const {sourceRows, enforcedRows, duplicateRows, controlRows, partialRows, nativeRules, optionalRows, optionalNativeRules} = stats.coverage || {};
       return [sourceId, {network: stats.network, converted: stats.converted, rules: stats.rules, regex: stats.regex, blockingRules: stats.blockingRules,
         coverage: {sourceRows, enforcedRows, duplicateRows, controlRows, partialRows, nativeRules, optionalRows, optionalNativeRules}}];
@@ -1186,6 +1193,7 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
     copy([...SHARED, "background.js"], firefox);
     fs.writeFileSync(path.join(firefox, "manifest.json"), JSON.stringify(firefoxManifest, null, 2) + "\n");
     fs.writeFileSync(path.join(firefox, "NOTICE.txt"), notice({}, {}));
+    if (requireFresh) requireFreshSources(coverage);
     publishBuild(stage, out);
   } catch (error) {
     preserveStage = error.preserveStage === true;
@@ -1214,12 +1222,17 @@ function parseArgs(argv) {
     else if (a === "--re2-python") args.re2Python = next();
     else if (a === "--filters") args.filtersDir = path.resolve(next());
     else if (a === "--offline") args.offline = true;
+    else if (a === "--require-fresh") args.requireFresh = true;
+    else if (a === "--check-freshness") {
+      if (argv.length !== 2) throw new Error("--check-freshness takes only a built Chrome directory");
+      args.checkFreshness = path.resolve(next());
+    }
     else if (a === "--no-filters") args.noFilters = true;
     else if (a === "--redistributable") args.redistributable = true;
     else if (a === "--learned-feeds") args.learnedFeeds = path.resolve(next());
     else if (a === "--no-learned") args.noLearned = true;
     else if (a === "--accept-list-change") (args.acceptChange = args.acceptChange || []).push(next());
-    else if (a === "-h" || a === "--help") { console.log("usage: node scripts/build-browser.mjs [--feeds DIR] [--tier pro|pro.plus|ultimate] [--threat-tier full|medium] [--out DIR] [--no-lists] [--allow-missing] [--allow-parameter-quarantine NAME] [--filters DIR] [--offline] [--no-filters] [--redistributable] [--learned-feeds DIR | --no-learned] [--accept-list-change ID] [--optimize-regex [--re2-python PATH]]"); process.exit(0); }
+    else if (a === "-h" || a === "--help") { console.log("usage: node scripts/build-browser.mjs [--feeds DIR] [--tier pro|pro.plus|ultimate] [--threat-tier full|medium] [--out DIR] [--no-lists] [--allow-missing] [--allow-parameter-quarantine NAME] [--filters DIR] [--offline] [--require-fresh] [--no-filters] [--redistributable] [--learned-feeds DIR | --no-learned] [--accept-list-change ID] [--optimize-regex [--re2-python PATH]]\n       node scripts/build-browser.mjs --check-freshness CHROME_DIR"); process.exit(0); }
     else throw new Error(`unknown argument ${a}`);
   }
   if (args.re2Python && !args.optimizeRegex) throw new Error("--re2-python requires --optimize-regex");
@@ -1229,49 +1242,57 @@ function parseArgs(argv) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const args = parseArgs(process.argv.slice(2));
-    let lists = null;
-    if (args.lists) {
-      const feeds = args.feeds || defaultFeedsDir();
-      if (!fs.existsSync(path.join(feeds, "blocklists"))) {
-        throw new Error(`no feed cache at ${path.join(feeds, "blocklists")}. Run \`egress-guard refresh\` (or pass --feeds DIR), or build with --no-lists.`);
-      }
-      lists = loadLists(feeds, {tier: args.tier, threatTier: args.threatTier || "full", allowSmall: args.allowSmall, allowMissing: args.allowMissing, log: (m) => console.warn(`warning: ${m}`)});
-      const day = 48 * 3600;
-      for (const [kind, data] of Object.entries(lists)) for (const s of data.sources) {
-        const stamp = s.published_at || s.updated_at;
-        if (stamp && Date.now() / 1000 - stamp > day) console.warn(`warning: ${s.name} is older than 48 hours; refresh the proxy's feeds and rebuild`);
-      }
-    }
-    let filters = null;
-    if (!args.noFilters) {
-      filters = await loadFilters(args.filtersDir || (args.feeds ? path.join(args.feeds, "browser-filters") : defaultFiltersDir()),
-        {offline: Boolean(args.offline), allowMissing: Boolean(args.allowMissing), redistributable: Boolean(args.redistributable), acceptChange: args.acceptChange || [], log: (m) => console.warn(`warning: ${m}`)});
-    }
-    const learned = args.noLearned ? null : loadLearnedFeeds(args.learnedFeeds || defaultLearnedFeedsDir(), {log: (m) => console.warn(`warning: ${m}`)});
-    const summary = build({out: args.out, lists, filters, learned, chunk: args.chunk, allowParameterQuarantine: args.allowParameterQuarantine || [],
-      requireComplete: args.lists && !args.noFilters && !args.allowMissing, optimizeRegex: Boolean(args.optimizeRegex), re2Python: args.re2Python || "python3",
-      redistributable: Boolean(args.redistributable)});
-    const reductions = [...summary.coverage.missing.map(id => "missing " + id), ...summary.coverage.ineffective.map(id => "ineffective " + id),
-      ...(summary.coverage.development ? ["development feed-size override"] : []),
-      ...(summary.coverage.cosmetics.reduced ? ["cosmetic exception fallback"] : []),
-      ...(summary.coverage.parameters.disabled ? ["parameter policy disabled"] : []),
-      ...summary.coverage.parameters.quarantined.map(name => "preserved parameter " + name)];
-    console.log(`Coverage: ${summary.coverage.complete ? "complete" : "reduced: " + (reductions.join(", ") || "inspect rules/build.json")}`);
-    console.log(`Parameters: ${summary.parameters.importedRules} effective imported rows; ${summary.parameters.effectiveNames} names in the shared policy`);
-    console.log(`Cosmetics: ${summary.cosmetics.accepted} scoped rules, ${summary.cosmetics.exceptions} exceptions`);
-    console.log(`Chrome:  ${path.join(summary.out, "chrome")}  (extension id ${summary.extensionId})`);
-    for (const [kind, s] of Object.entries(summary.lists)) console.log(`  ${kind.padEnd(8)} ${String(s.domains).padStart(7)} domains in ${s.rules} rules, ${(s.bytes / 1048576).toFixed(1)} MB`);
-    for (const [fid, st] of Object.entries(summary.filters || {})) {
-      const dropped = Object.values(st.dropped).reduce((a, b) => a + b, 0);
-      console.log(`  ${fid.padEnd(12)} ${st.network} network filters: ${st.converted} converted into ${st.rules} rules, ${dropped} dropped (${st.suspicious} unanchored exceptions or $important)`);
-    }
-    console.log(`  rulesets: ${Object.entries(summary.rulesets).map(([k, v]) => `${k} ${v}`).join(", ")}`);
-    console.log(`  learned addresses: ${summary.learned.entries}${summary.learned.off ? " (learned feeds switched off)" : ""}, off until promoted`);
-    console.log(`  ${summary.guaranteedStaticRules} guaranteed-bank static rules of ${GUARANTEED_STATIC_RULES}, ${summary.optionalStaticRules} optional shared-pool rules, ${summary.regexRules} regex rules of ${MAX_STATIC_REGEX_RULES}`);
-    if (summary.regexOptimization.enabled) console.log(`  regex optimization: ${summary.regexOptimization.saved} slots saved; complete pinned RE2 audit; native Chrome NOT COVERED`);
-    console.log(`Firefox: ${path.join(summary.out, "firefox")}`);
+    if (args.checkFreshness) {
+      const receipt = JSON.parse(readBoundedFile(path.join(args.checkFreshness, "rules", "build.json"), 4 * 1024 * 1024));
+      const report = freshnessReport(receipt.coverage);
+      console.log(JSON.stringify({build: receipt.build, ...report}, null, 2));
+      if (!report.fresh) process.exitCode = 1;
+    } else await runBuild(args);
   } catch (error) {
     console.error(`build-browser: ${error.message}`);
     process.exit(1);
   }
+}
+
+async function runBuild(args) {
+  let lists = null;
+  if (args.lists) {
+    const feeds = args.feeds || defaultFeedsDir();
+    if (!fs.existsSync(path.join(feeds, "blocklists"))) {
+      throw new Error(`no feed cache at ${path.join(feeds, "blocklists")}. Run \`egress-guard refresh\` (or pass --feeds DIR), or build with --no-lists.`);
+    }
+    lists = loadLists(feeds, {tier: args.tier, threatTier: args.threatTier || "full", allowSmall: args.allowSmall, allowMissing: args.allowMissing, log: (m) => console.warn(`warning: ${m}`)});
+  }
+  let filters = null;
+  if (!args.noFilters) {
+    filters = await loadFilters(args.filtersDir || (args.feeds ? path.join(args.feeds, "browser-filters") : defaultFiltersDir()),
+      {offline: Boolean(args.offline), allowMissing: Boolean(args.allowMissing), redistributable: Boolean(args.redistributable), acceptChange: args.acceptChange || [], log: (m) => console.warn(`warning: ${m}`)});
+  }
+  const learned = args.noLearned ? null : loadLearnedFeeds(args.learnedFeeds || defaultLearnedFeedsDir(), {log: (m) => console.warn(`warning: ${m}`)});
+  const summary = build({out: args.out, lists, filters, learned, chunk: args.chunk, allowParameterQuarantine: args.allowParameterQuarantine || [],
+    requireComplete: args.lists && !args.noFilters && !args.allowMissing, requireFresh: Boolean(args.requireFresh),
+    optimizeRegex: Boolean(args.optimizeRegex), re2Python: args.re2Python || "python3",
+    redistributable: Boolean(args.redistributable)});
+  const report = freshnessReport(summary.coverage);
+  if (report.stale.length) console.warn("warning: stale or invalid local source dates: " + report.stale.join(", "));
+  if (report.olderPublications.length) console.warn("warning: publisher dates older than 48 hours: " + report.olderPublications.join(", "));
+  const reductions = [...summary.coverage.missing.map(id => "missing " + id), ...summary.coverage.ineffective.map(id => "ineffective " + id),
+    ...(summary.coverage.development ? ["development feed-size override"] : []),
+    ...(summary.coverage.cosmetics.reduced ? ["cosmetic exception fallback"] : []),
+    ...(summary.coverage.parameters.disabled ? ["parameter policy disabled"] : []),
+    ...summary.coverage.parameters.quarantined.map(name => "preserved parameter " + name)];
+  console.log(`Coverage: ${summary.coverage.complete ? "complete" : "reduced: " + (reductions.join(", ") || "inspect rules/build.json")}`);
+  console.log(`Parameters: ${summary.parameters.importedRules} effective imported rows; ${summary.parameters.effectiveNames} names in the shared policy`);
+  console.log(`Cosmetics: ${summary.cosmetics.accepted} scoped rules, ${summary.cosmetics.exceptions} exceptions`);
+  console.log(`Chrome:  ${path.join(summary.out, "chrome")}  (extension id ${summary.extensionId})`);
+  for (const [kind, s] of Object.entries(summary.lists)) console.log(`  ${kind.padEnd(8)} ${String(s.domains).padStart(7)} domains in ${s.rules} rules, ${(s.bytes / 1048576).toFixed(1)} MB`);
+  for (const [fid, st] of Object.entries(summary.filters || {})) {
+    const dropped = Object.values(st.dropped).reduce((a, b) => a + b, 0);
+    console.log(`  ${fid.padEnd(12)} ${st.network} network filters: ${st.converted} converted into ${st.rules} rules, ${dropped} dropped (${st.suspicious} unanchored exceptions or $important)`);
+  }
+  console.log(`  rulesets: ${Object.entries(summary.rulesets).map(([k, v]) => `${k} ${v}`).join(", ")}`);
+  console.log(`  learned addresses: ${summary.learned.entries}${summary.learned.off ? " (learned feeds switched off)" : ""}, off until promoted`);
+  console.log(`  ${summary.guaranteedStaticRules} guaranteed-bank static rules of ${GUARANTEED_STATIC_RULES}, ${summary.optionalStaticRules} optional shared-pool rules, ${summary.regexRules} regex rules of ${MAX_STATIC_REGEX_RULES}`);
+  if (summary.regexOptimization.enabled) console.log(`  regex optimization: ${summary.regexOptimization.saved} slots saved; complete pinned RE2 audit; native Chrome NOT COVERED`);
+  console.log(`Firefox: ${path.join(summary.out, "firefox")}`);
 }
