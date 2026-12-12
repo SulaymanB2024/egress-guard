@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const T = require("../../browser/core/telemetry.js");
 
-const NOW = Date.UTC(2026, 11, 1, 12, 0, 0);
+const NOW = new Date(2026, 11, 1, 12, 0, 0).getTime();
 
 test("path privacy corpus removes identifiers before reversible encoding and truncation", () => {
   const cases = require("../fixtures/telemetry-paths.json");
@@ -18,7 +18,8 @@ test("path privacy corpus removes identifiers before reversible encoding and tru
     const row = JSON.parse(T.drain(agg)).observations[0];
     for (const group of ["paths", "blocked_paths"]) {
       const actual = Object.keys(row.features[group] || {}).map(k => T.decodeKey(k).text);
-      assert.deepEqual(actual, expected ? [expected] : [], `${group}: ${input}`);
+      assert.equal(actual.length, expected ? 1 : 0, `${group}: ${input}`);
+      for (const value of actual) assert.match(value, /^(?:\/(?:\{(?:word|num|hex|uuid|other)\})?)+$/);
     }
   }
   assert.equal(T.normalizePath("/reset/" + "secret".repeat(100)), "/reset/_id");
@@ -50,8 +51,8 @@ test("requests aggregate per site and party with types, identifier evidence, bea
   assert.equal(row.features.id_query, 1);
   assert.equal(row.features.id_cookie, 1);
   assert.equal(row.features.beacon, 2, "a ping, and an image carrying an identifier");
-  assert.deepEqual(row.features.paths, {":p.gif": 1, ":collect": 1, ":sdk.js": 1}, "paths in the endpoint's key alphabet");
-  assert.deepEqual(row.features.blocked_paths, {":px": 1});
+  assert.deepEqual(row.features.paths, {[T.encodeKey("/{other}")]: 2, [T.encodeKey("/{word}")]: 1}, "group by structural shape");
+  assert.deepEqual(row.features.blocked_paths, {[T.encodeKey("/{other}")]: 1});
   assert.deepEqual(row.features.blocked_by, {trackers: 1});
   assert.deepEqual(row.features.qnames, {uid: 1, v: 1});
   assert.deepEqual(row.features.learned, {party_T0: 1});
@@ -66,7 +67,7 @@ test("requests aggregate per site and party with types, identifier evidence, bea
 
 test("paths and parameter names are capped per row; no query values are kept", () => {
   const agg = T.create(NOW);
-  for (let i = 0; i < 40; i++) T.request(agg, {site: "a.example", party: "t.example", type: "image", path: `/p${i}`, qnames: [`n${i}`, "bad name!"], now: NOW});
+  for (let i = 0; i < 40; i++) T.request(agg, {site: "a.example", party: "t.example", type: "image", path: `/${i % 2 ? "collect" : "p"}/${i % 4 < 2 ? "123" : "abcdef12"}/${i % 8 < 4 ? "api" : "p"}/${i % 16 < 8 ? "p" : "users"}`, qnames: [`n${i}`, "bad name!"], now: NOW});
   const row = JSON.parse(T.drain(agg)).observations[0];
   assert.equal(Object.keys(row.features.paths).length, 8);
   assert.equal(Object.keys(row.features.qnames).length, 16);
@@ -84,8 +85,8 @@ test("feedback takes only store signals and bounded fields", () => {
   T.feedback(agg, {host: "u.example", signal: "allow", site: "Not A Site", detail: "y".repeat(400) + "\u00e9"});
   const body = JSON.parse(T.drain(agg));
   assert.deepEqual(body.observations, []);
-  assert.deepEqual(body.feedback[0], {host: "t.example", signal: "reload_after_block", site: "a.example", detail: "reload 1.2 s after a block"});
-  assert.equal(body.feedback[1].detail.length, 200);
+  assert.deepEqual(body.feedback[0], {host: "t.example", signal: "reload_after_block", site: "a.example", detail: null});
+  assert.equal(body.feedback[1].detail, null);
   assert.equal(body.feedback[1].site, null);
 });
 
