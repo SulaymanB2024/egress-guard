@@ -1551,13 +1551,13 @@ test("a party learned before it joined NEVER_LEARN (google.com) stops watching a
 
 test("a learned party the user opens as a site on a second day stops acting at once (the owner's chatgpt.com, Dec 2026)", async () => {
   const L = require("../../browser/core/learner.js"), T = require("../../browser/core/tiers.js");
-  const learner = L.createState(), tiers = T.createState(), long = START - 30 * 86400000, now = Date.now();
+  const learner = L.createState(), tiers = T.createState(), long = START - 30 * 86400000;
   for (const party of ["chatgpt.com", "newtracker.example"]) {
     learner.parties[party] = {seen: START, total: 40, content: 30, sites: {"a.example": {at: long, why: ["cookie"]}}, ids: {}, learnedAt: long, action: "strip"};
     T.propose(tiers, {kind: "party", subject: party, max: "T1", now: long});
     Object.assign(tiers.decisions[`party:${party}`], {tier: "T1", since: long});
   }
-  L.visit(learner, "chatgpt.com", now - 86400000);   // opened yesterday
+  L.visit(learner, "chatgpt.com", START - 86400000);   // opened yesterday
   const w = await worker({learning: true, extraLocal: {egressGuardLearner: learner, egressGuardLearning: {tiers}}});
   await w.api.learning.loaded();
   await w.api.sync();
@@ -1567,8 +1567,14 @@ test("a learned party the user opens as a site on a second day stops acting at o
   await w.chrome.webNavigation.onCommitted.fire({frameId: 0, tabId: 3, url: "https://chatgpt.com/c/abc", transitionType: "typed", documentLifecycle: "prerender"});
   await settle();
   assert.deepEqual(acting(), ["chatgpt.com", "newtracker.example"], "a prerendered page is not a visit");
+  // The policy revision awaits several WebCrypto digests. Five event-loop
+  // ticks need not finish them under load. Observe the actual asynchronous
+  // rule update without calling sync() ourselves or changing its outcome.
+  const updates = w.dynamicUpdates.length;
   await w.chrome.webNavigation.onCommitted.fire({frameId: 0, tabId: 3, url: "https://chatgpt.com/c/abc", transitionType: "typed", documentLifecycle: "active"});
-  await settle();
+  const deadline = Date.now() + 2000;
+  while (w.dynamicUpdates.length === updates && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.ok(w.dynamicUpdates.length > updates, "navigation scheduled a rule update without user action");
   assert.deepEqual(acting(), ["newtracker.example"], "the second day makes it the user's own site: its rule is gone");
   assert.deepEqual(Object.keys(w.api.learning.state().tiers.decisions), ["party:newtracker.example"]);
 });
