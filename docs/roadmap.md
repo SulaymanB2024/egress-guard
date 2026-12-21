@@ -31,7 +31,7 @@ Claude sessions and a Codex session work in parallel, so every file has one owne
 | Learning system | nightly job; Claude learning sessions on request | `learn/` |
 
 Changing a file owned by another lane: ask that lane first (Claude sessions by session message; Codex via
-[BOARD Open handoffs](../../claude-managed/BOARD.md)), or open a PR that touches only that file and names the owner.
+the internal Open handoffs board), or open a PR that touches only that file and names the owner.
 
 ## Now (in order)
 

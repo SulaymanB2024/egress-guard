@@ -1,6 +1,8 @@
 # Egress Guard
 
-Blocks ads and trackers in Chrome. No account. Blocking and browser learning run on your computer.
+Egress Guard blocks ads and trackers in Chrome. Open the shield to see what each site tried to load. Blocking and browser learning run on your computer.
+
+[Install in Chrome](#install-in-chrome) · [Download the Chrome ZIP for v0.12.2](https://github.com/SulaymanB2024/egress-guard/releases/download/v0.12.2/egress-guard-chrome-0.12.2.zip)
 
 - **Blocks ads and trackers** before they load, from well-known public block lists.
 - **Says no to cookie prompts** for you, then checks the site kept your answer.
@@ -9,12 +11,11 @@ Blocks ads and trackers in Chrome. No account. Blocking and browser learning run
   anything is blocked, and undone if a site breaks.
 - **Shows you what it stopped** on each site, in plain words, with one click to pause it if a site misbehaves.
 
-Egress Guard is free and open source (MIT). It is an early release: it works well day to day, and some advanced
-features are still being tested.
+Egress Guard is free and open source (MIT). The screenshots below show [v0.12.2](https://github.com/SulaymanB2024/egress-guard/releases/tag/v0.12.2). Changes on the main branch may arrive in a later download.
 
-![Current Chrome popup and first-run page, using a synthetic example](docs/design/review/current/product-overview.png)
+![Chrome popup and first-run page using a synthetic example](https://raw.githubusercontent.com/SulaymanB2024/egress-guard/v0.12.2/docs/design/review/current/product-overview.png)
 
-[See the current phone and desktop comparison](docs/design/review/current/index.html).
+[Popup at 390 px](https://github.com/SulaymanB2024/egress-guard/blob/v0.12.2/docs/design/review/current/popup-after-390-light.png) · [Welcome page at 1440 px](https://github.com/SulaymanB2024/egress-guard/blob/v0.12.2/docs/design/review/current/welcome-after-1440.png)
 
 ## Install in Chrome
 
