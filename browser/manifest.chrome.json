@@ -57,6 +57,7 @@
         "core/cosmetic-selectors.js",
         "core/cosmetic.js",
         "core/semantic.js",
+        "core/promoted.js",
         "content.js",
         "core/links.js",
         "core/param-data.js",

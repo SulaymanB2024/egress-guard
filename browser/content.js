@@ -62,6 +62,10 @@
   const builtinSelectors = generic ? generic.cssSelectors() : [];
   const builtinQuery = builtinSelectors.join(",");
   const semantic = root.EGSemantic || null;
+  // Cards the page labels as promoted follow the same per-site switch as other ad hiding.
+  const promoted = root.EGPromoted || null;
+  let promotedWanted = true;
+  const promotedOn = () => Boolean(promoted) && promotedWanted && !genericPaused && !semanticMuted && !compatibilityActive() && !sensitivePage();
   // "Restore this page" lifts the stylesheet for this load. Discovery backpressure
   // does not undo this independent, browser-enforced CSS policy.
   let genericStyle = null, genericWanted = Boolean(generic), genericPaused = false;
@@ -128,7 +132,7 @@
       compatibilityTimer = setTimeout(() => { if (compatibility === lease) stopCompatibility(); }, compatibilityUntil - now);
       // Only automatic classification is suspended. User hides, explicitly
       // reviewed model choices and ad-list decisions stay in force.
-      for (const record of [...records.values()]) if (record.source === "native") release(record);
+      for (const record of [...records.values()]) if (record.source === "native" || record.source === "promoted") release(record);
     }
     return {ok: true, compatibilityUntil, compatibilityHost, compatibilityOrigin};
   }
@@ -939,6 +943,8 @@
     for (const scope of scopes) {
       for (const rule of live.values()) if (!rule.relational) tasks.push({kind: "rule", scope, rule});
       if (indexedOn() || collapseOn() || shadowOn()) tasks.push({kind: "generic", scope, stack: [{node: scope === document ? document.documentElement : scope, child: -1}], visited: 0});
+      // Before the native classifier: what both recognise closes up instead of leaving a review bar.
+      if (promotedOn()) tasks.push({kind: "promoted", scope});
       if (semantic && genericWanted && !genericPaused && !semanticMuted && !compatibilityActive()) tasks.push({kind: "native", scope});
     }
     if (!lightScan && shadowDirty.size) for (const {rule} of composedSlots.values()) tasks.push({kind: "rule", scope: document, rule});
@@ -1018,6 +1024,7 @@
         const {record, rule} = task;
         if (records.get(record.node) !== record) continue;
         if (record.shadow) { if (!validShadowRecord(record, rule)) release(record); continue; }
+        if (record.source === "promoted") { if (!record.node.isConnected || !ownsDisplay(record) || !promoted.labelled(record.node)) release(record); continue; }
         const semanticRecord = record.source === "native" || record.source === "model";
         const slotRecord = record.source === "slot";
         const validShell = !record.silent || (record.parent === record.node.parentElement && ownsDisplay(record) && adOnlyShell(record.node, record.anchor, record.reviewed) && shellAppearance(record.node).clear);
@@ -1030,6 +1037,13 @@
             (slotRecord ? !collapseOn() : semanticRecord ? record.stale || fingerprint(record.node) !== record.fingerprint : !stillMatches())) release(record);
       } else if (task.kind === "generic") {
         if (!genericTask(task)) { taskAt--; break; }
+      } else if (task.kind === "promoted") {
+        if (!promotedOn() || (task.scope !== document && !task.scope.isConnected)) continue;
+        for (const node of promoted.find(task.scope)) {
+          const focused = document.activeElement && document.activeElement !== document.body && node.contains(document.activeElement);
+          // No review row: the grid closes up. Restore this page or Pause brings the cards back.
+          if (!records.has(node) && !revealed.has(node) && !inUi(node) && !focused) hide(node, {id: "promoted", source: "promoted", silent: true});
+        }
       } else if (task.kind === "native") {
         if (semanticMuted || !genericWanted || genericPaused || compatibilityActive() || sensitivePage()) continue;
         for (const node of collectCards(task.scope, true)) {
@@ -1131,7 +1145,7 @@
     rules = Array.isArray(list) ? list.filter((r) => r && r.kind === "cosmetic" && typeof r.selector === "string" && typeof r.id === "string") : [];
     protectedHits.clear();
     applyGeneric(); // Recovery broadcasts retry a previously rejected stylesheet operation.
-    if (!observer && (rules.length || scoped.length || indexedOn() || collapseOn() || shadowOn() || semantic) && typeof root.MutationObserver === "function") observer = new root.MutationObserver(onMutations);
+    if (!observer && (rules.length || scoped.length || indexedOn() || collapseOn() || shadowOn() || semantic || promoted) && typeof root.MutationObserver === "function") observer = new root.MutationObserver(onMutations);
     tasks = []; taskAt = 0; fullScan = true; dirtyRoots.clear(); shadowDirty.clear(); clearShadowQueues();
     clearTimeout(timer); timer = null;
     scan();
@@ -1168,7 +1182,8 @@
   }
 
   function setGeneric(on, reportStatus = true) {
-    genericWanted = Boolean(on); applyGeneric();
+    genericWanted = Boolean(on); promotedWanted = Boolean(on); applyGeneric();
+    if (!promotedWanted) for (const record of [...records.values()]) if (record.source === "promoted") release(record);
     if (!genericWanted) {
       // Whole-site Pause uses this same switch. Previously selected semantic hides
       // must not survive a user action that restores this site's automatic hiding.
@@ -1361,7 +1376,7 @@
   function semanticRestore() {
     semanticMuted = true; invalidateCandidates();
     if (observer) observer.disconnect();
-    for (const record of [...records.values()]) if (record.source === "native" || record.source === "model") { revealed.add(record.node); release(record); }
+    for (const record of [...records.values()]) if (["native", "model", "promoted"].includes(record.source)) { revealed.add(record.node); release(record); }
     observe();
     return {ok: true, ...status().semantic};
   }
