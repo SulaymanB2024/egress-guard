@@ -42,6 +42,8 @@ def main(argv: list[str] | None = None) -> int:
                     status = "frozen"
                 if name in {"learn.id_nightly", "learn.retention"}:
                     status = {UNAVAILABLE: "unavailable", PARTIAL: "partial"}.get(code)
+                if name == "learn.id_nightly" and code:
+                    error_type = getattr(module, "last_reason", None)  # fixed reason code, shown by the dashboard
             if type(code) is not int:
                 raise TypeError("Nightly steps must return an integer exit code")
         except Exception as exc:  # one step's failure is reported, the rest still run
@@ -55,7 +57,13 @@ def main(argv: list[str] | None = None) -> int:
             error_type = "SystemExit" if code else None
         health.finish(name, code, error_type, status=status)
         print(f"-- {name}: {status or ('ok' if not code else f'failed ({code})')} in {time.monotonic() - started:.1f}s", flush=True)
-    return int(health.complete())
+    failed = health.complete()
+    for name in STEPS:
+        step = health.data["steps"][name]
+        if step["status"] == "unavailable":
+            print(f"NIGHTLY FAILED: {name} collected nothing ({step['error_type'] or 'no reason given'}); "
+                  f"{step['runs_without_data']} run(s) in a row", flush=True)
+    return int(failed)
 
 
 if __name__ == "__main__":

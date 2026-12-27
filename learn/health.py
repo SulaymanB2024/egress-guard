@@ -74,6 +74,10 @@ def write_health(data: dict, path: Path | None = None) -> None:
         pending.unlink(missing_ok=True)
 
 
+def _count(value) -> int:
+    return value if type(value) is int and value >= 0 else 0
+
+
 class RunHealth:
     def __init__(self, steps: tuple[str, ...], path: Path | None = None):
         self.path = path or health_path()
@@ -83,7 +87,9 @@ class RunHealth:
         self.data = {"schema_version": SCHEMA_VERSION, "status": "running", "started_at": now,
                      "completed_at": None, "duration_seconds": None,
                      "steps": {name: {"status": "pending", "last_success_at":
-                                      (old_steps.get(name) or {}).get("last_success_at")} for name in steps},
+                                      (old_steps.get(name) or {}).get("last_success_at"),
+                                      "runs_without_data": _count((old_steps.get(name) or {}).get("runs_without_data"))}
+                               for name in steps},
                      "failures": previous.get("failures", [])[-MAX_FAILURES:]}
         self.write_failed = False
         self.persist()
@@ -108,7 +114,8 @@ class RunHealth:
         status = status or ("failed" if code else "ok")
         step.update(status=status, completed_at=now,
                     duration_seconds=round(max(0.0, now - step["started_at"]), 3),
-                    exit_code=code, error_type=error_type)
+                    exit_code=code, error_type=error_type,
+                    runs_without_data=step["runs_without_data"] + 1 if status == "unavailable" else 0)
         if code:
             self.data["failures"].append({"step": name, "at": now, "error_type": error_type, "exit_code": code})
             self.data["failures"] = self.data["failures"][-MAX_FAILURES:]
