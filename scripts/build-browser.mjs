@@ -135,7 +135,7 @@ const AG_FILTER_HOME = "https://github.com/AdguardTeam/AdGuardFilters";
 const UASSETS_CDN = "https://ublockorigin.github.io/uAssetsCDN/filters/";
 // The CDN's min.txt versions resolve the yearly !#include files, but retain
 // platform conditionals and the publisher's title/license. All new sources
-// are network-only here; the cosmetic lane owns selector/scriptlet imports.
+// are network filters; those marked `cosmetics` also supply page-hiding rules (never scriptlets).
 const ag = (id, name, number, minimum, family, extra = {}) => ({id, name, kind: "network", family,
   url: `https://filters.adtidy.org/extension/chromium/filters/${number}.txt`, minimum,
   license: AG_FILTER_LICENSE, header: "publisher", homepage: AG_FILTER_HOME, checksum: true, ...extra});
@@ -156,7 +156,7 @@ export const FILTER_LISTS = Object.freeze([
   ub("ublock-privacy", "uBlock filters – Privacy", "privacy", 300, "privacy"),
   {...ub("ublock-filters", "uBlock filters", "filters", 2000, "ads"), suspiciousLimit: 64},
   ag("adguard-tracking", "AdGuard Tracking Protection filter", 3, 100000, "privacy", {maxBytes: 32 * 1024 * 1024}),
-  ag("adguard-base", "AdGuard Base filter", 2, 20000, "ads", {suspiciousLimit: 200}),
+  ag("adguard-base", "AdGuard Base filter", 2, 20000, "ads", {suspiciousLimit: 200, cosmetics: true}),
   ag("adguard-url", "AdGuard URL Tracking filter", 17, 1000, "parameters"),
   {id: "peter-lowe", name: "Peter Lowe's ad and tracking server list", kind: "network", family: "ads",
     url: "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=1&mimetype=plaintext",
@@ -166,6 +166,10 @@ export const FILTER_LISTS = Object.freeze([
     url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt", minimum: 50000,
     header: "publisher", homepage: "https://github.com/hagezi/dns-blocklists", license: HAGEZI_LICENSE},
 ]);
+/** The lists whose page-hiding rules are compiled: EasyList/EasyPrivacy, plus any list marked `cosmetics`. */
+export function cosmeticSources(filters) {
+  return FILTER_LISTS.filter(f => (!f.kind || f.cosmetics) && filters?.[f.id]).map(f => ({id: f.id, text: filters[f.id].text}));
+}
 const MAX_FILTER_BYTES = 16 * 1024 * 1024;
 const filterByteLimit = spec => spec.maxBytes || MAX_FILTER_BYTES;
 // An upstream list is unpinned: a fresh copy whose size, entry count or exception count moved by more than this factor
@@ -739,7 +743,7 @@ function notice(lists, filters = {}, protocols = false) {
     "notice, the GPL-3.0 text (https://www.gnu.org/licenses/gpl-3.0.txt) and the list sources linked here.",
     "EasyPrivacy and EasyList are dual licensed GPL-3.0 or CC BY-SA 3.0 (https://easylist.to/pages/licence.html);",
     "this build uses them under GPL-3.0, like the HaGeZi data. The rules in rules/fp-trackers.json, easyprivacy.json,",
-    "easylist.json, filter-allow.json and core/cosmetic-data.js are converted from them (see each source below).", "",
+    "easylist.json, filter-allow.json, core/cosmetic-data.js and core/cosmetic-scoped.json are converted from them (see each source below).", "",
     "Public Suffix List data is packaged in vendor/public_suffix_list.dat and compiled into core/psl-data.js.",
     "Its source notice, version and license (MPL-2.0) are preserved in vendor/PSL-NOTICE.md and the data header.",
     "Cookie-consent rejection uses DuckDuckGo autoconsent 18.6.0 (MPL-2.0), vendored unmodified in vendor/autoconsent/ with its LICENSE and NOTICE.md.",
@@ -936,7 +940,7 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
   }
   if (requireFresh) requireFreshSources(buildCoverage(lists, filters, null, null, null, {redistributable}));
   const prepared = prepareFilterPolicy(filters);
-  const cosmeticData = cosmetics.compileCosmetics([cosmetics.reviewedSiteRules(), ...FILTER_LISTS.filter(f => !f.kind && filters && filters[f.id]).map(f => filters[f.id].text)]);
+  const cosmeticData = cosmetics.compileCosmetics([cosmetics.reviewedSiteRules(), ...cosmeticSources(filters)]);
   let compiledParams;
   try {
     compiledParams = parameters.compileRemoveParams(filters && filters["url-tracking"] ? filters["url-tracking"].text : "",

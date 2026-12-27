@@ -86,7 +86,8 @@ test("unsupported exceptions conservatively quarantine the selector or imported 
   assert.equal(C.genericIndex("publisher.example", "https://publisher.example/", selectorData).rules.size, 1);
   assert.equal(C.scopedRules("publisher.example", selectorData).length, 0);
   const familyData = build("##.generic-ad", "publisher.example##.specific-ad", "@@||publisher.example^$generichide,third-party");
-  assert.equal(familyData.fallback.generic, true);
+  // A request option only narrows an exception, so it is honoured for the named site instead of disabling a family everywhere.
+  assert.equal(familyData.fallback.generic, false);
   assert.equal(familyData.fallback.scoped, false);
   assert.equal(C.genericIndex("publisher.example", "https://publisher.example/", familyData).rules.size, 0);
   assert.equal(C.scopedRules("publisher.example", familyData).length, 1);
@@ -94,6 +95,20 @@ test("unsupported exceptions conservatively quarantine the selector or imported 
   const suffixException = build("##.ad-card", "gov.uk#@#.ad-card");
   assert.equal(C.genericIndex("service.gov.uk", "https://service.gov.uk/", suffixException).rules.size, 0, "public suffixes can narrow hiding through an exemption only");
   assert.equal(build("gov.uk##.ad-card").rules.length, 0);
+});
+
+test("list cosmetics: platform branches, per-source counts, whole-TLD, path-scoped and very long exceptions", () => {
+  const data = compiler.compileCosmetics([{id: "one", text: [
+    "!#if env_firefox", "publisher.example##.firefox-only", "!#else", "publisher.example##.chromium", "!#endif",
+    "##.ad-card", "pl#@#.ad-card", "nijie.info/ad_log.php#@#._banner_view", "@@||quiet.example^$generichide,badfilter",
+    Array.from({length: 200}, (_, i) => `site${i}.example`).join(",") + "#@#.ad-card",
+  ].join("\n")}]);
+  assert.deepEqual(data.rules.map((r) => r.selector), [".chromium"]);
+  assert.deepEqual(data.fallback, {generic: false, scoped: false, selectors: []});
+  assert.equal(data.stats.dropped.badfilter, 1);
+  assert.equal(data.stats.sources.one.added, 6);
+  const size = (host) => C.genericIndex(host, `https://${host}/`, data).rules.size;
+  assert.equal(size("news.onet.pl"), 0); assert.equal(size("site199.example"), 0); assert.equal(size("quiet.example"), 1);
 });
 
 test("URL exception matching shares a hard operation budget across the page policy", () => {
@@ -156,17 +171,22 @@ test("generic traversal yields, finishes later and keeps independent per-selecto
 test("an imported rule changes nothing inside a menu, where a placeholder row would cover the links (nbcnews)", async () => {
   const p = await genericPage({data: build("##.indexed-ad"), markup: '<nav><div id="slot" class="indexed-ad">Sponsored By</div><a href="/business">Business</a></nav><div id="body" class="indexed-ad">Ad</div>'});
   assert.equal(p.hidden("slot"), false); assert.equal(p.hidden("body"), true);
-  assert.deepEqual(H.walk(p.doc, (n) => n.localName === "egress-guard-hidden").map((n) => n.parentNode.localName), ["body"]);
+  assert.equal(H.walk(p.doc, (n) => n.localName === "egress-guard-hidden").length, 0);
 });
 
-test("generic Show, Pause, Restore and resumed discovery preserve reversible controls", async () => {
+test("list hides add no row to the page, while a rule the user made keeps its row", async () => {
+  const p = await genericPage({data: build("##.indexed-ad", "publisher.example##.site-ad"), rules: [{id: "mine", kind: "cosmetic", selector: ".mine"}],
+    markup: '<div id="generic" class="indexed-ad">Ad</div><div id="site" class="site-ad">Ad</div><div id="own" class="mine">Banner</div>'});
+  for (const id of ["generic", "site", "own"]) assert.equal(p.hidden(id), true, id);
+  assert.equal(H.walk(p.doc, (n) => n.localName === "egress-guard-hidden").length, 1, "only the user's own rule");
+});
+
+test("Pause, Restore and resumed discovery keep list hides reversible", async () => {
   const p = await genericPage({data: build("##.indexed-ad"), markup: '<div id="ad" class="indexed-ad" style="display:grid!important">Placement</div>'});
-  const placeholder = H.walk(p.doc, (n) => n.localName === "egress-guard-hidden")[0];
-  const button = H.walk(placeholder.shadowRoot, (n) => n.localName === "button")[0];
-  H.userClick(button);
+  await p.send({type: "restore-page"});
   assert.equal(p.doc.getElementById("ad").style.getPropertyValue("display"), "grid");
-  mutate(p, p.doc.body, "childList"); assert.equal(p.hidden("ad"), false, "Show survives later scans");
-  await p.send({type: "restore-page"}); await p.send({type: "resume"}); p.t.flush();
+  mutate(p, p.doc.body, "childList"); assert.equal(p.hidden("ad"), false, "Restore survives later scans");
+  await p.send({type: "resume"}); p.t.flush();
   assert.equal(p.hidden("ad"), true);
   await p.send({type: "generic", on: false}); assert.equal(p.hidden("ad"), false);
   await p.send({type: "generic", on: true}); p.t.flush(); assert.equal(p.hidden("ad"), true);

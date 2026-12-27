@@ -40,7 +40,7 @@ for (const [name, lines] of [["unscoped generic rules (text form)", LINES], ["a 
   test(`the split gives every page the same rules as the whole data: ${name}`, () => {
     const full = compiler.compileCosmetics([lines.join("\n")]);
     const split = compiler.splitForPage(full);
-    assert.equal(typeof split.page.genericText === "string", name.includes("text form"));
+    assert.equal(split.page.genericRules.length, name.includes("text form") ? 0 : 1);
     assert.deepEqual(split.page.rules, []);
     assert.equal(split.worker.rules.length, full.rules.length);
     let scopedSeen = 0, genericSeen = 0;

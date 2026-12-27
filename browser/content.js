@@ -366,11 +366,12 @@
 
   function hide(node, rule) {
     if (records.size >= MAX_RECORDS) return false;
-    if (rule.silent) {
+    // Hides from lists add no row to the page; only the user's own rules and reviewed native choices get one.
+    if (rule.silent || rule.source === "generic" || rule.source === "scoped") {
       // Obvious empty ad slots do not need an injected review row replacing
       // the advertisement. They are still reversible via Restore or Pause.
       const record = {node, parent: rule.shadow ? node.parentNode : node.parentElement, placeholder: null, label: null, button: null, ruleId: rule.id,
-        source: rule.source || "slot", silent: true, anchor: rule.anchor || node, reviewed: Boolean(rule.reviewed),
+        source: rule.source || "slot", silent: Boolean(rule.silent), anchor: rule.anchor || node, reviewed: Boolean(rule.reviewed),
         seed: rule.seed || null, shadow: rule.shadow || null, hidden: false, display: "", priority: ""};
       records.set(node, record);
       if (record.reviewed && record.source === "scoped" && !record.shadow) reviewedCounts.set(record.ruleId, (reviewedCounts.get(record.ruleId) || 0) + 1);
@@ -395,7 +396,7 @@
     shadow.append(row);
     node.before(placeholder);
     records.set(node, record);
-    if (["generic", "scoped", "native", "model"].includes(record.source)) automaticRows.set(placeholder, record);
+    if (["native", "model"].includes(record.source)) automaticRows.set(placeholder, record);
     if (record.source === "generic") genericCounts.set(record.ruleId, (genericCounts.get(record.ruleId) || 0) + 1);
     setHidden(record, true);
     return true;
