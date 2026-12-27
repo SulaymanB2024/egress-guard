@@ -39,6 +39,8 @@ ARMS = ("A1", "A2", "B1")
 MAX_QUEUE = 512
 MAX_WITNESS_AGE = 120
 MIN_UNRELATED, MIN_DAYS = 5, 2
+# Why the last main() collected nothing: a fixed reason code, never a host or path.
+last_reason: str | None = None
 
 
 def find_node() -> str | None:
@@ -140,7 +142,7 @@ def availability() -> str:
     root = Path(os.environ.get("EGT_DIR", "~/Library/Application Support/egress-guard-telemetry")).expanduser()
     try:
         p = root / "protection-state.json"
-        st = p.lstat()
+        st = p.lstat()  # absent file: witness_missing
         if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
             return "witness_unavailable"
         with p.open("rb") as f:
@@ -155,6 +157,10 @@ def availability() -> str:
         continuous, offset = mac_clocks()
         return "online" if fresh_online_receipt(data, time.time(), boot_id=boot, wake_id=wake_id,
             continuous_s=continuous, sleep_offset_s=offset) else "witness_not_full_or_fresh"
+    except FileNotFoundError:
+        # Nothing has published a receipt: the witness service is not set up, so
+        # waiting for another night cannot help.
+        return "witness_missing"
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError):
         return "witness_unavailable"
 
@@ -453,6 +459,8 @@ def run_crawl(node, slice_file, out) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    global last_reason
+    last_reason = None
     if argv == ["--availability-check"]:
         return 0 if availability() == "online" else UNAVAILABLE
     if argv:
@@ -472,6 +480,7 @@ def main(argv: list[str] | None = None) -> int:
         # Finalization is idempotent. An interrupted run keeps its plan, but
         # cannot create a second crawl or credit the same date twice.
         if state.get("finalized_day") == day.isoformat():
+            last_reason = state.get("finalized_reason")
             return {"ok": 0, "partial": PARTIAL, "unavailable": UNAVAILABLE}[state["finalized_status"]]
         attempted = state.get("last_scheduled") == day.isoformat()
         plan = state.get("last_plan", []) if attempted else make_plan(state, roster, day)
@@ -488,7 +497,8 @@ def main(argv: list[str] | None = None) -> int:
             node = find_node()
             if store.free_gb() < MIN_FREE_GB or not node or not plan or why != "online":
                 result = empty_result(planned=len(plan))
-                print(f"id crawl unavailable: {why if why != 'online' else 'budget_or_runtime'}", flush=True)
+                last_reason = why if why != "online" else "budget_or_runtime"
+                print(f"id crawl unavailable: {last_reason}", flush=True)
             else:
                 out.mkdir(parents=True, exist_ok=True, mode=0o700)
                 slice_file = out / "sites.txt"
@@ -499,6 +509,8 @@ def main(argv: list[str] | None = None) -> int:
                 run_crawl(node, slice_file, out)
                 meta = read_manifest(out)
                 result = score_run(out, shipped_model()) if meta else empty_result(planned=len(plan))
+        if result["status"] == "unavailable" and last_reason is None:
+            last_reason = "crawl_not_completed" if meta is None else "no_page_qualified"
         finish_plan(state, plan, meta)
         shadow = shadow_summary(root, day)
         atomic_json(root / "shadow-endpoints.json", shadow)
@@ -511,11 +523,12 @@ def main(argv: list[str] | None = None) -> int:
             result["identifier_parties"] = len({r["party"] for r in today_rows if r.get("crossSiteDay") is True and
                 tuple(r[k] for k in ("host", "party", "path", "method", "type", "surface", "key")) in repeated})
         record_metrics(day.isoformat(), result)
-        state.update(finalized_day=day.isoformat(), finalized_status=result["status"])
+        state.update(finalized_day=day.isoformat(), finalized_status=result["status"], finalized_reason=last_reason)
         atomic_json(queue, state)
         print(f"id crawl: {json.dumps(result, sort_keys=True)}; pending {len(state['pending'])}; shadow shapes {len(shadow)}", flush=True)
         return {"ok": 0, "partial": PARTIAL, "unavailable": UNAVAILABLE}[result["status"]]
     except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, subprocess.SubprocessError):
+        last_reason = "evidence_job_error"
         print("id crawl unavailable (evidence job)", flush=True)
         return UNAVAILABLE
 

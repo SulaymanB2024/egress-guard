@@ -1,6 +1,8 @@
 """Evidence quality, durable queue, shadow qualification and frozen nightly (no network)."""
 from contextlib import closing
+import contextlib
 import datetime
+import io
 import json
 import os
 from pathlib import Path
@@ -153,6 +155,39 @@ class CrawlQualityTests(unittest.TestCase):
         self.assertEqual(state["steps"][step]["status"], "partial")
         self.assertEqual(state["steps"][step]["last_success_at"], last)
         self.assertEqual(state["steps"]["learn.domain_nightly"]["status"], "frozen")
+
+    def test_absent_witness_is_named_and_every_empty_night_is_marked_failed(self):
+        empty = self.dir / "telemetry"; empty.mkdir()
+        file = self.dir / "health.json"; step = "learn.id_nightly"
+        env = {"EGRESS_LEARN_DB": str(self.dir / "learn.sqlite3"), "EGT_DIR": str(empty)}
+        out = io.StringIO()
+        with patch.dict(os.environ, env), patch.object(nightly, "STEPS", (step,)), \
+             patch.object(health, "health_path", return_value=file), patch.object(crawl, "sample", return_value=["https://one.example/"]), \
+             patch.object(crawl, "run_crawl") as run, contextlib.redirect_stdout(out):
+            self.assertEqual(crawl.availability(), "witness_missing")
+            self.assertEqual(nightly.main([]), 1)
+            self.assertEqual(nightly.main([]), 1)  # same-day rerun keeps the reason
+            run.assert_not_called()
+            (empty / "protection-state.json").write_text("not json")
+            (empty / "protection-state.json").chmod(0o600)
+            self.assertEqual(crawl.availability(), "witness_unavailable")
+        state = health.read_health(file)
+        self.assertEqual((state["status"], state["steps"][step]["status"]), ("degraded", "unavailable"))
+        self.assertEqual(state["steps"][step]["error_type"], "witness_missing")
+        self.assertEqual(state["steps"][step]["runs_without_data"], 2)
+        self.assertIsNone(state["steps"][step]["last_success_at"])
+        self.assertIn("NIGHTLY FAILED: learn.id_nightly collected nothing (witness_missing); 2 run(s) in a row", out.getvalue())
+
+    def test_crawl_where_every_page_failed_is_not_a_success(self):
+        # December 5: the Mac was offline, all 75 page loads failed, and the night was logged as ok.
+        env = {"EGRESS_LEARN_DB": str(self.dir / "learn.sqlite3")}
+        def offline(_node, _sites, out):
+            write_run(out, [{"publisher": "one.example", "page": 0, "arms": {a: "load_failed" for a in crawl.ARMS}}])
+        with patch.dict(os.environ, env), patch.object(crawl, "sample", return_value=["https://one.example/"]), \
+             patch.object(crawl, "availability", return_value="online"), patch.object(crawl, "find_node", return_value="node"), \
+             patch.object(store, "free_gb", return_value=100.0), patch.object(crawl, "run_crawl", side_effect=offline):
+            self.assertEqual(crawl.main([]), crawl.UNAVAILABLE)
+        self.assertEqual(crawl.last_reason, "no_page_qualified")
 
     def test_empty_legacy_health_is_not_a_valid_last_success(self):
         file = self.dir / "health.json"; step = "learn.id_nightly"
