@@ -40,6 +40,9 @@ Click the shield in Chrome's toolbar on any site:
 
 - **The number** is what was blocked on this page. Below it, what was stopped and why: trackers, ads, cookie
   prompts, tracking links.
+- Cards a page labels **Promoted**, **Sponsored**, **Ad**, **Paid content** and similar are hidden and the grid closes
+  up. Unlabelled affiliate links and a site's own promotions are left alone. Turning ad hiding off for the site,
+  **Restore this page**, pausing or site repair brings the cards back.
 - If you see **Fix this site** in Chrome, try it before pausing. **Start site repair** keeps unfamiliar link details
   and reveals items automatically classified as ads. It leaves ad lists, known tracker blocking, fingerprint rules and
   your own hides in place. It won't reload a form. It lasts up to ten minutes on the exact HTTPS origin in this tab.
