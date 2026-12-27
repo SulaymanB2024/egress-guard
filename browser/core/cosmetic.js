@@ -13,7 +13,7 @@
   const isNode = typeof module !== "undefined" && module.exports;
   const hosts = isNode ? require("./hosts.js") : root.EGHosts;
   const selectors = isNode ? require("./cosmetic-selectors.js") : root.EGCosmeticSelectors;
-  const MAX_IMPORTED_RULES = 30000, MAX_SCOPE_NAMES = 128;
+  const MAX_IMPORTED_RULES = 200000, MAX_SCOPE_NAMES = 128, MAX_PAGE_EXCEPTIONS = 6000;
   const MAX_EXCEPTION_STEPS = 250000;
 
   // Dedicated ad-serving frame hosts. A URL substring is not a hostname:
@@ -69,6 +69,8 @@
     ["msn.com", ".consumption-page-banner-wrapper"],
     ["rottentomatoes.com", "div#header_and_leaderboard"], ["rottentomatoes.com", "aside.adColumn"],
     ["yahoo.com", ".cls-ad-top-center"],
+    // Measured empty reservations left after network blocking; a list rule names them, but they sit in a page header.
+    ["khou.com", "div.universal-ad__ad"],
     // Repeated measured slots remain site-specific and empty-only. A CSS
     // descendant veto cannot establish that an arbitrary wrapper is empty.
     ["foodnetwork.com", "div.slide-ad-wrapper"], ["foodnetwork.com", "#leaderboard-wrap"], ["foodnetwork.com", "div.rr-ad-wrapper"],
@@ -172,6 +174,8 @@
       const checked = hosts.normalizeHost(`${stem}.example`);
       return checked && checked.endsWith(".example") ? `${checked.slice(0, -8)}.*` : null;
     }
+    // A whole top-level domain ("pl#@#.ad") may narrow hiding through an exception, never widen it.
+    if (allowSuffix && /^[a-z]{2,24}$/.test(value)) return value;
     const h = hosts.normalizeHost(value);
     return h && (allowSuffix || !hosts.isSuffixLike(h)) ? h : null;
   }
@@ -248,7 +252,10 @@
     if (!mentioned.length) return null;
     const kind = mentioned.length === 1 ? kinds[mentioned[0]] : "all";
     const fail = (error) => ({ok: false, kind, error});
-    if (selected.length !== 1 || options.some((o) => !kinds[o] && !o.startsWith("domain="))) return fail("unsupported-hide-exception-option");
+    // Extra request options only narrow where the publisher meant the exception to apply. Ignoring them widens the
+    // exception, which hides less; refusing the line would instead switch a whole imported family off everywhere.
+    const narrowing = (o) => /^(?:image|script|xhr|xmlhttprequest|1p|3p|first-party|third-party|genericblock|important|document|to=.*)$/.test(o);
+    if (selected.length !== 1 || options.some((o) => !kinds[o] && !o.startsWith("domain=") && !narrowing(o))) return fail("unsupported-hide-exception-option");
     if (options.filter((o) => o.startsWith("domain=")).length > 1) return fail("unsupported-hide-exception-scope");
     const include = [], exclude = [];
     const domains = options.find((o) => o.startsWith("domain="));
@@ -296,7 +303,7 @@
     let page = "";
     try { const u = new URL(href || `https://${h}/`); if (/^https?:$/.test(u.protocol) && u.hostname === h) page = `${u.protocol}//${u.host}${u.pathname}${u.search}`; } catch { /* keep empty */ }
     const exceptions = data.hideExceptions === undefined ? [] : data.hideExceptions;
-    if (!Array.isArray(exceptions) || exceptions.length > 2000) { disable("all", "Malformed cosmetic page exceptions."); return policy; }
+    if (!Array.isArray(exceptions) || exceptions.length > MAX_PAGE_EXCEPTIONS) { disable("all", "Malformed cosmetic page exceptions."); return policy; }
     const budget = {remaining: MAX_EXCEPTION_STEPS, exhausted: false};
     for (const r of exceptions) {
       if (!validScopes(r, true) || !["generic", "scoped", "all"].includes(r.kind)) { disable("all", "Malformed cosmetic page exception."); continue; }
@@ -346,14 +353,15 @@
     if (!policy.generic) return index;
     // The page's copy holds unscoped generic rules as one selector per line (genericText), which costs nothing to
     // load; the build keeps the object form when any generic rule is scoped.
-    const text = typeof data.genericText === "string" ? data.genericText : null;
-    const list = text !== null ? (text ? text.split("\n") : []) : data.genericRules === undefined ? [] : data.genericRules;
+    const lines = typeof data.genericText === "string" && data.genericText ? data.genericText.split("\n") : [];
+    const list = data.genericRules === undefined ? lines : Array.isArray(data.genericRules) ? lines.concat(data.genericRules) : null;
     if (!Array.isArray(list) || list.length > MAX_IMPORTED_RULES) { policy.generic = false; policy.degradedFamilies.push("generic"); policy.reasons.push("Generic cosmetic rule budget or data shape is invalid."); return index; }
     const seen = new Set();
     for (let i = 0; i < list.length; i++) {
       // A line has no scope, so it passes the scope checks an object rule needs.
-      const selector = text !== null ? list[i] : list[i] && list[i].selector;
-      if (text === null && (!validScopes(list[i]) || list[i].include.length || !applies(policy.host, list[i]))) continue;
+      const line = typeof list[i] === "string";
+      const selector = line ? list[i] : list[i] && list[i].selector;
+      if (!line && (!validScopes(list[i]) || list[i].include.length || !applies(policy.host, list[i]))) continue;
       if (policy.excepted.has(selector) || seen.has(selector)) continue;
       const token = selectors.simpleToken(selector);
       if (!token) continue;

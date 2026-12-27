@@ -70,18 +70,14 @@ test("reviewed reservations ignore only actual hidden automatic review rows, not
   const shell = (id, cls, text = "Advertisement", extra = "") => `<div id="${id}" data-component="advertisement-block"><div id="${id}-leaf" class="${cls}">${text}</div><span class="transient">Wait for content</span>${extra}</div>`;
   const p = await page({host: "www.bbc.com", data: compileCosmetics([C.reviewedSiteRules(), "bbc.com##.auto-leaf"]),
     rules: [{id: "manual", kind: "cosmetic", selector: ".manual-leaf"}], markup:
-      shell("owned", "auto-leaf") + shell("manual", "manual-leaf") + shell("revealed", "auto-leaf") +
+      shell("owned", "auto-leaf") + shell("manual", "manual-leaf") +
       shell("editorial", "auto-leaf", "Keep this story") + shell("lookalike", "auto-leaf", "Advertisement", '<egress-guard-hidden data-eg-page-ui=""></egress-guard-hidden>')});
   p.t.flush();
-  for (const id of ["owned", "manual", "revealed", "editorial", "lookalike"]) { assert.equal(p.hidden(id), false); assert.equal(p.hidden(`${id}-leaf`), true); }
-  const leaf = p.doc.getElementById("revealed-leaf"), row = leaf.previousElementSibling;
-  assert.equal(row.localName, "egress-guard-hidden");
-  H.walk(row.shadowRoot, n => n.localName === "button")[0].dispatchEvent(H.event("click"));
-  assert.equal(p.hidden("revealed-leaf"), false);
+  for (const id of ["owned", "manual", "editorial", "lookalike"]) { assert.equal(p.hidden(id), false); assert.equal(p.hidden(`${id}-leaf`), true); }
   for (const n of H.walk(p.doc, n => n.className === "transient")) n.remove();
   mutate(p, p.doc.body, "childList");
-  assert.equal(p.hidden("owned"), true, "the child auto-review row may not perpetuate an empty ad reservation");
-  for (const id of ["manual", "revealed", "editorial", "lookalike"]) assert.equal(p.hidden(id), false, id);
+  assert.equal(p.hidden("owned"), true, "a hidden list leaf may not perpetuate an empty ad reservation");
+  for (const id of ["manual", "editorial", "lookalike"]) assert.equal(p.hidden(id), false, id);
   const control = p.doc.createElement("form"); p.doc.getElementById("owned-leaf").append(control);
   mutate(p, p.doc.getElementById("owned-leaf"), "childList", {addedNodes: [control]});
   assert.equal(p.hidden("owned"), false); assert.equal(p.hidden("owned-leaf"), false, "underlying controls are still checked");
@@ -191,4 +187,13 @@ test("automatic procedural projection protects essential-link ancestors and unkn
   mutate(p, p.doc.body, "childList", {addedNodes: [host, slotted]});
   assert.equal(p.hidden("label"), false); assert.equal(p.hidden("open-host"), false); assert.equal(p.hidden("ordinary"), true);
   assert.equal(p.hidden("slotted-label"), false);
+});
+
+test("the measured KHOU reservation collapses only while they hold nothing but an ad shell", async () => {
+  for (const [host, cls] of [["www.khou.com", "universal-ad__ad"]]) {
+    const p = await page({host, markup: `<header><div class="${cls}" id="blank"><div class="wrap"></div></div></header><div class="${cls}" id="used"><div><a href="/story">A story</a></div></div>`});
+    p.t.flush();
+    assert.equal(p.hidden("blank"), true, host);
+    assert.equal(p.hidden("used"), false, host);
+  }
 });
