@@ -51,7 +51,7 @@ const scanPhaseLabels = {
 const attentionGroups = [
   ['proxies', 'Proxy', 'proxy-check'],
   ['maintenance', 'Mac maintenance', 'maintenance-check'],
-  ['canaries', 'Canary monitor', 'canary-check'],
+  ['canaries', 'Decoy alarms', 'canary-check'],
   ['filters', 'Block lists', 'feed-check'],
   ['security', 'Mac security settings', 'security-section'],
 ];
@@ -316,8 +316,14 @@ function layerList() {
   return Array.isArray(overview?.layers) ? overview.layers.filter((layer) => layer && typeof layer.name === 'string').map((layer) => {
     const value = {...layer};
     if (layer.stale && layer.state === 'protected') Object.assign(value, {state: 'reduced', word: 'Stale'});
-    if (value.detail === 'Answering every lookup on this Mac') value.detail = 'The system resolver check is filtered.';
-    if (value.role === "Every app's connections") value.role = 'Connections visible to the proxy';
+    value.detail = {
+      'Answering every lookup on this Mac': 'Name lookups on this Mac are filtered',
+      "The Mac's resolver check is filtered": 'Name lookups on this Mac are filtered',
+      'System proxy and local capture both on': 'Apps and browsers on this Mac',
+      'System proxy on': 'Apps that use the system proxy',
+    }[value.detail] || value.detail;
+    value.name = {companion: 'Chrome extension', proxy: 'Connection filter'}[layer.id] || value.name;
+    if (value.role === "Every app's connections") value.role = 'Connections from apps that use it';
     return value;
   }) : [];
 }
@@ -359,7 +365,7 @@ function renderOverall() {
     }
     const first = down[0] || weak[0];
     if (first?.id === 'companion' && Number.isSafeInteger(first.profiles) && first.profiles > 0) {
-      fact = 'The browser companion is missing in ' + (first.profiles - first.covered) + ' of ' + first.profiles + ' Chrome profiles you use.';
+      fact = 'The Chrome extension is missing in ' + (first.profiles - first.covered) + ' of ' + first.profiles + ' Chrome profiles you use.';
       if (weak.length > 1) fact += ' ' + (weak.length - 1) + ' more ' + (weak.length === 2 ? 'part needs' : 'parts need') + ' a look below.';
     } else if (first) {
       fact = first.name + ': ' + (first.detail || first.word || 'needs a look').replace(/^./, (c) => c.toLowerCase()).replace(/\.$/, '') + '.';
@@ -421,13 +427,11 @@ function renderStatus() {
   if (wasHidden) renderRoute(Boolean(window.location.hash));
 }
 
-// ---------- Layers: the path ----------
+// ---------- Protection: one tile per part ----------
 
 function wall(layer) {
   const item = element('li', null, 'wall');
   item.dataset.state = ['protected', 'reduced', 'unprotected'].includes(layer.state) ? layer.state : 'neutral';
-  const bar = element('span', null, 'wall-bar');
-  bar.setAttribute('aria-hidden', 'true');
   const text = element('div', null, 'wall-text');
   const head = element('div', null, 'wall-head');
   head.append(element('span', layer.name, 'wall-name'), element('span', layer.word || 'Unknown', 'wall-word'));
@@ -437,11 +441,11 @@ function wall(layer) {
     text.append(element('span', value, 'wall-value'));
     if (layer.value_label) text.append(element('span', layer.value_label, 'wall-label'));
   }
-  let detail = layer.detail || '';
+  let detail = (layer.detail || '').replace(/\.$/, '');
   if (layer.id === 'companion' && layer.stale && layer.checked_at) detail += (detail ? ' · ' : '') + 'checked ' + relative(layer.checked_at);
   if (layer.id === 'dns' && layer.lists_at && layer.state === 'protected') detail += ' · lists updated ' + relative(layer.lists_at);
   if (detail) text.append(element('span', detail, 'wall-detail'));
-  item.append(bar, text);
+  item.append(text);
   item.setAttribute('aria-label', [layer.name, layer.word, value && value + ' ' + (layer.value_label || ''), detail].filter(Boolean).join('. '));
   return item;
 }
@@ -570,7 +574,7 @@ function loopItems(data, full) {
 }
 
 function learningSummary(data) {
-  if (!data) return 'The learning store could not be read just now.';
+  if (!data) return 'What it has learned could not be read just now.';
   if (data.kill_switch) return 'Learned rules are switched off. Learning keeps recording, but nothing it finds is enforced.';
   const on = data.on?.total || 0;
   const trial = data.trial || 0;
@@ -579,7 +583,7 @@ function learningSummary(data) {
   const lists = data.labels?.lists;
   const since = formattedDate(data.labels?.watching_since ? data.labels.watching_since + 'T12:00:00' : null, dayFormat);
   const recording = lists ? 'Flypaper is recording how ' + lists + ' public block lists change' + (since ? ' (since ' + since + ')' : '') + ', so it can prove when it finds something first. ' : '';
-  return recording + 'Nothing learned blocks anything yet' + (trial ? '; ' + plural(trial, 'candidate is', 'candidates are') + ' on trial' : '') + '. Next run at ' + next + '.';
+  return recording + 'Nothing it has learned blocks anything yet' + (trial ? '; ' + plural(trial, 'candidate is', 'candidates are') + ' on trial' : '') + '. Next run at ' + next + '.';
 }
 
 function fact(name, value, detail) {
@@ -601,10 +605,10 @@ function renderLearning() {
   const on = data?.on?.total || 0;
   const failed = (data?.nightly?.steps || []).some((step) => step.state === 'failed');
   const head = $('learn-status');
-  const [word, state, factText] = !data ? ['Unavailable', 'neutral', 'The learning store could not be read just now.']
+  const [word, state, factText] = !data ? ['Unavailable', 'neutral', 'What it has learned could not be read just now.']
     : failed ? ['Needs a look', 'reduced', 'Last night\'s learning run had a failed step. Protection is unaffected.']
     : on ? ['Learning', 'protected', plural(on, 'learned rule is', 'learned rules are') + ' in force alongside the public lists.']
-    : ['Collecting evidence', 'neutral', 'Nothing learned blocks anything yet. Every step below has to pass first.'];
+    : ['Still learning', 'neutral', 'Nothing it has learned blocks anything yet. Every step below has to pass first.'];
   head.dataset.state = state;
   head.querySelector('.dot').className = state === 'neutral' ? 'dot hollow' : 'dot';
   $('learn-word').textContent = word;
@@ -628,7 +632,7 @@ function renderLearning() {
       'Opened straight to the real address, or stopped at a click tracker.'),
   ];
   if (!companion.reported) {
-    browserFacts.push(element('li', 'The companion reports to this Mac every few minutes while Chrome is open. These fill in after its first report.', 'fact-detail'));
+    browserFacts.push(element('li', 'The extension reports to this Mac every few minutes while Chrome is open. These fill in after its first report.', 'fact-detail'));
   }
   $('browser-facts').replaceChildren(...browserFacts);
 
@@ -662,7 +666,7 @@ function renderLearning() {
     main.append(element('p', nightlySteps[step.step] || step.step, 'row-name'));
     if (step.state === 'ok') main.append(element('p', step.detail.replace(/^ok in /, 'Finished in '), 'row-detail'));
     else if (step.state === 'failed') main.append(element('p', step.detail, 'row-detail'));
-    const word = step.state === 'ok' ? stateWord('Done', 'protected') : step.state === 'failed' ? stateWord('Failed', 'unprotected') : stateWord(({pending: 'Waiting', running: 'Running', skipped: 'Skipped'})[step.state] || 'Not recorded', 'neutral', true);
+    const word = step.state === 'ok' ? stateWord('Done', 'protected') : step.state === 'failed' ? stateWord('Failed', 'unprotected') : stateWord(({pending: 'Not started', waiting: 'Not started', running: 'Running', skipped: 'Skipped', partial: 'Partly done', unavailable: 'Not available'})[step.state] || 'Not recorded', 'neutral', true);
     row.append(main, word);
     item.append(row);
     return item;
@@ -674,7 +678,7 @@ function renderCost() {
   const data = performance;
   if (!changed('cost', data)) return;
   if (data?.state !== 'available') {
-    $('cost-content').replaceChildren(element('p', data?.state === 'collecting' ? 'Collecting the first timing samples.' : 'Proxy timing could not be read just now.', 'muted'));
+    $('cost-content').replaceChildren(element('p', data?.state === 'collecting' ? 'Collecting the first timing samples.' : 'This could not be read just now.', 'muted'));
     return;
   }
   const hooks = (Array.isArray(data.timing) ? data.timing : []).filter((row) =>
@@ -684,19 +688,19 @@ function renderCost() {
   if (worst !== null) {
     const item = element('li');
     item.append(element('span', 'Check per connection', 'fact-name'), element('span', 'under ' + formatTiming(worst), 'fact-value'),
-      element('span', 'For 95% of connections. The budget is 1 ms; a page needs about 40 ms just to reach a server.', 'fact-detail'));
+      element('span', 'For 95% of connections. The limit is 1 ms. Reaching a server takes about 40 ms.', 'fact-detail'));
     facts.append(item);
   }
   const resources = data.resources || {};
   if (Number.isFinite(resources.peak_rss_bytes)) {
     const item = element('li');
-    item.append(element('span', 'Proxy memory', 'fact-name'), element('span', numberFormat.format(Math.round(resources.peak_rss_bytes / 2 ** 20)) + ' MiB', 'fact-value'),
-      element('span', 'Peak since the proxy started.', 'fact-detail'));
+    item.append(element('span', 'Memory used', 'fact-name'), element('span', numberFormat.format(Math.round(resources.peak_rss_bytes / 2 ** 20)) + ' MiB', 'fact-value'),
+      element('span', 'The most since it last started.', 'fact-detail'));
     facts.append(item);
   }
   const learningRow = element('li');
   learningRow.append(element('span', 'Learning while you browse', 'fact-name'), element('span', 'None', 'fact-value'),
-    element('span', 'Models run overnight. What they learn becomes ordinary list entries, which cost the same as any other.', 'fact-detail'));
+    element('span', 'It learns overnight. What it learns becomes ordinary rules, which cost no more than any other.', 'fact-detail'));
   facts.append(learningRow);
   $('cost-content').replaceChildren(facts);
 }
@@ -746,7 +750,7 @@ function renderAttention() {
   const total = counted.reduce((sum, item) => sum + item.alerts, 0);
   canary.hidden = !total;
   if (total) {
-    const label = plural(total, 'canary alert', 'canary alerts') + ' recorded';
+    const label = plural(total, 'decoy alarm', 'decoy alarms') + ' recorded';
     const includesTests = counted.some((item) => item.alert_count_includes_setup_tests === true);
     const detail = includesTests && total > 0 ? 'The total can include setup tests.' : '';
     if (changed('canary-summary', [label, detail])) {
@@ -912,9 +916,9 @@ function renderActivity() {
     return;
   }
   $('activity-summary').textContent = exactActivityHost
-    ? 'Exact hostname in the recent proxy records. Blocks by hostname are grouped by day.'
+    ? 'This exact site in the recent record. Blocks by name are grouped by day.'
     : events.length
-    ? numberFormat.format(events.length) + ' recent proxy records. Blocks by hostname are grouped by day.'
+    ? numberFormat.format(events.length) + ' recent connections. Blocks by name are grouped by day.'
     : 'Recent decisions from connections this Mac\'s proxy saw.';
   if (!filtered.length) {
     $('activity-message').textContent = events.length ? 'Nothing recent matches. Clear the search or choose All.' : 'No activity recorded yet.';
@@ -980,7 +984,7 @@ function trackerOutcome(row) {
 }
 
 function trackerOwner(row, open) {
-  const name = typeof row.owner === 'string' && row.owner ? row.owner : 'Owner unknown';
+  const name = typeof row.owner === 'string' && row.owner ? row.owner : 'Company unknown';
   const item = element('li');
   const details = element('details', null, 'tracker-owner');
   details.dataset.owner = name;
@@ -990,6 +994,8 @@ function trackerOwner(row, open) {
   identity.append(element('span', name, 'tracker-name'), element('span', trackerOutcome(row), 'item-detail'));
   const count = element('span', null, 'tracker-stat');
   count.append(element('strong', formatCount(row.matched)), element('span', row.matched === 1 ? 'match' : 'matches', 'muted'));
+  const mark = window.EGCompanies?.markNode({name, domain: row.domains?.[0]?.matched_domain || row.domains?.[0]?.host || ''});
+  if (mark) summary.append(mark);
   summary.append(identity, count);
   const domains = element('ul', null, 'tracker-domains');
   for (const domain of Array.isArray(row.domains) ? row.domains : []) {
@@ -1004,9 +1010,9 @@ function trackerOwner(row, open) {
       description.append(element('span', [...categories, match, ...evidence].filter(Boolean).join(' · '), 'item-detail'));
     }
     if (domain.reason) description.append(element('span', domain.reason, 'item-detail'));
-    const view = element('button', 'Activity', 'btn');
+    const view = element('button', 'History', 'btn');
     view.type = 'button';
-    view.setAttribute('aria-label', 'View activity for ' + domain.host);
+    view.setAttribute('aria-label', 'See the history of ' + domain.host);
     view.addEventListener('click', () => viewHostActivity(domain.host));
     entry.append(description, view);
     domains.append(entry);
@@ -1052,27 +1058,27 @@ function renderTracker(data) {
   renderTrackerSources(sources);
   const collecting = data?.state === 'collecting';
   const period = periodLabel(data?.window);
-  $('tracker-period').textContent = period || (collecting ? 'Collecting the first interval' : 'Tracker sample unavailable');
+  $('tracker-period').textContent = period || (collecting ? 'Taking the first reading' : 'Not available');
   if (data?.state !== 'available' || !data.totals) {
     const message = collecting
-      ? 'Tracker owners appear after the first completed recording interval, a few minutes from now.'
-      : 'Tracker matches could not be loaded. Refresh to try again.';
+      ? 'Companies appear here in a few minutes.'
+      : 'This could not be read. Refresh to try again.';
     content.replaceChildren(element('p', message, 'empty-line'));
     return;
   }
   const {totals, coverage} = data;
-  const nodes = [metricGroup([['tracker matches', totals.matched], ['blocked', totals.blocked], ['passed', totals.allowed]]),
-    element('p', formatCount(totals.events) + ' proxy decisions checked. Owner unknown for ' + formatCount(totals.unmatched) + '.', 'section-detail')];
+  const nodes = [metricGroup([['from known trackers', totals.matched], ['blocked', totals.blocked], ['passed', totals.allowed]]),
+    element('p', formatCount(totals.events) + ' connections checked. No company is listed for ' + formatCount(totals.unmatched) + '.', 'section-detail')];
   const limits = [];
-  if (coverage?.gaps > 0 || coverage?.gaps === true || coverage?.gaps?.length) limits.push('Recording gaps');
-  if (coverage?.truncated) limits.push('Sample limited');
-  if (coverage?.overflow_events > 0) limits.push(formatCount(coverage.overflow_events) + ' decisions beyond the capture limit');
-  if (coverage?.hidden_domains > 0) limits.push(plural(coverage.hidden_domains, 'domain', 'domains') + ' left out');
+  if (coverage?.gaps > 0 || coverage?.gaps === true || coverage?.gaps?.length) limits.push('Some time is missing from the record');
+  if (coverage?.truncated) limits.push('Only part of the list is shown');
+  if (coverage?.overflow_events > 0) limits.push(formatCount(coverage.overflow_events) + ' more than could be recorded');
+  if (coverage?.hidden_domains > 0) limits.push(plural(coverage.hidden_domains, 'site', 'sites') + ' left out');
   if (limits.length) nodes.push(element('p', limits.join(' · '), 'section-detail'));
   if (!sources.length || sources.some((source) => source.state === 'missing')) {
-    nodes.push(element('p', 'Tracker reference data is missing.', 'section-detail'));
+    nodes.push(element('p', 'The list of tracking companies is missing.', 'section-detail'));
   } else if (sources.some((source) => source.state === 'stale')) {
-    nodes.push(element('p', 'One tracker reference source is out of date.', 'section-detail'));
+    nodes.push(element('p', 'One list of tracking companies is out of date.', 'section-detail'));
   }
   const open = new Set(Array.from(content.querySelectorAll('details[open]'), (detail) => detail.dataset.owner));
   if (Array.isArray(data.owners) && data.owners.length) {
@@ -1080,7 +1086,7 @@ function renderTracker(data) {
     owners.append(...data.owners.map((owner) => trackerOwner(owner, open)));
     nodes.push(owners);
   } else {
-    nodes.push(element('p', 'No listed tracker owners in this period.', 'empty-line'));
+    nodes.push(element('p', 'No known tracking company in this period.', 'empty-line'));
   }
   content.replaceChildren(...nodes);
 }
@@ -1129,17 +1135,17 @@ function renderExposure(data) {
   window.EGMonitor.update({exposure: data});
   renderFollowers(data);
   const content = $('exposure-content');
-  $('exposure-period').textContent = periodLabel(data?.window) || (data?.state === 'collecting' ? 'Collecting the first interval' : 'Recorded window unavailable');
+  $('exposure-period').textContent = periodLabel(data?.window) || (data?.state === 'collecting' ? 'Taking the first reading' : 'Not available');
   if (data?.state !== 'available' || !data.totals) {
     const collecting = data?.state === 'collecting';
-    content.replaceChildren(element('p', collecting ? 'The first completed recording interval will appear here in a few minutes.' : 'Exposure measurements are unavailable. Refresh to try again.', 'empty-line'));
+    content.replaceChildren(element('p', collecting ? 'The first results appear here in a few minutes.' : 'This could not be read. Refresh to try again.', 'empty-line'));
     return;
   }
   const totals = data.totals;
   const grid = element('div', null, 'exposure-grid');
   const summary = element('div', null, 'exposure-summary');
-  summary.append(exposureNumber(totals.allowed, 'passed decisions matching tracker references', true),
-    exposureNumber(totals.blocked, 'reference-matched decisions blocked'), exposureNumber(totals.other, 'other recorded decisions'));
+  summary.append(exposureNumber(totals.allowed, 'tracker connections got through', true),
+    exposureNumber(totals.blocked, 'tracker connections blocked'), exposureNumber(totals.other, 'other connections'));
   const meter = element('div', null, 'exposure-meter');
   const track = element('div', null, 'meter');
   track.setAttribute('aria-hidden', 'true');
@@ -1149,34 +1155,34 @@ function renderExposure(data) {
     bar.style.width = Math.max(0, Math.min(100, (Number(value) || 0) / matched * 100)) + '%';
     track.append(bar);
   }
-  meter.append(track, element('p', formatCount(totals.matched) + ' reference matches · ' + formatCount(totals.events) + ' recorded in total', 'muted caption'));
+  meter.append(track, element('p', formatCount(totals.matched) + ' tracker connections, of ' + formatCount(totals.events) + ' in all', 'muted caption'));
   summary.append(meter);
   const list = element('div', null, 'exposure-list');
-  list.append(element('h3', 'Passed destinations', 'subhead'));
+  list.append(element('h3', 'What got through', 'subhead'));
   const rows = (Array.isArray(data.owners) ? data.owners : []).flatMap((owner) => (Array.isArray(owner.domains) ? owner.domains : []).filter((domain) => domain.allowed > 0).map((domain) => ({...domain, owner: owner.owner}))).sort((a, b) => b.allowed - a.allowed || a.host.localeCompare(b.host));
   if (rows.length) {
     const hosts = element('ul');
     for (const row of rows.slice(0, 5)) {
       const item = element('li');
       item.append(eventButton({host: row.host, decision: 'allowed', sample: true, reason: 'Tracker-reference match; inspect current policy'}, false),
-        element('span', (row.owner || 'Owner unclassified') + (row.matched_domain ? ' · reference ' + row.matched_domain : ''), 'exposure-owner'), element('span', formatCount(row.allowed) + ' passed', 'exposure-count'));
+        element('span', (row.owner || 'Company unknown') + (row.matched_domain ? ' · ' + row.matched_domain : ''), 'exposure-owner'), element('span', formatCount(row.allowed) + ' passed', 'exposure-count'));
       hosts.append(item);
     }
     list.append(hosts);
   } else {
-    list.append(element('p', totals.allowed > 0 ? 'Passed decisions are recorded, but no destination detail is available in this sample.' : 'No tracker-reference match passed in the recorded sample.', 'empty-line'));
+    list.append(element('p', totals.allowed > 0 ? 'Some got through, but their names were not recorded.' : 'No known tracker got through in this period.', 'empty-line'));
   }
-  const inspect = element('a', 'Explore tracker owners →', 'text-link');
+  const inspect = element('a', 'See every company →', 'text-link');
   inspect.href = '#insight-trackers';
   list.append(inspect);
   grid.append(summary, list);
   const notes = [];
   const coverage = data.coverage || {};
-  if (coverage.gaps) notes.push('Recording gaps');
-  if (coverage.truncated) notes.push('Destination sample limited');
-  if (coverage.overflow_events) notes.push(formatCount(coverage.overflow_events) + ' decisions beyond the capture limit');
-  if (data.sources?.some((source) => source.state === 'missing' || source.state === 'stale')) notes.push('Tracker reference data needs a refresh');
-  if (totals.unmatched > 0) notes.push('Owner unclassified for ' + formatCount(totals.unmatched) + ' decisions');
+  if (coverage.gaps) notes.push('Some time is missing from the record');
+  if (coverage.truncated) notes.push('Only part of the list is shown');
+  if (coverage.overflow_events) notes.push(formatCount(coverage.overflow_events) + ' more than could be recorded');
+  if (data.sources?.some((source) => source.state === 'missing' || source.state === 'stale')) notes.push('The list of tracking companies needs an update');
+  if (totals.unmatched > 0) notes.push('No company is listed for ' + formatCount(totals.unmatched) + ' connections');
   content.replaceChildren(grid, ...(notes.length ? [element('p', notes.join(' · '), 'exposure-detail muted caption')] : []));
 }
 
@@ -1200,29 +1206,29 @@ function renderEvaluations(data) {
   if (!changed('evaluations', data)) return;
   const content = $('evaluations-content');
   const checked = data?.generated_at || data?.checked_at;
-  $('evaluations-date').textContent = checked ? 'Run ' + formattedDate(checked) : 'No completed run';
+  $('evaluations-date').textContent = checked ? 'Run ' + formattedDate(checked) : 'Not run yet';
   if (!data || data.state === 'unavailable' || data.available === false) {
-    content.replaceChildren(element('p', 'No evaluation result is available. Run the local evaluation suite to establish a baseline.', 'empty-line'));
+    content.replaceChildren(element('p', 'These checks have not been run on this Mac yet.', 'empty-line'));
     return;
   }
   const summary = data.summary || {};
   const counts = element('div', null, 'eval-summary');
-  for (const [key, label] of [['passed', 'passed'], ['failed', 'failed'], ['leaks', 'exposures'], ['skipped', 'not tested']]) {
+  for (const [key, label] of [['passed', 'passed'], ['failed', 'failed'], ['leaks', 'got through'], ['skipped', 'not tested']]) {
     const value = summary[key] ?? summary[{passed: 'pass', failed: 'fail', skipped: 'not_tested', leaks: 'leak'}[key]];
     if (Number.isSafeInteger(value)) counts.append(element('strong', formatCount(value) + ' ' + label));
   }
   const stale = data.stale === true || data.state === 'stale';
   const result = String(data.status || data.state || '').toUpperCase();
-  const headline = stale ? 'Stale evaluation result' : ({PASS: 'Checks passed for this run', FAIL: 'Checks failed', ATTENTION: 'Exposure found', INCOMPLETE: 'Coverage incomplete'}[result] || 'Recorded evaluation');
+  const headline = stale ? 'These results are out of date' : ({PASS: 'Every check that ran passed', FAIL: 'Checks failed', ATTENTION: 'Something got through', INCOMPLETE: 'Some checks did not finish'}[result] || 'Last results');
   const nodes = [element('p', headline, 'subhead'), counts];
-  if (data.mixed_sources) nodes.push(element('p', 'Profiles were recorded against different source revisions. Each check retains its own run date.', 'muted caption'));
-  if (stale) nodes.push(element('p', 'This result is over 36 hours old. Run the same profiles against the current artifact.', 'muted caption'));
+  if (data.mixed_sources) nodes.push(element('p', 'These checks were run on different days. Each shows its own date.', 'muted caption'));
+  if (stale) nodes.push(element('p', 'These results are more than 36 hours old.', 'muted caption'));
   const suites = Array.isArray(data.suites) ? data.suites : [];
   for (const suite of suites) {
     const state = String(suite.status || suite.state || 'NOT_TESTED').toUpperCase();
     const row = element('div', null, 'evaluation-row');
     row.dataset.state = state;
-    row.append(element('span', suite.name || 'Evaluation'), element('span', stale ? 'Stale' : state === 'LEAK' ? 'Exposure found' : ({PASS: 'Passed', FAIL: 'Failed', ATTENTION: 'Needs attention', ERROR: 'Error', NOT_TESTED: 'Not tested', INCOMPLETE: 'Incomplete'}[state] || state), 'eval-state'));
+    row.append(element('span', suite.name || 'Evaluation'), element('span', stale ? 'Stale' : state === 'LEAK' ? 'Got through' : ({PASS: 'Passed', FAIL: 'Failed', ATTENTION: 'Needs attention', ERROR: 'Error', NOT_TESTED: 'Not tested', INCOMPLETE: 'Incomplete'}[state] || state), 'eval-state'));
     if (suite.detail) row.append(element('p', suite.detail, 'caption'));
     if (suite.checked_at) row.append(element('p', formattedDate(suite.checked_at), 'muted caption'));
     nodes.push(row);
@@ -1289,12 +1295,12 @@ function trafficChart(data) {
     const scale = (baseline - 4) / (peak || 1);
     ctx.fillStyle = styles.getPropertyValue('--line').trim();
     ctx.fillRect(0, baseline, width, 1);
-    ctx.fillStyle = styles.getPropertyValue('--faint').trim();
+    ctx.fillStyle = styles.getPropertyValue('--accent-soft').trim();
     points.forEach((point, index) => {
       const start = Math.max(0, (point.from - from) * width / span);
       const end = Math.min(width, (point.to - from) * width / span);
       if (end <= start) return;
-      if (index === points.length - 1) ctx.fillStyle = styles.getPropertyValue('--ink').trim();
+      if (index === points.length - 1) ctx.fillStyle = styles.getPropertyValue('--accent').trim();
       const height = Math.max(1, point.rate * scale);
       ctx.fillRect(start, baseline - height, Math.max(1, end - start - 2), height);
     });
@@ -1318,16 +1324,16 @@ function renderPerformance(data) {
   if (data?.state === 'available' && content.contains(document.activeElement)) return;
   if (!changed('performance', data)) return;
   const started = formattedDate(data?.started_at);
-  $('performance-period').textContent = started ? 'Since the proxy started ' + started : 'Counters cover the current proxy process.';
+  $('performance-period').textContent = started ? 'Since ' + started : 'Since the filter last started.';
   if (data?.state !== 'available' || !data.connections) {
     const collecting = data?.state === 'collecting';
     $('performance-period').textContent = collecting ? 'Collecting measurements' : 'Measurements unavailable';
-    content.replaceChildren(element('p', collecting ? 'Measurements appear after the first sample.' : 'The proxy did not report measurements. Refresh to try again.', 'empty-line'));
+    content.replaceChildren(element('p', collecting ? 'Measurements appear after the first sample.' : 'This could not be read. Refresh to try again.', 'empty-line'));
     return;
   }
   const {connections, ledger} = data;
-  const nodes = [metricGroup([['HTTPS connections', connections.connect_requests], ['upstream attempts', connections.upstream_attempts]])];
-  if (data.proxy_ready === false) nodes.push(element('p', 'The proxy reports it is not ready.', 'section-detail error'));
+  const nodes = [metricGroup([['connections asked for', connections.connect_requests], ['connections opened', connections.upstream_attempts]])];
+  if (data.proxy_ready === false) nodes.push(element('p', 'The filter reports it is not ready.', 'section-detail error'));
   const timing = (Array.isArray(data.timing) ? data.timing : []).filter((row) => row.samples > 0).map((row) => [
     (timingLabels[row.label] || (row.label || 'Local operation').replace(/^./, (c) => c.toUpperCase())) + ' · ' + plural(row.samples, 'sample', 'samples'),
     Number.isFinite(row.p95_upper_ns) ? 'under ' + formatTiming(row.p95_upper_ns) : '—',
@@ -1336,7 +1342,7 @@ function renderPerformance(data) {
   if (timing.length) {
     const sampleEvery = data.collection?.sample_every;
     nodes.push(perfLines(timing));
-    if (Number.isInteger(sampleEvery)) nodes.push(element('p', 'Domain checks are timed 1 in ' + sampleEvery + '.', 'section-detail'));
+    if (Number.isInteger(sampleEvery)) nodes.push(element('p', 'One name check in ' + sampleEvery + ' is timed.', 'section-detail'));
   } else {
     nodes.push(element('p', 'Collecting timing samples.', 'section-detail'));
   }
@@ -1348,13 +1354,13 @@ function renderPerformance(data) {
       ['Storage failures', formatCount(ledger.storage_failures)],
     ]));
   }
-  nodes.push(element('p', 'HTTPS connections a minute', 'perf-head'), trafficChart(data));
+  nodes.push(element('p', 'Connections a minute', 'perf-head'), trafficChart(data));
   const historyFailures = data.collection?.history_write_failures ?? data.history_write_failures;
   const droppedWindows = data.collection?.domain_windows_dropped ?? data.domain_windows_dropped;
   if (historyFailures > 0 || droppedWindows > 0) {
     const interruptions = [];
     if (historyFailures > 0) interruptions.push('History write failures ' + formatCount(historyFailures));
-    if (droppedWindows > 0) interruptions.push('Dropped tracker windows ' + formatCount(droppedWindows));
+    if (droppedWindows > 0) interruptions.push('Tracker records lost ' + formatCount(droppedWindows));
     nodes.push(element('p', interruptions.join(' · '), 'section-detail'));
   }
   const resources = data.resources;
@@ -1363,8 +1369,8 @@ function renderPerformance(data) {
       ['Mac load, 1 min', Number.isFinite(resources.host_load_1m) ? decimalFormat.format(resources.host_load_1m) : '—'],
       ['Mac load, 5 min', Number.isFinite(resources.host_load_5m) ? decimalFormat.format(resources.host_load_5m) : '—'],
       ['Processor cores', formatCount(resources.logical_cpus)],
-      ['Proxy memory, peak', Number.isFinite(resources.peak_rss_bytes) ? numberFormat.format(Math.round(resources.peak_rss_bytes / 2 ** 20)) + ' MiB' : '—'],
-      ['Proxy processor time', Number.isFinite(resources.cpu_user_s) && Number.isFinite(resources.cpu_system_s)
+      ['Memory, peak', Number.isFinite(resources.peak_rss_bytes) ? numberFormat.format(Math.round(resources.peak_rss_bytes / 2 ** 20)) + ' MiB' : '—'],
+      ['Processor time', Number.isFinite(resources.cpu_user_s) && Number.isFinite(resources.cpu_system_s)
         ? numberFormat.format(Math.round(resources.cpu_user_s + resources.cpu_system_s)) + ' s' : '—'],
     ]));
   }

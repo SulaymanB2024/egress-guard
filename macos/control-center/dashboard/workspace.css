@@ -77,6 +77,8 @@
 .lab-summary strong { font-size: var(--t-headline); line-height: var(--lh-headline); font-weight: var(--w-strong); font-variant-numeric: tabular-nums; }
 .lab-summary span { font-size: var(--t-caption); line-height: var(--lh-caption); color: var(--muted); }
 .lab-table th, .lab-table td { padding: var(--s3) var(--s3) var(--s3) 0; vertical-align: top; }
+.lab-table th:last-child { width: auto; }
+.lab-table td p { font-weight: var(--w-regular); }
 .lab-table td:first-child { font-weight: var(--w-strong); }
 .lab-meta { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s4); margin: var(--s3) 0; color: var(--muted); font-size: var(--t-caption); line-height: var(--lh-caption); }
 

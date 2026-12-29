@@ -167,49 +167,50 @@
           </details>
         </section>
 
-        <!-- ============ Getting better ============ -->
-        <section id="learning" class="view" aria-label="Diagnostics" hidden>
-          <section id="fingerprint-lab" class="block" aria-labelledby="lab-title">
-            <div class="lab-intro"><h2 id="lab-title">Fingerprint Lab</h2><p>Measure what a website can still learn. Compare fresh browser profiles with and without the companion, using local collectors and a pinned CreepJS baseline.</p></div>
-            <div id="lab-content"><p class="empty-line">Reading the latest local evaluation…</p></div>
+        <!-- ============ Tests ============ -->
+        <section id="learning" class="view" aria-label="Tests" hidden>
+          <section id="fingerprint-lab" class="card" aria-labelledby="lab-title">
+            <div class="lab-intro"><h2 id="lab-title" class="t-title">What a site can still learn about your browser</h2><p>Sites can recognize a browser by its fonts, graphics and screen. Each test opens a fresh browser with and without the extension and compares what a site could read.</p></div>
+            <div id="lab-content"><p class="empty-line">Reading the latest test…</p></div>
           </section>
-          <section id="input-shaper" class="block" aria-labelledby="shaper-title">
-            <div class="block-head"><h2 id="shaper-title" class="t-title" tabindex="-1">Input shaping</h2><p id="shaper-state" class="muted caption">Checking…</p></div>
-            <p class="muted">Evens out the timing of your mouse, scrolling and typing before Chrome sees it, so sites cannot recognize you by how you move. Only your own input, and nothing is recorded.</p>
+          <section id="input-shaper" class="card" aria-labelledby="shaper-title">
+            <div class="block-head"><h2 id="shaper-title" class="t-title" tabindex="-1">Hide how you move and type</h2><p id="shaper-state" class="muted caption">Checking…</p></div>
+            <p class="muted">Evens out the timing of your mouse, scrolling and typing before Chrome sees it, so sites cannot recognize you by it. Nothing is recorded.</p>
             <p id="shaper-detail" class="muted caption"></p>
             <button id="shaper-toggle" class="btn" type="button" hidden>Turn on…</button>
           </section>
-          <details class="workspace-archive"><summary>Privacy checks & delivery controls</summary><section id="evaluations" class="block" aria-labelledby="evaluations-title">
-            <div class="block-head"><h2 id="evaluations-title" class="t-title" tabindex="-1">Privacy evaluations</h2><p id="evaluations-date" class="muted caption">No evaluation loaded</p></div>
+          <section id="evaluations" class="card" aria-labelledby="evaluations-title">
+            <div class="block-head"><h2 id="evaluations-title" class="t-title" tabindex="-1">Privacy checks</h2><p id="evaluations-date" class="muted caption">Not read yet</p></div>
             <div id="evaluations-content"><p class="empty-line">Reading the latest test run…</p></div>
-          </section></details>
-          <details class="workspace-archive"><summary>Learning pipeline & resource cost</summary>
-          <div class="status-block" id="learn-status" data-state="neutral">
+          </section>
+          <details class="workspace-archive disclosure"><summary>How it learns, and what it costs</summary>
+          <div class="stack">
+          <div class="card" id="learn-status" data-state="neutral">
             <div class="status-main">
               <p class="status-line"><span class="dot" aria-hidden="true"></span><span class="word" id="learn-word">Checking…</span></p>
-              <p class="status-fact" id="learn-fact">Reading the learning store.</p>
+              <p class="status-fact" id="learn-fact">Reading what it has learned.</p>
             </div>
           </div>
           <p id="kill-switch" class="callout" data-state="reduced" hidden>Learned rules are switched off. Everything learned stays in trial until the switch is removed.</p>
 
-          <section class="block" aria-labelledby="loop-title">
+          <section class="card" aria-labelledby="loop-title">
             <div class="block-head">
               <h2 id="loop-title" class="t-title" tabindex="-1">How a new rule earns its place</h2>
-              <p class="muted caption">Nothing is blocked on a model's say-so alone</p>
+              <p class="muted caption">A guess alone never blocks anything</p>
             </div>
             <ol class="loop loop-full" id="loop-full"></ol>
             <p class="loop-back" id="loop-back"></p>
           </section>
 
           <div class="split">
-            <section class="block" aria-labelledby="browser-title">
+            <section class="card" aria-labelledby="browser-title">
               <div class="block-head">
                 <h2 id="browser-title" class="t-title">In Chrome</h2>
-                <p class="muted caption">Last 7 days, from the browser companion</p>
+                <p class="muted caption">Last 7 days, from the extension</p>
               </div>
               <ul class="facts" id="browser-facts"></ul>
             </section>
-            <section class="block" aria-labelledby="lead-title">
+            <section class="card" aria-labelledby="lead-title">
               <div class="block-head">
                 <h2 id="lead-title" class="t-title">Ahead of the public lists</h2>
               </div>
@@ -218,33 +219,34 @@
           </div>
 
           <div class="split">
-            <section class="block" aria-labelledby="nightly-title">
+            <section class="card" aria-labelledby="nightly-title">
               <div class="block-head">
-                <h2 id="nightly-title" class="t-title">Nightly learning run</h2>
+                <h2 id="nightly-title" class="t-title">Last night's learning run</h2>
                 <p class="muted caption num" id="nightly-when"></p>
               </div>
               <ul class="list" id="nightly-steps"></ul>
             </section>
-            <section class="block" aria-labelledby="cost-title">
+            <section class="card" aria-labelledby="cost-title">
               <div class="block-head">
                 <h2 id="cost-title" class="t-title">Cost to browsing</h2>
               </div>
-              <div id="cost-content"><p class="muted">Reading proxy timing…</p></div>
+              <div id="cost-content"><p class="muted">Reading the timing…</p></div>
             </section>
+          </div>
           </div>
           </details>
         </section>
 
         <!-- ============ Activity ============ -->
-        <section id="activity" class="view" aria-label="Activity" hidden>
-          <nav class="tabs" aria-label="Activity views">
-            <a href="#activity" id="tab-recent" aria-current="page">Recent decisions</a>
-            <a href="#insight-trackers" id="tab-trackers">Tracker owners</a>
+        <section id="activity" class="view" aria-label="History" hidden>
+          <nav class="tabs" aria-label="History views">
+            <a href="#activity" id="tab-recent" aria-current="page">Recent</a>
+            <a href="#insight-trackers" id="tab-trackers">Companies</a>
           </nav>
-          <div id="activity-recent" class="tab-panel">
+          <div id="activity-recent" class="card tab-panel">
             <div class="activity-controls">
-              <label class="sr-only" for="activity-host">Filter hostnames</label>
-              <input id="activity-host" class="field" type="search" placeholder="Search hostnames" autocomplete="off" spellcheck="false">
+              <label class="sr-only" for="activity-host">Filter by site</label>
+              <input id="activity-host" class="field" type="search" placeholder="Search sites" autocomplete="off" spellcheck="false">
               <div class="seg" role="group" aria-label="Decision" id="activity-seg">
                 <button type="button" data-value="all" aria-pressed="true">All</button>
                 <button type="button" data-value="blocked" aria-pressed="false">Blocked</button>
@@ -256,12 +258,12 @@
                 <option value="allowed">Allowed</option><option value="observed">Seen</option>
               </select>
             </div>
-            <p id="activity-summary" class="muted caption">Reading recent proxy records…</p>
-            <a href="#insight-trackers" id="return-to-insights" class="text-link back-link" hidden><span aria-hidden="true">←</span> Back to tracker owners</a>
+            <p id="activity-summary" class="muted caption">Reading recent connections…</p>
+            <a href="#insight-trackers" id="return-to-insights" class="text-link back-link" hidden><span aria-hidden="true">←</span> Back to companies</a>
             <p id="activity-message" class="empty-line" hidden></p>
             <div class="table-wrap">
               <table id="activity-table" aria-describedby="activity-summary" hidden>
-                <thead><tr><th scope="col" class="col-time desktop-column">Time</th><th scope="col" class="col-decision">Decision</th><th scope="col">Domain</th><th scope="col" class="desktop-column">Reason</th></tr></thead>
+                <thead><tr><th scope="col" class="col-time desktop-column">Time</th><th scope="col" class="col-decision">Decision</th><th scope="col">Site</th><th scope="col" class="desktop-column">Why</th></tr></thead>
                 <tbody id="activity-rows"></tbody>
               </table>
             </div>
@@ -272,14 +274,14 @@
                 <button class="btn" id="activity-next" type="button">Next</button>
               </div>
             </div>
-            <p class="muted caption footnote">Select a domain to see the rule that applies now. Seen means the proxy recorded the destination without a block or allow decision.</p>
+            <p class="muted caption footnote">Choose a site to see the rule that applies now. Seen means the connection was recorded without a decision to block or allow it.</p>
           </div>
 
-          <section id="insight-trackers" class="tab-panel" aria-labelledby="tracker-title" hidden>
+          <section id="insight-trackers" class="card tab-panel" aria-labelledby="tracker-title" hidden>
             <div class="block-head">
-              <h2 id="tracker-title" class="t-title" tabindex="-1">Tracker owners in recorded traffic</h2>
+              <h2 id="tracker-title" class="t-title" tabindex="-1">Companies this Mac connected to</h2>
               <div class="tracker-scope">
-                <p class="muted caption" id="tracker-period" role="status">Reading recent tracker matches…</p>
+                <p class="muted caption" id="tracker-period" role="status">Reading the record…</p>
                 <label class="sr-only" for="tracker-hours">Period</label>
                 <select id="tracker-hours" class="field">
                   <option value="1">Past hour</option>
@@ -291,8 +293,8 @@
             <div id="tracker-content"></div>
             <details class="disclosure method" id="tracker-method">
               <summary>How matches work</summary>
-              <p class="muted">Matches come from tracker reference data for hostnames the proxy saw. The app, page and encrypted contents stay unknown.</p>
-              <p class="muted">Counts are recorded TLS and plain HTTP filtering decisions. Passed means this check allowed the connection.</p>
+              <p class="muted">A public list says which company owns which site name. The page you were on and what was sent are not known.</p>
+              <p class="muted">Each count is one connection that was checked. Passed means it was let through.</p>
             </details>
           </section>
         </section>
@@ -300,33 +302,33 @@
         <!-- ============ Rules ============ -->
         <section id="rules" class="view" aria-label="Rules" hidden>
           <div class="work-grid">
-            <section id="domain" class="block lookup" aria-labelledby="domain-title">
-              <a href="#activity" id="return-to-activity" class="text-link back-link" hidden><span aria-hidden="true">←</span> Back to activity</a>
-              <h2 id="domain-title" class="t-title">Check a domain</h2>
-              <p id="domain-help" class="muted">Reads the local rules. Nothing is sent to the site.</p>
+            <section id="domain" class="card lookup" aria-labelledby="domain-title">
+              <a href="#activity" id="return-to-activity" class="text-link back-link" hidden><span aria-hidden="true">←</span> Back to history</a>
+              <h2 id="domain-title" class="t-title">Check a site</h2>
+              <p id="domain-help" class="muted">See whether it would be blocked, and change that. Nothing is sent to the site.</p>
               <form id="lookup" class="lookup-form">
-                <label class="sr-only" for="hostname">Hostname to check</label>
-                <input id="hostname" class="field" name="host" type="text" placeholder="Domain" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="253" required aria-describedby="domain-help">
+                <label class="sr-only" for="hostname">Site to check</label>
+                <input id="hostname" class="field" name="host" type="text" placeholder="Site name" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="253" required aria-describedby="domain-help">
                 <button class="btn primary" type="submit">Check</button>
               </form>
               <div id="event-context" class="event-context" hidden></div>
               <div id="lookup-result" class="lookup-result" role="status" hidden></div>
               <div id="lookup-actions" class="button-group" hidden>
                 <button id="allow" class="btn" type="button" hidden>Allow for a while…</button>
-                <button id="block" class="btn" type="button" hidden>Block this domain…</button>
+                <button id="block" class="btn" type="button" hidden>Block this site…</button>
                 <button id="unblock" class="btn" type="button" hidden>Remove my block…</button>
               </div>
             </section>
 
             <div class="rule-groups">
-              <section id="exceptions" class="block" aria-labelledby="exceptions-title">
-                <h2 id="exceptions-title" class="t-title" tabindex="-1">Temporary allows</h2>
-                <p class="muted caption">One hostname each. They end on their own.</p>
+              <section id="exceptions" class="card" aria-labelledby="exceptions-title">
+                <h2 id="exceptions-title" class="t-title" tabindex="-1">Allowed for now</h2>
+                <p class="muted caption">Each one ends by itself.</p>
                 <ul class="list" id="temporary-allows"></ul>
               </section>
-              <section id="manual-rules" class="block" aria-labelledby="manual-title" hidden>
+              <section id="manual-rules" class="card" aria-labelledby="manual-title" hidden>
                 <h2 id="manual-title" class="t-title" tabindex="-1">Your blocks</h2>
-                <p class="muted caption">Each covers the domain and its subdomains until you remove it.</p>
+                <p class="muted caption">Each covers the whole site until you remove it.</p>
                 <ul class="list" id="manual-blocks"></ul>
               </section>
             </div>
@@ -335,62 +337,57 @@
 
         <!-- ============ System ============ -->
         <section id="checks" class="view" aria-label="Protection" hidden>
-          <div class="lab-intro"><h2>Coverage on this Mac</h2><p>Check which filtering layers are running and where setup or freshness needs attention.</p></div>
-          <section class="block path-block" aria-labelledby="path-title">
+          <section class="card path-block" aria-labelledby="path-title">
             <div class="block-head">
-              <h2 id="path-title" class="t-title">Protection layers</h2>
-              <p class="muted caption">Coverage and freshness for each layer</p>
+              <h2 id="path-title" class="t-title">What is protecting this Mac</h2>
+              <p class="muted caption">Each part, and when it was last checked</p>
             </div>
-            <div id="path" class="path" role="group" aria-label="Protection layers">
-              <div class="path-end path-mac"><svg viewBox="0 0 32 24" aria-hidden="true"><rect x="5" y="3" width="22" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2 20h28" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>This Mac</span></div>
+            <div id="path" class="path" role="group" aria-label="Parts of the protection">
               <ol id="path-layers" class="path-layers">
-                <li class="wall skeleton-wall"><span class="wall-bar" aria-hidden="true"></span><div class="wall-text"><span class="sk w60"></span><span class="sk w40"></span></div></li>
-                <li class="wall skeleton-wall"><span class="wall-bar" aria-hidden="true"></span><div class="wall-text"><span class="sk w60"></span><span class="sk w40"></span></div></li>
-                <li class="wall skeleton-wall"><span class="wall-bar" aria-hidden="true"></span><div class="wall-text"><span class="sk w60"></span><span class="sk w40"></span></div></li>
+                <li class="wall skeleton-wall"><div class="wall-text"><span class="sk w60"></span><span class="sk w40"></span></div></li>
+                <li class="wall skeleton-wall"><div class="wall-text"><span class="sk w60"></span><span class="sk w40"></span></div></li>
+                <li class="wall skeleton-wall"><div class="wall-text"><span class="sk w60"></span><span class="sk w40"></span></div></li>
               </ol>
-              <div class="path-end path-net"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2 12h20M12 2c3 3 4 6.5 4 10s-1 7-4 10c-3-3-4-6.5-4-10s1-7 4-10z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Internet</span></div>
             </div>
           </section>
           <div class="system-grid">
-            <div class="system-column">
-              <section id="proxy-check" class="block" aria-labelledby="proxy-title">
-                <div class="block-head"><h2 id="proxy-title" class="t-title" tabindex="-1">Proxy</h2></div>
+              <section id="proxy-check" class="card" aria-labelledby="proxy-title">
+                <div class="block-head"><h2 id="proxy-title" class="t-title" tabindex="-1">The filter on this Mac</h2></div>
                 <ul class="list check-list" id="proxies"></ul>
               </section>
-              <section id="feed-check" class="block" aria-labelledby="feed-title">
+              <section id="feed-check" class="card" aria-labelledby="feed-title">
                 <div class="block-head"><h2 id="feed-title" class="t-title" tabindex="-1">Block lists</h2><button id="refresh-filters" class="btn" type="button" hidden>Update lists…</button></div>
                 <ul class="list check-list" id="filters"></ul>
               </section>
-              <details class="workspace-archive"><summary>Canary diagnostics</summary>
-              <section id="canary-check" class="block" aria-labelledby="canary-title">
+          </div>
+          <div class="card details-card">
+            <details class="disclosure"><summary>Speed and resources</summary>
+              <section id="proxy-performance" aria-labelledby="performance-title">
                 <div class="block-head">
-                  <h2 id="canary-title" class="t-title" tabindex="-1">Canary monitor</h2>
+                  <h2 id="performance-title" class="sr-only" tabindex="-1">Speed and resources</h2>
+                  <p class="muted caption" id="performance-period" role="status">Reading the measurements…</p>
+                </div>
+                <div id="performance-content"></div>
+              </section>
+            </details>
+            <details class="disclosure"><summary>Mac security settings</summary>
+              <section id="security-section" aria-labelledby="security-title" hidden>
+                <div class="block-head"><h2 id="security-title" class="sr-only" tabindex="-1">Mac security settings</h2></div>
+                <ul class="list check-list" id="security"></ul>
+              </section>
+            </details>
+            <details class="disclosure"><summary>Decoy files</summary>
+              <section id="canary-check" aria-labelledby="canary-title">
+                <div class="block-head">
+                  <h2 id="canary-title" class="sr-only" tabindex="-1">Decoy file alarms</h2>
                 </div>
                 <p class="muted caption" id="canary-note" hidden>Totals can include setup tests.</p>
                 <ul class="list check-list" id="canaries"></ul>
               </section>
-              </details>
-              <details class="workspace-archive"><summary>Advanced Mac checks</summary>
-              <section id="security-section" class="block" aria-labelledby="security-title" hidden>
-                <div class="block-head"><h2 id="security-title" class="t-title" tabindex="-1">Mac security settings</h2></div>
-                <ul class="list check-list" id="security"></ul>
-              </section>
-              </details>
-            </div>
-            <div class="system-column">
-              <section id="proxy-performance" class="block" aria-labelledby="performance-title">
-                <div class="block-head">
-                  <h2 id="performance-title" class="t-title" tabindex="-1">Speed and resources</h2>
-                  <p class="muted caption" id="performance-period" role="status">Reading proxy measurements…</p>
-                </div>
-                <div id="performance-content"></div>
-              </section>
-
-
-
-              <details class="workspace-archive"><summary>File scan</summary>
-              <section id="scanner-section" class="block scanner" aria-labelledby="scanner-title" hidden>
-                <div class="block-head"><h2 id="scanner-title" class="t-title" tabindex="-1">File scan</h2><span id="scanner-badge"></span></div>
+            </details>
+            <details class="disclosure"><summary>File scan</summary>
+              <section id="scanner-section" class="scanner" aria-labelledby="scanner-title" hidden>
+                <div class="block-head"><h2 id="scanner-title" class="sr-only" tabindex="-1">File scan</h2><span id="scanner-badge"></span></div>
                 <p id="scanner-detail" class="muted"></p>
                 <p id="scanner-definitions" class="muted caption" hidden></p>
                 <div id="scanner-job" class="scanner-job" role="status" hidden></div>
@@ -400,15 +397,14 @@
                   <button id="update-signatures" class="btn" type="button" hidden>Update definitions</button>
                 </div>
               </section>
-              </details>
-              <details class="workspace-archive"><summary>Maintenance details</summary>
-              <section id="maintenance-check" class="block" aria-labelledby="maintenance-title">
-                <div class="block-head"><h2 id="maintenance-title" class="t-title" tabindex="-1">Mac maintenance</h2></div>
+            </details>
+            <details class="disclosure"><summary>Mac maintenance</summary>
+              <section id="maintenance-check" aria-labelledby="maintenance-title">
+                <div class="block-head"><h2 id="maintenance-title" class="sr-only" tabindex="-1">Mac maintenance</h2></div>
                 <p class="muted caption" id="maintenance-date" hidden></p>
                 <ul class="list check-list" id="maintenance"></ul>
               </section>
-              </details>
-            </div>
+            </details>
           </div>
         </section>
       </div>

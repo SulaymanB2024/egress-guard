@@ -280,6 +280,8 @@ ul, ol { list-style: none; }
 html, body { background: var(--ground); }
 body { min-height: 100vh; }
 a { color: inherit; }
+/* A site's name is a name here, not code. */
+.host { font-family: inherit; font-size: inherit; }
 button, input, select { font: inherit; color: inherit; }
 .caption { font-size: var(--t-caption); line-height: var(--lh-caption); }
 .subhead { font-size: var(--t-body); line-height: var(--lh-body); font-weight: var(--w-strong); margin-bottom: var(--s2); }
@@ -318,7 +320,7 @@ main:has(> #dashboard:not([hidden]) > #overview:not([hidden])) #page-title { pos
 
 /* ---------- Cards ---------- */
 .card { min-width: 0; padding: var(--s5); border-radius: var(--r-card); background: var(--card); box-shadow: var(--shadow-card); }
-.view, .stack, .system-column { display: flex; flex-direction: column; gap: var(--s5); }
+.view, .stack, .rule-groups { display: flex; flex-direction: column; gap: var(--s5); }
 .view[hidden] { display: none; }
 .pair, .split, .work-grid, .system-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s5); }
 .work-grid, .system-grid { align-items: start; }
@@ -378,7 +380,6 @@ main:has(> #dashboard:not([hidden]) > #overview:not([hidden])) #page-title { pos
 .list > li + li::before { left: 0; right: 0; }
 
 /* ---------- Protection: one tile per part ---------- */
-.path-end, .wall-bar { display: none; }
 .path-layers { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--s4); }
 .wall { min-width: 0; padding: var(--s4); border-radius: 12px; background: var(--well); }
 .wall-text { display: flex; flex-direction: column; gap: 2px; }
@@ -393,6 +394,8 @@ main:has(> #dashboard:not([hidden]) > #overview:not([hidden])) #page-title { pos
 .sk.w60 { width: 112px; } .sk.w40 { width: 72px; }
 
 /* ---------- Learning ---------- */
+#learn-status .word { color: var(--ink); font-size: var(--t-title); line-height: var(--lh-title); }
+#learn-status .status-fact { margin-top: var(--s2); max-width: 72ch; font-size: var(--t-body); line-height: var(--lh-body); }
 .loop { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--s3); }
 .loop > li { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: var(--s4); border-radius: 12px; background: var(--well); }
 .loop-step, .loop-note { color: var(--muted); font-size: var(--t-caption); line-height: var(--lh-caption); }
@@ -445,7 +448,10 @@ a.row { text-decoration: none; color: inherit; }
 #lookup-actions { margin-top: var(--s4); }
 
 /* ---------- History ---------- */
-.tabs { align-self: flex-start; min-width: min(100%, 420px); }
+.tabs { display: flex; gap: var(--s1); margin-bottom: calc(-1 * var(--s2)); border: 0; }
+.tabs a { display: inline-flex; align-items: center; min-height: 36px; margin: 0; padding: 0 var(--s4); border: 0; border-radius: 18px; color: var(--muted); }
+.tabs a:hover { background: var(--well); color: var(--ink); }
+.tabs a[aria-current="page"] { background: var(--accent-tint); color: var(--accent-ink); }
 .seg button { min-height: 36px; }
 .tab-panel > * + * { margin-top: var(--s4); }
 .activity-controls { display: flex; gap: var(--s3); align-items: center; flex-wrap: wrap; }
@@ -483,7 +489,8 @@ td time, .event-time { font-variant-numeric: tabular-nums; color: var(--muted); 
 .method p { margin-top: var(--s2); max-width: 72ch; }
 
 /* ---------- Rules, and the parts of Protection ---------- */
-.rule-groups > * + * { margin-top: var(--s6); }
+/* A name and one button. */
+.rule-groups .row { grid-template-columns: minmax(0, 1fr) auto; }
 .rule-groups .list { margin-top: var(--s2); }
 .perf-lines > li { display: flex; justify-content: space-between; gap: var(--s3); padding: var(--s3) 0; }
 .perf-lines > li + li { border-top: 1px solid var(--line); }
@@ -524,6 +531,12 @@ td time, .event-time { font-variant-numeric: tabular-nums; color: var(--muted); 
 .evaluation-row .eval-state { font-weight: var(--w-strong); }
 .evaluation-row[data-state="FAIL"] .eval-state, .evaluation-row[data-state="LEAK"] .eval-state { color: var(--unprotected); }
 
+/* The rest of Protection, one arrow each. The arrow's words are the heading; the section's own is for screen readers. */
+.details-card { padding-block: var(--s2); }
+.details-card > details + details { border-top: 1px solid var(--line); }
+.details-card > details > section { padding: 0 0 var(--s5) var(--s5); }
+.details-card > details:has(> section[hidden]) { display: none; }
+
 /* ---------- Dialog ---------- */
 dialog { width: min(440px, calc(100vw - 32px)); padding: var(--s5); border: 0; border-radius: var(--r-card); background: var(--card); color: var(--ink); box-shadow: var(--shadow-pop); }
 dialog::backdrop { background: rgba(16, 24, 40, .32); }
@@ -547,7 +560,7 @@ dialog form > * + * { margin-top: var(--s3); }
   #page-title { margin: var(--s4) 0 var(--s5); font-size: var(--t-headline); line-height: var(--lh-headline); }
   .btn, .field, .seg button { min-height: var(--hit-touch); }
   .field { font-size: 16px; }
-  .view, .stack, .system-column, .pair, .split, .work-grid, .system-grid { gap: var(--s3); }
+  .view, .stack, .rule-groups, .pair, .split, .work-grid, .system-grid { gap: var(--s3); }
   .pair, .split, .work-grid, .system-grid, .exposure-grid { grid-template-columns: minmax(0, 1fr); }
   .exposure-grid { gap: var(--s5); }
   .card { padding: var(--s5) var(--s4); }
@@ -563,7 +576,7 @@ dialog form > * + * { margin-top: var(--s3); }
   .loop { grid-template-columns: minmax(0, 1fr); gap: var(--s2); }
   .loop > li { display: grid; grid-template-columns: 72px minmax(0, 1fr); column-gap: var(--s3); align-items: baseline; }
   .loop-count { grid-row: 1 / span 4; font-size: var(--t-title); line-height: var(--lh-title); }
-  .tabs { align-self: stretch; min-width: 0; }
+  .tabs a { min-height: var(--hit-touch); border-radius: 22px; }
   .activity-controls .field, .activity-controls .seg { max-width: none; min-width: 0; flex: 1 1 100%; }
   th.desktop-column, td.desktop-column { display: none; }
   .col-decision { width: 88px; }
