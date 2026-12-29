@@ -11,70 +11,75 @@
   --s5: 24px; --s6: 32px; --s7: 48px; --s8: 64px;
 
   /* Type: five sizes, two weights. Web values; macOS values in .mac below. */
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --font-sans: "Avenir Next", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-display: Superclarendon, Rockwell, "Roboto Slab", "Bookman Old Style", Georgia, serif;  /* the name and the big numbers */
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --t-caption: 12px; --lh-caption: 16px;
   --t-body: 14px;    --lh-body: 20px;
   --t-title: 16px;   --lh-title: 22px;
   --t-headline: 24px; --lh-headline: 30px;
-  --t-display: 48px; --lh-display: 48px;
+  --t-display: 56px; --lh-display: 56px;
   --w-regular: 400; --w-strong: 600;
 
   /* Ground and ink (light). */
-  --paper: #f6f7f9;      /* page ground */
-  --raised: #ffffff;     /* controls, popover body, the one raised surface per view */
-  --sunken: #eef0f3;     /* segmented-control track, bar tracks, skeletons */
-  --ink: #15171c;        /* text, 17:1 on white */
-  --muted: #5a606c;      /* secondary text, 6.3:1 on white */
-  --faint: #929299;      /* graphics only (allowed bars, ticks), 3.4:1; never text */
-  --line: #e6e8ec;       /* hairline between repeating rows only; decorative, no contrast duty */
-  --edge: #85858d;       /* control boundary (inputs, secondary buttons), 3.4:1 */
-  --fill-primary: #242426;  /* charcoal: the one primary button per view, brand mark */
-  --on-primary: #ffffff;    /* 12.3:1 on forest */
-  --focus: #585860;         /* focus ring, 5.4:1 */
-  --select: rgba(32, 32, 34, .07); /* hovered or selected row; not a state */
+  --paper: #dce7e3;
+  --raised: #f4f9f6;
+  --sunken: #c8d7d1;
+  --ink: #1b1509;
+  --muted: #4a4e44;
+  --faint: #7f8b84;
+  --line: #c2d1cb;
+  --edge: #66716a;
+  --fill-primary: #1b1509;
+  --on-primary: #fff4d6;
+  --focus: #8a4b00;
+  --select: rgba(27, 21, 9, .07);
 
   /* State: the only hues. Each passes 4.5:1 as text on paper and raised. */
-  --protected: #15803d;     /* 5.0:1 on white */
-  --reduced: #82521d;       /* 6.1:1 */
-  --unprotected: #913f37;   /* 6.5:1 */
+  --protected: #1a6144;
+  --reduced: #714200;
+  --unprotected: #a8290f;
   --threat: var(--unprotected);
   --neutral: var(--muted);
-  --protected-tint: #e8f7ee;  /* protected text on it 6.9:1 */
-  --reduced-tint: #f4ead9;    /* reduced text on it 5.6:1 */
-  --threat-tint: #f5e6e2;     /* unprotected text on it 5.8:1 */
+  --protected-tint: #cde6d8;
+  --reduced-tint: #fbe2ab;
+  --threat-tint: #f8d8cd;
 
   /* Purpose: what a blocked request was for. Marks, bars and the letter in a company's mark; text passes 4.5:1. */
-  --ads: #ff8a1f;           /* advertising, orange; marks and bars. Text uses --ads-ink (5.2:1) */
-  --ads-tint: #fff1e4;
-  --track: #8b5cf6;         /* tracking and measurement, violet; text --track-ink (7.1:1) */
-  --track-tint: #f1ebfe;
-  --record: #f43f5e;        /* session recording and fingerprinting, rose; text --record-ink (6.3:1) */
-  --record-tint: #feeaee;
-  --plate: #ffffff;         /* the tile behind a company's own icon, light in both schemes so every icon reads */
-  --ads-ink: #c2410c;       /* a purpose named in text */
-  --track-ink: #6d28d9;
-  --record-ink: #be123c;
+  --ads: #d98507;
+  --ads-tint: #fbe2ab;
+  --track: #1f7480;
+  --track-tint: #c9e3e5;
+  --record: #8a5226;
+  --record-tint: #ecd9c4;
+  --plate: #ffffff;
+  --ads-ink: #7d4600;
+  --track-ink: #14555f;
+  --record-ink: #6b3c17;
 
-  /* Surfaces and accent for the companion pages: a white page, cards lifted by a soft shadow, one blue accent for what
-     Egress Guard did (chart bars, the ring, cut lines). Green stays the Protected state only. */
-  --ground: #ffffff;   /* report and welcome page */
-  --card: #ffffff;    /* a card on the ground */
-  --hero: #ffffff;          /* the popup's answer panel, lifted like a card */
-  --well: #f4f6f8;     /* icon tiles and picture wells inside a card */
-  --shadow-hero: 0 0 0 1px rgba(16, 24, 40, .06), 0 1px 2px rgba(16, 24, 40, .04), 0 10px 28px -14px rgba(16, 24, 40, .18);
-  --accent: #0a72ef;
-  --accent-ink: #0060d1;  /* accent as text, 4.5:1 on card */
-  --accent-tint: #eaf3ff;
-  --accent-soft: #c6ddfc;  /* the other bars beside an accent bar */
+  /* The sheet: glue with a light and a deep side. Ink on it stays dark in both schemes. */
+  --glue: #f0a91c; --glue-light: #ffd25e; --glue-deep: #d98507; --on-glue: #1b1509;
+  --loose: #d3381c;   /* the flight line of one that got past the lists; graphics only */
+
+  /* Surfaces and accent for the companion pages: the enamel wall, paper hung on it, honey for what was caught.
+     Green stays the Protected state only. */
+  --ground: #dce7e3;
+  --card: #f4f9f6;
+  --hero: #f4f9f6;
+  --well: #e6efeb;
+  --shadow-hero: 0 1px 1px rgba(27, 21, 9, .18), 0 14px 22px -12px rgba(27, 21, 9, .45);
+  --accent: #d98507;
+  --accent-ink: #7d4600;
+  --accent-tint: #fbe2ab;
+  --accent-soft: #eec677;
 
   /* Shape, elevation, motion. */
   --r-control: 6px;
-  --r-surface: 10px;
-  --r-card: 16px;     /* report and welcome cards; the popup's summary card */
+  --r-surface: 6px;
+  --r-card: 3px;      /* cut paper: the sheet and the cards beside it */
   --r-mark: 8px;      /* a company mark at 32px (scale with it) */
-  --shadow-card: 0 0 0 1px rgba(16, 24, 40, .06), 0 1px 2px rgba(16, 24, 40, .04), 0 8px 24px -12px rgba(16, 24, 40, .10);
-  --shadow-pop: 0 8px 24px rgba(32, 32, 34, .14), 0 0 0 .5px rgba(32, 32, 34, .18);
+  --shadow-card: 0 1px 1px rgba(27, 21, 9, .14), 0 8px 16px -10px rgba(27, 21, 9, .28);
+  --shadow-pop: 0 10px 26px rgba(27, 21, 9, .28), 0 0 0 .5px rgba(27, 21, 9, .3);
   --dur-fast: 120ms; --dur: 200ms; --ease: cubic-bezier(.2, 0, 0, 1);
   --hit: 28px;        /* desktop minimum target */
   --hit-touch: 44px;  /* touch minimum target */
@@ -82,45 +87,47 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --paper: #111214;
-    --raised: #1a1b1e;
-    --sunken: #24262a;
-    --ink: #f2f3f5;        /* 16:1 on raised */
-    --muted: #a3a8b3;      /* 7.4:1 */
-    --faint: #7c7c83;      /* graphics only, 4.6:1 */
-    --line: #2c2e33;
-    --edge: #777780;       /* 3.6:1 */
-    --fill-primary: #ededee;
-    --on-primary: #18181a; /* 13.6:1 */
-    --focus: #c7c7cd;
-    --select: rgba(237, 237, 238, .08);
-    --protected: #4ade80;  /* 10:1 */
-    --reduced: #d6a25f;    /* 8.0:1 */
-    --unprotected: #e08a7f;/* 7.0:1 */
-    --protected-tint: #10291c;
-    --reduced-tint: #2b2216;
-    --threat-tint: #2e1b18;
-    --ads: #ffa04d;
-    --ads-tint: #2e2112;
-    --track: #a78bfa;
-    --track-tint: #221a3a;
-    --record: #fb7185;
-    --record-tint: #33161c;
-    --plate: #f2f3f5;
-    --ads-ink: #ffb877;
-    --track-ink: #c4b5fd;
-    --record-ink: #fda4af;
-    --ground: #0e0f11;
-    --card: #18191c;
-    --hero: #1e2024;
-    --well: #222428;
-    --accent: #4b9dff;
-    --accent-ink: #7ab6ff;
-    --accent-tint: #10233d;
-    --accent-soft: #23446e;
-    --shadow-card: 0 0 0 1px rgba(255, 255, 255, .07);
-    --shadow-hero: 0 0 0 1px rgba(255, 255, 255, .08);
-    --shadow-pop: 0 8px 24px rgba(0, 0, 0, .5), 0 0 0 .5px rgba(255, 255, 255, .12);
+    --paper: #10201f;
+    --raised: #1a2f2d;
+    --sunken: #0a1615;
+    --ink: #f3e7c8;
+    --muted: #aab9ae;
+    --faint: #6f8379;
+    --line: #29423e;
+    --edge: #7d9288;
+    --fill-primary: #ffd25e;
+    --on-primary: #1b1509;
+    --focus: #ffd25e;
+    --select: rgba(243, 231, 200, .08);
+    --protected: #7ed3a5;
+    --reduced: #eab558;
+    --unprotected: #ff927a;
+    --protected-tint: #17382b;
+    --reduced-tint: #3b2d10;
+    --threat-tint: #45201a;
+    --ads: #f0a91c;
+    --ads-tint: #3b2d10;
+    --track: #5fb6c1;
+    --track-tint: #15393d;
+    --record: #c98a52;
+    --record-tint: #3b2716;
+    --plate: #f4f9f6;
+    --ads-ink: #f6c257;
+    --track-ink: #8fd0d8;
+    --record-ink: #e2b184;
+    --glue: #e39c18; --glue-light: #f8c44c; --glue-deep: #bd6f05;
+    --loose: #ff6b4a;
+    --ground: #10201f;
+    --card: #1a2f2d;
+    --hero: #1a2f2d;
+    --well: #152725;
+    --accent: #f0a91c;
+    --accent-ink: #f6c257;
+    --accent-tint: #3b2d10;
+    --accent-soft: #7c5a1c;
+    --shadow-card: 0 1px 1px rgba(0, 0, 0, .4), 0 8px 16px -10px rgba(0, 0, 0, .7);
+    --shadow-hero: 0 1px 1px rgba(0, 0, 0, .5), 0 14px 22px -12px rgba(0, 0, 0, .8);
+    --shadow-pop: 0 10px 26px rgba(0, 0, 0, .6), 0 0 0 .5px rgba(243, 231, 200, .2);
   }
 }
 
@@ -130,7 +137,7 @@
   --t-body: 13px;    --lh-body: 17px;
   --t-title: 15px;   --lh-title: 20px;
   --t-headline: 22px; --lh-headline: 28px;
-  --t-display: 44px; --lh-display: 44px;
+  --t-display: 56px; --lh-display: 56px;
   --hit: 28px;
 }
 
@@ -265,8 +272,14 @@ ul, ol { list-style: none; }
 /* Callout: the only tinted block. Used for a threat or reduced state that needs action, one per view. */
 .callout { padding: var(--s3) var(--s4); border-radius: var(--r-control); background: var(--state-tint); border-left: 3px solid var(--state); }
 
-/* Brand mark: shield, forest. 16px in chrome, never larger than the title beside it. */
-.mark { width: 14px; height: 16px; flex: none; background: var(--fill-primary); clip-path: polygon(50% 0, 100% 18%, 94% 66%, 50% 100%, 6% 66%, 0 18%); }
+/* Brand mark: a small sheet with one caught. 16px in chrome, never larger than the name beside it. */
+.mark { width: 12px; height: 16px; flex: none; border-radius: 1px; background: radial-gradient(circle at 58% 62%, var(--on-glue) 0 2px, transparent 2.5px), linear-gradient(var(--raised) 0 3px, transparent 3px 13px, var(--raised) 13px), var(--glue); box-shadow: 0 0 0 1px var(--on-glue); }
+.wordmark { font-family: var(--font-display); font-weight: 900; letter-spacing: -.01em; }
+
+/* The sheet itself: glue, lit from the upper left. */
+.glue { color: var(--on-glue); background: radial-gradient(ellipse 60% 70% at 22% 12%, var(--glue-light), transparent), radial-gradient(ellipse 60% 60% at 86% 100%, var(--glue-deep), transparent), var(--glue); }
+.bugs { display: block; overflow: hidden; }
+.bugs .flight { stroke: var(--loose); stroke-width: 1.5; stroke-linecap: round; }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; } }
 @media (pointer: coarse) { :root { --hit: var(--hit-touch); } }

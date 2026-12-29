@@ -134,13 +134,13 @@
   // these are the design tokens it needs, copied from docs/design/tokens.css (tests/browser/ui-tokens.test.cjs
   // fails if any value drifts), and the component rules of docs/design/mockups/placeholder.html.
   const PLACEHOLDER_TOKENS = {
-    light: {"--paper": "#f6f7f9", "--raised": "#ffffff", "--sunken": "#eef0f3", "--ink": "#15171c", "--muted": "#5a606c", "--edge": "#85858d",
-      "--fill-primary": "#242426", "--on-primary": "#ffffff", "--focus": "#585860", "--unprotected": "#913f37"},
-    dark: {"--paper": "#111214", "--raised": "#1a1b1e", "--sunken": "#24262a", "--ink": "#f2f3f5", "--muted": "#a3a8b3", "--edge": "#777780",
-      "--fill-primary": "#ededee", "--on-primary": "#18181a", "--focus": "#c7c7cd", "--unprotected": "#e08a7f"},
+    light: {"--paper": "#dce7e3", "--raised": "#f4f9f6", "--sunken": "#c8d7d1", "--ink": "#1b1509", "--muted": "#4a4e44", "--edge": "#66716a",
+      "--fill-primary": "#1b1509", "--on-primary": "#fff4d6", "--focus": "#8a4b00", "--unprotected": "#a8290f", "--glue": "#f0a91c", "--on-glue": "#1b1509"},
+    dark: {"--paper": "#10201f", "--raised": "#1a2f2d", "--sunken": "#0a1615", "--ink": "#f3e7c8", "--muted": "#aab9ae", "--edge": "#7d9288",
+      "--fill-primary": "#ffd25e", "--on-primary": "#1b1509", "--focus": "#ffd25e", "--unprotected": "#ff927a", "--glue": "#e39c18", "--on-glue": "#1b1509"},
     common: {"--s1": "4px", "--s2": "8px", "--s3": "12px", "--s4": "16px", "--t-caption": "12px", "--lh-caption": "16px", "--t-body": "14px", "--lh-body": "20px",
-      "--t-title": "16px", "--lh-title": "22px", "--w-regular": "400", "--w-strong": "600", "--r-control": "6px", "--r-surface": "10px", "--hit": "28px",
-      "--font-sans": '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif'},
+      "--t-title": "16px", "--lh-title": "22px", "--w-regular": "400", "--w-strong": "600", "--r-control": "6px", "--r-surface": "6px", "--hit": "28px",
+      "--font-sans": '"Avenir Next", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'},
   };
   const vars = (o) => Object.entries(o).map(([k, v]) => `${k}:${v}`).join(";");
   const PLACEHOLDER_CSS = `:host{all:initial !important;display:block !important;position:static !important;opacity:1 !important;visibility:visible !important;transform:none !important;filter:none !important;clip-path:none !important;pointer-events:auto !important;margin:8px 0 !important}
@@ -148,7 +148,7 @@
       @media (prefers-color-scheme:dark){.b{${vars(PLACEHOLDER_TOKENS.dark)}}}
       p{margin:0}
       .w{display:flex;align-items:center;gap:var(--s2);color:var(--muted);font-size:var(--t-caption);line-height:var(--lh-caption)}
-      .mk{width:14px;height:16px;flex:none;background:var(--fill-primary);clip-path:polygon(50% 0, 100% 18%, 94% 66%, 50% 100%, 6% 66%, 0 18%)}
+      .mk{width:12px;height:16px;flex:none;border-radius:1px;background:radial-gradient(circle at 58% 62%,var(--on-glue) 0 2px,transparent 2.5px),var(--glue);box-shadow:0 0 0 1px var(--on-glue)}
       .t{font-size:var(--t-title);line-height:var(--lh-title);font-weight:var(--w-strong)}
       .row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s3)}
       button{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:24px;min-height:var(--hit);margin:0;padding:0 var(--s3);border:1px solid var(--fill-primary);border-radius:var(--r-control);background:var(--fill-primary);color:var(--on-primary);font:var(--w-strong) var(--t-body)/1 var(--font-sans);white-space:nowrap;cursor:pointer;opacity:1 !important;visibility:visible !important}
