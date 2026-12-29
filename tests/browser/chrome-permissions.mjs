@@ -73,17 +73,21 @@ const parts = [
     check("new install: Copy clean link copies nothing before its permission is granted", copied.ok === false, copied);
 
     const site = await open(`${SITE}/`);
-    await site.eval(STORE);
     const tab = await worker(`chrome.tabs.query({}).then((t) => t.find((x) => (x.url || "").startsWith(${JSON.stringify(SITE)})).id)`);
     const popup = await open(`chrome-extension://${id}/popup.html?tab=${tab}`);
     await waitFor(() => popup.eval(`Boolean(document.querySelector('[data-mode="strict"]'))`), 15000);
     await popup.click("#advanced-toggle");
     await waitFor(() => popup.eval(`!document.getElementById("mode-options").hidden`), 5000);
-    await popup.click(`[data-mode="strict"]`);
-    await waitFor(() => popup.eval(`!document.getElementById("worker-note").hidden`), 15000);
-    const note = await popup.eval(`document.getElementById("worker-note").textContent`), afterStrict = await site.eval(LEFT);
-    check("Strict: the popup click grants clearing without a prompt, and the site's workers and caches go", /cleared/.test(note) && afterStrict.workers === 0 && afterStrict.caches === 0, {note, afterStrict});
-    check("Strict: only that permission was added", (await held(worker)).filter((p) => !current.permissions.includes(p)).join() === "browsingData");
+    for (const [mode, name] of [["strict", "Strict"], ["noscript", "No scripts"]]) {
+      await site.eval(STORE);
+      await popup.click(`[data-mode="${mode}"]`);
+      const empty = await waitFor(async () => { const l = await site.eval(LEFT); return l.workers === 0 && l.caches === 0; }, 15000);
+      const note = await popup.eval(`document.getElementById("worker-note").textContent`);
+      check(`${name}: the popup click grants clearing without a prompt, and the site's workers and caches go`, empty && /cleared/.test(note), {note, left: await site.eval(LEFT)});
+      await waitFor(() => popup.eval(`document.querySelector('[data-mode="${mode}"]').getAttribute("aria-pressed") === "true"`), 10000);
+      if (mode === "strict") await worker(`chrome.permissions.remove({permissions: ["browsingData"]})`);
+    }
+    check("levels: only that permission was added", (await held(worker)).filter((p) => !current.permissions.includes(p)).join() === "browsingData");
 
     // Give it back, so the reset has to ask for itself.
     await worker(`chrome.permissions.remove({permissions: ["browsingData"]})`);

@@ -142,7 +142,7 @@ export function privacyStub(empty = false) {
     const read = store => async keys => Object.fromEntries((Array.isArray(keys) ? keys : [keys]).filter(k=>k in store).map(k=>[k,store[k]]));
     window.chrome = {
       storage:{local:{get:read(local)},session:{get:read(session)},onChanged:{addListener(){}}},
-      declarativeNetRequest:{onRuleMatchedDebug:{}},
+      declarativeNetRequest:{testMatchOutcome:{}},
       runtime:{sendMessage:async m=>{
         if(m.type.startsWith("browser-privacy-hardening-")) return {schema:1,control:"high-entropy-client-hints",enabled:false,
           state:"inactive",rulesConfirmed:true,experimental:true,behaviorVerified:false,installed:false,observedRuleCount:0};

@@ -222,9 +222,8 @@ says which:
 
 | Install | Blocked list in the popup |
 | --- | --- |
-| Unpacked (Load unpacked, today's only route) | Every blocked endpoint with type and list (`onRuleMatchedDebug`) |
-| Packed | Counts by list since the page loaded (`getMatchedRules`, which reports rules, never addresses); the note says addresses are not available |
-| Neither API, or Chrome's `getMatchedRules` quota spent | The toolbar badge only, and the popup says so |
+| Unpacked (Load unpacked, today's only route) | Blocked endpoints with type and list (`testMatchOutcome`; `worker/match-log.js` says what it cannot name) |
+| Packed, or without that API | The toolbar badge only, and the popup says so |
 
 **Fresh lists: one click, not zero.** Chrome reads an unpacked extension's
 files from its folder live. The build writes `rules/build.json` (a hash of
@@ -764,21 +763,9 @@ Firefox quits.
 
 ## Permissions and why
 
-| Permission | Browser | Why |
-| --- | --- | --- |
-| `declarativeNetRequest` | Chrome | Built-in lists, your rules and exceptions as browser-enforced rules |
-| `declarativeNetRequestFeedback` | Chrome | List what was blocked on the current tab in the popup |
-| `webRequest`, `webRequestBlocking` | Firefox | Cancel matching requests before they are sent |
-| `http://*/*`, `https://*/*` | Both | Run the hiding script on pages and apply rules to them |
-| `storage` | Both | Keep rules and exceptions locally |
-| `alarms` | Both | Remove exceptions and rules when they expire |
-| `cookies` | Chrome | Delete tracking cookies (by name, `core/cookies.js`) the moment they are set |
-| `contextMenus`, `offscreen`, `clipboardWrite` | Chrome | "Copy clean link": the offscreen extension page writes the clipboard so the site never sees the copy |
-| `browsingData` | Chrome | Unregister a site's service workers and clear its Cache Storage when it is switched to No scripts or Strict |
-| `scripting` | Chrome | Only to unregister the retired fingerprint-noise scripts on installs that had them; due to be dropped next release |
-
-No `tabs`, `history`, `webRequest` or native messaging. There is
-no remote code: extension pages allow only their own scripts. In Chrome,
+See [permissions.md](permissions.md) for each permission, its reason and the
+warning Chrome shows. There is no remote code: extension pages allow only
+their own scripts. In Chrome,
 `connect-src 'self'` lets the worker read its own packaged threat ruleset
 (packed builds, to check a host before Continue); it makes no network
 requests. Firefox keeps `connect-src 'none'`. List data is compiled into the
