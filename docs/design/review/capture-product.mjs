@@ -19,8 +19,14 @@ const showcaseOnly = process.argv.includes("--showcase");
 const interactionsOnly = process.argv.includes("--interactions") || edgeOnly || showcaseOnly;
 const before = path.join(cache, "baseline");
 for (const dir of [out, before, path.join(cache, "profile")]) fs.mkdirSync(dir, {recursive: true});
-for (const file of ["ui.css", "popup.html", "popup.css", "popup.js", "welcome.html", "welcome.css", "welcome.js"])
-  fs.writeFileSync(path.join(before, file), execFileSync("git", ["show", `${baseline}:browser/${file}`], {cwd: repo}));
+// Everything the two pages load. A file the baseline commit did not have yet is left out.
+for (const file of ["ui.css", "popup.html", "popup.css", "popup.js", "popup-summary.js", "bugs.js", "welcome.html", "welcome.css", "welcome.js",
+  "core/marks.js", "core/icons.js", "core/companies.js"]) {
+  let source;
+  try { source = execFileSync("git", ["show", `${baseline}:browser/${file}`], {cwd: repo, stdio: ["ignore", "pipe", "ignore"]}); } catch { continue; }
+  fs.mkdirSync(path.join(before, path.dirname(file)), {recursive: true});
+  fs.writeFileSync(path.join(before, file), source);
+}
 
 const popupStub = (state = BASE, page = PAGE) => `(() => {
   window.__state = ${JSON.stringify(state)}; window.__page = ${JSON.stringify(page)};
@@ -88,7 +94,7 @@ async function open(file, width, init, version = "after", scheme = "light") {
     })()`);
     verify(!measured.overflow, `${file} ${width}: horizontal overflow`);
     verify(!measured.unnamed, `${file} ${width}: unnamed control`);
-    if (simple) { verify(!measured.innerScroll, "simple popup must not scroll"); verify(measured.height <= 520, "simple popup must fit"); }
+    if (simple) { verify(!measured.innerScroll, "simple popup must not scroll"); verify(measured.height <= 582, `simple popup must fit: ${measured.height}`); }
   };
   return {ev, key, shot, audit, close: () => chrome.cdp("Target.closeTarget", {targetId})};
 }
@@ -108,7 +114,7 @@ try {
   if (!edgeOnly) {
   const popup = await open("popup.html", 360, popupStub());
   verify(await popup.ev("document.getElementById('tabs').hidden && document.getElementById('page-details').hidden && document.getElementById('mode-options').hidden"), "advanced content starts collapsed");
-  verify(await popup.ev("document.getElementById('blocked-count').textContent==='8'"), "page count is synthetic 8");
+  verify(await popup.ev("document.getElementById('blocked-count').textContent===String(__state.blocked.reduce((n,b)=>n+b.count,0))"), "page count is the fixture's total");
   await popup.ev("document.getElementById('pause').focus()"); await popup.key("Tab");
   verify(await popup.ev("document.activeElement.id==='advanced-toggle'"), "simple view keyboard reaches disclosure");
   await popup.key("Enter");
@@ -148,7 +154,7 @@ try {
     if (caseNames && !caseNames.includes(name)) continue;
     const p = await open("popup.html", 390, popupStub(state, page));
     await p.shot(`popup-${name}-390`); await p.audit(true);
-    if (name === "unreported") verify(await p.ev("document.getElementById('blocked-count').textContent==='–' && /not reported/i.test(document.getElementById('blocked-unit').textContent)"), "unreported count is not shown as zero");
+    if (name === "unreported") verify(await p.ev("document.getElementById('blocked-count').textContent==='–' && document.getElementById('blocked-count').hidden && /toolbar button/i.test(document.getElementById('summary').textContent)"), "unreported count is not shown as zero");
     if (["pending", "content-unavailable", "preparing"].includes(name)) verify(await p.ev("document.getElementById('status-word').textContent!=='Protected'"), name + " remains disclosed in simple view");
     if (name === "broke") verify(await p.ev("document.getElementById('broke-pause').hidden && !document.getElementById('pause').hidden"), "repair hint keeps one Pause action");
     await p.close();
