@@ -134,29 +134,28 @@
   // these are the design tokens it needs, copied from docs/design/tokens.css (tests/browser/ui-tokens.test.cjs
   // fails if any value drifts), and the component rules of docs/design/mockups/placeholder.html.
   const PLACEHOLDER_TOKENS = {
-    light: {"--paper": "#ffffff", "--ink": "#111111", "--focus": "#111111"},
-    dark: {"--paper": "#0b0b0b", "--ink": "#f2f2f2", "--focus": "#f2f2f2"},
-    common: {"--s1": "4px", "--s2": "8px", "--s3": "12px", "--s4": "16px", "--t-caption": "12px", "--lh-caption": "16px", "--t-body": "13px", "--lh-body": "20px",
-      "--t-title": "15px", "--lh-title": "22px", "--w-regular": "400", "--w-strong": "700", "--hit": "28px",
-      "--font-mono": 'Menlo, "SF Mono", Consolas, "DejaVu Sans Mono", monospace'},
+    light: {"--paper": "#f6f7f9", "--raised": "#ffffff", "--sunken": "#eef0f3", "--ink": "#15171c", "--muted": "#5a606c", "--edge": "#85858d",
+      "--fill-primary": "#242426", "--on-primary": "#ffffff", "--focus": "#585860", "--unprotected": "#913f37"},
+    dark: {"--paper": "#111214", "--raised": "#1a1b1e", "--sunken": "#24262a", "--ink": "#f2f3f5", "--muted": "#a3a8b3", "--edge": "#777780",
+      "--fill-primary": "#ededee", "--on-primary": "#18181a", "--focus": "#c7c7cd", "--unprotected": "#e08a7f"},
+    common: {"--s1": "4px", "--s2": "8px", "--s3": "12px", "--s4": "16px", "--t-caption": "12px", "--lh-caption": "16px", "--t-body": "14px", "--lh-body": "20px",
+      "--t-title": "16px", "--lh-title": "22px", "--w-regular": "400", "--w-strong": "600", "--r-control": "6px", "--r-surface": "10px", "--hit": "28px",
+      "--font-sans": '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif'},
   };
   const vars = (o) => Object.entries(o).map(([k, v]) => `${k}:${v}`).join(";");
   const PLACEHOLDER_CSS = `:host{all:initial !important;display:block !important;position:static !important;opacity:1 !important;visibility:visible !important;transform:none !important;filter:none !important;clip-path:none !important;pointer-events:auto !important;margin:8px 0 !important}
-      .b{${vars(PLACEHOLDER_TOKENS.common)};${vars(PLACEHOLDER_TOKENS.light)};display:flex !important;flex-direction:column;justify-content:center;align-items:flex-start;gap:var(--s2);box-sizing:border-box;min-height:120px;padding:var(--s4);border:1px dashed var(--ink);background:var(--paper);color:var(--ink);font:var(--w-regular) var(--t-body)/var(--lh-body) var(--font-mono);text-align:left;opacity:1 !important;visibility:visible !important}
+      .b{${vars(PLACEHOLDER_TOKENS.common)};${vars(PLACEHOLDER_TOKENS.light)};display:flex !important;flex-direction:column;justify-content:center;align-items:flex-start;gap:var(--s3);box-sizing:border-box;min-height:120px;padding:var(--s4);border-radius:var(--r-surface);background:var(--sunken);color:var(--ink);font:var(--w-regular) var(--t-body)/var(--lh-body) var(--font-sans);text-align:left;opacity:1 !important;visibility:visible !important}
       @media (prefers-color-scheme:dark){.b{${vars(PLACEHOLDER_TOKENS.dark)}}}
       p{margin:0}
-      .w{display:flex;align-items:center;gap:var(--s2);font-size:var(--t-caption);line-height:var(--lh-caption)}
-      .mk{flex:none;padding:0 var(--s1);background:var(--ink);color:var(--paper);font-weight:var(--w-strong)}
-      .mk::before{content:"}o{"}
+      .w{display:flex;align-items:center;gap:var(--s2);color:var(--muted);font-size:var(--t-caption);line-height:var(--lh-caption)}
+      .mk{width:14px;height:16px;flex:none;background:var(--fill-primary);clip-path:polygon(50% 0, 100% 18%, 94% 66%, 50% 100%, 6% 66%, 0 18%)}
       .t{font-size:var(--t-title);line-height:var(--lh-title);font-weight:var(--w-strong)}
       .row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s3)}
-      button{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:24px;min-height:var(--hit);margin:0;padding:0 var(--s3);border:0;background:var(--ink);color:var(--paper);font:var(--w-strong) var(--t-body)/1 var(--font-mono);white-space:nowrap;cursor:pointer;opacity:1 !important;visibility:visible !important}
-      button.c{min-width:var(--hit);padding:0;background:transparent;color:var(--ink);text-decoration:underline;text-underline-offset:3px}
-      button::before{content:"["}button::after{content:"]"}button::before,button::after{padding:0 var(--s1)}
-      button.c::before,button.c::after{content:none}
+      button{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:24px;min-height:var(--hit);margin:0;padding:0 var(--s3);border:1px solid var(--fill-primary);border-radius:var(--r-control);background:var(--fill-primary);color:var(--on-primary);font:var(--w-strong) var(--t-body)/1 var(--font-sans);white-space:nowrap;cursor:pointer;opacity:1 !important;visibility:visible !important}
+      button.c{min-width:var(--hit);padding:0;background:transparent;border-color:transparent;color:var(--ink);text-decoration:underline;text-decoration-color:var(--edge);text-underline-offset:3px}
       button:disabled{cursor:default}
       button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-      .n{font-weight:var(--w-strong)}
+      .n{color:var(--unprotected)}
       .n[hidden]{display:none}`;
   const computed = (el) => { try { return typeof root.getComputedStyle === "function" ? root.getComputedStyle(el) : null; } catch { return null; } };
 

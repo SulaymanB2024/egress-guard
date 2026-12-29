@@ -11,22 +11,12 @@
   // An unmatched list or a user's own rule supplies no evidence of a specific purpose.
   const ATTRIBUTED = new Set(["threats", "easylist", "easyprivacy", "cname", "replay", "fp-trackers", "beacons"]);
   const fmt = (n) => Number(n || 0).toLocaleString("en-US");
-  // The drawings are decoration: a page or test without them still says everything in words.
-  const drawings = () => root.WebBugs || null;
   const plural = (n, one, many) => (n === 1 ? one : many);
   function el(tag, cls, text) {
     const n = document.createElement(tag);
     if (cls) n.className = cls;
     if (text !== undefined && text !== null) n.textContent = String(text);
     return n;
-  }
-
-  /** A company's insect: the kind it was caught as. The key above says what each one stands for. */
-  function lead(c) {
-    const word = c.threat ? "Dangerous" : c.purposes.map((k) => WORD[k]).join(", ") || WORD.other;
-    const mark = drawings() ? drawings().glyph(c.threat ? "threat" : c.purposes[0] || "other") : el("span", "glyph", "   ");
-    mark.title = word;
-    return mark;
   }
 
   /** Extras the page also got, as one sentence of facts we have. */
@@ -60,7 +50,7 @@
     if (!hosts.length) return null;
     const box = el("div", "callout threat-callout");
     box.dataset.state = "threat";
-    box.append(el("span", "dot"));
+    if (root.EGIcons) box.append(root.EGIcons.icon("threat"));
     const p = el("p");
     // The full list has every address. Keep the unbroken label short on the popup.
     const single = hosts.length === 1;
@@ -74,28 +64,23 @@
   function seeAll(open, label = "See what was caught") {
     const button = el("button", "link see-all", label);
     button.type = "button";
+    if (root.EGIcons) button.append(root.EGIcons.icon("arrow"));
     button.addEventListener("click", open);
     return button;
   }
 
-  /** What each kind of insect stands for, and how many matches it had. The key to the picture above it. */
-  function key(counts, total) {
-    const parts = [...PURPOSES, "other"].filter((k) => counts[k] > 0);
+  /** What kinds they were, as one quiet line under the number. */
+  function kindsLine(counts) {
+    const ONE = {ads: "ad", tracking: "tracker", recording: "recorder", threat: "dangerous", other: "other"};
+    const parts = ["threat", "ads", "tracking", "recording", "other"].filter((k) => counts[k] > 0);
     if (!parts.length) return null;
-    const legend = el("ul", "legend");
-    legend.setAttribute("aria-label", plural(total, "What kind it was", "What kinds they were"));
-    for (const k of parts) {
-      const li = el("li");
-      li.dataset.purpose = k;
-      if (k === "other") li.title = "Matched a list that covers more than one purpose, or your own rule";
-      if (drawings()) li.append(drawings().glyph(k));
-      li.append(el("span", "name", WORD[k]), el("span", "num", fmt(counts[k])));
-      legend.append(li);
-    }
-    return legend;
+    const p = el("p", "kinds-line");
+    p.append(parts.map((k) => `${fmt(counts[k])}\u00a0${counts[k] === 1 ? ONE[k] : WORD[k].toLowerCase()}`).join(", "));
+    if (counts.other) p.title = "Other: matched a list that covers more than one purpose, or your own rule";
+    return p;
   }
 
-  /** Matches by purpose. A list that mixes purposes, or a user's own rule, stays "other": the drawing must not guess. */
+  /** Matches by purpose. A list that mixes purposes, or a user's own rule, stays "other": never a guess. */
   function byKind(blocked) {
     const known = blocked.filter((b) => ATTRIBUTED.has(b.list)), counts = {...CO.byPurpose(known)};
     const rest = blocked.reduce((n, b) => n + (ATTRIBUTED.has(b.list) ? 0 : Number(b.count) || 0), 0);
@@ -103,61 +88,25 @@
     return counts;
   }
 
-  /** The text each kind of insect is set in: its own busiest address, its purpose and how many matches it had. */
-  function evidence(counts, blocked) {
-    const text = {}, top = {};
-    for (const b of blocked) {
-      const k = ATTRIBUTED.has(b.list) ? (b.list === "threats" ? "threat" : null) : "other";
-      for (const kind of k ? [k] : Object.keys(CO.byPurpose([b]))) {
-        const n = Number(b.count) || 0;
-        if (n > ((top[kind] || {}).n || 0)) top[kind] = {n, host: b.host};
-      }
-    }
-    for (const [k, n] of Object.entries(counts)) text[k] = `${top[k] ? `${top[k].host} ` : ""}${WORD[k].toLowerCase()} x${n}`;
-    return text;
+  /** One fly set in the busiest address, or a wasp when something dangerous was blocked. Decoration. */
+  function picture(card, counts, text) {
+    const lead = Object.keys(counts).filter((k) => counts[k] > 0).sort((a, b) => (b === "threat") - (a === "threat") || counts[b] - counts[a])[0];
+    if (!lead || !root.WebBugs) return;
+    const slot = el("div", "answer-art");
+    slot.dataset.state = lead === "threat" ? "threat" : "neutral";
+    slot.append(root.WebBugs.figure(lead === "threat" ? "threat" : "ads", text(lead), {rows: 24, turn: 14}));
+    card.append(slot);
   }
-
-  /**
-   * The picture on the sheet: the count built from cells, one large insect for the kind that matched most (a threat
-   * always comes first) and a small one for each other match while there is room. Decorative: the heading and the key
-   * say it in words.
-   */
-  const CAP = 40;
-  const sheets = new WeakMap();   // card -> what to redraw it with once the layout settles
-  function stick(card, counts, total, text) {
-    const bugs = drawings();
-    if (!bugs) return;
-    sheets.set(card, [counts, total, text]);
-    const width = card.clientWidth, height = card.clientHeight;
-    if (!width) return;
-    const old = card.querySelector(".type-art");
-    if (old && old.dataset.size === `${width} ${height}`) return;
-    if (old) old.remove();
-    const at = bugs.cell(card), g = bugs.grid(Math.floor(width / at.w), Math.ceil(height / at.h), at.w / at.h);
-    const edge = card.getBoundingClientRect(), words = card.querySelector(".words").getBoundingClientRect();
-    const left = Math.round((words.left - edge.left) / at.w), base = Math.floor((words.top - edge.top) / at.h);
-    const kinds = Object.keys(counts).filter((k) => counts[k] > 0).sort((a, b) => (b === "threat") - (a === "threat") || counts[b] - counts[a]);
-    if (total) {
-      const n = fmt(total), wide = bugs.spanOf(n), lead = kinds[0], size = g.rows - 1, room = Math.round(size / g.aspect);
-      bugs.insect(g, {purpose: lead, text: text[lead] || WORD[lead], col: g.cols - room / 2 - 1, row: g.rows / 2, size, turn: 9, seed: text[lead]});
-      bugs.reserve(g, g.cols - room - 1, 0, room + 1, g.rows);
-      bugs.numeral(g, n, {col: left, row: base - 7});
-      bugs.reserve(g, 0, base - 9, left + Math.max(wide, Math.ceil(words.width / at.w)) + 4, g.rows - base + 9);
-      const rest = kinds.flatMap((k) => new Array(Math.min(CAP, counts[k] - (k === lead ? 1 : 0))).fill(k)).slice(0, CAP);
-      bugs.specks(g, rest, text[lead]);
-    } else {
-      bugs.reserve(g, left - 1, base - 1, Math.ceil(words.width / at.w) + 3, g.rows - base + 1);
-    }
-    bugs.dots(g);
-    const art = bugs.print(g);
-    art.dataset.size = `${width} ${height}`;
-    card.prepend(art);
-  }
+  const busiest = (blocked) => (kind) => {
+    const of = (b) => (b.list === "threats" ? "threat" : !ATTRIBUTED.has(b.list) ? "other" : Object.keys(CO.byPurpose([b]))[0] || "other");
+    const top = blocked.filter((b) => of(b) === kind).sort((a, b) => (b.count || 0) - (a.count || 0))[0];
+    return top ? top.host : "";
+  };
 
   function renderPage(box, {blocked, sum, state, page, open, hasAllowance}) {
     // Group only after separating list matches. One flagged host need not represent its siblings.
     const listed = CO.group(blocked.filter((b) => b.list !== "threats" && ATTRIBUTED.has(b.list)), state.site);
-    const card = el("div", "answer-card sheet");
+    const card = el("div", "answer-card");
     const h = el("h1", "answer");
     const total = el("span", "big num", fmt(sum));
     total.id = "blocked-count";
@@ -169,12 +118,14 @@
       h.append(el("span", "words solo", "Nothing caught on this page."));
       card.append(total);
     }
-    card.append(h);
+    const words = el("div", "answer-text");
+    words.append(h);
+    card.append(words);
     if (!sum) card.className += " quiet";
     box.append(card);
-    const counts = sum ? byKind(blocked) : {}, legend = sum ? key(counts, sum) : null;
-    if (legend) box.append(legend);
-    stick(card, counts, sum, evidence(counts, blocked));
+    const counts = sum ? byKind(blocked) : {}, kinds = sum ? kindsLine(counts) : null;
+    if (kinds) words.append(kinds);
+    picture(card, counts, busiest(blocked));
 
     const warn = threatCallout(blocked);
     if (warn) box.append(warn);
@@ -190,10 +141,10 @@
         const n = el("span", "count num", fmt(c.count));
         n.dataset.count = String(c.count);
         n.title = EACH;
-        li.append(lead(c), main, n);
+        li.append(CO.markNode(c), main, n);
         ul.append(li);
       }
-      box.append(el("span", "label", "Who it was"), ul);
+      box.append(el("span", "label who-label", "Who it was"), ul);
     }
     const foot = el("div", "summary-foot");
     if (sum && !hasAllowance) {
@@ -212,7 +163,7 @@
   /** Counts-only builds name no addresses: the purpose rows are all there is. */
   function renderCounts(box, sums, labelOf, state) {
     const total = Object.values(sums).reduce((a, b) => a + b, 0);
-    const card = el("div", "answer-card sheet");
+    const card = el("div", "answer-card");
     const metric = el("h1", "answer");
     metric.title = EACH;
     const value = el("span", "big num", fmt(total));
@@ -223,15 +174,17 @@
     for (const [id, n] of entries.slice(0, ROWS + (sums.threats > 0 ? 1 : 0))) {
       const li = el("li");
       li.dataset.purpose = COUNTED[id] || "other";
-      li.append(drawings() ? drawings().glyph(COUNTED[id] || "other") : el("span", "glyph", "   "), el("span", "name", labelOf(id)), el("span", "num", fmt(n)));
+      li.append(el("span", "name", labelOf(id)), el("span", "num", fmt(n)));
       ul.append(li);
     }
-    card.append(metric);
+    const words = el("div", "answer-text");
+    words.append(metric);
+    card.append(words);
     box.append(card);
     if (entries.length) box.append(ul);
-    const counts = {}, text = {};
-    for (const [id, n] of entries) { const k = COUNTED[id] || "other"; counts[k] = (counts[k] || 0) + n; text[k] = text[k] || `${labelOf(id)} x${n}`; }
-    stick(card, counts, total, text);
+    const counts = {};
+    for (const [id, n] of entries) { const k = COUNTED[id] || "other"; counts[k] = (counts[k] || 0) + n; }
+    picture(card, counts, () => "");
   }
 
   /**
@@ -242,7 +195,7 @@
     box.replaceChildren();
     const allowed = allowances(state);
     if (state.feedback === "badge") {
-      const p = el("p", "badge-only sheet");
+      const p = el("p", "badge-only");
       p.append(el("span", "words solo", "Check the toolbar button"), el("span", "label", "Chrome shows the count there."));
       box.append(p, Object.assign(el("span", "", "–"), {id: "blocked-count", hidden: true}));   // no count in this build
     } else if (state.feedback === "counts") {
@@ -256,28 +209,31 @@
   }
 
   /**
-   * Keep the everyday view inside the popup's height budget without scrolling: drop company rows from the bottom
-   * (keeping one, or none beside a threat), then the "Also" sentence, then the key, as callouts (paused, reduced, a breakage) take room. Full addresses stay available in the blocked list. `main` is the scrolling element.
+   * Keep the everyday view inside the popup's height budget without scrolling: drop the third company,
+   * then the "Also" sentence, then the second company (all of them beside a threat), then the kinds, as callouts (paused, reduced, a breakage) take room. Full addresses stay available in the blocked list. `main` is the scrolling element.
    */
-  const BUDGET = 520;   // the whole popup, header and footer included (DESIGN.md)
+  const BUDGET = 580;   // the whole popup, header and footer included (DESIGN.md)
   // Hides, never removes: every call starts from the full summary, so a call made while the popup is still laying out
   // cannot leave it short once the layout settles.
   function fit(box, main) {
     if (!box || !main || !main.clientHeight) return;
-    const optional = [...[...box.querySelectorAll(".company")].slice(box.querySelector(".threat-callout") ? 0 : 1).reverse(), ...[".also", ".legend"].map((sel) => box.querySelector(sel))].filter(Boolean);
+    const rows = [...box.querySelectorAll(".company")].slice(box.querySelector(".threat-callout") ? 0 : 1).reverse();
+    const one = (selector) => box.querySelector(selector);
+    const optional = [...rows.slice(0, -1), one(".also"), ...rows.slice(-1), one(".kinds-line")].filter(Boolean);
     for (const n of optional) if (n.dataset.fit === "hidden") { n.hidden = false; delete n.dataset.fit; }
+    const label = box.querySelector(".who-label");
+    if (label) label.hidden = false;   // measured with its rows, or a second pass brings back a row that does not fit
     const chrome = document.body.getBoundingClientRect().height - main.clientHeight;
     const over = () => main.scrollHeight > Math.min(main.clientHeight, BUDGET - chrome) + 1;
     for (const n of optional) { if (!over()) break; if (!n.hidden) { n.hidden = true; n.dataset.fit = "hidden"; } }
-    const card = box.querySelector(".answer-card");
-    if (card && sheets.has(card)) stick(card, ...sheets.get(card));
+    if (label) label.hidden = !box.querySelector(".company:not([hidden])");
     const action = box.querySelector(".see-all[data-total]");
     if (action && action.firstChild) {
       const total = Number(action.dataset.total);
       const listed = [...box.querySelectorAll(".company:not([hidden]) .count")]
         .reduce((sum, row) => sum + Number(row.dataset.count), 0);
-      const label = listed && listed < total ? `See all ${fmt(total)}` : "See what was caught";
-      if (action.firstChild.nodeValue !== label) action.firstChild.nodeValue = label;
+      const text = listed && listed < total ? `See all ${fmt(total)}` : "See what was caught";
+      if (action.firstChild.nodeValue !== text) action.firstChild.nodeValue = text;
     }
   }
 

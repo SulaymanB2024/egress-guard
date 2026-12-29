@@ -23,6 +23,7 @@
     $("scan").hidden = true;
     $("card").hidden = false;
     $("url").textContent = original || "Unknown address";
+    if (root.WebBugs) $("art").replaceChildren(root.WebBugs.figure("tracking", original || "link tracker", {rows: 28, turn: -12}));
     $("reason").textContent = reason ? `Reason: ${reason}.` : "";
     $("back").addEventListener("click", () => { if (root.history.length > 1) root.history.back(); else root.close(); });
     // Copy link: the address as text, for someone who knows where it should lead. Nothing is opened.
@@ -56,10 +57,22 @@
 
   function scanError(message) { $("scan-error").textContent = message; $("scan-error").hidden = !message; }
 
+  /** The link's three stops: your email, the service in between, the site. Decoration beside the words. */
+  function route(scan) {
+    const icon = (id, name) => { if (root.EGIcons) $(id).replaceChildren(root.EGIcons.icon(name)); };
+    icon("route-mail", "mail");
+    icon("route-site", "link");
+    $("route-name").textContent = SHORT[scan.scanner.id] || scan.scanner.name;
+    const maker = scan.scanner.id === "safelinks" ? "Microsoft" : scan.scanner.name;
+    if (scan.scanner.kind === "tracker") icon("route-via", "eye");
+    else if (root.EGCompanies && root.EGCompanies.markNode) $("route-via").replaceChildren(root.EGCompanies.markNode({name: maker}));
+  }
+
   function interstitial(scan, original) {
     $("card").hidden = true;
     $("scan").hidden = false;
     const name = scan.scanner.name;
+    route(scan);
     document.title = `${name} link`;
     $("scan-title").textContent = `Open this link through ${name}?`;
     $("through").textContent = `Continue through ${SHORT[scan.scanner.id] || "the scanner"}`;

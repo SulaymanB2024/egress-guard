@@ -9,9 +9,10 @@
 </head>
 <body>
 <header class="bar">
-  <button id="repair-back" type="button" class="link back-link" hidden><span aria-hidden="true">&lt;-</span> Back to site</button>
-  <span class="brand wordmark">Flypaper</span>
-  <button type="button" class="btn quiet report-entry" id="report-open">Privacy report <span aria-hidden="true">-&gt;</span></button>
+  <button id="repair-back" type="button" class="link back-link" hidden><span aria-hidden="true">←</span> Back to site</button>
+  <span class="mark" aria-hidden="true"></span>
+  <span class="brand">Flypaper</span>
+  <button type="button" class="btn quiet report-entry" id="report-open">Privacy report <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12 12 4M5 4h7v7"/></svg></button>
 </header>
 <div id="tabs" class="tabs" role="tablist" aria-label="Protection details" hidden>
   <button type="button" role="tab" id="tab-page" aria-controls="panel-page" aria-selected="true">This site</button>
@@ -52,7 +53,7 @@
       <div class="repair-trace">
         <h3>Still blocked?</h3>
         <p id="repair-evidence"></p>
-        <button class="link" type="button" id="repair-blocks">Review browser activity <span aria-hidden="true">-&gt;</span></button>
+        <button class="link" type="button" id="repair-blocks">Review browser activity <span aria-hidden="true">→</span></button>
         <p>Check Monitor on your Mac for DNS or proxy blocks. The site can also deny access.</p>
       </div>
     </section>
@@ -213,7 +214,7 @@
   <button type="button" id="repair-toggle" class="btn repair-toggle" aria-controls="repair-panel" aria-expanded="false" hidden>
     <span id="repair-label">Fix this site</span>
   </button>
-  <button type="button" id="advanced-toggle" class="advanced-toggle" aria-expanded="false" aria-controls="tabs mode-options page-details"><span id="advanced-label">Details &amp; settings</span><span class="disclosure-arrow" aria-hidden="true"></span></button>
+  <button type="button" id="advanced-toggle" class="advanced-toggle" aria-expanded="false" aria-controls="tabs mode-options page-details"><span id="advanced-label">Details &amp; settings</span><span class="disclosure-arrow" aria-hidden="true">⌄</span></button>
 </footer>
 <script src="core/marks.js"></script>
 <script src="core/icons.js"></script>

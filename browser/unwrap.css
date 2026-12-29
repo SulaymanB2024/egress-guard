@@ -1,8 +1,15 @@
-/* Scanner interstitial and unwrap failure: builds on ui.css and warning.css (docs/design/mockups/interstitial.html). */
-.kind { font-weight: var(--w-regular); }
-.scan[data-state="reduced"] .kind { font-weight: var(--w-strong); }
+/* Mail-scanner and link-tracker pages: the decision page (warning.css) with the link's route drawn as three stops. */
+.words .label { margin-top: var(--s5); color: var(--muted); }
+.words .label + .h { margin-top: var(--s1); }
 #scan-idn .host { white-space: nowrap; }
-.dest .h.full { font-size: var(--t-body); line-height: var(--lh-body); font-weight: var(--w-regular); overflow-wrap: anywhere; }
-.dest .unknown { font-family: var(--font-sans); color: var(--muted); }
+.words .unknown { font-family: var(--font-sans); color: var(--muted); }
 .reason { margin-top: var(--s1); }
-@media (max-width: 480px) { .actions .btn { width: 100%; } }
+.route-art { display: grid; grid-template-columns: auto minmax(var(--s4), 1fr) auto minmax(var(--s4), 1fr) auto; align-items: start; width: 100%; max-width: 400px; margin-inline: auto; }
+.stop { display: grid; justify-items: center; gap: var(--s2); width: 88px; color: var(--muted); font-size: var(--t-caption); line-height: var(--lh-caption); text-align: center; }
+.tile { display: grid; place-items: center; width: 64px; height: 64px; border-radius: var(--r-card); background: var(--raised); box-shadow: var(--shadow-card); color: var(--ink); }
+.tile .icon { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.tile.via { outline: 2px solid var(--accent); outline-offset: 3px; }
+.tile .mark-tile { display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--r-surface); overflow: hidden; font-weight: var(--w-strong); }
+.tile .mark-tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.route-art .path { width: auto; margin-top: var(--s6); }
+@media (max-width: 720px) { .words .label { margin-top: var(--s4); } .route-art { max-width: 320px; } }

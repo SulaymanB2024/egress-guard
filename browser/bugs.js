@@ -1,15 +1,12 @@
-/* The picture every surface shares: insects set in type. "Web bug" is the old name for a tracking pixel.
- * Each insect is typeset from the text of what it stands for (its host, its purpose, its count): the body is that text
- * reversed, the wings are the same text plain, legs are / \ | - and _. Stuck ones go on the sheet, which is solid ink;
- * one that got past the lists sits on open ground at the end of a dotted path, and nothing in it is reversed.
- * One ink, one ground, no colour. Characters only: the maps below come from docs/design/review/ascii.
- * The same file ships in the extension and the Mac dashboard (tests keep the copies identical). */
+/* The one ASCII accent: an insect set in type. "Web bug" is the old name for a tracking pixel.
+ * Each insect is typeset from the text of what it stands for, such as the blocked address. Its colour and size come from
+ * the page's CSS (.type-art in tokens.css). Use one per view, in a picture slot, never as interface.
+ * The same file ships in the extension and the Mac dashboard. Maps come from docs/design/review/ascii. */
 (function (root) {
   "use strict";
   const KIND = Object.freeze({ads: "fly", tracking: "mosquito", recording: "moth", threat: "wasp", other: "beetle"});
   const MEANING = Object.freeze({ads: "Advertising", tracking: "Tracking", recording: "Session recording and fingerprinting", threat: "Malware and phishing", other: "Other"});
-  // The same insects at three characters, for keys, rows and specks.
-  const GLYPH = Object.freeze({ads: "}o{", tracking: "\\|/", recording: "{8}", threat: "<#>", other: "(|)"});
+  const CELL = 0.6;   // width over height of one character of .type-art, which sets the line height to the type size
   /* BAKED */
   const N = 72;
   const BAKED = {
@@ -51,8 +48,8 @@
     return (maps[name] = cells);
   }
 
-  /** A grid of character cells. `ink` says how a cell is set: b body, n number, s loose body, w wing, l leg, p path, d dot, h kept empty. */
-  function grid(cols, rows, aspect = 0.52) {
+  /** A grid of character cells. `ink` says how a cell is set: b body, w wing, l leg, h kept empty. */
+  function grid(cols, rows, aspect = CELL) {
     return {cols, rows, aspect, ch: new Array(cols * rows).fill(" "), ink: new Array(cols * rows).fill("")};
   }
   const put = (g, c, r, ch, ink) => { if (c >= 0 && r >= 0 && c < g.cols && r < g.rows) { const i = r * g.cols + c; g.ch[i] = ch; g.ink[i] = ink; } };
@@ -84,7 +81,7 @@
    * Set one insect into the grid. col and row are its centre, size its height in rows, turn in degrees clockwise.
    * Every inked cell takes the next character of its own text.
    */
-  function insect(g, {purpose, text, col, row, size, turn = 0, seed = text, loose = false}) {
+  function insect(g, {purpose, text, col, row, size, turn = 0, seed = text}) {
     const name = KIND[purpose] || "beetle", map = mapOf(name), next = stream(text), wobble = rng(seed);
     const rad = turn * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad), k = size / 100;
     const reach = Math.ceil(size * 0.75), wide = Math.ceil(reach / g.aspect);
@@ -106,77 +103,8 @@
       let cls = EMPTY + 1;
       for (let i = 2; i < 5; i++) if (n[i] > n[cls]) cls = i;
       if (cls === WING) put(g, c, r, next(), "w");
-      else if (cls === BODY) put(g, c, r, next(), loose ? "s" : "b");
+      else if (cls === BODY) put(g, c, r, next(), "b");
       else put(g, c, r, " ", "h");
-    }
-  }
-
-  /** Whether a block of cells is still empty. */
-  const clear = (g, c, r, w, h) => {
-    if (c < 0 || r < 0 || c + w > g.cols || r + h > g.rows) return false;
-    for (let y = r; y < r + h; y++) for (let x = c; x < c + w; x++) if (g.ink[y * g.cols + x]) return false;
-    return true;
-  };
-  /** Keep a block free of dots and specks, for words that sit on top of the picture. */
-  function reserve(g, c, r, w, h) {
-    for (let y = Math.max(0, r); y < Math.min(g.rows, r + h); y++) for (let x = Math.max(0, c); x < Math.min(g.cols, c + w); x++) if (!g.ink[y * g.cols + x]) put(g, x, y, " ", "h");
-  }
-
-  /** Small three-character insects in the free space, one per item, until the space runs out. Returns how many fitted. */
-  function specks(g, purposes, seed) {
-    const next = rng(`specks ${seed}`);
-    let n = 0;
-    for (const purpose of purposes) {
-      let set = false;
-      for (let tries = 0; tries < 60 && !set; tries++) {
-        const c = Math.floor(next() * (g.cols - 6)) + 1, r = 1 + Math.floor(next() * (g.rows - 3)), mark = GLYPH[purpose] || GLYPH.other;
-        if (!clear(g, c, Math.max(0, r - 1), 5, Math.min(3, g.rows - Math.max(0, r - 1)))) continue;
-        [...mark].forEach((ch, i) => put(g, c + 1 + i, r, ch, "b"));
-        put(g, c, r, " ", "h"); put(g, c + 4, r, " ", "h");
-        set = true; n++;
-      }
-      if (!set) break;
-    }
-    return n;
-  }
-
-  /** The glue itself: a sparse, staggered field of dots wherever nothing is stuck. */
-  function dots(g, every = 6) {
-    for (let r = 1; r < g.rows; r += 2) for (let c = 1 + (((r - 1) / 2) % 2) * (every / 2); c < g.cols; c += every) if (clear(g, c - (c ? 1 : 0), r, Math.min(3, g.cols - c + 1), 1)) put(g, c, r, ".", "d");
-  }
-
-  // Five by seven, a bit per column, top row first. One pixel is two cells wide and one high, so it prints square.
-  const DIGITS = {0: "ehhhhhe", 1: "4c4444e", 2: "eh1248v", 3: "eh161he", 4: "26aiv22", 5: "vgu11he", 6: "68guhhe", 7: "v124888", 8: "ehhehhe", 9: "ehhf12c", ",": "00000448", ".": "0000066", K: "hikokih", M: "hrllhhh"};
-  const NARROW = {1: [1, 4], ",": [1, 3], ".": [2, 4]};
-  /** How many cells across a number set by numeral() is. */
-  const spanOf = (text, scale = 1) => [...text].reduce((w, ch) => { const [a, b] = NARROW[ch] || [0, 5]; return w + (b - a + 1) * 2 * scale; }, 0) - 2 * scale;
-  /** A number built from solid cells, so it is the plainest thing in the picture. */
-  function numeral(g, value, {col, row, scale = 1}) {
-    let x = col;
-    for (const ch of value) {
-      const rows = DIGITS[ch], [from, to] = NARROW[ch] || [0, 5];
-      if (!rows) continue;
-      [...rows].forEach((bits, y) => {
-        const v = parseInt(bits, 32);
-        for (let sy = 0; sy < scale; sy++) for (let px = from; px < to; px++) if (v & (16 >> px)) for (let sx = 0; sx < 2 * scale; sx++) put(g, x + (px - from) * 2 * scale + sx, row + y * scale + sy, " ", "n");
-      });
-      x += (to - from + 1) * 2 * scale;
-    }
-    return x - 2 * scale - col;
-  }
-
-  /** The way it flew: dots along a loose loop from off the grid to the insect. Points in cells. */
-  function flight(g, points) {
-    const seen = new Set();
-    for (let i = 0; i + 3 < points.length; i += 3) {
-      const [a, b, c, d] = points.slice(i, i + 4), n = 60;
-      for (let s = 0; s <= n; s++) {
-        const t = s / n, q = 1 - t, f = (j) => q * q * q * a[j] + 3 * q * q * t * b[j] + 3 * q * t * t * c[j] + t * t * t * d[j];
-        const x = Math.floor(f(0)), y = Math.floor(f(1)), key = `${x} ${y}`;
-        if (seen.has(key) || seen.has(`${x - 1} ${y}`) || seen.has(`${x + 1} ${y}`)) continue;
-        seen.add(key);
-        if (!(g.ink[y * g.cols + x])) put(g, x, y, ".", "p");
-      }
     }
   }
 
@@ -185,7 +113,7 @@
     const pre = document.createElement("pre");
     pre.className = cls;
     pre.setAttribute("aria-hidden", "true");
-    const TAG = {b: "b", s: "strong", n: "em"};
+    const TAG = {b: "b"};
     for (let r = 0; r < g.rows; r++) {
       let run = "", tag = "";
       const flush = () => {
@@ -204,25 +132,12 @@
     return pre;
   }
 
-  /** The size of one cell of `parent`'s art in CSS pixels, measured, since the face differs by system. */
-  function cell(parent) {
-    const pre = document.createElement("pre");
-    pre.className = "type-art probe";
-    pre.textContent = `${"0".repeat(100)}\n0\n0\n0\n0\n0\n0\n0\n0\n0`;
-    parent.append(pre);
-    const box = pre.getBoundingClientRect();
-    pre.remove();
-    return {w: box.width / 100 || 4.214, h: box.height / 10 || 8.12};
+  /** One insect, `rows` lines high, as an element to put in a picture slot. */
+  function figure(purpose, text, {rows = 24, turn = 0} = {}) {
+    const g = grid(Math.ceil(rows * 1.1 / CELL), rows, CELL);
+    insect(g, {purpose, text: text || MEANING[purpose] || MEANING.other, col: g.cols / 2, row: rows / 2, size: rows * 0.94, turn});
+    return print(g);
   }
 
-  /** A small insect in a line of text: three characters, decorative. */
-  function glyph(purpose) {
-    const n = document.createElement("span");
-    n.className = "glyph";
-    n.setAttribute("aria-hidden", "true");
-    n.textContent = GLYPH[purpose] || GLYPH.other;
-    return n;
-  }
-
-  root.WebBugs = Object.freeze({KIND, MEANING, GLYPH, rng, grid, insect, numeral, spanOf, reserve, specks, dots, flight, print, cell, glyph});
+  root.WebBugs = Object.freeze({KIND, MEANING, grid, insect, print, figure});
 })(globalThis);

@@ -111,3 +111,26 @@ test("redirects and repeat hits are matches, not distinct blocks", () => {
     }
   }
 });
+
+test("fitting twice gives the same view: a row that did not fit stays out", () => {
+  const document = new Document();
+  const context = vm.createContext({document});
+  for (const file of ["core/companies.js", "popup-summary.js"]) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "../../browser", file), "utf8"), context);
+  }
+  const box = document.createElement("div");
+  context.EGSummary.render(box, {state: {site: "page.example", feedback: "debug", blocked: [
+    {host: "flagged.example", list: "threats", count: 1}, {host: "static.criteo.net", list: "easylist", count: 3}]}, open() {}});
+  // 420 px of fixed content, a 32 px label and a 44 px row in 472 px of room: the row fits only while its label is hidden.
+  const shown = (selector) => { const n = box.querySelector(selector); return n && !n.hidden ? 1 : 0; };
+  const height = () => 420 + 32 * shown(".who-label") + 44 * shown(".company");
+  const main = {get scrollHeight() { return height(); }, get clientHeight() { return Math.min(476, height()); }};
+  // The stub keeps no body and no dataset; fit() needs both.
+  Object.defineProperty(document, "body", {value: {getBoundingClientRect: () => ({height: main.clientHeight + 108})}});
+  for (const selector of [".company", ".kinds-line"]) Object.defineProperty(box.querySelector(selector), "dataset", {value: {}});
+  for (let pass = 0; pass < 3; pass++) {
+    context.EGSummary.fit(box, main);
+    assert.equal(shown(".company"), 0, `pass ${pass}`);
+    assert.equal(shown(".who-label"), 0, `pass ${pass}`);
+  }
+});

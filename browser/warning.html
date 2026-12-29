@@ -8,34 +8,39 @@
 <link rel="stylesheet" href="warning.css">
 </head>
 <body>
-<header class="bar"><span class="mark" aria-hidden="true"></span>Egress Guard</header>
-<main class="page" data-state="threat" data-optical aria-labelledby="title">
-  <p class="kind"><span class="dot" aria-hidden="true"></span>Blocked before loading</p>
-  <h1 id="title" class="t-display">This site is on a malware and phishing list</h1>
-  <div class="dest">
+<header class="bar"><span class="mark" aria-hidden="true"></span>Flypaper</header>
+<main class="page" data-state="threat" aria-labelledby="title">
+  <div class="words">
+    <p class="kind"><span class="dot" aria-hidden="true"></span>Blocked before loading</p>
+    <h1 id="title" class="t-display">This site is on a malware and phishing list</h1>
     <p class="h"><span class="host" id="host">…</span></p>
-    <p class="url t-caption"><span class="host" id="url"></span></p>
+    <p class="said">Your browser did not contact this site.</p>
+    <div class="actions">
+      <button id="back" class="btn primary lg" type="button" autofocus>Go back</button>
+      <button id="reveal" class="btn quiet" type="button" aria-expanded="false" aria-controls="confirm">Continue anyway…</button>
+    </div>
+    <div id="confirm" class="confirm" hidden>
+      <p>Opens only this address, only in this tab, for about <span id="minutes">10</span> minutes. Its cookies are removed and its ads and trackers stay blocked, so parts of the page may not work.</p>
+      <button id="continue" class="btn" type="button">Open this site once</button>
+    </div>
+    <p id="error" class="inline-error" role="alert" hidden></p>
   </div>
-  <dl class="facts">
-    <dt>List</dt><dd id="list">Malware and phishing</dd>
-    <dt>Updated</dt><dd id="updated" class="num">Unknown</dd>
-  </dl>
-  <p class="said">Your browser did not contact this site.</p>
-  <div class="actions">
-    <button id="back" class="btn primary lg" type="button" autofocus>Go back</button>
-    <button id="reveal" class="btn quiet" type="button" aria-expanded="false" aria-controls="confirm">Continue anyway…</button>
+  <figure class="stop-art" aria-hidden="true">
+    <div class="mini-win"><span class="mini-bar"><i></i><i></i><i></i></span><span class="ln ink"></span><span class="ln"></span><span class="ln short"></span><span class="blk"></span></div>
+    <span class="wall"></span><span class="path"></span>
+    <div class="bug" id="art"></div>
+  </figure>
+  <div class="source">
+    <p>Listed by <span id="list">Malware and phishing</span>, updated <span id="updated" class="num">Unknown</span>.</p>
+    <p class="url"><span class="host" id="url"></span></p>
   </div>
-  <div id="confirm" class="confirm" hidden>
-    <p>Allows navigation to this exact host in this tab, with removal scheduled after <span id="minutes">10</span> minutes. Cookies are removed. Subresources, ads and trackers keep their normal blocks, so parts of the page may not work. Browser suspension can delay removal.</p>
-    <button id="continue" class="btn" type="button">Open this site once</button>
-  </div>
-  <p id="error" class="inline-error" role="alert" hidden></p>
 </main>
 <script src="core/psl-data.js"></script>
 <script src="core/hosts.js"></script>
 <script src="core/links.js"></script>
 <script src="core/params.js"></script>
 <script src="core/dnr.js"></script>
+<script src="bugs.js"></script>
 <script src="warning.js"></script>
 </body>
 </html>
