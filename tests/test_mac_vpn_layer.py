@@ -3,7 +3,9 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+import types
 import unittest
 from unittest.mock import patch
 
@@ -69,6 +71,29 @@ class VpnLayerTests(VpnTestCase):
         with patch.object(overview.os, "access", return_value=True), \
                 patch.object(overview.subprocess, "run", side_effect=subprocess.TimeoutExpired("mullvad", 4)):
             self.assertEqual(overview.Overview._mullvad(), {})
+
+
+class NightlyStepStateTests(VpnTestCase):
+    def test_every_nightly_status_has_a_state_and_none_of_them_is_a_false_failure(self):
+        expected = {"ok": "ok", "running": "running", "failed": "failed", "skipped": "waiting", "pending": "pending",
+                    "frozen": "skipped", "partial": "partial", "unavailable": "unavailable"}
+        health = {"status": "ok", "last_run": 1.0, "stale": False, "steps": {
+            f"learn.{name}": {"status": name, "error_type": None, "last_success_at": None} for name in expected}}
+        module = types.SimpleNamespace(read_learning_health=lambda state, now: health)
+        with patch.dict(sys.modules, {"evaluation_status": module}):
+            steps = self.view._nightly(self.view.clock())["steps"]
+        self.assertEqual({row["step"]: row["state"] for row in steps}, expected)
+
+    def test_the_log_fallback_does_not_call_a_frozen_or_partial_step_failed(self):
+        log = self.state / "learn" / "nightly.log"
+        log.parent.mkdir()
+        log.write_text("== nightly 2026-12-29T04:00:00-0600\n"
+                       "-- learn.domain_nightly: frozen in 0.0s\n-- learn.id_nightly: partial in 2.0s\n"
+                       "-- learn.retention: unavailable in 1.0s\n-- learn.history: failed (1) in 1.0s\n")
+        module = types.SimpleNamespace(read_learning_health=lambda state, now: {"status": "unavailable"})
+        with patch.dict(sys.modules, {"evaluation_status": module}):
+            steps = self.view._nightly(self.view.clock())["steps"]
+        self.assertEqual([row["state"] for row in steps], ["skipped", "partial", "unavailable", "failed"])
 
 
 class ChosenDnsFilterTests(VpnTestCase):

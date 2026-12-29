@@ -74,6 +74,15 @@ class InputShaperTests(unittest.TestCase):
         self.assertEqual(self.launchctl.calls[-1], ["launchctl", "bootout", "gui/501/dev.egress-guard.input-shaper"])
         self.assertEqual(self.control.status()["state"], "off")
 
+    def test_a_failed_start_reads_as_off_and_can_be_retried(self):
+        self.install()
+        self.launchctl.fail_bootstrap = True
+        with self.assertRaises(ValueError):
+            self.control.set_enabled(True)
+        status = self.control.status()
+        self.assertEqual((status["enabled"], status["state"], status["can_enable"]), (False, "off", True))
+        self.assertFalse(self.control.agent.exists(), "a refused agent must not start at the next login")
+
     def test_hotkey_off_reads_as_off(self):
         self.install()
         (self.state).mkdir(exist_ok=True)

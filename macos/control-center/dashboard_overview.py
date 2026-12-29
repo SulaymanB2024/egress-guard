@@ -30,6 +30,9 @@ MULLVAD = "/usr/local/bin/mullvad"
 # DNS filter off on purpose, so the dashboard must not report it as a failure.
 DESIRED_STATE = Path.home() / "Projects/CodexWork/egress-guard-dns/safety/desired-state.json"
 PROXY_LAYERS = ("tls", "connect", "http", "dns")
+# Every status a nightly step can report, as the dashboard's step states. A frozen step was left out on purpose.
+STEP_STATES = {"failed": "failed", "ok": "ok", "running": "running", "skipped": "waiting", "pending": "pending",
+               "frozen": "skipped", "partial": "partial", "unavailable": "unavailable"}
 # Until the guard's Dec 1, 2026 19:10 fix, a connection refused at the TLS hello was logged at both 'tls' and 'connect'.
 # Days before this one may hold doubled rows, so they count the larger of the two; later days add them up.
 SINGLE_COUNT_FROM = "2026-12-02"
@@ -527,7 +530,7 @@ class Overview:
             return {"last_run": runtime["last_run"], "next_run": upcoming.timestamp(),
                     "status": runtime["status"], "stale": runtime["stale"], "structured": True,
                     "steps": [{"step": name.removeprefix("learn."),
-                               "state": {"failed": "failed", "ok": "ok", "running": "running", "skipped": "waiting"}[step["status"]],
+                               "state": STEP_STATES.get(step["status"], "failed"),
                                "detail": step["error_type"] or step["status"],
                                "last_success_at": step["last_success_at"]}
                               for name, step in runtime["steps"].items()]}
@@ -547,8 +550,9 @@ class Overview:
                 match = re.match(r"-- ([\w.]+): (.+)$", line)
                 if match:
                     name, outcome = match.groups()
-                    state = ("ok" if outcome.startswith("ok") else "waiting" if "not built yet" in outcome
-                             else "failed")
+                    word = outcome.split(" ", 1)[0]
+                    state = ("waiting" if "not built yet" in outcome
+                             else "failed" if word == "failed" else STEP_STATES.get(word, "failed"))
                     runs[-1]["steps"].append({"step": name.removeprefix("learn."), "state": state, "detail": outcome[:120]})
         current = datetime.fromtimestamp(now)
         upcoming = current.replace(hour=NIGHTLY_HOUR, minute=NIGHTLY_MINUTE, second=0, microsecond=0)
