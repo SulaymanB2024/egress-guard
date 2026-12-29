@@ -53,7 +53,7 @@ main > .inline-error { padding: var(--s3) var(--s5) 0; }
 .seg button { min-height: var(--hit-touch); }
 .seg button[disabled] { cursor: default; }
 .paused-note { margin-top: var(--s2); }
-#paused { background: var(--paper); padding: var(--s3); border-radius: var(--r-surface); }
+#paused { background: var(--paper); padding: var(--s2) var(--s3); border-radius: var(--r-surface); }
 #paused p { max-width: 20ch; }
 #resume { min-height: var(--hit-touch); }
 #unsupported { padding-top: 0; }
