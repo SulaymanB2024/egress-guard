@@ -294,7 +294,7 @@ main:focus { outline: none; }
 .path-end { position: relative; display: flex; flex-direction: column; align-items: center; gap: var(--s2); color: var(--muted); font-size: var(--t-caption); line-height: var(--lh-caption); }
 .path-end svg { width: 32px; height: var(--bar); padding: 0 2px; color: var(--ink); background: var(--paper); box-sizing: content-box; }
 .path-net svg { width: 24px; padding: 0 6px; }
-.path-layers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s4); }
+.path-layers { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--s4); }
 .wall { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--s3); min-width: 0; }
 .wall-bar { width: 8px; height: var(--bar); border-radius: 4px; background: var(--state, var(--faint)); }
 .wall[data-state="reduced"] .wall-bar { background: repeating-linear-gradient(to bottom, var(--state) 0 10px, transparent 10px 16px); }
@@ -483,7 +483,7 @@ dialog form > * + * { margin-top: var(--s3); }
   .path-end { flex-direction: row; gap: var(--s3); height: 48px; }
   .path-end svg { width: 28px; height: 24px; padding: 6px; }
   .path-net svg { width: 22px; padding: 7px; }
-  .path-layers { grid-template-columns: minmax(0, 1fr); gap: var(--s4); padding: var(--s2) 0; }
+  .path-layers { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); gap: var(--s4); padding: var(--s2) 0; }
   .wall { display: grid; grid-template-columns: 40px minmax(0, 1fr); align-items: start; text-align: left; gap: var(--s3); }
   .wall-bar { width: 32px; height: 8px; margin: 6px 4px 0; }
   .wall[data-state="reduced"] .wall-bar { background: repeating-linear-gradient(to right, var(--state) 0 6px, transparent 6px 10px); }
