@@ -59,7 +59,9 @@
         "core/param-data.js",
         "core/param-policy.js",
         "core/params.js",
-        "page-guard.js"
+        "page-guard.js",
+        "core/uninvited.js",
+        "page-uninvited.js"
       ],
       "run_at": "document_start",
       "all_frames": false
