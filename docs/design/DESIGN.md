@@ -1,6 +1,6 @@
 # Egress Guard design system
 
-December 3 direction: neutral macOS grounds, charcoal typography and controls; hue only for state. The latest user direction supersedes the former forest palette.
+Current direction: December 29, 2026, below. It replaces the December 3 one (charcoal on grey, hue only for state). Token values live in [`tokens.css`](tokens.css); where a table or section here names another value or look, `tokens.css` and the December 29 section win.
 
 One system for every surface: the Chrome extension popup, the extension's full pages (threat warning, scanner-link interstitial, click-to-load placeholder), the web dashboard, the KPI scorecard and the native Mac app. Every rule below can be checked by measurement or by a yes/no question. If a rule and a mockup disagree, the rule wins and the mockup is a bug.
 
@@ -18,6 +18,10 @@ One system for every surface: the Chrome extension popup, the extension's full p
 ## Direction, December 29, 2026 (Sulayman)
 
 The welcome page is the standard: white ground, one softly shadowed card, large plain type, one blue, real company logos. ASCII is an accent only. A view holds at most one insect, in a picture slot (`WebBugs.figure`, coloured by `.type-art`): a fly by default, a wasp for danger, a mosquito for a link tracker. No ASCII type, frames, charts or backgrounds. Where an older section below disagrees, this one wins. The Flypaper name is not yet approved.
+
+- **Grounds:** the page is `--ground`; content sits on `--card` with `--shadow-card` and `--r-card`. This applies to the popup, the extension pages, the Mac dashboard and the web dashboard.
+- **Colour:** one blue (`--accent`) for the current page, current tab and current period of a chart; state hues keep their meaning.
+- **Words:** write for someone who is not technical; put technical detail behind a control.
 
 Decision pages (`warning`, `refused`, `unwrap`) share one card: words and buttons on the left, picture on the right, the list and full address in a quiet line underneath.
 
@@ -76,7 +80,7 @@ One scale, five sizes, two weights (400 and 600). Use the role classes (`.t-disp
 
 - Web stack: `-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif`. Mono: `ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace`. No web fonts.
 - Letter-spacing: −0.02em on display, −0.01em on headline, 0 elsewhere. **No uppercase, no tracked eyebrows.** Section labels are sentence-case titles.
-- **Mono is for machine identifiers only:** hostnames, URLs, paths, relay names, IP addresses, rule text. It is set at 0.93em of the role it sits in (optical match), so it never adds a size to the scale. Mono is never a label, a heading, a number or decoration.
+- **Mono is for machine identifiers only:** URLs, paths, relay names, IP addresses, rule text, and a hostname typed into a field. A site's name shown to a person (popup header, Mac and web dashboard rows) is sans, because it reads as a name. Mono is set at 0.93em of the role it sits in (optical match), so it never adds a size to the scale. Mono is never a label, a heading, a number or decoration.
 - **Numbers use the sans with tabular figures** (`font-variant-numeric: tabular-nums`, SwiftUI `.monospacedDigit()`), including table columns. Tabular SF digits align as well as mono and do not change the voice of the row.
 - Weight carries hierarchy inside a size: 600 for the thing, 400 for its description. Never use colour for emphasis.
 
@@ -125,15 +129,15 @@ All text pairs pass 4.5:1; all control boundaries and meaningful graphics pass 3
 Rules:
 - State colour appears on a **dot plus a word** (never colour alone) or on a data mark that has a text label nearby.
 - A *stopped* threat is good news: its count is neutral ink. Threat colour is for something the user must look at now.
-- Brand forest appears only as the primary-button fill and the brand mark. No forest hero blocks, no coloured headings, no green bars for "blocked".
-- Charts: one series in ink (current period) and `--faint` (other periods). A state hue in a chart marks a state event (threat hour), labelled in text.
+- No coloured headings, no green bars for "blocked".
+- Charts: one series in `--accent` (current period) and `--accent-soft` (other periods). A state hue in a chart marks a state event (threat hour), labelled in text.
 
 ---
 
 ## 5. Elevation and lines
 
-- Three grounds only: paper (page), raised (controls; the Mac popover), sunken (tracks, placeholders). No card surfaces for content; content sits on paper.
-- Shadow: only on things that float above the page (Mac popover, toast). `--shadow-pop`.
+- Grounds: ground (page), card (content), raised (controls; the Mac popover), sunken (tracks, placeholders).
+- Shadow: `--shadow-card` on a card; `--shadow-pop` on things that float above the page (Mac popover, toast). No card inside a card.
 - A line is allowed for: (a) hairline between rows of one list (`.list`), inset to the text edges; (b) the bottom of a tab bar or toolbar; (c) the boundary of a control (`--edge`); (d) one rule between the focal block and the drill-down on the dashboard and Mac Overview; (e) the 2px state rule above a decision page's status line. Nothing else.
 - Radius: 6 for controls and callouts, 10 for surfaces (placeholder, popover 12 per macOS).
 
