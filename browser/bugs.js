@@ -1,14 +1,30 @@
-/* The drawings every surface shares: one insect per kind of tracker, and where they land on the sheet.
- * "Web bug" is the old name for a tracking pixel. A blocked one is stuck; one that got through is still flying.
+/* The picture every surface shares: insects set in type. "Web bug" is the old name for a tracking pixel.
+ * Each insect is typeset from the text of what it stands for (its host, its purpose, its count): the body is that text
+ * reversed, the wings are the same text plain, legs are / \ | - and _. Stuck ones go on the sheet, which is solid ink;
+ * one that got past the lists sits on open ground at the end of a dotted path, and nothing in it is reversed.
+ * One ink, one ground, no colour. Characters only: the maps below come from docs/design/review/ascii.
  * The same file ships in the extension and the Mac dashboard (tests keep the copies identical). */
 (function (root) {
   "use strict";
-  const NS = "http://www.w3.org/2000/svg";
-  const INK = "#23140a", BODY = "#33200f", SHEEN = "#8a5a26";
-  const KIND = Object.freeze({
-    ads: "fly", tracking: "mosquito", recording: "moth", threat: "wasp", other: "beetle",
-  });
+  const KIND = Object.freeze({ads: "fly", tracking: "mosquito", recording: "moth", threat: "wasp", other: "beetle"});
   const MEANING = Object.freeze({ads: "Advertising", tracking: "Tracking", recording: "Session recording and fingerprinting", threat: "Malware and phishing", other: "Other"});
+  // The same insects at three characters, for keys, rows and specks.
+  const GLYPH = Object.freeze({ads: "}o{", tracking: "\\|/", recording: "{8}", threat: "<#>", other: "(|)"});
+  /* BAKED */
+  const N = 72;
+  const BAKED = {
+    fly: {map: "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv?8X8vvXGNGvvIQDQvvD)/=:=/)vv?.4o4.vv:.4o4.vv:./y/.vv:y[vv:y[vv:y[vv?yQvvDyQvvIyGvvSy=vvv[vvv5.%=%.vvv+3%=%3vvv!8%=%8vvv8%=%8vvq=%=%=vvg\"=%=%=\"vvX,=%=%=,vvD6=%=%=6vv0@=%=%=@vv!E=%=%=EvlO=%=%=Ov]T#8%=%8#TvST(8%=%8(TvIT('3%=%3'(Tv?T(1.%=%.1(Tv5T-1e1-Tv+T-1o1-Tv&T(6o6(Tv!T(;o;(TqT(;y;(TgT-;y;-TbT(;*o*;(T]T(@>G>@(TXO-@)p)@-OST(EB>BE(TNO(Jy)J(OIT(E#y)#E(TDO(J#%y%#J(ODO(E(4[4(E(O?O(J(\"z\"(J(O:O(E('.~.'(E(O:J(J('y'(J(J:J(E(,y,(E(J5J(E-1o1(J(J0J(E(6*[*6(E(J0J(@-1!9=9!1-@(J0E(E(1+$~$+1(E(E0E(@(1534351(@(E0E(@(,?Q?,(@(E5;(@(,IGI,(@(;:;(E#\"X=X\"#E(;?6(EvlE(6I1#@vv&;(1X@vvD@vvvvvvvvvvvvvvvvvvvv?",
+      legs: [[[40,35],[27,28],[20,14],[26,4]],[[38,43],[17,43],[4,54],[0,66]],[[42,54],[28,72],[27,90],[18,100]],[[60,35],[73,28],[80,14],[74,4]],[[62,43],[83,43],[96,54],[100,66]],[[58,54],[72,72],[73,90],[82,100]]]},
+    mosquito: {map: "vvvvvvvvvq)vvvl)vvvl)vvvl)vvvl)vvvl)vvvl)vvvl)vvvl)vvvl)vvvl)vvvl)vvvb=vvvSGvvvNGvvvIQvvvDQvvvIGvvvNGvvvS=vvvSGvvvIQvvvDQvvv?[vvv:[vvv:[vvv:[vvv?Qvvv?\"Q\"vvv5'Q'vvv+1G1vvv!1#G#1vvq6#G#6vvl1(G(1vvg6(G(6vv]6(\"G\"(6vvX6(\"G\"(6vvS6(~(6vvI;(~(;vvD6(,G,(6vv?;(,G,(;vv:6(1G1(6vv5;('~'(;vv06-'~'(;vv+;(6G6(;vv&;(6G6(;vv!;(;G;(;vv;(;G;(;vv6-1~1-6vq;(6~6(;vl;(;!G!;(;vl6(@!G!@(6vg;(@&=&@(;vb;(;+=+;(;vb6(;!~!;(6vb6(;!~!;(6vb6(65=56(6v];(1:=:1(;vX6(6:=:6(6vX6(1D3D1(6vX6(,5~5,(6vX1(,:~:,(1v],(\"X3X\"(,vg,g)g,vvl)vvvl)vvvvvvvvvvvvvvvvvq",
+      legs: [[[45,35],[27,25],[13,10],[11,0]],[[44,40],[20,36],[4,53],[0,72]],[[45,46],[22,56],[15,84],[4,99]],[[47,22],[40,13],[34,11]],[[55,35],[73,25],[87,10],[89,0]],[[56,40],[80,36],[96,53],[100,72]],[[55,46],[78,56],[85,84],[96,99]],[[53,22],[60,13],[66,11]]]},
+    moth: {map: "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&EvvlE&cvvDw^vv&ww\"vbww;X3Xw6#w1DGDw1#'(J<@?G?@<J('(EK@5G5@KE(\"!\"(;2)7@0G0@7)2;(\"&\"(6-=-J&G&J-=-6(\"&\"-1($/3-J!G!J-3/$(1-\"&'(,-$/3-JQJ-3/$-,('+\"-'-)*8(E[E(8*)-'-\"0'('-G-E[E-G-'('0,(\"-G-E[E-G-\"(,5'('-B-@e@-B-\"-':,(\"28-EeE-82\"(,?,(\"PJeJP\"(,D,-\"FOeOF\"-,I,-'2^[^2'-,S,-w[w-,X1-r[r-1]1-rQr-1g1-mQm-1q1-hQh-1v!6-^Q^-6v+62TQT26v5;2JQJ2;vD;71f17;vX;-1f1-;vgcQcvghQhv]mQmvSrQrvNhfhvImfmv?w\"Qw\"v:w\"Qw\"v5w'Qw'v0@A;Q;A@v0;K,f,K;v+;2.2,~,2.-@v&;-8-6G6-8-;v&;(B(6G6(B(;v&;(B-1G1-B(;v&;(B(6G6(B(;v&;-8-1R1-8-;v+;-.21R12.-;v0;K6&=&6K;v5@<;+3+;<@v:w030wv?m:):mvIc?)?cvXOv&Ovq1vD1vvvvvvvvvvvvvvvvvvvvvvvvv!",
+      legs: [[[48,23],[42,14],[33,7],[27,6]],[[52,23],[58,14],[67,7],[73,6]]]},
+    wasp: {map: "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvg=vvvNQvvv?[vvv5.%=%.vvv+./3/)vvv+./3/.vvv&./3/.vvv&./3/.vvv+.%=%.vvv0evvv5[vvv?QvvvDQvvv?[vvv:[vvv5evvv0evvv+ovvv&ovvv!\"o\"vvl,o,vvX6o6vvI@e@vv:E#e#Evv&J(e(JvqE2\"[\"2EvgE-1Q1-EvXJ-;G;-JvIJ-E!3!E-Jv?J-EGE-Jv5E-JQJ-Ev+E-J[J-Ev!E-JeJ-EqE-OeO-ElE(OoO(EgE(ToT(E]E(J/o/J(ESE-JCGCJ-EN@-Oz4O-@I@-^z^-@D@(^!3R3!^(@?@(^&y&^(@:;-Y&y)&Y-;5@(Y&/o/&Y(@0;-T+>Q>+T-;0;(T0z40T(;06-JDzDJ-606(JI.~.IJ(65^XoX^?JgogJS'v*e*v'vg9Q9vvlz*vvqzvvv+~vvv:[vvv?QvvvDQvvvIGvvvS=vvvX=vvv]3vvvb3vvvg)vvvvvq",
+      legs: [[[42,33],[29,26],[19,14],[22,4]],[[41,39],[22,41],[8,52],[3,64]],[[43,45],[28,60],[24,82],[14,94]],[[47,12],[42,4],[33,2]],[[58,33],[71,26],[81,14],[78,4]],[[59,39],[78,41],[92,52],[97,64]],[[57,45],[72,60],[76,82],[86,94]],[[53,12],[58,4],[67,2]]]},
+    beetle: {map: "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvg=vvvNQvvv?[vvv:[vvv5evvv0evvv0evvvvvvv:Qvvv:evvv&yvvqy)vvly)vvgy3vvby3vv]y=vvXy=vvXy=vvXy=vvS/y)/vvNMGMvv]z*vvl=H=vvgQ*Qvv]V*VvvS=%8*8%=vvI=*8*8*=vvD=%=*=%=vvD8*=*=*8vv?=*=*=*=vv:=%B*B%=vv:=%B*B%=vv:8*B*B*8vv:8*B*B*8vv:8*B*B*8vv:8*B*B*8vv:8*B*B*8vv:8%G*G%8vv:8%G*G%8vv:8*B*B*8vv:8*B*B*8vv:8*B*B*8vv:8*B*B*8vv?3*B*B*3vvD3*B*B*3vvD8%B*B%8vvD8%B*B%8vvI3%B*B%3vvN3*=*=*3vvN3*=*=*3vvS3%=*=%3vvX3*8*8*3vv].*8*8*.vvb3%8*8%3vvg.*3*3*.vvq.%3*3%.vvv.%3*3%.vvv!B*Bvvv+=*=vvv:3*3vvvN)*)vvvvvvvvvvvvvg",
+      legs: [[[36,36],[22,28],[17,14],[22,5]],[[31,54],[14,53],[4,64],[0,76]],[[34,72],[20,80],[17,93],[8,100]],[[45,12],[40,4],[30,2]],[[64,36],[78,28],[83,14],[78,5]],[[69,54],[86,53],[96,64],[100,76]],[[66,72],[80,80],[83,93],[92,100]],[[55,12],[60,4],[70,2]]]},
+  };
+  /* END */
 
   function rng(seed) {
     let h = 2166136261;
@@ -20,164 +36,193 @@
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
   }
-  function s(tag, attrs, ...children) {
-    const n = document.createElementNS(NS, tag);
-    for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v);
-    n.append(...children.filter(Boolean));
+
+  // Map classes. A vein is a gap in the wing and a band is a gap in the body, so both print as empty cells.
+  const EMPTY = 0, WING = 1, VEIN = 2, BODY = 3;
+  const maps = {};
+  function mapOf(name) {
+    if (maps[name]) return maps[name];
+    const cells = new Uint8Array(N * N);
+    let i = 0;
+    for (const ch of BAKED[name].map) {
+      const v = (ch === "~" ? 92 : ch.charCodeAt(0)) - 33;
+      for (let k = Math.floor(v / 5) + 1; k > 0; k--) cells[i++] = v % 5;
+    }
+    return (maps[name] = cells);
+  }
+
+  /** A grid of character cells. `ink` says how a cell is set: b body, n number, s loose body, w wing, l leg, p path, d dot, h kept empty. */
+  function grid(cols, rows, aspect = 0.52) {
+    return {cols, rows, aspect, ch: new Array(cols * rows).fill(" "), ink: new Array(cols * rows).fill("")};
+  }
+  const put = (g, c, r, ch, ink) => { if (c >= 0 && r >= 0 && c < g.cols && r < g.rows) { const i = r * g.cols + c; g.ch[i] = ch; g.ink[i] = ink; } };
+
+  /** Endless text, one character at a time, single-spaced. */
+  function stream(text) {
+    const t = `${String(text).replace(/\s+/g, " ").trim()} `;
+    let i = 0;
+    return () => t[i++ % t.length];
+  }
+
+  /** The character that lies along a stroke: by its slope, and by where in the cell a flat one falls. */
+  function strokeChar(dx, dy, y) {
+    const a = Math.atan2(Math.abs(dy), Math.abs(dx)) * 180 / Math.PI;
+    if (a > 68) return "|";
+    if (a > 24) return dx * dy > 0 ? "\\" : "/";
+    const f = y - Math.floor(y);
+    return f < 0.34 ? "'" : f < 0.7 ? "-" : "_";
+  }
+
+  /** One thin line: a character per row when steep, a character per column when flat. */
+  function stroke(g, [x0, y0], [x1, y1]) {
+    const dx = x1 - x0, dy = y1 - y0, steep = Math.abs(dy) > Math.abs(dx) * g.aspect * 0.8;
+    const n = Math.max(1, Math.ceil(steep ? Math.abs(dy) : Math.abs(dx)));
+    for (let s = 0; s <= n; s++) { const x = x0 + dx * s / n, y = y0 + dy * s / n; put(g, Math.floor(x), Math.floor(y), strokeChar(dx * g.aspect, dy, y), "l"); }
+  }
+
+  /**
+   * Set one insect into the grid. col and row are its centre, size its height in rows, turn in degrees clockwise.
+   * Every inked cell takes the next character of its own text.
+   */
+  function insect(g, {purpose, text, col, row, size, turn = 0, seed = text, loose = false}) {
+    const name = KIND[purpose] || "beetle", map = mapOf(name), next = stream(text), wobble = rng(seed);
+    const rad = turn * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad), k = size / 100;
+    const reach = Math.ceil(size * 0.75), wide = Math.ceil(reach / g.aspect);
+    // Legs first, so the body sits on top of them.
+    const at = ([x, y]) => { const u = (x - 50) * k, v = (y - 50) * k; return [col + (u * cos - v * sin) / g.aspect, row + u * sin + v * cos]; };
+    for (const joints of BAKED[name].legs) {
+      const p = joints.map(([x, y], i) => at([x + (i > 1 ? (wobble() - 0.5) * 6 : 0), y + (i > 1 ? (wobble() - 0.5) * 6 : 0)]));
+      for (let i = 1; i < p.length; i++) stroke(g, p[i - 1], p[i]);
+    }
+    for (let r = Math.floor(row) - reach; r <= row + reach; r++) for (let c = Math.floor(col) - wide; c <= col + wide; c++) {
+      if (c < 0 || r < 0 || c >= g.cols || r >= g.rows) continue;
+      const n = [0, 0, 0, 0, 0];
+      for (let b = 0; b < 4; b++) for (let a = 0; a < 3; a++) {
+        const u = (c + (a + 0.5) / 3 - col) * g.aspect / k, v = (r + (b + 0.5) / 4 - row) / k;
+        const x = Math.floor((u * cos + v * sin + 50) * N / 100), y = Math.floor((v * cos - u * sin + 50) * N / 100);
+        n[x < 0 || y < 0 || x >= N || y >= N ? EMPTY : map[y * N + x]]++;
+      }
+      if (n[EMPTY] > 6) continue;
+      let cls = EMPTY + 1;
+      for (let i = 2; i < 5; i++) if (n[i] > n[cls]) cls = i;
+      if (cls === WING) put(g, c, r, next(), "w");
+      else if (cls === BODY) put(g, c, r, next(), loose ? "s" : "b");
+      else put(g, c, r, " ", "h");
+    }
+  }
+
+  /** Whether a block of cells is still empty. */
+  const clear = (g, c, r, w, h) => {
+    if (c < 0 || r < 0 || c + w > g.cols || r + h > g.rows) return false;
+    for (let y = r; y < r + h; y++) for (let x = c; x < c + w; x++) if (g.ink[y * g.cols + x]) return false;
+    return true;
+  };
+  /** Keep a block free of dots and specks, for words that sit on top of the picture. */
+  function reserve(g, c, r, w, h) {
+    for (let y = Math.max(0, r); y < Math.min(g.rows, r + h); y++) for (let x = Math.max(0, c); x < Math.min(g.cols, c + w); x++) if (!g.ink[y * g.cols + x]) put(g, x, y, " ", "h");
+  }
+
+  /** Small three-character insects in the free space, one per item, until the space runs out. Returns how many fitted. */
+  function specks(g, purposes, seed) {
+    const next = rng(`specks ${seed}`);
+    let n = 0;
+    for (const purpose of purposes) {
+      let set = false;
+      for (let tries = 0; tries < 60 && !set; tries++) {
+        const c = Math.floor(next() * (g.cols - 6)) + 1, r = 1 + Math.floor(next() * (g.rows - 3)), mark = GLYPH[purpose] || GLYPH.other;
+        if (!clear(g, c, Math.max(0, r - 1), 5, Math.min(3, g.rows - Math.max(0, r - 1)))) continue;
+        [...mark].forEach((ch, i) => put(g, c + 1 + i, r, ch, "b"));
+        put(g, c, r, " ", "h"); put(g, c + 4, r, " ", "h");
+        set = true; n++;
+      }
+      if (!set) break;
+    }
     return n;
   }
-  const ell = (cx, cy, rx, ry, fill, more) => s("ellipse", {cx, cy, rx, ry, fill, ...more});
-  const path = (d, fill, more) => s("path", {d, fill: fill || "none", ...more});
-  const line = (d, width, colour = INK, more) => path(d, "none", {stroke: colour, "stroke-width": width, "stroke-linecap": "round", "stroke-linejoin": "round", ...more});
-  /** Both sides of the insect from one half. The mirror gets its own wobble so no two sides match exactly. */
-  const both = (draw) => [draw(), s("g", {transform: "matrix(-1 0 0 1 100 0)"}, ...[].concat(draw()))].flat();
 
-  /** Three jointed pairs. Points are for the left side; the last joint moves a little on every insect. */
-  function legs(pairs, wobble, width) {
-    const g = s("g", {});
-    for (const side of [0, 1]) {
-      const half = s("g", side ? {transform: "matrix(-1 0 0 1 100 0)"} : {});
-      for (const joints of pairs) {
-        const p = joints.map(([x, y], i) => [x + (i ? (wobble() - .5) * i * 4 : 0), y + (i ? (wobble() - .5) * i * 4 : 0)]);
-        half.append(line(`M${p[0]}L${p[1]}`, width * 1.5), line("M" + p.slice(1).map((q) => q.map((v) => v.toFixed(1))).join("L"), width));
+  /** The glue itself: a sparse, staggered field of dots wherever nothing is stuck. */
+  function dots(g, every = 6) {
+    for (let r = 1; r < g.rows; r += 2) for (let c = 1 + (((r - 1) / 2) % 2) * (every / 2); c < g.cols; c += every) if (clear(g, c - (c ? 1 : 0), r, Math.min(3, g.cols - c + 1), 1)) put(g, c, r, ".", "d");
+  }
+
+  // Five by seven, a bit per column, top row first. One pixel is two cells wide and one high, so it prints square.
+  const DIGITS = {0: "ehhhhhe", 1: "4c4444e", 2: "eh1248v", 3: "eh161he", 4: "26aiv22", 5: "vgu11he", 6: "68guhhe", 7: "v124888", 8: "ehhehhe", 9: "ehhf12c", ",": "00000448", ".": "0000066", K: "hikokih", M: "hrllhhh"};
+  const NARROW = {1: [1, 4], ",": [1, 3], ".": [2, 4]};
+  /** How many cells across a number set by numeral() is. */
+  const spanOf = (text, scale = 1) => [...text].reduce((w, ch) => { const [a, b] = NARROW[ch] || [0, 5]; return w + (b - a + 1) * 2 * scale; }, 0) - 2 * scale;
+  /** A number built from solid cells, so it is the plainest thing in the picture. */
+  function numeral(g, value, {col, row, scale = 1}) {
+    let x = col;
+    for (const ch of value) {
+      const rows = DIGITS[ch], [from, to] = NARROW[ch] || [0, 5];
+      if (!rows) continue;
+      [...rows].forEach((bits, y) => {
+        const v = parseInt(bits, 32);
+        for (let sy = 0; sy < scale; sy++) for (let px = from; px < to; px++) if (v & (16 >> px)) for (let sx = 0; sx < 2 * scale; sx++) put(g, x + (px - from) * 2 * scale + sx, row + y * scale + sy, " ", "n");
+      });
+      x += (to - from + 1) * 2 * scale;
+    }
+    return x - 2 * scale - col;
+  }
+
+  /** The way it flew: dots along a loose loop from off the grid to the insect. Points in cells. */
+  function flight(g, points) {
+    const seen = new Set();
+    for (let i = 0; i + 3 < points.length; i += 3) {
+      const [a, b, c, d] = points.slice(i, i + 4), n = 60;
+      for (let s = 0; s <= n; s++) {
+        const t = s / n, q = 1 - t, f = (j) => q * q * q * a[j] + 3 * q * q * t * b[j] + 3 * q * t * t * c[j] + t * t * t * d[j];
+        const x = Math.floor(f(0)), y = Math.floor(f(1)), key = `${x} ${y}`;
+        if (seen.has(key) || seen.has(`${x - 1} ${y}`) || seen.has(`${x + 1} ${y}`)) continue;
+        seen.add(key);
+        if (!(g.ink[y * g.cols + x])) put(g, x, y, ".", "p");
       }
-      g.append(half);
     }
-    return g;
-  }
-  const WING = {fill: "#fff3d6", "fill-opacity": ".5", stroke: INK, "stroke-width": ".9", "stroke-opacity": ".75", "stroke-linejoin": "round"};
-  const vein = (d) => line(d, .6, INK, {"stroke-opacity": ".55"});
-
-  const DRAW = {
-    fly(w) {
-      return [
-        legs([[[43, 38], [29, 31], [23, 18], [27, 10]], [[41, 45], [22, 46], [9, 56], [3, 66]], [[43, 51], [30, 68], [27, 87], [19, 96]]], w, 1.3),
-        ell(50, 66, 12, 17, BODY), path("M39.500 60Q50 65 60.500 60M38.500 67Q50 72 61.500 67M40.500 74Q50 79 59.500 74", "none", {stroke: SHEEN, "stroke-width": 1.5, "stroke-opacity": ".8"}),
-        ...both(() => s("g", {}, s("path", {d: "M46 40C31 43 9 64 11 84C13 95 31 90 40 74C45 64 48 52 47 43Z", ...WING}),
-          vein("M45 43C35 52 21 68 15 86M45 44C39 56 32 72 26 88M46 46C44 56 41 66 36 78M31 56L38 59M24 65L34 70"))),
-        ell(50, 43, 11.500, 12.500, INK), path("M45.500 34V51M50 33V53M54.500 34V51", "none", {stroke: SHEEN, "stroke-width": 1.1, "stroke-opacity": ".75"}),
-        ell(50, 27, 9, 6.500, INK),
-        ...both(() => s("g", {}, ell(41.500, 26, 6, 7.500, "#8c1f12"), ell(40, 23.500, 1.800, 2.600, "#ffd9b8", {"fill-opacity": ".75"}))),
-        line("M48.500 21L46.500 16.500M51.500 21L53.500 16.500", .9),
-        line("M41 55L37 53M59 55L63 53M42 80L39 84M58 80L61 84M50 83V88", .7),
-      ];
-    },
-    mosquito(w) {
-      return [
-        legs([[[47, 37], [28, 27], [15, 12], [12, 3]], [[46, 41], [21, 38], [6, 54], [2, 70]], [[47, 45], [25, 56], [21, 84], [10, 97]]], w, .95),
-        ...both(() => s("g", {}, s("path", {d: "M48 40C40 46 27 68 27 84C29 91 38 84 43 70C47 58 49 48 49 42Z", ...WING}), vein("M47 43C41 55 34 70 30 86M48 45C45 57 41 70 36 82"))),
-        path("M46.500 46C44.500 58 45 76 50 88C55 76 55.500 58 53.500 46Z", BODY),
-        path("M45.600 53H54.400M45.300 60H54.700M45.600 67H54.400M46.400 74H53.600M47.600 80H52.400", "none", {stroke: "#e9c27c", "stroke-width": 1.7}),
-        ell(50, 40, 6, 8, INK), ell(50, 29, 4.200, 4.200, INK), ...both(() => ell(47, 28.500, 1.900, 2.500, "#8c1f12")),
-        line("M50 26V7", 1.3), ...both(() => line("M48.500 26C46 20 43 16 38 13M46.800 21.500L42.500 22M45.300 18.800L41.500 18.500M46 20L45.800 15.500M43.500 16.500L43 12.500", .7)),
-      ];
-    },
-    moth(w) {
-      const wing = "#6b4320", pale = "#d9ac68";
-      return [
-        legs([[[46, 34], [36, 24], [33, 15]]], w, 1),
-        ...both(() => s("g", {},
-          path("M47 48C34 50 19 60 19 74C21 88 35 91 43 80C47 72 49 60 49 50Z", "#7d5229", {stroke: INK, "stroke-width": .9}),
-          ell(31, 73, 6, 6, pale), ell(31, 73, 3.600, 3.600, INK), ell(29.800, 71.800, 1.100, 1.100, "#fff3d6"),
-          path("M24 83Q34 89 42 78", "none", {stroke: pale, "stroke-width": 1.200, "stroke-opacity": ".8"}),
-          path("M48 36C36 24 14 14 3 20C1 34 13 53 30 57C40 58 47 54 49 48Z", wing, {stroke: INK, "stroke-width": .9}),
-          path("M4 24C8 38 19 50 33 54M9 21C15 34 25 44 40 50", "none", {stroke: pale, "stroke-width": 1.300, "stroke-opacity": ".75"}),
-          ell(23, 34, 7, 7, pale), ell(23, 34, 4.400, 4.400, INK), ell(21.500, 32.400, 1.400, 1.400, "#fff3d6"),
-          line("M48 27C43 21 37 15 28 11M45 23.500L40 23M42 20.300L36.500 20M38.500 17L33 17.200M44.500 22.500L44.500 17M41 18.800L41.500 13.500M36.500 15L37 10.500", .8))),
-        path("M44.500 45C43 60 45 76 50 84C55 76 57 60 55.500 45Z", BODY), path("M44.700 54H55.300M44.900 61H55.100M45.800 68H54.200M47.300 75H52.700", "none", {stroke: "#a87338", "stroke-width": 1.600}),
-        ell(50, 40, 8, 9.500, "#4a2d14"), line("M43 35L41 33M43 41L40 41M44 47L41 49M57 35L59 33M57 41L60 41M56 47L59 49M47 33L46 30M53 33L54 30", 1.100, "#8a5a26"),
-        ell(50, 29, 4.500, 4, INK),
-      ];
-    },
-    wasp(w) {
-      const band = "#ffc928";
-      return [
-        legs([[[45, 33], [31, 27], [22, 15], [25, 7]], [[44, 38], [26, 41], [13, 53], [8, 64]], [[45, 42], [31, 57], [25, 77], [16, 90]]], w, 1.4),
-        path("M50 47C61 51 63 65 58 78Q54 88 50 95Q46 88 42 78C37 65 39 51 50 47Z", INK),
-        path("M41 56Q50 61 59 56L60 60.500Q50 66 40 60.500ZM40 66Q50 72 60 66L59.300 70.500Q50 77 40.700 70.500ZM42.500 76Q50 82 57.500 76L56 80.500Q50 85 44 80.500Z", band),
-        line("M50 93V99", 1.300),
-        ...both(() => s("g", {}, s("path", {d: "M46 36C36 39 14 53 8 70C9 78 22 75 33 63C41 54 46 45 47 39Z", ...WING, "fill-opacity": ".62"}), vein("M45 38C33 46 19 58 11 73M45 40C37 50 29 60 20 69"))),
-        ell(50, 37, 9, 10.500, INK), path("M44 30Q50 34 56 30", "none", {stroke: band, "stroke-width": 2.200}), ell(50, 47, 2.500, 3, INK),
-        path("M41 22Q41 14 50 14Q59 14 59 22Q57 28 50 28Q43 28 41 22Z", band, {stroke: INK, "stroke-width": 1}),
-        ...both(() => s("g", {}, ell(42.500, 20.500, 3, 5, INK), line("M47.500 15C44 9 38 6 32 7", 1.300))), line("M47 28L50 25L53 28", 1.200),
-      ];
-    },
-    beetle(w) {
-      return [
-        legs([[[42, 38], [28, 30], [23, 18], [28, 12]], [[38, 52], [20, 52], [10, 62], [4, 70]], [[40, 64], [25, 74], [22, 90], [14, 96]]], w, 1.700),
-        path("M50 38C67 38 70 54 67 68C64 82 56 89 50 89C44 89 36 82 33 68C30 54 33 38 50 38Z", "#2b1a0e"),
-        line("M50 39V88", 1.100, "#8a5a26"), path("M42 45C37 54 37 70 43 81M45.500 43C42.500 54 42.500 72 46.500 84M58 45C63 54 63 70 57 81M54.500 43C57.500 54 57.500 72 53.500 84", "none", {stroke: "#6b4320", "stroke-width": .9}),
-        path("M37 50C35 58 36 66 38 71", "none", {stroke: "#ffe2a8", "stroke-width": 2, "stroke-opacity": ".6", "stroke-linecap": "round"}),
-        path("M37 38Q38 26 50 26Q62 26 63 38Q50 43 37 38Z", INK), path("M43 27Q43 18 50 18Q57 18 57 27Z", INK),
-        ...both(() => line("M46 19C42 13 37 11 31 12", 1.200)),
-      ];
-    },
-  };
-
-  /** One insect, head up, in a 100 by 100 box. Decorative: the words beside it carry the meaning. */
-  function drawing(purpose, seed) {
-    return s("g", {}, ...DRAW[KIND[purpose] || "beetle"](rng(seed ?? purpose)));
-  }
-  function icon(purpose, size = 24, seed) {
-    const svg = s("svg", {viewBox: "0 0 100 100", width: size, height: size, class: "bug-icon", "aria-hidden": "true"});
-    svg.append(drawing(purpose, seed));
-    return svg;
   }
 
-  /** Dart-throwing with the best of many candidates, so insects spread out without a grid. Boxes in `avoid` stay clear. */
-  function scatter(items, {width, height, avoid = [], seed = "sheet", margin = 4}) {
-    const next = rng(seed), placed = [];
-    for (const item of [...items].sort((a, b) => b.size - a.size)) {
-      const r = item.size / 2;
-      let best = null;
-      for (let i = 0; i < 90; i++) {
-        const x = margin + r + next() * Math.max(0, width - 2 * (r + margin)), y = margin + r + next() * Math.max(0, height - 2 * (r + margin));
-        if (avoid.some((b) => x + r * .8 > b.x && x - r * .8 < b.x + b.w && y + r * .8 > b.y && y - r * .8 < b.y + b.h)) continue;
-        let gap = Math.min(40, x - r, y - r, width - x - r, height - y - r) + 14;
-        for (const p of placed) gap = Math.min(gap, Math.hypot(p.x - x, p.y - y) - (p.size / 2 + r) * .82);
-        if (!best || gap > best.gap) best = {gap, x, y};
+  /** The grid as one <pre>, hidden from screen readers: the words beside it carry the meaning. */
+  function print(g, cls = "type-art") {
+    const pre = document.createElement("pre");
+    pre.className = cls;
+    pre.setAttribute("aria-hidden", "true");
+    const TAG = {b: "b", s: "strong", n: "em"};
+    for (let r = 0; r < g.rows; r++) {
+      let run = "", tag = "";
+      const flush = () => {
+        if (!run) return;
+        if (tag) { const n = document.createElement(tag); n.textContent = run; pre.append(n); } else pre.append(document.createTextNode(run));
+        run = "";
+      };
+      for (let c = 0; c < g.cols; c++) {
+        const i = r * g.cols + c, t = TAG[g.ink[i]] || "";
+        if (t !== tag) { flush(); tag = t; }
+        run += g.ch[i];
       }
-      if (!best || best.gap < -item.size * .35) continue;
-      placed.push({...item, x: best.x, y: best.y, turn: Math.round(next() * 360)});
+      flush();
+      if (r < g.rows - 1) pre.append(document.createTextNode("\n"));
     }
-    return placed;
+    return pre;
   }
 
-  /** The glue creeps up every leg and wing it touches, so its edge is the insect's own outline, swollen. */
-  function glue(purpose, seed) {
-    const g = drawing(purpose, seed);
-    for (const n of g.querySelectorAll("path,ellipse")) {
-      if (n.getAttribute("fill") !== "none") n.setAttribute("fill", "currentColor");
-      n.setAttribute("stroke", "currentColor");
-      n.setAttribute("stroke-width", Number(n.getAttribute("stroke-width") || 0) + 7);
-      for (const k of ["fill-opacity", "stroke-opacity"]) n.removeAttribute(k);
-      n.setAttribute("stroke-linejoin", "round");
-    }
-    return g;
-  }
-  /** A stuck insect: shadow in the glue on the lower side, shine on the upper side. */
-  function stuck({purpose, seed, x, y, size, turn}) {
-    const k = (size / 100).toFixed(3), rad = -turn * Math.PI / 180;
-    const place = (dx, dy) => `translate(${(dx * Math.cos(rad) - dy * Math.sin(rad)).toFixed(1)} ${(dx * Math.sin(rad) + dy * Math.cos(rad)).toFixed(1)})`;
-    return s("g", {class: "bug stuck", transform: `translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${turn}) scale(${k}) translate(-50 -50)`},
-      s("g", {transform: place(-1.5, -2.5), color: "#ffe9a6", opacity: ".36"}, glue(purpose, seed)),
-      s("g", {transform: place(2, 4), color: "#a35a00", opacity: ".55"}, glue(purpose, seed)),
-      drawing(purpose, seed));
+  /** The size of one cell of `parent`'s art in CSS pixels, measured, since the face differs by system. */
+  function cell(parent) {
+    const pre = document.createElement("pre");
+    pre.className = "type-art probe";
+    pre.textContent = `${"0".repeat(100)}\n0\n0\n0\n0\n0\n0\n0\n0\n0`;
+    parent.append(pre);
+    const box = pre.getBoundingClientRect();
+    pre.remove();
+    return {w: box.width / 100 || 4.214, h: box.height / 10 || 8.12};
   }
 
-  /** One that got through: still in the air, with the loop it flew. */
-  function loose({purpose, seed, x, y, size, turn}, trail = true) {
-    const k = size / 100, r = rng("loop" + seed), a = size * (1.1 + r() * .5), up = size * (.5 + r() * .5);
-    const g = s("g", {class: "bug loose", transform: `translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${turn})`});
-    if (trail) g.append(s("path", {class: "flight", d: `M0 ${size * .5}C${-a * .2} ${size * .5 + up} ${a * .9} ${size * .7 + up} ${a * .7} ${size * .5 + up * .4}C${a * .5} ${size * .2 + up * .2} ${-a * .1} ${size * .6 + up} ${-a * .5} ${size * .9 + up * 1.5}`, fill: "none"}));
-    g.append(s("g", {class: "wings", transform: `scale(${k.toFixed(3)}) translate(-50 -50)`}, drawing(purpose, seed)));
-    return g;
-  }
-  function canvas(width, height, label) {
-    const svg = s("svg", {viewBox: `0 0 ${width} ${height}`, width, height, class: "bugs"});
-    if (label) { svg.setAttribute("role", "img"); svg.setAttribute("aria-label", label); } else svg.setAttribute("aria-hidden", "true");
-    return svg;
+  /** A small insect in a line of text: three characters, decorative. */
+  function glyph(purpose) {
+    const n = document.createElement("span");
+    n.className = "glyph";
+    n.setAttribute("aria-hidden", "true");
+    n.textContent = GLYPH[purpose] || GLYPH.other;
+    return n;
   }
 
-  root.WebBugs = Object.freeze({KIND, MEANING, icon, scatter, stuck, loose, canvas, drawing, rng, svg: s});
+  root.WebBugs = Object.freeze({KIND, MEANING, GLYPH, rng, grid, insect, numeral, spanOf, reserve, specks, dots, flight, print, cell, glyph});
 })(globalThis);

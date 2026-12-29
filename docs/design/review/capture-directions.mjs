@@ -30,8 +30,13 @@ async function shoot(url, width, scheme, init, file, {height = 900, popup = fals
   if (OPT) init = (init || "") + `;document.addEventListener("DOMContentLoaded",()=>{const s=document.createElement("style");s.textContent=${JSON.stringify(OPT)};document.head.append(s);});`;
   if (init) await cdp("Page.addScriptToEvaluateOnNewDocument", {source: init}, sessionId);
   await cdp("Page.navigate", {url}, sessionId);
-  await sleep(Number(process.env.EG_WAIT || 1600));
   const ev = async (expression) => (await cdp("Runtime.evaluate", {expression, returnByValue: true, awaitPromise: true}, sessionId)).result.value;
+  // Ready when the page has loaded and its height has held still, so a slow machine cannot capture a half-drawn view.
+  for (let i = 0, last = 0, still = 0; i < 60 && still < 4; i++) {
+    await sleep(120);
+    const now = await ev("document.readyState === 'complete' && !/^Checking/.test((document.getElementById('status-word') || {}).textContent || '') ? document.body.getBoundingClientRect().height : 0").catch(() => 0);
+    still = now && now === last ? still + 1 : 0; last = now;
+  }
   if (setup) { await ev(setup); await sleep(300); }
   const h = await ev(popup ? "Math.ceil(document.body.getBoundingClientRect().height)" : "Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)");
   const err = await ev("(document.getElementById('error') && !document.getElementById('error').hidden) ? document.getElementById('error').textContent : ''");
@@ -41,23 +46,28 @@ async function shoot(url, width, scheme, init, file, {height = 900, popup = fals
   console.log("ok", file, h, err);
 }
 
-const popups = [["main", fx.REAL, fx.REAL_PAGE], ["threat", fx.REAL_THREAT, fx.REAL_PAGE], ["clean", fx.REAL_CLEAN, fx.REAL_PAGE]];
+const details = (tab) => `document.getElementById("advanced-toggle").click();document.getElementById("tab-${tab}").click()`;
+const popups = [["main", fx.REAL, fx.REAL_PAGE], ["threat", fx.REAL_THREAT, fx.REAL_PAGE], ["clean", fx.REAL_CLEAN, fx.REAL_PAGE],
+  ["paused", {...fx.REAL, paused: Date.now() + 9e5}, {...fx.REAL_PAGE, paused: true}],
+  ...["page", "blocked", "learning", "settings"].map((tab) => [`details-${tab}`, fx.REAL, fx.REAL_PAGE, details(tab)])];
 const named = (name) => fx.PAGES.find((p) => p[0] === name);
 const pages = [["privacy", "privacy.html", fx.privacyStub()], ["welcome", "welcome.html", fx.WELCOME_STUB],
   ...["warning", "interstitial"].map((n) => [n, named(n)[1], named(n)[3], named(n)[2]])];
 try {
-  for (const d of [process.env.EG_PREFIX || "a"]) for (const scheme of ["light", "dark"]) {
-    for (const [name, state, pg] of popups) {
+  const d = process.env.EG_PREFIX || "a";
+  // Light and dark are separate tabs of one browser, so they run side by side.
+  await Promise.all(["light", "dark"].map(async (scheme) => {
+    for (const [name, state, pg, setup] of popups) {
       const file = `${d}-popup-${name}-${scheme}.png`;
       if (filter && !file.includes(filter)) continue;
-      await shoot(page("popup.html"), 390, scheme, fx.popupStub(state, pg, "https://www.news.example/politics/2026/12/council-budget"), file, {height: 600, popup: true});
+      await shoot(page("popup.html"), 390, scheme, fx.popupStub(state, pg, "https://www.news.example/politics/2026/12/council-budget"), file, {height: 600, popup: true, setup});
     }
     for (const [name, f, stub, tail] of pages) for (const w of [390, 1440]) {
       const file = `${d}-${name}-${w}-${scheme}.png`;
       if (filter && !file.includes(filter)) continue;
       await shoot(page(f) + (tail || ""), w, scheme, stub, file);
     }
-  }
+  }));
 } finally {
   await close();
   fs.rmSync(profile, {recursive: true, force: true});

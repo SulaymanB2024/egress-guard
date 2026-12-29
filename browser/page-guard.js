@@ -134,28 +134,29 @@
   // these are the design tokens it needs, copied from docs/design/tokens.css (tests/browser/ui-tokens.test.cjs
   // fails if any value drifts), and the component rules of docs/design/mockups/placeholder.html.
   const PLACEHOLDER_TOKENS = {
-    light: {"--paper": "#dce7e3", "--raised": "#f4f9f6", "--sunken": "#c8d7d1", "--ink": "#1b1509", "--muted": "#4a4e44", "--edge": "#66716a",
-      "--fill-primary": "#1b1509", "--on-primary": "#fff4d6", "--focus": "#8a4b00", "--unprotected": "#a8290f", "--glue": "#f0a91c", "--on-glue": "#1b1509"},
-    dark: {"--paper": "#10201f", "--raised": "#1a2f2d", "--sunken": "#0a1615", "--ink": "#f3e7c8", "--muted": "#aab9ae", "--edge": "#7d9288",
-      "--fill-primary": "#ffd25e", "--on-primary": "#1b1509", "--focus": "#ffd25e", "--unprotected": "#ff927a", "--glue": "#e39c18", "--on-glue": "#1b1509"},
-    common: {"--s1": "4px", "--s2": "8px", "--s3": "12px", "--s4": "16px", "--t-caption": "12px", "--lh-caption": "16px", "--t-body": "14px", "--lh-body": "20px",
-      "--t-title": "16px", "--lh-title": "22px", "--w-regular": "400", "--w-strong": "600", "--r-control": "6px", "--r-surface": "6px", "--hit": "28px",
-      "--font-sans": '"Avenir Next", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'},
+    light: {"--paper": "#ffffff", "--ink": "#111111", "--focus": "#111111"},
+    dark: {"--paper": "#0b0b0b", "--ink": "#f2f2f2", "--focus": "#f2f2f2"},
+    common: {"--s1": "4px", "--s2": "8px", "--s3": "12px", "--s4": "16px", "--t-caption": "12px", "--lh-caption": "16px", "--t-body": "13px", "--lh-body": "20px",
+      "--t-title": "15px", "--lh-title": "22px", "--w-regular": "400", "--w-strong": "700", "--hit": "28px",
+      "--font-mono": 'Menlo, "SF Mono", Consolas, "DejaVu Sans Mono", monospace'},
   };
   const vars = (o) => Object.entries(o).map(([k, v]) => `${k}:${v}`).join(";");
   const PLACEHOLDER_CSS = `:host{all:initial !important;display:block !important;position:static !important;opacity:1 !important;visibility:visible !important;transform:none !important;filter:none !important;clip-path:none !important;pointer-events:auto !important;margin:8px 0 !important}
-      .b{${vars(PLACEHOLDER_TOKENS.common)};${vars(PLACEHOLDER_TOKENS.light)};display:flex !important;flex-direction:column;justify-content:center;align-items:flex-start;gap:var(--s3);box-sizing:border-box;min-height:120px;padding:var(--s4);border-radius:var(--r-surface);background:var(--sunken);color:var(--ink);font:var(--w-regular) var(--t-body)/var(--lh-body) var(--font-sans);text-align:left;opacity:1 !important;visibility:visible !important}
+      .b{${vars(PLACEHOLDER_TOKENS.common)};${vars(PLACEHOLDER_TOKENS.light)};display:flex !important;flex-direction:column;justify-content:center;align-items:flex-start;gap:var(--s2);box-sizing:border-box;min-height:120px;padding:var(--s4);border:1px dashed var(--ink);background:var(--paper);color:var(--ink);font:var(--w-regular) var(--t-body)/var(--lh-body) var(--font-mono);text-align:left;opacity:1 !important;visibility:visible !important}
       @media (prefers-color-scheme:dark){.b{${vars(PLACEHOLDER_TOKENS.dark)}}}
       p{margin:0}
-      .w{display:flex;align-items:center;gap:var(--s2);color:var(--muted);font-size:var(--t-caption);line-height:var(--lh-caption)}
-      .mk{width:12px;height:16px;flex:none;border-radius:1px;background:radial-gradient(circle at 58% 62%,var(--on-glue) 0 2px,transparent 2.5px),var(--glue);box-shadow:0 0 0 1px var(--on-glue)}
+      .w{display:flex;align-items:center;gap:var(--s2);font-size:var(--t-caption);line-height:var(--lh-caption)}
+      .mk{flex:none;padding:0 var(--s1);background:var(--ink);color:var(--paper);font-weight:var(--w-strong)}
+      .mk::before{content:"}o{"}
       .t{font-size:var(--t-title);line-height:var(--lh-title);font-weight:var(--w-strong)}
       .row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s3)}
-      button{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:24px;min-height:var(--hit);margin:0;padding:0 var(--s3);border:1px solid var(--fill-primary);border-radius:var(--r-control);background:var(--fill-primary);color:var(--on-primary);font:var(--w-strong) var(--t-body)/1 var(--font-sans);white-space:nowrap;cursor:pointer;opacity:1 !important;visibility:visible !important}
-      button.c{min-width:var(--hit);padding:0;background:transparent;border-color:transparent;color:var(--ink);text-decoration:underline;text-decoration-color:var(--edge);text-underline-offset:3px}
+      button{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:24px;min-height:var(--hit);margin:0;padding:0 var(--s3);border:0;background:var(--ink);color:var(--paper);font:var(--w-strong) var(--t-body)/1 var(--font-mono);white-space:nowrap;cursor:pointer;opacity:1 !important;visibility:visible !important}
+      button.c{min-width:var(--hit);padding:0;background:transparent;color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+      button::before{content:"["}button::after{content:"]"}button::before,button::after{padding:0 var(--s1)}
+      button.c::before,button.c::after{content:none}
       button:disabled{cursor:default}
       button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-      .n{color:var(--unprotected)}
+      .n{font-weight:var(--w-strong)}
       .n[hidden]{display:none}`;
   const computed = (el) => { try { return typeof root.getComputedStyle === "function" ? root.getComputedStyle(el) : null; } catch { return null; } };
 
