@@ -13,7 +13,7 @@ import http from "node:http";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
 import {build, loadLists} from "../../scripts/build-browser.mjs";
-import {launch, attachWorker, waitFor, sleep, DEFAULT_CHROME} from "./cdp.mjs";
+import {launch, attachWorker, waitFor, sleep, DEFAULT_CHROME, waitForBackground} from "./cdp.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
@@ -44,7 +44,7 @@ const {cdp, evaluate} = browser;
 
 let sw = null;
 const id = built.extensionId;
-const swEval = async (expr) => { if (!sw) sw = await attachWorker(cdp, id); return evaluate(sw.sessionId, expr); };
+const swEval = async (expr) => { if (!sw) { sw = await attachWorker(cdp, id); await waitForBackground(browser, sw.sessionId, {timeout: 60000}); } return evaluate(sw.sessionId, expr); };
 const workerRunning = async () => (await cdp("Target.getTargets")).targetInfos.some((t) => t.type === "service_worker" && t.url.includes(id));
 async function stopWorker() {
   const t = (await cdp("Target.getTargets")).targetInfos.find((x) => x.type === "service_worker" && x.url.includes(id));

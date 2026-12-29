@@ -242,7 +242,7 @@
     ]);
     renderReport(summarizeReport(local.status === "fulfilled" ? local.value : {},
       context.status === "fulfilled" && context.value && context.value[CONTEXT_KEY], Date.now(),
-      Boolean(C.declarativeNetRequest && C.declarativeNetRequest.onRuleMatchedDebug)));
+      Boolean(C.declarativeNetRequest && C.declarativeNetRequest.testMatchOutcome)));
   }
 
   let current = null, hardeningCurrent = null, busy = false, dirty = false, hardeningDirty = false;
