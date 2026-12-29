@@ -342,13 +342,14 @@
       saveAggSoon();
     }
     /** A request a rule blocked (Chrome reports it as net::ERR_BLOCKED_BY_CLIENT). */
-    function observeBlocked(d) {
+    /** `seenTop`: the site the tab showed when the request was blocked; the tab may have moved on since. */
+    function observeBlocked(d, seenTop) {
       if (d.error !== "net::ERR_BLOCKED_BY_CLIENT" || !Number.isInteger(d.tabId) || d.tabId < 0) return;
       let url;
       try { url = new URL(d.url); } catch { return; }
       const party = siteOfHost(url.hostname);
       if (!party || d.type === "main_frame") return;
-      const top = tabTop.get(d.tabId) || (d.initiator ? siteOfUrl(d.initiator) : null);
+      const top = seenTop || tabTop.get(d.tabId) || (d.initiator ? siteOfUrl(d.initiator) : null);
       if (!top) return;
       const now = Date.now(), category = matchedCategory.get(d.requestId) || "unknown";
       matchedCategory.delete(d.requestId);
@@ -470,9 +471,10 @@
         {urls: ["http://*/*", "https://*/*"]});
       if (C.webRequest.onErrorOccurred) C.webRequest.onErrorOccurred.addListener((d) => {
         // The list that blocked it is looked up after the fact (worker/match-log.js), so wait for its name.
+        const seenTop = tabTop.get(d.tabId);
         Promise.all([learnerLoaded, blockedList ? blockedList(d) : null]).then(([, list]) => {
           if (list) matchedCategory.set(d.requestId, list);
-          observeBlocked(d);
+          observeBlocked(d, seenTop);
         }).catch(() => {});
       }, {urls: ["http://*/*", "https://*/*"]});
       if (C.tabs && C.tabs.onRemoved) C.tabs.onRemoved.addListener((tabId) => {

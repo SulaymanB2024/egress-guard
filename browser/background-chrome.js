@@ -359,7 +359,7 @@
 
   /** One rule that acted on a request. Returns the name of the list that blocked it, or null. */
   async function onMatched(info) {
-    const {request, rule} = info;
+    const {request, rule, gone} = info;
     if (!request || request.tabId === undefined || request.tabId < 0) return null;
     // A cleaned navigation (parameters removed or a redirector unwrapped) counts as a cleaned link.
     if (rule.rulesetId === "params" || rule.rulesetId === "links" || (rule.rulesetId === "_dynamic" && pol.decorationIds.has(rule.ruleId))) bump("links", request.tabId);
@@ -379,10 +379,10 @@
       matchedCategory.set(request.requestId, source.list);
     }
     if (!source) return null;
-    easing.observe(request, source);
+    if (!gone) easing.observe(request, source);
     countWeek("blocked");
     if (source.list === "threats") countWeek("threats");
-    await blocked.record(request, source);
+    if (!gone) await blocked.record(request, source);
     return source.list;
   }
 

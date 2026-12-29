@@ -10,14 +10,19 @@
   "use strict";
   const URLS = ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"];
   const MAX_PENDING = 500;            // answers kept for a second reader of the same request
+  const MAX_REPEATS = 500, REPEAT_MS = 5000;   // a page can retry one blocked address thousands of times: ask Chrome once
   const BLOCKED = "net::ERR_BLOCKED_BY_CLIENT";
 
-  /** @param {object} deps chrome; onMatched({request, rule}) -> Promise<string|null>, the list that blocked it. */
+  /** @param {object} deps chrome; onMatched({request, rule, gone}) -> Promise<string|null>, the list that
+   *  blocked it. `gone`: the tab has since opened another page, so the match is not about what it shows now. */
   function create({chrome: C, onMatched}) {
     const D = C.declarativeNetRequest, W = C.webRequest;
     const available = Boolean(D && D.testMatchOutcome && W && W.onErrorOccurred && W.onBeforeRedirect);
     const tops = new Map();           // tabId -> address of the page now shown, for rules scoped to a top-level site
     const answers = new Map();        // requestId -> Promise<string|null>
+
+    const visits = new Map();         // tabId -> pages opened in it so far
+    const recent = new Map();         // request details -> {at, rules: Promise<object[]>}
 
     async function topOf(d) {
       if (d.type === "main_frame") return null;
@@ -27,14 +32,31 @@
       }
       return tops.get(d.tabId);
     }
-    async function lookup(d) {
+    async function ask(d) {
       const web = (value) => typeof value === "string" && /^https?:/.test(value);
       const topUrl = await topOf(d);
       const {matchedRules = []} = await D.testMatchOutcome({url: d.url, type: d.type, tabId: d.tabId,
         ...(web(d.initiator) ? {initiator: d.initiator} : {}), ...(web(topUrl) ? {topUrl} : {}),
         ...(typeof d.method === "string" && /^https?:/.test(d.url) ? {method: d.method.toLowerCase()} : {})});
+      return matchedRules;
+    }
+    function rulesFor(d, visit) {
+      const key = JSON.stringify([d.tabId, visit, d.type, d.method, d.initiator, d.url]), known = recent.get(key), now = Date.now();
+      if (known && now - known.at < REPEAT_MS) return known.rules;
+      const rules = ask(d);
+      recent.delete(key);
+      if (recent.size >= MAX_REPEATS) recent.delete(recent.keys().next().value);
+      recent.set(key, {at: now, rules});
+      return rules;
+    }
+    async function lookup(d) {
+      const visit = visits.get(d.tabId) || 0;
+      const rules = await rulesFor(d, visit);
       let list = null;
-      for (const rule of matchedRules) list = await onMatched({request: d, rule}) || list;
+      for (const rule of rules) {
+        const gone = d.type !== "main_frame" && (visits.get(d.tabId) || 0) !== visit;
+        list = await onMatched({request: d, rule, gone}) || list;
+      }
       return list;
     }
     const report = (d) => available && Number.isInteger(d.tabId) && d.tabId >= 0 ? lookup(d).catch(() => null) : Promise.resolve(null);
@@ -60,9 +82,11 @@
       // Not kept as an answer: the same request goes on, and may still be blocked at its new address.
       W.onBeforeRedirect.addListener((d) => (ruleRedirect(d) ? report(d) : Promise.resolve()).then(() => {}), {urls: URLS});
       if (C.webNavigation && C.webNavigation.onCommitted) C.webNavigation.onCommitted.addListener((d) => {
-        if (d.frameId === 0) tops.set(d.tabId, d.url);
+        if (d.frameId !== 0) return;
+        tops.set(d.tabId, d.url);
+        visits.set(d.tabId, (visits.get(d.tabId) || 0) + 1);
       });
-      if (C.tabs && C.tabs.onRemoved) C.tabs.onRemoved.addListener((tabId) => { tops.delete(tabId); });
+      if (C.tabs && C.tabs.onRemoved) C.tabs.onRemoved.addListener((tabId) => { tops.delete(tabId); visits.delete(tabId); });
     }
     return {available, listFor};
   }

@@ -53,7 +53,7 @@ function matchLog({rules = {}, tabUrl = "https://news.example/a"} = {}) {
     tabs: {get: async () => ({url: tabUrl}), onRemoved: event()},
   };
   const ctx = load(["worker/match-log.js"]);
-  const log = ctx.EGWorkerMatchLog.create({chrome, onMatched: async ({request, rule}) => { matched.push(`${request.url} ${rule.rulesetId}`); return rule.rulesetId; }});
+  const log = ctx.EGWorkerMatchLog.create({chrome, onMatched: async ({request, rule, gone}) => { matched.push(`${request.url} ${rule.rulesetId}${gone ? " gone" : ""}`); return rule.rulesetId; }});
   const blocked = (over = {}) => ({requestId: "1", tabId: 1, url: "https://t.example/a.js", type: "script", method: "GET", initiator: "https://news.example", error: "net::ERR_BLOCKED_BY_CLIENT", ...over});
   return {chrome, log, asked, matched, blocked};
 }
@@ -91,6 +91,26 @@ test("a rule's redirect is looked up; a site's own redirect and an HTTPS upgrade
   await redirect({url: "https://b.example/ga.js", redirectUrl: "chrome-extension://abc/surrogates/ga.js", statusLine: ""});
   assert.deepEqual(w.matched, ["https://a.example/?utm_source=x params", "https://a.example/ trackers"]);
   assert.equal(w.asked.length, 3);
+});
+
+test("a page retrying one blocked address is asked about once, every retry still counts, and a new page asks again", async () => {
+  const w = matchLog({rules: {"https://t.example/a.js": {ruleId: 1, rulesetId: "trackers"}}});
+  for (let i = 0; i < 50; i++) await w.log.listFor(w.blocked({requestId: `r${i}`}));
+  assert.equal(w.asked.length, 1);
+  assert.equal(w.matched.length, 50);
+  await w.log.listFor(w.blocked({requestId: "other", type: "image"}));
+  assert.equal(w.asked.length, 2, "another kind of request may meet another rule");
+  await w.chrome.webNavigation.onCommitted.fire({tabId: 1, frameId: 0, url: "https://second.example/"});
+  await w.log.listFor(w.blocked({requestId: "next"}));
+  assert.equal(w.asked.length, 3);
+});
+
+test("an answer that arrives after the tab opened another page is marked, so it stays out of that page's log", async () => {
+  const w = matchLog({rules: {"https://t.example/a.js": {ruleId: 1, rulesetId: "trackers"}}});
+  const pending = w.log.listFor(w.blocked());
+  await w.chrome.webNavigation.onCommitted.fire({tabId: 1, frameId: 0, url: "https://second.example/"});
+  assert.equal(await pending, "trackers", "learning still gets the list");
+  assert.deepEqual(w.matched, ["https://t.example/a.js trackers gone"]);
 });
 
 test("without testMatchOutcome (a packed build) nothing is reported", async () => {
