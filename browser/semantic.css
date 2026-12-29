@@ -1,15 +1,38 @@
-.review { max-width: 72ch; margin: var(--s7) auto; padding: 0 var(--s5) var(--s7); display: flex; flex-direction: column; gap: var(--s5); }
-.review header { display: flex; flex-direction: column; gap: var(--s2); }
-.review p, .review h1, .review h2 { margin: 0; }
-.review .host { overflow-wrap: anywhere; }
-.actions, .consent { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s3); }
-.consent { align-items: flex-start; }
-.consent input { flex: none; }
-.candidates { list-style: none; margin: var(--s4) 0 0; padding: 0; }
-.candidate { padding: var(--s4) 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--s2); }
-.candidate label { display: flex; align-items: flex-start; gap: var(--s3); }
+/* Find missed ads: the welcome page's card with the question, then what was found. */
+body { background: var(--ground); }
+.bar { display: flex; align-items: center; gap: var(--s2); max-width: 880px; margin: 0 auto; padding: var(--s4) var(--s5); font-weight: var(--w-strong); }
+.review { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); max-width: 880px; margin: 0 auto; padding: var(--s4) var(--s5) var(--s8); }
+.card { min-width: 0; border-radius: var(--r-card); background: var(--card); box-shadow: var(--shadow-card); }
+.intro { padding: var(--s7); }
+.kind { color: var(--muted); font-weight: var(--w-strong); }
+h1 { margin-top: var(--s3); letter-spacing: -.03em; text-wrap: balance; }
+.site { margin-top: var(--s4); font-weight: var(--w-strong); font-size: var(--t-title); line-height: var(--lh-title); overflow-wrap: anywhere; }
+.lede { margin-top: var(--s2); max-width: 56ch; color: var(--muted); font-size: var(--t-title); line-height: var(--lh-title); text-wrap: pretty; }
+.consent { display: flex; align-items: center; gap: var(--s3); min-height: var(--hit-touch); margin-top: var(--s5); cursor: pointer; }
+input[type="checkbox"] { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s3); margin-top: var(--s4); }
+.actions .btn { min-height: var(--hit-touch); }
+.actions .btn.lg { padding-inline: var(--s5); }
+.intro .inline-error { margin-top: var(--s4); }
+.found { padding: var(--s5) var(--s7); }
+.found h2 { font-size: var(--t-headline); line-height: var(--lh-headline); font-weight: var(--w-strong); letter-spacing: -.02em; }
+#notice { margin-top: var(--s1); }
+.candidates:not(:empty) { margin-top: var(--s4); }
+.candidate { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--s4); padding: var(--s3) 0; }
+.candidate + .candidate { border-top: 1px solid var(--line); }
+.candidate label { display: flex; align-items: center; gap: var(--s3); min-height: var(--hit); font-weight: var(--w-strong); cursor: pointer; }
 .candidate label span { overflow-wrap: anywhere; }
-.candidate .excerpt { color: var(--muted); overflow-wrap: anywhere; white-space: pre-wrap; }
-.candidate .classification { font-size: var(--t-caption); color: var(--muted); }
-.review button:disabled { cursor: default; opacity: .5; }
-@media (max-width: 600px) { .review { margin: var(--s5) auto; padding: 0 var(--s4) var(--s5); } }
+.candidate:has(input:disabled) label { cursor: default; }
+.candidate .classification { align-self: center; color: var(--muted); }
+.candidate .excerpt { grid-column: 1 / -1; padding-left: var(--s6); max-width: 72ch; color: var(--muted); overflow-wrap: anywhere; white-space: pre-wrap; }
+.about { padding: 0 var(--s7) ; }
+.about summary { min-height: 52px; padding: var(--s4) 0; cursor: pointer; font-weight: var(--w-strong); }
+.about p { max-width: 72ch; padding-bottom: var(--s4); color: var(--muted); }
+@media (max-width: 720px) {
+  .bar { padding: var(--s3) var(--s4); }
+  .review { gap: var(--s3); padding: var(--s1) var(--s3) var(--s6); }
+  .intro, .found { padding: var(--s5) var(--s4); }
+  .about { padding: 0 var(--s4); }
+  h1.t-display { font-size: var(--t-headline); line-height: var(--lh-headline); letter-spacing: -.02em; }
+  .actions .btn.lg { width: 100%; }
+}

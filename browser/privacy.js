@@ -94,36 +94,36 @@
   function renderCleanup(totals) {
     const t = totals || {};
     const facts = [
-      ["threats", t.threats, "dangerous site stopped", "dangerous sites stopped"],
-      ["links", t.links, "tracking link cleaned", "tracking links cleaned"],
-      ["cookies", t.cookies, "tracking cookie removed", "tracking cookies removed"],
-      ["consent", t.consent_rejected, "cookie pop-up refused for you", "cookie pop-ups refused for you"],
-      ["email", (t.email_direct || 0) + (t.email_stopped || 0), "email click tracker skipped", "email click trackers skipped"],
+      ["threats", t.threats, "Dangerous site stopped", "Dangerous sites stopped"],
+      ["links", t.links, "Tracking link cleaned", "Tracking links cleaned"],
+      ["cookies", t.cookies, "Tracking cookie removed", "Tracking cookies removed"],
+      ["consent", t.consent_rejected, "Cookie pop-up refused", "Cookie pop-ups refused"],
+      ["email", (t.email_direct || 0) + (t.email_stopped || 0), "Email click tracker skipped", "Email click trackers skipped"],
     ].filter(([, n]) => n > 0);
     $("cleanup").replaceChildren(...facts.map(([kind, n, one, many]) => {
       const li = el("li", "fact");
       li.dataset.kind = kind;
       if (kind === "threats") li.dataset.state = "threat";
-      li.append(icon(kind), el("span", "n num", fmt(n)), el("span", "what", plural(n, one, many)));
+      li.append(icon(kind), el("span", "what", plural(n, one, many)), el("span", "n num", fmt(n)));
       return li;
     }));
     $("cleanup-section").hidden = !facts.length;
   }
 
-  const STATE_WORD = {blocked: "Block requests", stripped: "Strip cookies", watching: "Watching", seen: "Seen"};
+  const STATE_WORD = {blocked: "Blocking", stripped: "Removing cookies", watching: "Watching", seen: "Seen"};
   function renderParties(parties, learningOff) {
     const shown = (parties || []).slice(0, 6);
     $("following-section").hidden = !shown.length;
     if (!shown.length) return;
     const blocked = parties.filter(p => p.state === "blocked").length, stripped = parties.filter(p => p.state === "stripped").length;
     // One entry per domain. Stored rules are not a receipt for a blocked request.
-    $("following-h").textContent = `${fmt(parties.length)} ${plural(parties.length, "domain", "domains")} linked to tracking IDs`;
+    $("following-h").textContent = `${fmt(parties.length)} ${plural(parties.length, "tracker", "trackers")} tried to follow you`;
     const rules = [];
-    if (blocked) rules.push(`${fmt(blocked)} with request blocking`);
-    if (stripped) rules.push(`${fmt(stripped)} with cookie stripping`);
+    if (blocked) rules.push(`Blocking ${fmt(blocked)}`);
+    if (stripped) rules.push(`Removing cookies from ${fmt(stripped)}`);
     if (learningOff) rules.push("Learning is off");
     if (shown.length < parties.length) rules.push(`Showing ${shown.length} of ${fmt(parties.length)}`);
-    $("following-lede").textContent = rules.join(" · ") || "No learned rules yet.";
+    $("following-lede").textContent = rules.join(" · ") || "Watching them for now.";
     const companies = shown.map(p => {
       const hit = root.EGCompanies && root.EGCompanies.lookup(p.domain);
       return {...p, name: hit ? hit.name : p.domain};
@@ -136,68 +136,29 @@
       li.append(mark(p), who, el("span", "verdict", STATE_WORD[p.state]));
       return li;
     }));
-    renderReach(companies);
+    picture(shown);
   }
   const mark = c => root.EGCompanies && root.EGCompanies.markNode ? root.EGCompanies.markNode(c) : el("span", "mark-tile", c.name[0]);
-  const HAS_RULE = new Set(["blocked", "stripped"]);
-  // A bar marks a learned request or cookie rule. The list names which one.
-  function renderReach(companies) {
-    const fig = $("reach-figure");
-    if (!fig || typeof document.createElementNS !== "function") return;
-    const NS = "http://www.w3.org/2000/svg", R = 96, RING = 54, C = 120;
-    const svg = document.createElementNS(NS, "svg");
-    svg.setAttribute("viewBox", "0 0 240 240");
-    svg.setAttribute("class", "reach-lines");
-    const ring = document.createElementNS(NS, "circle");
-    ring.setAttribute("cx", C); ring.setAttribute("cy", C); ring.setAttribute("r", RING); ring.setAttribute("class", "reach-ring");
-    svg.append(ring);
-    const nodes = [];
-    const step = 360 / Math.max(companies.length, 1);
-    companies.forEach((c, i) => {
-      const deg = -90 + i * step, rad = deg * Math.PI / 180, cut = HAS_RULE.has(c.state);
-      const line = document.createElementNS(NS, "line");
-      const from = R - 18, to = cut ? RING + 12 : 22;
-      const at = r => [(C + r * Math.cos(rad)).toFixed(1), (C + r * Math.sin(rad)).toFixed(1)];
-      const [x1, y1] = at(from), [x2, y2] = at(to);
-      line.setAttribute("x1", x1); line.setAttribute("y1", y1); line.setAttribute("x2", x2); line.setAttribute("y2", y2);
-      line.setAttribute("class", cut ? "cut" : "open");
-      svg.append(line);
-      if (cut) {
-        const stop = document.createElementNS(NS, "line"), r = RING + 8, dx = 6 * -Math.sin(rad), dy = 6 * Math.cos(rad);
-        const [sx, sy] = at(r);
-        stop.setAttribute("x1", (+sx - dx).toFixed(1)); stop.setAttribute("y1", (+sy - dy).toFixed(1));
-        stop.setAttribute("x2", (+sx + dx).toFixed(1)); stop.setAttribute("y2", (+sy + dy).toFixed(1));
-        stop.setAttribute("class", "stop");
-        svg.append(stop);
-      }
-      const m = mark(c);
-      m.className += " reach-mark";
-      m.dataset.state = cut ? "cut" : "open";
-      m.style.setProperty("--a", `${deg}deg`);
-      nodes.push(m);
-    });
-    const you = el("span", "reach-you", "You");
-    fig.replaceChildren(svg, you, ...nodes);
-    fig.setAttribute("aria-hidden", "true");
-    // The key names only the kinds of line the picture shows.
-    if ($("reach-key-open")) $("reach-key-open").hidden = !companies.some((c) => !HAS_RULE.has(c.state));
-    if ($("reach-key-cut")) $("reach-key-cut").hidden = !companies.some((c) => HAS_RULE.has(c.state));
+  /** The report's one insect: a mosquito set in the names of this week's trackers. Decoration. */
+  function picture(parties) {
+    if (!root.WebBugs) return;
+    $("following-art").replaceChildren(root.WebBugs.figure("tracking", parties.map(p => p.domain).join(" "), {rows: 40, turn: 16}));
+    $("following-art").hidden = false;
   }
 
   function renderLearning(learning) {
     const any = learning && (learning.watching + learning.active) > 0;
     $("learning").hidden = !any;
     if (!any) return;
-    $("learning-lede").textContent = learning.entered ? `${fmt(learning.entered)} learned ${plural(learning.entered, "protection", "protections")} started working this week.`
-      : `${fmt(learning.active)} learned ${plural(learning.active, "protection is", "protections are")} working.`;
-    const steps = [["watching", learning.watching, "Watching", "Seen on several sites"], ["stripped", learning.stripped, "Cookies removed", "After a quiet week"],
-      ["blocked", learning.blocked, "Blocked", "After a second week"]];
-    const total = Math.max(1, learning.watching + learning.active);
+    $("learning-lede").textContent = learning.entered ? `${fmt(learning.entered)} new ${plural(learning.entered, "protection", "protections")} started working this week.`
+      : learning.active ? `${fmt(learning.active)} learned ${plural(learning.active, "protection is", "protections are")} working.` : "Each one is watched before it is blocked.";
+    const steps = [["watching", learning.watching, "Watching", "Seen on several sites"], ["stripped", learning.stripped, "Removing cookies", "After a quiet week"],
+      ["blocked", learning.blocked, "Blocking", "After a second week"]];
     $("learning-flow").replaceChildren(...steps.map(([key, n, word, when]) => {
-      const li = el("li", "step");
+      const li = el("li", "fact step"), what = el("span", "what");
       li.dataset.step = key;
-      li.style.setProperty("--share", String(n / total));
-      li.append(el("span", "n num", fmt(n)), el("span", "word", word), el("span", "when", when));
+      what.append(el("span", "word", word), el("span", "when", when));
+      li.append(el("span", "step-dot"), what, el("span", "n num", fmt(n)));
       return li;
     }));
   }
@@ -205,14 +166,14 @@
   function renderLab() {
     const lab = LAB_SNAPSHOT, max = Math.max(lab.chrome, lab.standard);
     $("lab-caption").replaceChildren(el("strong", "", `${fmt(lab.chrome - lab.standard)} fewer trackers got an ID`),
-      document.createTextNode(` on ${fmt(lab.loaded)} popular sites we test, compared with Chrome on its own. `), el("span", "nowrap", `Tested ${lab.date}.`));
-    $("lab-bars").replaceChildren(...[["Chrome on its own", lab.chrome, "chrome"], ["With Egress Guard", lab.standard, "guard"]].map(([label, n, key]) => {
+      document.createTextNode(` on ${fmt(lab.loaded)} popular sites. `), el("span", "nowrap", `Tested ${lab.date}.`));
+    $("lab-bars").replaceChildren(...[["Chrome on its own", lab.chrome, "chrome"], ["With Flypaper", lab.standard, "guard"]].map(([label, n, key]) => {
       const li = el("li");
       li.dataset.bar = key;
       const track = el("span", "track"), fill = el("i");
       fill.style.setProperty("--w", `${100 * n / max}%`);
       track.append(fill);
-      li.append(el("span", "label", label), track, el("span", "n num", fmt(n)));
+      li.append(el("span", "label", label), el("span", "n num", fmt(n)), track);
       return li;
     }));
   }
@@ -230,7 +191,6 @@
     renderParties(parties, learningOff);
     renderLearning(learning);
     renderLab();
-    $("better-section").hidden = false;
     $("lists-note").hidden = !listsAt;
     $("lists-note").textContent = listsAt ? `Block lists updated ${dateLabel(new Date(listsAt))}.` : "";
   }

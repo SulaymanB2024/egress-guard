@@ -3,58 +3,55 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Privacy report · Egress Guard</title>
+<title>Privacy report · Flypaper</title>
 <link rel="stylesheet" href="ui.css">
 <link rel="stylesheet" href="privacy.css">
 </head>
 <body>
 <header class="report-bar">
-  <span class="mark" aria-hidden="true"></span><span class="t-body brand">Egress Guard</span>
+  <span class="mark" aria-hidden="true"></span><span class="brand">Flypaper</span>
   <button type="button" class="btn quiet" id="show-controls">Chrome privacy settings</button>
 </header>
 <main class="privacy" id="report">
-  <section class="hero" aria-labelledby="hero-title">
-    <p class="kicker" id="report-period">Last 7 days</p>
-    <h1 id="hero-title"><span class="hero-number num" id="week-blocked">–</span> <span class="hero-words" id="hero-words">ads and trackers blocked this week</span></h1>
+  <section class="card hero" aria-labelledby="hero-title">
+    <div class="hero-text">
+      <p class="kicker" id="report-period">Last 7 days</p>
+      <h1 id="hero-title"><span class="hero-number num" id="week-blocked">–</span> <span class="hero-words" id="hero-words">ads and trackers blocked this week</span></h1>
+      <p class="peak" id="week-peak"></p>
+    </div>
     <figure class="week-chart" id="week-chart" hidden>
       <ol id="week-days" class="week-days" aria-label="Blocked each day"></ol>
-      <figcaption id="week-peak" class="peak"></figcaption>
     </figure>
   </section>
-  <section class="cleanup" id="cleanup-section" aria-labelledby="cleanup-h" hidden>
-    <h2 id="cleanup-h">Cleaned up along the way</h2>
-    <ul id="cleanup" class="facts"></ul>
-  </section>
-  <section class="following" id="following-section" aria-labelledby="following-h" hidden>
+  <section class="card following" id="following-section" aria-labelledby="following-h" hidden>
     <div class="following-text">
-      <h2 id="following-h">Domains linked to tracking IDs</h2>
+      <h2 id="following-h">Trackers that tried to follow you</h2>
       <p class="lede" id="following-lede"></p>
       <ul id="parties" class="parties"></ul>
     </div>
-    <figure class="reach-wrap">
-      <div class="reach" id="reach-figure"></div>
-      <figcaption class="reach-key"><span data-k="open" id="reach-key-open">Observed only</span><span data-k="cut" id="reach-key-cut">Block or cookie rule</span></figcaption>
-    </figure>
+    <div class="following-art" id="following-art" aria-hidden="true" hidden></div>
   </section>
-  <section class="better" id="better-section" aria-labelledby="better-h" hidden>
-    <h2 id="better-h">Getting better</h2>
-    <div class="learning" id="learning" hidden>
+  <div class="trio">
+    <section class="card cleanup" id="cleanup-section" aria-labelledby="cleanup-h" hidden>
+      <h2 id="cleanup-h">Also done for you</h2>
+      <p class="lede">This week, without asking.</p>
+      <ul id="cleanup" class="facts"></ul>
+    </section>
+    <section class="card learning" id="learning" aria-labelledby="learning-h" hidden>
+      <h2 id="learning-h">New trackers it is learning</h2>
       <p class="lede" id="learning-lede"></p>
-      <ol class="flow" id="learning-flow"></ol>
-    </div>
-    <figure class="lab" id="lab">
-      <figcaption id="lab-caption"></figcaption>
+      <ol class="facts" id="learning-flow"></ol>
+    </section>
+    <section class="card lab" id="lab" aria-labelledby="lab-h">
+      <h2 id="lab-h">Tested against Chrome alone</h2>
+      <p class="lede" id="lab-caption"></p>
       <ul class="lab-bars" id="lab-bars"></ul>
-    </figure>
-  </section>
-  <details class="report-disclosure profile-controls" id="profile-controls">
+    </section>
+  </div>
+  <details class="card report-disclosure profile-controls" id="profile-controls">
     <summary id="profile-summary">Chrome privacy settings</summary>
     <div class="profile-settings">
-  <header>
-    <h2 class="t-title">Manage Chrome privacy</h2>
-    <p>Choose which Chrome settings Egress Guard should manage for this profile. Review the tradeoffs, then apply your choices.</p>
-  </header>
-  <p class="t-caption muted">These controls affect the browser profile across sites. Incognito can have separate overrides. They do not install a VPN, hide your public IP address or verify proxy routing.</p>
+  <p>Tick the Chrome settings Egress Guard should keep on, then apply. They cover every site in this Chrome profile. They are not a VPN and do not hide your IP address.</p>
   <p id="status" role="status" aria-live="polite">Reading browser privacy status…</p>
   <p id="error" class="inline-error" role="alert" hidden></p>
   <form id="choices" aria-label="Browser privacy choices">
@@ -66,13 +63,15 @@
     </div>
   </form>
   <section aria-labelledby="release-heading">
-    <h2 id="release-heading" class="t-title">Return profile settings to Chrome</h2>
-    <p>Release removes only Egress Guard’s setting overrides. Chrome then uses your current preferences, other extensions and organization policies. It does not write a saved copy of your old settings.</p>
-    <button type="button" class="btn quiet" id="release" disabled>Release profile settings</button>
+    <h2 id="release-heading">Give these settings back to Chrome</h2>
+    <p>Egress Guard stops managing them. Chrome goes back to your own preferences, other extensions and any rules from your organization.</p>
+    <button type="button" class="btn quiet" id="release" disabled>Give settings back</button>
   </section>
-  <p class="t-caption muted">Read-back values are shown per control. A selected checkbox is a request, not proof that Chrome accepted it. Safe Browsing and password-manager settings are outside this feature.</p>
+  <details class="experts">
+    <summary>For experts</summary>
+  <p class="t-caption muted">A ticked box is a request, not proof that Chrome accepted it, so each setting shows the value Chrome reports. Safe Browsing and password-manager settings are not touched.</p>
   <section aria-labelledby="hardening-heading">
-    <h2 id="hardening-heading" class="t-title">Limit high-entropy Client Hints · Experimental</h2>
+    <h2 id="hardening-heading">Limit high-entropy Client Hints · Experimental</h2>
     <p>This optional control removes eight detailed User-Agent Client Hints from HTTP(S) requests visible to the extension. It also asks Chrome to restrict the document’s high-entropy JavaScript API when the response has no Permissions-Policy header.</p>
     <p>Existing Permissions-Policy headers remain untouched. Documents with an existing policy may still expose detailed values to scripts. Worker JavaScript, cached or already-open documents, other extensions and browser-owned traffic have not been qualified. Browser version, operating-system family, IP address and other fingerprinting surfaces remain visible.</p>
     <form id="hardening-choices" aria-label="Experimental Client Hints choice">
@@ -89,9 +88,10 @@
     <p class="t-caption muted">Off initially. No additional permission is requested. Reload a page after changing this choice; releasing it cannot undo a policy already attached to an open document. Installed-rule readback does not prove native browser behavior or that fingerprinting has stopped. Sites that choose downloads or compatibility workarounds from detailed UA data may behave differently.</p>
   </section>
   <section aria-labelledby="signals-heading">
-    <h2 id="signals-heading" class="t-title">Privacy signals and boundaries</h2>
+    <h2 id="signals-heading">Privacy signals and boundaries</h2>
     <p>Egress Guard’s request rules send Sec-GPC: 1. Its document script makes navigator.globalPrivacyControl agree with that header: it supplies the property where none exists and replaces Chrome’s own accessor when it reads false (Chrome itself sends no GPC). A value that is already true, or one that cannot be replaced, is kept; worker JavaScript is outside that script. This is an opt-out signal, not proof that a site honors it. Egress Guard changes Do Not Track only when you select Stop sending Do Not Track above, and only to turn it off.</p>
   </section>
+  </details>
     </div>
   </details>
   <p class="report-foot" id="lists-note" hidden></p>
@@ -100,6 +100,7 @@
 <script src="core/marks.js"></script>
 <script src="core/icons.js"></script>
 <script src="core/companies.js"></script>
+<script src="bugs.js"></script>
 <script src="core/browser-privacy.js"></script>
 <script src="core/privacy-hardening.js"></script>
 <script src="privacy.js"></script>

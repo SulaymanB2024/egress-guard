@@ -3,33 +3,45 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Reset site · Egress Guard</title>
+<title>Reset a site · Flypaper</title>
 <link rel="stylesheet" href="ui.css">
+<link rel="stylesheet" href="warning.css">
 <link rel="stylesheet" href="site-reset.css">
 </head>
 <body>
-<header class="reset-brand"><span class="mark" aria-hidden="true"></span> Egress Guard</header>
-<main class="reset-page">
-  <h1 id="title">Reset site data and cache</h1>
-  <p id="status" role="status" aria-live="polite">Checking the site's open tabs and resource origins…</p>
-  <section id="scope" hidden>
-    <p class="site-name host" id="site"></p>
-    <h2 class="t-title" id="close-heading"></h2>
-    <p>You'll be signed out of this site. Its cookies, saved storage and service workers will be removed. Other sites' cookies and storage stay in place.</p>
-    <details class="reset-scope"><summary id="publisher-count"></summary><ul id="publisher-origins"></ul></details>
-    <h2 class="t-title">Clear cached files</h2>
-    <p>Chrome will evict HTTP cache entries from the origins seen in these tabs. Other sites using those origins may have to download files again.</p>
-    <details class="reset-scope"><summary id="cache-count"></summary><ul id="cache-origins"></ul></details>
-    <div class="reset-actions">
-      <button class="btn primary" id="confirm" type="button">Close tabs and reset site</button>
-      <button class="btn" id="cancel" type="button">Cancel</button>
+<header class="bar"><span class="mark" aria-hidden="true"></span>Flypaper</header>
+<main class="page" data-state="neutral" aria-labelledby="title">
+  <div class="words">
+    <p class="kind" id="status" role="status" aria-live="polite">Checking the site’s open tabs…</p>
+    <h1 id="title" class="t-display">Start fresh on this site?</h1>
+    <section id="scope" hidden>
+      <p class="h"><span class="host" id="site"></span></p>
+      <ul class="effects">
+        <li id="close-heading"></li>
+        <li>Signs you out and deletes what the site saved in Chrome.</li>
+        <li>Clears its stored files. Other sites that share them may load slower once.</li>
+      </ul>
+      <p class="said">You stay signed in everywhere else.</p>
+      <div class="actions">
+        <button class="btn primary lg" id="confirm" type="button">Close tabs and reset</button>
+        <button class="btn lg" id="cancel" type="button">Cancel</button>
+      </div>
+    </section>
+    <p id="error" class="inline-error" role="alert" hidden></p>
+    <div class="actions" id="finished" hidden>
+      <a class="btn lg" id="reopen" hidden>Open site again</a>
+      <button class="btn lg" id="review" type="button" hidden>Check again</button>
+      <button class="btn quiet" id="done" type="button">Close</button>
     </div>
-  </section>
-  <p id="error" class="inline-error" role="alert" hidden></p>
-  <div class="reset-actions" id="finished" hidden>
-    <a class="btn" id="reopen" hidden>Open site again</a>
-    <button class="btn" id="review" type="button" hidden>Review again</button>
-    <button class="btn quiet" id="done" type="button">Close</button>
+  </div>
+  <figure class="reset-art" aria-hidden="true">
+    <div class="mini-win old"><span class="mini-bar"><i></i><i></i><i></i></span><span class="ln ink"></span><span class="ln"></span><span class="ln short"></span><span class="blk"></span></div>
+    <span class="path"></span>
+    <div class="mini-win new"><span class="mini-bar"><i></i><i></i><i></i></span></div>
+  </figure>
+  <div class="source" id="reset-detail" hidden>
+    <details class="reset-scope"><summary id="publisher-count"></summary><ul id="publisher-origins" class="host"></ul></details>
+    <details class="reset-scope"><summary id="cache-count"></summary><ul id="cache-origins" class="host"></ul></details>
   </div>
 </main>
 <script src="site-reset.js"></script>
