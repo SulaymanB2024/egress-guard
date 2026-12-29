@@ -9,6 +9,7 @@ from __future__ import annotations
 from contextlib import closing
 from datetime import date, datetime, timedelta
 import json
+import os
 from pathlib import Path
 import re
 import socket
@@ -24,6 +25,10 @@ COMPANION = Path.home() / "Library/Application Support/egress-guard-telemetry/ch
 TELEMETRY = Path.home() / "Library/Application Support/egress-guard-telemetry/telemetry.sqlite3"
 DNS_CONTROL = "02teste.cc"  # Listed by the DNS filter's threat feeds; see egress-guard-dns README.
 CAPTURE_RESTARTS = "capture-restarts.json"
+MULLVAD = "/usr/local/bin/mullvad"
+# The safety guard's record of the settings the owner wants. An empty Mullvad DNS list means the owner turned the
+# DNS filter off on purpose, so the dashboard must not report it as a failure.
+DESIRED_STATE = Path.home() / "Projects/CodexWork/egress-guard-dns/safety/desired-state.json"
 PROXY_LAYERS = ("tls", "connect", "http", "dns")
 # Until the guard's Dec 1, 2026 19:10 fix, a connection refused at the TLS hello was logged at both 'tls' and 'connect'.
 # Days before this one may hold doubled rows, so they count the larger of the two; later days add them up.
@@ -126,7 +131,7 @@ class Cached:
 
 class Overview:
     def __init__(self, state, classifier, *, clock=time.time, dns_status=DNS_STATUS, companion=COMPANION,
-                 telemetry=TELEMETRY, resolve=None, running=None):
+                 telemetry=TELEMETRY, resolve=None, running=None, mullvad=None, desired_state=DESIRED_STATE):
         self.state = Path(state)
         self.classifier = classifier  # returns a host -> rule source function for the current policy
         self.clock = clock
@@ -135,6 +140,8 @@ class Overview:
         self.telemetry = Path(telemetry) if telemetry else None
         self.resolve = resolve or self._resolve
         self.running = running or self._running
+        self.mullvad = mullvad or self._mullvad
+        self.desired_state = Path(desired_state)
         self.cache = Cached(clock)
 
     # ---------- Probes ----------
@@ -163,6 +170,25 @@ class Overview:
             return found.returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             return None
+
+    @staticmethod
+    def _mullvad():
+        """Tunnel status from the Mullvad CLI: None if it is not installed, {} if it did not answer."""
+        if not os.access(MULLVAD, os.X_OK):
+            return None
+        try:
+            def ask(*args):
+                return subprocess.run([MULLVAD, *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                      timeout=4, check=True, text=True).stdout
+            status = json.loads(ask("status", "--json"))
+            if not isinstance(status, dict):
+                return {}
+            if status.get("state") == "disconnected":
+                setting = ask("lockdown-mode", "get").strip().lower()
+                status["lockdown"] = {"on": True, "off": False}.get(setting.rsplit(" ", 1)[-1])
+            return status
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return {}
 
     def _ledger(self):
         path = self.state / "ledger.sqlite3"
@@ -261,7 +287,54 @@ class Overview:
         return {**layer, "state": "protected", "word": "On",
                 "detail": "System proxy and local capture both on" if capture_running else "System proxy on"}
 
-    def _dns_layer(self, now):
+    def _vpn_layer(self):
+        status = self.mullvad()
+        if status is None:
+            return None
+        details = status.get("details") if isinstance(status.get("details"), dict) else {}
+        layer = {"id": "vpn", "name": "Mullvad VPN", "role": "Traffic leaving this Mac", "value": None,
+                 "value_label": ""}
+
+        def blocking(word, headline, detail):
+            # Nothing gets out, so nothing leaks. The dashboard's headline says who is blocking and why.
+            return {**layer, "state": "reduced", "word": word, "headline": headline, "blocking": True,
+                    "detail": detail}
+
+        state = status.get("state")
+        if state == "connected":
+            place = details.get("location")
+            city = place.get("city") if isinstance(place, dict) else None
+            detail = f"Leaving through {city}" if city else "Leaving through the tunnel"
+            return {**layer, "state": "protected", "word": "On", "detail": detail}
+        if state == "connecting":
+            return blocking("Connecting", "Reconnecting", "Mullvad is blocking traffic until its tunnel is back up.")
+        if state == "error":
+            if details.get("block_failure"):
+                return {**layer, "state": "unprotected", "word": "Not blocking",
+                        "detail": "Mullvad hit an error and could not block traffic. Your own IP may be exposed."}
+            cause = details.get("cause")
+            reason = cause.get("reason") if isinstance(cause, dict) else cause
+            if reason == "is_offline":
+                return blocking("Offline", "Offline",
+                                "This Mac has no network. Mullvad blocks everything until Wi-Fi is back.")
+            if reason == "auth_failed":
+                return blocking("Blocking", "Blocked by Mullvad",
+                                "Mullvad could not sign in, so it is blocking everything. Check the account in Mullvad.")
+            return blocking("Blocking", "Blocked by Mullvad",
+                            "Mullvad could not open its tunnel, so it is blocking everything.")
+        if state == "disconnected" and status.get("lockdown") is True:
+            return blocking("Blocking", "Blocked by Mullvad",
+                            "Mullvad is disconnected and lockdown mode blocks everything. Connect it to get back online.")
+        if state == "disconnected" and status.get("lockdown") is False:
+            return {**layer, "state": "unprotected", "word": "Off",
+                    "detail": "Disconnected. Traffic leaves from your own IP address."}
+        return {**layer, "state": "neutral", "word": "Not checked", "detail": "Mullvad did not give a clear answer."}
+
+    def _filter_off_by_choice(self):
+        wanted = (_read_json(self.desired_state) or {}).get("mullvad")
+        return isinstance(wanted, dict) and wanted.get("dns") == []
+
+    def _dns_layer(self, now, vpn=None):
         status = _read_json(self.dns_status) or {}
         names = _int(status.get("blocked_total"))
         generated = _iso_ts(status.get("generated_at"))
@@ -273,6 +346,13 @@ class Overview:
             filtered = None
         else:
             filtered = bool(answers) and all(a in ("0.0.0.0", "::") for a in answers)
+        if process is not False and filtered is not True and vpn:
+            if vpn.get("blocking"):
+                return {**layer, "state": "neutral", "word": "Not checked", "value": None,
+                        "detail": "It cannot be checked while Mullvad is blocking traffic."}
+            if filtered is False and vpn["state"] == "protected" and self._filter_off_by_choice():
+                return {**layer, "state": "chosen", "word": "Off by choice", "value": None,
+                        "detail": "Your safety settings keep Mullvad's unfiltered DNS. The proxy still filters."}
         if process is False or filtered is False:
             detail = "Lookups are not going through the filter." if process is not False else "The filter is not running."
             return {**layer, "state": "unprotected", "word": "Off", "detail": detail}
@@ -289,8 +369,12 @@ class Overview:
         blocked = today.get("by_layer", {}).get("proxy") if today.get("available") else None
         # Probe health by routing state, not by a monotonically increasing count.
         state = {key: bool(proxy.get(key)) for key in ("system_ok", "route_ok", "paused")}
-        layers = self.cache.get(("layers", json.dumps(state, sort_keys=True)), 20, lambda: [
-            self._companion_layer(now), self._proxy_layer(state, now, None), self._dns_layer(now)])
+        def probe():
+            vpn = self._vpn_layer()
+            rows = [self._companion_layer(now), self._proxy_layer(state, now, None), self._dns_layer(now, vpn)]
+            return rows + [vpn] if vpn else rows
+
+        layers = self.cache.get(("layers", json.dumps(state, sort_keys=True)), 20, probe)
         # A fresh count must not mutate the cached probe result.
         return [{**row, "value": blocked} if row["id"] == "proxy" else dict(row) for row in layers]
 
