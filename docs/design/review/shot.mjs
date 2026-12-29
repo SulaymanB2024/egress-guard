@@ -1,0 +1,11 @@
+import fs from "node:fs";import os from "node:os";import path from "node:path";import {pathToFileURL} from "node:url";
+import {launch,sleep} from "../../../tests/browser/cdp.mjs";
+const [file,out,w="1200",h="900",dpr="1",scheme="light"]=process.argv.slice(2);
+const profile=fs.mkdtempSync(path.join(os.tmpdir(),"shot-"));const c=launch({profile,args:["--allow-file-access-from-files","--hide-scrollbars","--disable-gpu"]});
+const {targetId}=await c.cdp("Target.createTarget",{url:"about:blank"});const {sessionId}=await c.cdp("Target.attachToTarget",{targetId,flatten:true});
+await c.cdp("Page.enable",{},sessionId);await c.cdp("Emulation.setDeviceMetricsOverride",{width:+w,height:+h,deviceScaleFactor:+dpr,mobile:false},sessionId);
+await c.cdp("Emulation.setEmulatedMedia",{features:[{name:"prefers-color-scheme",value:scheme}]},sessionId);
+await c.cdp("Page.navigate",{url:/^http/.test(file)?file:pathToFileURL(file).href},sessionId);await sleep(/^http/.test(file)?6000:700);
+const H=h==="0"?0:+h;const full=await c.evaluate(sessionId,"document.documentElement.scrollHeight");
+const {data}=await c.cdp("Page.captureScreenshot",{format:"png",captureBeyondViewport:true,clip:{x:0,y:0,width:+w,height:process.env.FULL?full:H,scale:1}},sessionId);
+fs.writeFileSync(out,Buffer.from(data,"base64"));await c.close();fs.rmSync(profile,{recursive:true,force:true,maxRetries:10,retryDelay:200});process.exit(0);
