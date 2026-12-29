@@ -36,9 +36,10 @@ def _answers_file(path: str) -> object:
 def run_proxy() -> None:
     initialize()
     config = load_config()
-    if not Policy(config, data_dir()).ready():
-        raise ValueError("No verified filter cache is ready for every enabled feed. Run 'egress-guard refresh' "
-                         "first, or set cname_protection = false if CNAME feeds cannot be fetched.")
+    # launchd restarts this unattended. One damaged optional list must not leave apps that use the
+    # proxy without a network; health and coverage still report it.
+    if not Policy(config, data_dir()).enforceable():
+        raise ValueError("No verified threat and tracker data is installed. Run 'egress-guard refresh' first.")
     executable = Path(sys.executable).parent / ("mitmdump.exe" if os.name == "nt" else "mitmdump")
     if not executable.is_file():
         discovered = shutil.which("mitmdump")

@@ -91,6 +91,6 @@ Google, and change nothing a page can read.
   `node scripts/build-browser.mjs --redistributable`; see [filter-list coverage](docs/filter-list-coverage.md) and the notices).
 - Design system and the principles we build by: [docs/design](docs/design/DESIGN.md),
   [principles](docs/design/principles.md).
-- Tests: `node --test tests/browser/*.test.cjs` and `node tests/browser/chrome-headless.mjs`.
+- Tests: `node --test tests/browser/*.test.{cjs,mjs}` and `node tests/browser/chrome-headless.mjs`.
 - [Contributing](CONTRIBUTING.md), [code of conduct](CODE_OF_CONDUCT.md), [security policy](SECURITY.md),
   [third-party notices](THIRD_PARTY_NOTICES.md). Bugs and ideas go in [issues](https://github.com/SulaymanB2024/egress-guard/issues).

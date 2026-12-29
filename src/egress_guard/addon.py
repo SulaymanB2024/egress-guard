@@ -271,7 +271,9 @@ class EgressGuard:
             raise ValueError("Changing the experimental address guard requires restarting the proxy")
         if not self._address_guard.ready():
             raise ValueError("The selected transport guard is unavailable; proxy traffic is refused")
-        if self.ledger is None or not self.ledger.reconfigure(**candidate.logging):
+        if self.ledger is None or (not self.ledger.reconfigure(**candidate.logging) and self.ledger.opened):
+            # A database that never opened holds no writes to fence off, and the new
+            # history mode already governs admission. Filter anyway; health reports it.
             raise ValueError("History settings are waiting for the ledger writer to acknowledge them")
 
     def _transport_status(self) -> dict:

@@ -12,4 +12,4 @@ Keep changes focused. Add regression coverage for a real security or recovery bo
 
 Before release, run the [release checks](docs/releasing.md). This repository does not use GitHub Actions as a release gate; maintainers run local checks and publish the reviewed artifact.
 
-For the browser source, run `node --test tests/browser/*.test.cjs`. Open an issue before a large change, and follow the [code of conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately, as described in the [security policy](SECURITY.md).
+For the browser source, run `node --test tests/browser/*.test.{cjs,mjs}`. Open an issue before a large change, and follow the [code of conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately, as described in the [security policy](SECURITY.md).

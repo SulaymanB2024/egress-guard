@@ -102,6 +102,9 @@ class InputShaper:
             self.run(["launchctl", "bootout", f"{domain}/{LABEL}"], capture_output=True, check=False)
             loaded = self.run(["launchctl", "bootstrap", domain, str(self.agent)], capture_output=True, check=False)
             if loaded.returncode != 0:
+                # Leave the switch off, or status would read "starting" for good with no way to retry.
+                self._write(CONTROL, {"enabled": False, "changed": time.time(), "by": "control-center"})
+                self.agent.unlink(missing_ok=True)
                 raise ValueError("macOS did not start the input shaper. Check that the app is installed.")
             return {"message": "Input shaping is on. The first time, allow Egress Input Shaper in System Settings → "
                                "Privacy & Security → Accessibility. " + HOTKEY + " turns it off."}

@@ -57,6 +57,7 @@ class Ledger:
         self._retention_seconds = retention_days * 86400
         self._queue: queue.Queue[tuple] = queue.Queue(max_queue)
         self._ready = threading.Event()
+        self.opened = False  # True once the database has been usable in this process.
         self._stop = threading.Event()
         self._admission = threading.Lock()
         # Record admission never waits for SQLite. A separate barrier orders mode
@@ -266,6 +267,7 @@ class Ledger:
                     with self._transition:
                         if connection is None:
                             connection = self._open()
+                            self.opened = True
                             configured = self._generation
                             next_sweep = 0.0
                         elif configured != self._generation:
