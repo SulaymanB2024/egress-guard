@@ -18,7 +18,7 @@ function summary(state) {
 test("a threat-only log reports matches, never an empty page", () => {
   const {find, opened} = summary({blocked: [{host: "flagged.example", list: "threats", count: 3}]});
   assert.equal(find(".big").textContent, "3");
-  assert.equal(find(".words").textContent, "rule matches");
+  assert.equal(find(".words").textContent, "caught on this page");
   assert.match(find(".threat-callout").textContent, /flagged\.example/);
   assert.equal(find("#blocked-count").textContent, "3");
   userClick(find(".see-all"));
@@ -37,7 +37,7 @@ test("a listed subdomain cannot implicate its sibling or absorb that sibling's c
 
 test("an empty log describes the observation without claiming there was nothing to block", () => {
   const {find} = summary({blocked: [], cleaning: {links: 1}});
-  assert.equal(find(".answer").textContent, "No matches recorded.");
+  assert.equal(find(".answer").textContent, "Nothing caught on this page.");
   assert.match(find(".also").textContent, /1 tracking link cleaned/);
   assert.equal(find(".see-all"), null);
 });
@@ -62,7 +62,7 @@ test("warning counts distinct hosts separately from the number of matches", () =
     {host: "second.example", list: "threats", count: 3},
   ]});
   assert.equal(find(".big").textContent, "6");
-  assert.match(find(".threat-callout").textContent, /2 hosts are/);
+  assert.match(find(".threat-callout").textContent, /2 addresses are/);
 });
 
 
@@ -72,8 +72,8 @@ test("the headline and activity list count the same unit, even for repeated host
     {host:"ads.example",list:"easylist",count:3}
   ]});
   assert.equal(find(".big").textContent,"11");
-  assert.equal(find(".words").textContent,"rule matches");
-  assert.equal(find(".see-all").textContent,"View activity");
+  assert.equal(find(".words").textContent,"caught on this page");
+  assert.equal(find(".see-all").textContent,"See what was caught");
   userClick(find(".see-all"));
   assert.ok(opened());
 });
@@ -96,17 +96,16 @@ test("a personal rule never supplies evidence of tracking", () => {
 
 test("a full log reports recorded matches only", () => {
   const {find}=summary({blocked:Array.from({length:100},(_,i)=>({host:"item"+i+".example",list:"user",count:2}))});
-  assert.equal(find(".words").textContent,"recorded matches");
+  assert.equal(find(".words").textContent,"or more caught on this page");
   assert.equal(find(".big").textContent,"200");
 });
 
 test("redirects and repeat hits are matches, not distinct blocks", () => {
   for (const count of [1, 4]) {
-    const words = count === 1 ? "rule match" : "rule matches";
     for (const state of [{feedback:"counts", counts:{links:count}},
       {blocked:[{host:"redirect.example",list:"links",count}]}]) {
       const {find}=summary(state);
-      assert.equal(find(".words").textContent, words);
+      assert.equal(find(".words").textContent, "caught on this page", "never calls a cleaned redirect a block");
       assert.equal(find(".big").textContent, String(count));
       assert.equal(find(".company"), null);
     }
