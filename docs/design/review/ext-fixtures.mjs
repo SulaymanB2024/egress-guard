@@ -158,6 +158,19 @@ export function privacyStub(empty = false) {
 }
 
 const safelinks = (dest) => "https://nam02.safelinks.protection.outlook.com/?url=" + encodeURIComponent(dest) + "&data=05%7C02%7Cj.doe%40contoso.example%7C9f2c%7C0&sdata=kQ3vZ7&reserved=0";
+/** Site reset: the plan the worker returns, and a finished reset. */
+const RESET_STUB = `window.chrome = {runtime: {sendMessage: async (m) => m.type === "site-reset-plan"
+  ? {ok: true, token: "t", site: "publisher.example", tabs: 2, publisher: ["https://publisher.example", "https://static.publisher.example", "https://www.publisher.example"],
+     cache: ["https://cdn.frame.example", "https://collector.example", "https://publisher.example", "https://static.publisher.example", "https://www.publisher.example"]}
+  : {ok: true, site: "publisher.example", origin: "https://publisher.example"}}};`;
+/** Missed ads: three cards, one of them part of the shop. The page's own EGLocalModel validates the reply. */
+const SEMANTIC_STUB = `window.chrome = {runtime: {}, tabs: {get: async () => ({id: 7, url: "https://publisher.example/reviews"}),
+  onUpdated: {addListener() {}}, onRemoved: {addListener() {}},
+  sendMessage: async (id, m) => m.type === "semantic-candidates" ? ({ok: true, documentId: "doc-1", domGeneration: 2, candidates: [
+    {id: "candidate-1", text: "Northwind desk lamp. Warm light, three settings. Shop now.", disclosures: ["Sponsored"], accessibleLabel: "Sponsored: Northwind desk lamp", classification: "paid-placement"},
+    {id: "candidate-2", text: "Ten notebooks our editors kept using this year.", disclosures: ["Partner"], accessibleLabel: "", classification: "uncertain"},
+    {id: "candidate-3", text: "Your basket: 1 item, checkout.", disclosures: [], accessibleLabel: "Basket", classification: "essential-commerce"}]}) : ({ok: true, applied: 1})}};`;
+const LOOK = "(async () => { const p = document.getElementById('public-page'); p.checked = true; p.dispatchEvent(new Event('change')); await __EGSemanticUI.scan(); })()";
 /** Page scenarios: [name, file, query+hash, stub]. */
 export const PAGES = [
   ["warning", "warning.html", "?list=threats#https://login-verify.example-phish.test/account/session?continue=%2Fwallet&ref=mail-campaign-2026-11-20", WARNING_STUB],
@@ -170,6 +183,10 @@ export const PAGES = [
   ["privacy", "privacy.html", "", privacyStub()],
   ["privacy-empty", "privacy.html", "", privacyStub(true)],
   ["privacy-settings", "privacy.html", "", privacyStub(), "document.getElementById('profile-controls').open = true"],
+  ["reset", "site-reset.html", "?tab=1", RESET_STUB],
+  ["reset-done", "site-reset.html", "?tab=1", RESET_STUB, "document.getElementById('confirm').click()"],
+  ["ads", "semantic.html", "?tab=7", SEMANTIC_STUB],
+  ["ads-found", "semantic.html", "?tab=7", SEMANTIC_STUB, LOOK],
   ["refused", "refused.html", "?layer=proxy&source=tracker-feed&allow=1&file=%7E%2F.config%2Fegress-guard%2Fallow.txt#https://metrics.shop-analytics.example/collect?v=2", REFUSED_STUB],
   ["refused-threat", "refused.html", "?layer=proxy&source=threat-intel&allow=0#https://login-verify.example-phish.test/account", REFUSED_STUB],
   ["interstitial-choice", "unwrap.html", "#https://click.mail.newsletter.example/ls/click?upn=u001.8f2c91d0b7a64e2f9c1d", CHOICE_STUB],

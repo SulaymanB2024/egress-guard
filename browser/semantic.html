@@ -3,38 +3,43 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Local ad review · Egress Guard</title>
+<title>Find missed ads · Flypaper</title>
 <link rel="stylesheet" href="ui.css">
 <link rel="stylesheet" href="semantic.css">
 </head>
 <body>
+<header class="bar"><span class="mark" aria-hidden="true"></span>Flypaper</header>
 <main class="review">
-  <header>
-    <p class="t-caption muted">Egress Guard · Experimental</p>
-    <h1 class="t-headline">Local ad review</h1>
-    <p id="site" class="host muted">Checking the source page…</p>
-  </header>
-  <p>Review possible sponsored cards on a public page. A scan collects up to 24 short card excerpts. Known sensitive pages and paths are excluded by conservative heuristics; those checks cannot recognize every private page.</p>
-  <label class="consent"><input type="checkbox" id="public-page"> This is a public page without private information.</label>
-  <div class="actions">
-    <button type="button" class="btn primary" id="scan" disabled>Scan page</button>
-    <button type="button" class="btn" id="analyze" disabled>Analyze locally</button>
-    <button type="button" class="btn quiet" id="cancel" hidden>Cancel analysis</button>
-  </div>
-  <p id="model-note" class="t-caption muted">Checking local model availability…</p>
-  <p class="t-caption muted">Optional analysis uses Chrome’s on-device model. Chrome may need to download it first. Card excerpts stay on this device; there is no cloud fallback. The model can propose labels only, and never changes network blocking. Accuracy has not been benchmarked.</p>
-  <p id="notice" role="status" aria-live="polite">Scan to review candidates before running the model.</p>
-  <p id="error" class="inline-error" role="alert" hidden></p>
-  <section aria-labelledby="candidates-heading">
-    <h2 id="candidates-heading" class="t-title">Candidates</h2>
-    <p id="empty" class="muted">No page content has been collected.</p>
-    <ul id="candidates" class="candidates"></ul>
+  <section class="card intro" aria-labelledby="title">
+    <p class="kind">Experimental</p>
+    <h1 id="title" class="t-display">Find ads that slipped through</h1>
+    <p id="site" class="host site">Checking the page…</p>
+    <p class="lede">Flypaper looks for sponsored cards on this page and shows you what it found. You choose which to hide.</p>
+    <label class="consent"><input type="checkbox" id="public-page"> <span>This is a public page with nothing private on it.</span></label>
+    <div class="actions">
+      <button type="button" class="btn primary lg" id="scan" disabled>Look for ads</button>
+      <button type="button" class="btn lg" id="analyze" disabled>Sort with Chrome’s AI</button>
+      <button type="button" class="btn quiet" id="cancel" hidden>Cancel</button>
+    </div>
+    <p id="error" class="inline-error" role="alert" hidden></p>
   </section>
-  <div class="actions">
-    <button type="button" class="btn" id="apply" disabled>Hide selected cards</button>
-    <button type="button" class="btn quiet" id="restore">Restore reviewed cards</button>
-  </div>
-  <p class="t-caption muted">Selections apply to this page load only. Changed or protected cards are rejected. Use Rules → Restore everything hidden here in the popup to undo all element hiding.</p>
+  <section class="card found" aria-labelledby="candidates-heading">
+    <h2 id="candidates-heading">Possible ads</h2>
+    <p id="notice" class="muted" role="status" aria-live="polite">Look for ads first. Nothing on the page changes until you choose.</p>
+    <p id="empty" class="sr-only">Nothing has been read from the page.</p>
+    <ul id="candidates" class="candidates"></ul>
+    <div class="actions">
+      <button type="button" class="btn lg" id="apply" disabled>Hide selected</button>
+      <button type="button" class="btn quiet" id="restore">Show hidden cards again</button>
+    </div>
+  </section>
+  <details class="card about">
+    <summary>How it works, and its limits</summary>
+    <p id="model-note">Checking whether Chrome’s AI is available…</p>
+    <p>A look collects up to 24 short excerpts. They stay on this computer and are never sent to a server. Pages known to be sensitive are skipped, but not every private page can be recognized.</p>
+    <p>Chrome’s built-in AI is optional and may need a download first. It only suggests labels, and its accuracy has not been measured. It never changes what is blocked.</p>
+    <p>Hidden cards come back when the page reloads. To undo all hiding on a site, open the toolbar popup and use Rules, then Restore everything hidden here.</p>
+  </details>
 </main>
 <script src="core/local-model.js"></script>
 <script src="semantic.js"></script>

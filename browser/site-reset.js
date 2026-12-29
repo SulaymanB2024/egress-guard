@@ -7,39 +7,43 @@
   const origins = (id, values) => $(id).replaceChildren(...values.map((origin) => {
     const row = document.createElement("li"); row.textContent = origin; return row;
   }));
+  const show = (on) => { $("scope").hidden = !on; $("reset-detail").hidden = !on; };
+  const addresses = (n) => `${n} ${n === 1 ? "address" : "addresses"}`;
   function failure(error, origin = null) {
-    $("scope").hidden = true; $("finished").hidden = false;
-    $("status").textContent = "Site reset could not finish.";
+    show(false); $("finished").hidden = false;
+    $("status").textContent = "The reset did not finish";
     $("error").textContent = error; $("error").hidden = false;
     $("review").hidden = Boolean(origin);
     if (origin) { $("reopen").href = origin; $("reopen").hidden = false; }
   }
   async function plan() {
     token = null;
-    $("error").hidden = true; $("scope").hidden = true; $("finished").hidden = true;
-    $("status").textContent = "Checking the site's open tabs and resource origins…";
+    $("error").hidden = true; show(false); $("finished").hidden = true;
+    $("title").textContent = "Start fresh on this site?";
+    $("status").textContent = "Checking the site’s open tabs…";
     try {
       const reply = await send({type: "site-reset-plan"});
       if (!reply?.ok) return failure(reply?.error || "Could not review the site.");
       token = reply.token;
       $("site").textContent = reply.site;
-      $("close-heading").textContent = `Close ${reply.tabs} site ${reply.tabs === 1 ? "tab" : "tabs"}`;
-      $("publisher-count").textContent = `Site data · ${reply.publisher.length} ${reply.publisher.length === 1 ? "origin" : "origins"}`;
-      $("cache-count").textContent = `HTTP cache · ${reply.cache.length} ${reply.cache.length === 1 ? "origin" : "origins"}`;
+      $("close-heading").textContent = `Closes ${reply.tabs === 1 ? "its open tab" : `its ${reply.tabs} open tabs`}.`;
+      $("publisher-count").textContent = `Saved data at ${addresses(reply.publisher.length)}`;
+      $("cache-count").textContent = `Stored files from ${addresses(reply.cache.length)}`;
       origins("publisher-origins", reply.publisher); origins("cache-origins", reply.cache);
-      $("status").textContent = "Review what will be cleared before continuing.";
-      $("scope").hidden = false; $("confirm").disabled = false;
-    } catch { failure("Could not contact Egress Guard. Review again."); }
+      $("status").textContent = "Nothing has been cleared yet";
+      show(true); $("confirm").disabled = false;
+    } catch { failure("Could not contact Egress Guard. Check again."); }
   }
   $("confirm").addEventListener("click", async () => {
     if (!token) return;
     $("confirm").disabled = true; $("cancel").disabled = true;
-    $("status").textContent = "Closing the site tabs and clearing saved data…";
+    $("status").textContent = "Closing the tabs and clearing the site…";
     try {
       const reply = await send({type: "site-reset-confirm", token});
       if (!reply?.ok) return failure(reply?.error || "Chrome could not finish the reset.", reply?.tabsClosed ? reply.origin : null);
-      $("scope").hidden = true; $("finished").hidden = false;
-      $("status").textContent = `${reply.site} was reset. Its tabs were closed, its saved data and participating HTTP caches were cleared.`;
+      show(false); $("finished").hidden = false;
+      $("title").textContent = `${reply.site} is reset`;
+      $("status").textContent = "Tabs closed, saved data and stored files cleared";
       $("reopen").href = reply.origin; $("reopen").hidden = false; $("review").hidden = true;
     } catch { failure("The browser did not confirm the reset. Check the site before trying again."); }
     finally { $("cancel").disabled = false; token = null; }
