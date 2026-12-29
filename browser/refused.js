@@ -50,6 +50,7 @@
     $("host").replaceChildren(...labels.map((label, i) => Object.assign(document.createElement("span"),
       {className: "lbl", textContent: i < labels.length - 1 ? `${label}.` : label})));
     $("url").textContent = target.url;
+    if (root.WebBugs) $("art").replaceChildren(root.WebBugs.figure(about.state === "threat" ? "threat" : "ads", target.host, {rows: 28, turn: -12}));
     $("layer").textContent = target.layer === "dns-filter" ? "DNS filter (every app on this Mac)" : "Egress Guard proxy";
     $("list").textContent = about.list;
     let how = target.canAllow && about.brief ? about.brief : about.how;

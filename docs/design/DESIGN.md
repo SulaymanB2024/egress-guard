@@ -14,6 +14,13 @@ One system for every surface: the Chrome extension popup, the extension's full p
 
 ---
 
+
+## Direction, December 29, 2026 (Sulayman)
+
+The welcome page is the standard: white ground, one softly shadowed card, large plain type, one blue, real company logos. ASCII is an accent only. A view holds at most one insect, in a picture slot (`WebBugs.figure`, coloured by `.type-art`): a fly by default, a wasp for danger, a mosquito for a link tracker. No ASCII type, frames, charts or backgrounds. Where an older section below disagrees, this one wins. The Flypaper name is not yet approved.
+
+Decision pages (`warning`, `refused`, `unwrap`) share one card: words and buttons on the left, picture on the right, the list and full address in a quiet line underneath.
+
 ## 1. Principles
 
 Five, each with the test that decides it.
@@ -42,7 +49,7 @@ Vertical rhythm inside a block uses 4/8; between blocks uses 24/32; between sect
 
 | Surface | Size | Grid | Alignment edges |
 |---|---|---|---|
-| Popup | 360 wide; height follows content, budget 520 | One 328 column, 16 gutters | Left 16, right 344. Header, tabs, focal number, metric row and segmented control all start at 16. Metric row is three equal columns (99.3 each, 16 gap). |
+| Popup | 388 wide; height follows content, budget 580 | One 328 column, 16 gutters | Left 16, right 344. Header, tabs, focal number, metric row and segmented control all start at 16. Metric row is three equal columns (99.3 each, 16 gap). |
 | Warning and interstitial | Any; specs at 1440 and 390 | One 560 column, centred; brand bar on the same column | Column left edge is the only left edge: brand mark, state line, headline, host, facts and the primary button share it. At ≤480 the column is the viewport minus 16 gutters and buttons go full width. |
 | Embed placeholder | The embed's own box (min 120 tall) | 16 inset | Content top-left at 16,16 is vertically centred in the box; never centred horizontally (the page around it is left-aligned text). |
 | Dashboard | 1440 and 390 | 12 columns, max 1152 content, 24 gutters, 32 margins; one column ≤720 with 16 margins | Focal metric spans columns 1–4, chart 5–12; their bottoms share the axis baseline. Activity table columns 88 / flexible / 240 / 88. |
@@ -220,7 +227,7 @@ Rules:
 
 ## 12. Information architecture, per surface
 
-### Popup (360 × ≤ 520)
+### Popup (388 × ≤ 580)
 **Decision:** the main view answers three questions at a glance: is this site protected, what was stopped here and why, and (one tab away) what Egress Guard is learning. It holds the one control. Revised Dec 3, 2026 (references: DuckDuckGo's "who" line, Privacy Badger's learned list, Ghostery's grouped counts, Brave's per-site levels; logged in DESIGN_REFERENCES.md).
 - Header (48): brand mark · site host (mono, truncates by section 8) · status dot and word.
 - Tabs (36): **This site · Blocked n · Learning · Settings**. Learning is hidden where there is no learning layer.

@@ -1,39 +1,49 @@
-/* Decision pages (threat warning, scanner interstitial, unwrap failure). DESIGN.md "Decision pages":
-   - a brand bar, then one 560 column whose left edge is the only alignment edge (both boxes are content-box, so the
-     brand mark and the column share that edge);
-   - the headline is the answer, in the display size (headline size at 480 px and below); the hostname is the
-     second-largest thing, mono at the title size, wrapping between labels and never clipped;
-   - on desktop the column's top edge sits at one third of the viewport height (the named, viewport-derived spacing
-     exception, marked data-optical); on phones it is top-aligned on the standard margin;
-   - state is the status line in the state colour plus one structural element: a 2 px rule in that colour above it. */
-:root { --bar-h: 48px; }
-body { min-height: 100vh; }
-.bar { display: flex; align-items: center; gap: var(--s2); height: var(--bar-h); max-width: 560px; margin: 0 auto; padding: var(--s5) var(--s5) 0; box-sizing: content-box; font-weight: var(--w-strong); }
-.page { max-width: 560px; margin: 0 auto; padding: var(--s7) var(--s5); box-sizing: content-box; display: flex; flex-direction: column; }
-.page[data-optical] { padding-top: max(var(--s7), calc(33.333vh - var(--bar-h) - var(--s5))); }
-.kind { display: flex; align-items: center; gap: var(--s2); padding-top: var(--s4); border-top: 2px solid var(--state, var(--muted)); font-weight: var(--w-strong); color: var(--state, var(--muted)); }
-h1 { margin-top: var(--s3); }
-h1.t-display { text-wrap: balance; }
-.dest { margin-top: var(--s5); }
-.dest .label { color: var(--muted); }
-.dest .label + .h { margin-top: var(--s1); }
-.dest .h { font-size: var(--t-title); line-height: var(--lh-title); font-weight: var(--w-strong); }
-.dest .h .host { font-size: 1em; }
-/* A hostname breaks only after a dot: each label (with its dot) is one unbreakable box unless it alone is wider
-   than the column, which then wraps inside rather than clip. */
+/* Decision pages (dangerous site, blocked site, mail scanner, link tracker): the welcome page's card, one question in it.
+   Left: what happened, the address, the safe choice first. Right: one picture of it. Below the line: where the answer
+   came from. The address wraps between labels and is never clipped. */
+body { background: var(--ground); }
+.bar { display: flex; align-items: center; gap: var(--s2); max-width: 1120px; margin: 0 auto; padding: var(--s4) var(--s5); font-weight: var(--w-strong); }
+.page { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: var(--s6) var(--s7); align-items: center; max-width: 1072px; margin: var(--s4) auto var(--s8); padding: var(--s7); border-radius: var(--r-card); background: var(--card); box-shadow: var(--shadow-card); }
+.kind { display: flex; align-items: center; gap: var(--s2); font-weight: var(--w-strong); color: var(--state, var(--muted)); }
+h1 { margin-top: var(--s3); letter-spacing: -.03em; text-wrap: balance; }
+.h { margin-top: var(--s5); font-size: var(--t-title); line-height: var(--lh-title); font-weight: var(--w-strong); }
+.h .host { font-size: 1em; }
 .lbl { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
-.dest .url { margin-top: var(--s1); color: var(--muted); overflow-wrap: anywhere; }
-.facts { margin-top: var(--s5); display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: var(--s4); row-gap: var(--s2); }
-.facts dt { color: var(--muted); }
-.facts dd { overflow-wrap: anywhere; }
-.said { margin-top: var(--s5); max-width: 72ch; }
+.said { margin-top: var(--s2); max-width: 56ch; color: var(--muted); }
 .actions { margin-top: var(--s6); display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); }
-.confirm { margin-top: var(--s5); display: flex; flex-direction: column; align-items: flex-start; gap: var(--s3); max-width: 72ch; }
-.page > .inline-error { margin-top: var(--s4); }
-@media (max-width: 480px) {
-  .bar { padding: var(--s4) var(--s4) 0; }
-  .page, .page[data-optical] { padding: var(--s6) var(--s4); }
-  /* The display size is too large for a sentence in a 358 px column: the next step down. */
-  h1.t-display { font-size: var(--t-headline); line-height: var(--lh-headline); letter-spacing: -.01em; }
-  .actions .btn.primary { width: 100%; }
+.actions .btn { min-height: var(--hit-touch); }
+.actions .btn.lg { padding-inline: var(--s5); }
+.confirm { margin-top: var(--s4); padding: var(--s4); display: flex; flex-direction: column; align-items: flex-start; gap: var(--s3); max-width: 56ch; border-radius: var(--r-surface); background: var(--well); }
+.words > .inline-error { margin-top: var(--s4); }
+.source { grid-column: 1 / -1; padding-top: var(--s4); border-top: 1px solid var(--line); color: var(--muted); font-size: var(--t-caption); line-height: var(--lh-caption); }
+.source p + p { margin-top: var(--s1); }
+.source .url { overflow-wrap: anywhere; }
+
+/* The picture: your page, the wall, and what was stopped outside it. */
+.stop-art { display: grid; grid-template-columns: minmax(0, 1fr) auto var(--s5) auto; align-items: center; gap: var(--s2); }
+.mini-win { display: flex; flex-direction: column; gap: var(--s2); height: 176px; padding: 0 var(--s4) var(--s4); border-radius: var(--r-surface); overflow: hidden; background: var(--raised); box-shadow: var(--shadow-card); }
+.mini-bar { display: flex; align-items: center; gap: var(--s1); height: 24px; margin: 0 calc(-1 * var(--s4)) var(--s2); padding: 0 var(--s3); background: var(--sunken); flex: none; }
+.mini-bar i { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+.mini-win .ln { height: 6px; border-radius: 3px; background: var(--sunken); flex: none; }
+.mini-win .ln.ink { width: 64%; height: 8px; background: var(--ink); }
+.mini-win .ln.short { width: 84%; }
+.mini-win .blk { flex: 1; margin-top: var(--s1); border-radius: var(--r-control); background: var(--sunken); }
+.stop-art .wall { width: 6px; height: 176px; border-radius: 3px; background: var(--accent); }
+[data-state="threat"] .wall { background: var(--threat); }
+.path { height: 0; border-top: 2px dotted color-mix(in srgb, var(--ink) 30%, transparent); }
+.bug { display: grid; place-items: center; min-width: 136px; min-height: 144px; }
+[data-state="threat"] .type-art { color: var(--threat); }
+
+@media (max-width: 720px) {
+  .bar { padding: var(--s2) var(--s4); }
+  .page { grid-template-columns: minmax(0, 1fr); gap: var(--s5); margin: var(--s3); padding: var(--s5) var(--s4); }
+  .stop-art, .route-art { order: -1; }
+  .stop-art { max-width: 320px; width: 100%; margin-inline: auto; }
+  .stop-art .wall, .mini-win { height: 128px; }
+  .mini-win .short { display: none; }
+  .bug { --art: 4px; min-width: 112px; min-height: 112px; }
+  h1.t-display { font-size: var(--t-headline); line-height: var(--lh-headline); letter-spacing: -.02em; }
+  .h { margin-top: var(--s4); }
+  .actions { margin-top: var(--s5); }
+  .actions .btn.lg { width: 100%; }
 }

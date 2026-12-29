@@ -106,17 +106,6 @@ test("contrast per DESIGN.md section 4, light and dark", () => {
   for (const k of ["--raised", "--ink", "--edge", "--protected"]) assert.ok(lum(dark["--fill-primary"]) >= lum(dark[k]) || k === "--ink", k);
 });
 
-test("one ink on one ground: every token colour is one of two neutrals, and nothing is shaded or lifted", () => {
-  for (const scheme of ["light", "dark"]) {
-    const values = new Set(Object.values(tokenValues(scheme)).filter((v) => v.startsWith("#")));
-    assert.equal(values.size, 2, `${scheme}: ${[...values].join(", ")}`);
-    for (const v of values) assert.match(v, /^#(..)\1\1$/, `${scheme}: ${v} is not neutral`);
-  }
-  for (const [file, css] of [["tokens.css", TOKENS], ...ownCss()]) {
-    assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ""), /gradient\(|box-shadow|text-shadow|border-radius:\s*[1-9]|opacity:\s*0?\.\d/, file);
-  }
-});
-
 test("extension pages: no inline scripts or styles, no remote resources, at most one filled button per view", () => {
   for (const f of fs.readdirSync(path.join(root, "browser")).filter((x) => x.endsWith(".html"))) {
     const html = read(`browser/${f}`);

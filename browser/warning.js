@@ -32,6 +32,7 @@
     const labels = target.host.split(".");
     $("host").replaceChildren(...labels.map((label, i) => Object.assign(document.createElement("span"), {className: "lbl", textContent: i < labels.length - 1 ? `${label}.` : label})));
     $("url").textContent = target.url;
+    if (root.WebBugs) $("art").replaceChildren(root.WebBugs.figure("threat", target.host, {rows: 28, turn: -12}));
     // The button names the host it opens; a host too long for one button line is named above it instead.
     if (target.host.length <= 32) $("continue").textContent = `Open ${target.host} once`;
     document.title = `Blocked: ${target.host}`;

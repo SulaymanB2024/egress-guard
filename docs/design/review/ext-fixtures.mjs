@@ -113,6 +113,8 @@ export function popupStub(state, page, url) {
 
 export const WARNING_STUB = `window.chrome={runtime:{sendMessage:async(m)=>m.type==="warning-info"?{list:{label:"Malware and phishing",name:"HaGeZi Threat Intelligence (Medium)",published_at:${day(18)}},minutes:10}:{}},tabs:{update:async()=>{}}};`;
 export const UNWRAP_STUB = `window.chrome={runtime:{sendMessage:async(m)=>m.type==="unwrap-config"?{scannedDirect:false}:m.type==="check-destination"?{threat:false}:{ok:true}}};`;
+export const CHOICE_STUB = `window.chrome={runtime:{sendMessage:async(m)=>m.type==="unwrap-config"?{scannedDirect:false}:m.type==="check-destination"?{threat:false}:{ok:false,explicitChoice:true}}};`;
+export const REFUSED_STUB = "window.chrome={tabs:{update:async()=>({})}};";
 
 export const WELCOME_STUB = `window.chrome={runtime:{sendMessage:async(m)=>m.type==="welcome-state"?{check:{state:"on",enabled:17,expected:17,entries:2639722},requestedDefaultMode:"standard",consent:true,learning:true}:{ok:true}},action:{getUserSettings:async()=>({isOnToolbar:false})},tabs:{getCurrent:async()=>null}};`;
 
@@ -168,6 +170,9 @@ export const PAGES = [
   ["privacy", "privacy.html", "", privacyStub()],
   ["privacy-empty", "privacy.html", "", privacyStub(true)],
   ["privacy-settings", "privacy.html", "", privacyStub(), "document.getElementById('profile-controls').open = true"],
+  ["refused", "refused.html", "?layer=proxy&source=tracker-feed&allow=1&file=%7E%2F.config%2Fegress-guard%2Fallow.txt#https://metrics.shop-analytics.example/collect?v=2", REFUSED_STUB],
+  ["refused-threat", "refused.html", "?layer=proxy&source=threat-intel&allow=0#https://login-verify.example-phish.test/account", REFUSED_STUB],
+  ["interstitial-choice", "unwrap.html", "#https://click.mail.newsletter.example/ls/click?upn=u001.8f2c91d0b7a64e2f9c1d", CHOICE_STUB],
   ["unread", "unwrap.html", "#https://www.google.com/url?q=not-a-web-address-Zm9vYmFyLWVuY29kZWQtcGF5bG9hZC10aGF0LWNhbm5vdC1iZS1kZWNvZGVk&sa=D", UNWRAP_STUB],
 ];
 

@@ -1,6 +1,6 @@
 // Headless capture of the companion's popup, privacy report and welcome page, light and dark, with stubbed extension
 // APIs and the fixtures in ext-fixtures.mjs. For design reviews; files are named a-<page>-<width>-<scheme>.png.
-// node docs/design/review/capture-directions.mjs <out dir> [filter]
+// node docs/design/review/capture-directions.mjs <out dir> [filter, a regular expression]
 // EG_SRC=<dir> captures another copy of browser/ (an older commit's, for the "before" side).
 // EG_OPT_CSS=<file> injects a stylesheet after the page's own (palette trials); EG_PREFIX names the files (default "a").
 import fs from "node:fs";
@@ -50,24 +50,23 @@ const details = (tab) => `document.getElementById("advanced-toggle").click();doc
 const popups = [["main", fx.REAL, fx.REAL_PAGE], ["threat", fx.REAL_THREAT, fx.REAL_PAGE], ["clean", fx.REAL_CLEAN, fx.REAL_PAGE],
   ["paused", {...fx.REAL, paused: Date.now() + 9e5}, {...fx.REAL_PAGE, paused: true}],
   ...["page", "blocked", "learning", "settings"].map((tab) => [`details-${tab}`, fx.REAL, fx.REAL_PAGE, details(tab)])];
-const named = (name) => fx.PAGES.find((p) => p[0] === name);
 const pages = [["privacy", "privacy.html", fx.privacyStub()], ["welcome", "welcome.html", fx.WELCOME_STUB],
-  ...["warning", "interstitial"].map((n) => [n, named(n)[1], named(n)[3], named(n)[2]])];
+  ...fx.PAGES.filter((p) => !["welcome", "privacy"].includes(p[0])).map(([n, f, tail, stub, setup]) => [n, f, stub, tail, setup])];
 try {
   const d = process.env.EG_PREFIX || "a";
-  // Light and dark are separate tabs of one browser, so they run side by side.
-  await Promise.all(["light", "dark"].map(async (scheme) => {
+  const jobs = [];
+  const add = (file, ...args) => { if (!filter || new RegExp(filter).test(file)) jobs.push(() => shoot(...args.slice(0, 4), file, args[4])); };
+  for (const scheme of ["light", "dark"]) {
     for (const [name, state, pg, setup] of popups) {
-      const file = `${d}-popup-${name}-${scheme}.png`;
-      if (filter && !file.includes(filter)) continue;
-      await shoot(page("popup.html"), 390, scheme, fx.popupStub(state, pg, "https://www.news.example/politics/2026/12/council-budget"), file, {height: 600, popup: true, setup});
+      add(`${d}-popup-${name}-${scheme}.png`, page("popup.html"), 390, scheme,
+        fx.popupStub(state, pg, "https://www.news.example/politics/2026/12/council-budget"), {height: 600, popup: true, setup});
     }
-    for (const [name, f, stub, tail] of pages) for (const w of [390, 1440]) {
-      const file = `${d}-${name}-${w}-${scheme}.png`;
-      if (filter && !file.includes(filter)) continue;
-      await shoot(page(f) + (tail || ""), w, scheme, stub, file);
+    for (const [name, f, stub, tail, setup] of pages) for (const w of [390, 1440]) {
+      add(`${d}-${name}-${w}-${scheme}.png`, page(f) + (tail || ""), w, scheme, stub, {setup});
     }
-  }));
+  }
+  // Eight tabs of one browser at a time: most of a shot is waiting for the page to hold still.
+  await Promise.all(Array.from({length: 8}, async () => { while (jobs.length) await jobs.shift()(); }));
 } finally {
   await close();
   fs.rmSync(profile, {recursive: true, force: true});
