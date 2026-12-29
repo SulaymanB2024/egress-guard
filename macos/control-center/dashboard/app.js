@@ -331,7 +331,14 @@ function renderOverall() {
   const weak = layers.filter((layer) => layer.state === 'reduced' || layer.state === 'unprotected');
   const down = layers.filter((layer) => layer.state === 'unprotected');
   const unchecked = layers.filter((layer) => layer.state === 'neutral');
-  if (protection.state === 'paused') {
+  // While the VPN blocks everything, say so first: the other layers cannot be judged until it lets traffic out.
+  const blocking = layers.find((layer) => layer.blocking);
+  const chosenOff = layers.some((layer) => layer.state === 'chosen');
+  if (blocking) {
+    state = 'reduced';
+    word = blocking.headline;
+    fact = blocking.detail;
+  } else if (protection.state === 'paused') {
     state = 'reduced';
     word = 'Paused';
     fact = 'Ads and trackers can load until the pause ends.';
@@ -357,9 +364,12 @@ function renderOverall() {
       fact = first.name + ': ' + (first.detail || first.word || 'needs a look').replace(/^./, (c) => c.toLowerCase()).replace(/\.$/, '') + '.';
       if (weak.length > 1) fact += ' ' + (weak.length - 1) + ' more ' + (weak.length === 2 ? 'layer needs' : 'layers need') + ' a look below.';
     } else if (unchecked.length) {
-      const on = layers.filter((layer) => layer.state === 'protected').map((layer) => layer.name === 'DNS filter' ? layer.name : layer.name.replace(/^./, (c) => c.toLowerCase()));
+      const on = layers.filter((layer) => layer.state === 'protected').map((layer) => layer.id === 'dns' || layer.id === 'vpn' ? layer.name : layer.name.replace(/^./, (c) => c.toLowerCase()));
       fact = (on.length ? on.join(' and ').replace(/^./, (c) => c.toUpperCase()) + (on.length === 1 ? ' is on. ' : ' are on. ') : '') +
-        'The ' + unchecked[0].name.toLowerCase() + ' has not been checked.';
+        'The ' + unchecked[0].name.toLowerCase() + ' has not been checked.' +
+        (chosenOff ? ' The DNS filter is off by your choice.' : '');
+    } else if (chosenOff) {
+      fact = 'The DNS filter is off by your choice. The other layers are on.';
     } else {
       fact = 'The checked protection layers are on.';
     }
