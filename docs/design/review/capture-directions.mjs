@@ -1,6 +1,7 @@
 // Headless capture of the companion's popup, privacy report and welcome page, light and dark, with stubbed extension
 // APIs and the fixtures in ext-fixtures.mjs. For design reviews; files are named a-<page>-<width>-<scheme>.png.
 // node docs/design/review/capture-directions.mjs <out dir> [filter]
+// EG_SRC=<dir> captures another copy of browser/ (an older commit's, for the "before" side).
 // EG_OPT_CSS=<file> injects a stylesheet after the page's own (palette trials); EG_PREFIX names the files (default "a").
 import fs from "node:fs";
 import os from "node:os";
@@ -15,7 +16,8 @@ const out = path.resolve(process.argv[2] || path.join(here, "directions"));
 const filter = process.argv[3] || "";
 const OPT = process.env.EG_OPT_CSS ? fs.readFileSync(process.env.EG_OPT_CSS, "utf8") : "";
 fs.mkdirSync(out, {recursive: true});
-const page = (f) => pathToFileURL(path.join(repo, "browser", f)).href;
+const src = path.resolve(process.env.EG_SRC || path.join(repo, "browser"));
+const page = (f) => pathToFileURL(path.join(src, f)).href;
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), "eg-directions-"));
 const {cdp, close} = launch({profile, args: ["--allow-file-access-from-files", "--hide-scrollbars", "--disable-gpu"]});
 
@@ -40,18 +42,20 @@ async function shoot(url, width, scheme, init, file, {height = 900, popup = fals
 }
 
 const popups = [["main", fx.REAL, fx.REAL_PAGE], ["threat", fx.REAL_THREAT, fx.REAL_PAGE], ["clean", fx.REAL_CLEAN, fx.REAL_PAGE]];
-const pages = [["privacy", "privacy.html", fx.privacyStub()], ["welcome", "welcome.html", fx.WELCOME_STUB]];
+const named = (name) => fx.PAGES.find((p) => p[0] === name);
+const pages = [["privacy", "privacy.html", fx.privacyStub()], ["welcome", "welcome.html", fx.WELCOME_STUB],
+  ...["warning", "interstitial"].map((n) => [n, named(n)[1], named(n)[3], named(n)[2]])];
 try {
   for (const d of [process.env.EG_PREFIX || "a"]) for (const scheme of ["light", "dark"]) {
     for (const [name, state, pg] of popups) {
       const file = `${d}-popup-${name}-${scheme}.png`;
       if (filter && !file.includes(filter)) continue;
-      await shoot(page("popup.html"), 360, scheme, fx.popupStub(state, pg, "https://www.news.example/politics/2026/12/council-budget"), file, {height: 600, popup: true});
+      await shoot(page("popup.html"), 390, scheme, fx.popupStub(state, pg, "https://www.news.example/politics/2026/12/council-budget"), file, {height: 600, popup: true});
     }
-    for (const [name, f, stub] of pages) for (const w of [390, 1440]) {
+    for (const [name, f, stub, tail] of pages) for (const w of [390, 1440]) {
       const file = `${d}-${name}-${w}-${scheme}.png`;
       if (filter && !file.includes(filter)) continue;
-      await shoot(page(f), w, scheme, stub, file);
+      await shoot(page(f) + (tail || ""), w, scheme, stub, file);
     }
   }
 } finally {

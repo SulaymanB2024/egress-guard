@@ -3,18 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Egress Guard</title>
+<title>Flypaper</title>
 <link rel="stylesheet" href="ui.css">
 <link rel="stylesheet" href="popup.css">
 </head>
 <body>
 <header class="bar">
   <button id="repair-back" type="button" class="link back-link" hidden><span aria-hidden="true">←</span> Back to site</button>
-  <svg class="insignia" viewBox="0 0 24 26" width="23" height="25" aria-hidden="true">
-    <path fill="currentColor" d="M12 1 22 5v7c0 6-5 10-10 13C7 22 2 18 2 12V5z"/>
-    <path class="insignia-path" d="M7 10h10M7 14h7M9 18h3"/>
-  </svg>
-  <span class="brand">Egress Guard</span>
+  <span class="brand wordmark">Flypaper</span>
+  <svg class="cord" viewBox="0 0 120 44" width="120" height="44" aria-hidden="true"><path d="M60 8 14 44M60 8l46 36"/><circle cx="60" cy="8" r="4"/></svg>
   <button type="button" class="btn quiet report-entry" id="report-open">Privacy report <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12 12 4M5 4h7v7"/></svg></button>
 </header>
 <div id="tabs" class="tabs" role="tablist" aria-label="Protection details" hidden>
@@ -65,17 +62,6 @@
     </div>
     <div class="activity-face">
       <section id="summary" class="summary" aria-label="This page"></section>
-      <svg class="filter-mark" viewBox="0 0 116 64" width="116" height="64" fill="none" aria-hidden="true">
-        <g stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-          <path opacity=".35" d="M1 11h26q6 0 11 5l12 12q4 4 10 4h51M1 53h26q6 0 11-5l12-12q4-4 10-4"/>
-          <path d="M12 32h28m52 0h15"/>
-          <path opacity=".6" d="M18 22h12l8 8m-20 12h12l8-8M85 21h7l6-6h12M85 43h7l6 6h12"/>
-        </g>
-        <g fill="currentColor"><circle cx="8" cy="32" r="2.5"/><circle cx="15" cy="22" r="2"/><circle cx="15" cy="42" r="2"/><circle cx="110" cy="32" r="2.5"/></g>
-        <path d="M43 11 66 3l23 8v16q0 20-23 34-23-14-23-34Z" fill="currentColor" opacity=".12"/>
-        <path d="M48 15 66 8l18 7v12q0 16-18 28-18-12-18-28Z" fill="currentColor"/>
-        <path class="filter-cut" d="M58 24h16m-16 7h12m-9 7h6"/>
-      </svg>
     </div>
     <div id="rebuilt" class="callout" data-state="reduced" role="status" hidden>
       <p><strong class="state-text">Newer lists have been built.</strong> Reload Egress Guard in chrome://extensions to use them.</p>
@@ -234,6 +220,7 @@
 <script src="core/marks.js"></script>
 <script src="core/icons.js"></script>
 <script src="core/companies.js"></script>
+<script src="bugs.js"></script>
 <script src="popup-summary.js"></script>
 <script src="popup.js"></script>
 </body>

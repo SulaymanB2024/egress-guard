@@ -703,7 +703,7 @@ function chromeExtensionId(manifest) {
 }
 
 const SHARED = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/decide.js", "core/store.js", "core/picker.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/dnr.js", "core/cosmetic-data.js", "core/cosmetic-selectors.js", "core/cosmetic.js", "core/semantic.js", "core/promoted.js",
-  "vendor/PSL-NOTICE.md", "vendor/public_suffix_list.dat", "content.js", "popup.html", "popup.css", "popup.js", "popup-summary.js", "core/companies.js", "core/marks.js", "core/icons.js", "ui.css"];
+  "vendor/PSL-NOTICE.md", "vendor/public_suffix_list.dat", "content.js", "popup.html", "popup.css", "popup.js", "popup-summary.js", "bugs.js", "core/companies.js", "core/marks.js", "core/icons.js", "ui.css"];
 const SURROGATE_FILES = [...new Set([...dnr.SURROGATES.map(s => s.file), ...abp.surrogateFiles].map(file => `surrogates/${file}`))];
 // DuckDuckGo autoconsent (MPL-2.0), vendored unmodified: see vendor/autoconsent/NOTICE.md.
 const AUTOCONSENT_FILES = ["vendor/autoconsent/content.bundle.js", "vendor/autoconsent/compact-rules.json", "vendor/autoconsent/autoconsent.cjs.js",
