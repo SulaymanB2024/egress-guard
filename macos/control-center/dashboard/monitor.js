@@ -19,7 +19,7 @@ window.EGMonitor = (() => {
   };
   const known = (value) => Number.isSafeInteger(value) && value >= 0;
   const count = (value) => known(value) ? number.format(value) : '—';
-  const hostsLabel = (value) => count(value) + (value === 1 ? ' destination' : ' destinations');
+  const hostsLabel = (value) => count(value) + (value === 1 ? ' site' : ' sites');
   const period = () => $('exposure-hours').selectedOptions[0].textContent;
   const time = (value, formatter = stamp) => {
     if (!value) return 'Not recorded';
@@ -163,7 +163,7 @@ window.EGMonitor = (() => {
     $('monitor-review-note').textContent = (report.notes || []).join(' ');
     $('monitor-review-note').hidden = !report.notes?.length;
     const eventScope = state.events === undefined ? 'Reading recent activity…' : state.events === null
-      ? 'Recent activity unavailable.' : count(state.events.length) + ' recent proxy records.';
+      ? 'Recent activity unavailable.' : count(state.events.length) + ' recent connections read.';
     $('monitor-scope').textContent = reviewing
       ? 'A match identifies a hostname on a tracker list. The proxy cannot tell what information was sent.'
       : eventScope + ' ' + (report.message || 'Tracker matches use the last ' + period() + '.');
@@ -233,7 +233,7 @@ window.EGMonitor = (() => {
       return;
     }
     const {policy = {}, observation = {}, attribution = {}} = state.detail;
-    const policyBlock = section('Saved policy');
+    const policyBlock = section('The rule right now');
     const labels = {allowed: 'Would allow', blocked: 'Would block', observed: 'Observed only'};
     policyBlock.append(node('p', labels[policy.decision] || 'Not checked', 'policy-decision'), node('p', policy.reason || 'No current policy result is available.', 'muted'));
     const actions = node('div', null, 'inspector-actions');
@@ -248,14 +248,14 @@ window.EGMonitor = (() => {
       });
       actions.append(button);
     }
-    policyBlock.append(actions, node('p', 'System-proxy hostname policy' + (policy.checked_at ? ' · checked ' + time(policy.checked_at, clock) : ''), 'muted caption'));
+    policyBlock.append(actions, node('p', 'For apps that use the Mac’s proxy' + (policy.checked_at ? ' · checked ' + time(policy.checked_at, clock) : ''), 'muted caption'));
     if (policy.expires_at) policyBlock.append(node('p', 'Temporary allow ends ' + time(policy.expires_at), 'muted caption'));
     content.append(policyBlock);
-    const evidence = section('Recorded evidence');
+    const evidence = section('What happened');
     const measured = observation.available === true && observation.state !== 'observed' &&
       known(observation.passed) && known(observation.blocked);
     const scopeLabel = measured && observation.window_hours
-      ? 'Last ' + observation.window_hours + ' hours · ' + (observation.partial ? 'partial recording' : 'completed recording windows')
+      ? 'Last ' + observation.window_hours + ' hours · ' + (observation.partial ? 'partial recording' : 'finished recordings only')
       : observation.detail || 'No retained measurements are available for this host.';
     evidence.append(node('p', scopeLabel, 'muted caption'));
     const metrics = node('div', null, 'inspector-counts');
@@ -276,18 +276,18 @@ window.EGMonitor = (() => {
     }
     const facts = node('dl');
     if (observation.last_seen) fact(facts, String(observation.timestamp_precision).includes('window') ? 'Last recording window' : 'Last recorded', time(observation.last_seen));
-    if (observation.processes?.length) fact(facts, 'Recorded apps', observation.processes.map((item) => item.name).join(', '));
+    if (observation.processes?.length) fact(facts, 'Apps', observation.processes.map((item) => item.name).join(', '));
     evidence.append(facts);
     content.append(evidence);
-    const reference = section('Rule & reference');
+    const reference = section('Why');
     const sources = node('dl');
-    fact(sources, 'Rule source', String(policy.source || 'Not available').replaceAll('_', ' '));
-    if (attribution.owner) fact(sources, 'Reference owner', attribution.owner);
-    if (attribution.classification) fact(sources, 'Classification', attribution.classification.replaceAll('_', ' '));
-    if (attribution.matched_domain) fact(sources, 'Reference match', attribution.matched_domain);
+    fact(sources, 'Comes from', String(policy.source || 'Not available').replaceAll('_', ' '));
+    if (attribution.owner) fact(sources, 'Company', attribution.owner);
+    if (attribution.classification) fact(sources, 'Kind', attribution.classification.replaceAll('_', ' '));
+    if (attribution.matched_domain) fact(sources, 'Matched name', attribution.matched_domain);
     reference.append(sources);
     const scope = node('details', null, 'inspector-limitations');
-    scope.append(node('summary', 'About this evidence'), node('p', 'These are hostname filtering decisions. Encrypted content is not inspected. Tracker references classify destinations; a match alone does not show what information was sent. Counts can omit unrecorded traffic.', 'muted caption'));
+    scope.append(node('summary', 'How this is counted'), node('p', 'These are hostname filtering decisions. Encrypted content is not inspected. Tracker references classify destinations; a match alone does not show what information was sent. Counts can omit unrecorded traffic.', 'muted caption'));
     if (observation.detail && measured) scope.append(node('p', observation.detail, 'muted caption'));
     reference.append(scope);
     content.append(reference);

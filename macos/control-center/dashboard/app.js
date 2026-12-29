@@ -26,7 +26,7 @@ const stateLabels = {
   unavailable: ['Unavailable', 'neutral'], unknown: ['Unknown', 'neutral'], definitions_pending: ['Definitions needed', 'reduced'],
   scan_running: ['Scanning', 'neutral'],
 };
-const routeTitles = {overview: 'Monitor', learning: 'Diagnostics', activity: 'History', rules: 'Rules', checks: 'Protection'};
+const routeTitles = {overview: 'Home', learning: 'Tests', activity: 'History', rules: 'Rules', checks: 'Protection'};
 const sectionRoutes = {
   domain: 'rules', exceptions: 'rules', 'manual-rules': 'rules',
   'insight-trackers': 'activity', 'proxy-performance': 'checks',
@@ -197,7 +197,7 @@ function renderRoute(moveFocus = false) {
     else tab.removeAttribute('aria-current');
   }
   $('page-title').textContent = routeTitles[route];
-  document.title = routeTitles[route] + ' · Egress Guard';
+  document.title = routeTitles[route] + ' · Flypaper';
   if (enteringTrackers) void refreshTracker();
   if (route === 'overview') void refreshExposure();
   if (enteringTiming) void refreshPerformance();
@@ -244,10 +244,11 @@ function expiredSession() {
   window.EGMonitor.clear();
   $('exposure-content').replaceChildren();
   $('exposure-period').textContent = '';
+  $('followers-period').textContent = '';
   clearLookup();
   clearEventContext();
   for (const id of ['activity-rows', 'attention-list', 'proxies', 'canaries', 'filters', 'maintenance', 'security',
-    'temporary-allows', 'manual-blocks', 'today-reasons', 'today-apps', 'loop-overview', 'loop-full', 'browser-facts',
+    'temporary-allows', 'manual-blocks', 'today-reasons', 'today-apps', 'followers-list', 'hero-art', 'loop-overview', 'loop-full', 'browser-facts',
     'lead-content', 'nightly-steps', 'cost-content']) {
     $(id).replaceChildren();
   }
@@ -264,8 +265,8 @@ function expiredSession() {
   $('return-to-insights').hidden = true;
   notice('scanner-action-status', '');
   for (const id of ['hostname', 'activity-host', 'quick-hostname']) $(id).value = '';
-  $('page-title').textContent = 'Open Egress Guard';
-  document.title = 'Egress Guard';
+  $('page-title').textContent = 'Open Flypaper';
+  document.title = 'Flypaper';
   notice('notification', '');
   notice('connection', 'Open Mac Protection.command in Finder to start a new session. The dashboard opens in Chrome.');
   if (hadDashboard) $('page-title').focus();
@@ -326,7 +327,7 @@ function renderOverall() {
   const layers = layerList();
   let state = 'neutral';
   let word = 'Checking…';
-  let fact = 'Reading each protection layer.';
+  let fact = 'Reading each part of the protection.';
   // Unknown or stale coverage cannot establish full protection.
   const weak = layers.filter((layer) => layer.state === 'reduced' || layer.state === 'unprotected');
   const down = layers.filter((layer) => layer.state === 'unprotected');
@@ -351,7 +352,7 @@ function renderOverall() {
       word = 'Reduced';
     } else if (unchecked.length) {
       state = layers.some((layer) => layer.state === 'protected') ? 'reduced' : 'neutral';
-      word = state === 'reduced' ? 'Coverage incomplete' : 'Not checked';
+      word = state === 'reduced' ? 'Partly checked' : 'Not checked';
     } else {
       state = 'protected';
       word = 'Protected';
@@ -359,19 +360,19 @@ function renderOverall() {
     const first = down[0] || weak[0];
     if (first?.id === 'companion' && Number.isSafeInteger(first.profiles) && first.profiles > 0) {
       fact = 'The browser companion is missing in ' + (first.profiles - first.covered) + ' of ' + first.profiles + ' Chrome profiles you use.';
-      if (weak.length > 1) fact += ' ' + (weak.length - 1) + ' more ' + (weak.length === 2 ? 'layer needs' : 'layers need') + ' a look below.';
+      if (weak.length > 1) fact += ' ' + (weak.length - 1) + ' more ' + (weak.length === 2 ? 'part needs' : 'parts need') + ' a look below.';
     } else if (first) {
       fact = first.name + ': ' + (first.detail || first.word || 'needs a look').replace(/^./, (c) => c.toLowerCase()).replace(/\.$/, '') + '.';
-      if (weak.length > 1) fact += ' ' + (weak.length - 1) + ' more ' + (weak.length === 2 ? 'layer needs' : 'layers need') + ' a look below.';
+      if (weak.length > 1) fact += ' ' + (weak.length - 1) + ' more ' + (weak.length === 2 ? 'part needs' : 'parts need') + ' a look below.';
     } else if (unchecked.length) {
       const on = layers.filter((layer) => layer.state === 'protected').map((layer) => layer.id === 'dns' || layer.id === 'vpn' ? layer.name : layer.name.replace(/^./, (c) => c.toLowerCase()));
       fact = (on.length ? on.join(' and ').replace(/^./, (c) => c.toUpperCase()) + (on.length === 1 ? ' is on. ' : ' are on. ') : '') +
         'The ' + unchecked[0].name.toLowerCase() + ' has not been checked.' +
         (chosenOff ? ' The DNS filter is off by your choice.' : '');
     } else if (chosenOff) {
-      fact = 'The DNS filter is off by your choice. The other layers are on.';
+      fact = 'The DNS filter is off by your choice. Everything else is on.';
     } else {
-      fact = 'The checked protection layers are on.';
+      fact = 'Every part that was checked is on.';
     }
   } else if (protection.state === 'degraded') {
     state = 'reduced';
@@ -380,7 +381,7 @@ function renderOverall() {
   } else if (protection.state === 'active') {
     state = 'reduced';
     word = 'Proxy active';
-    fact = 'The proxy is applying rules. Other protection layers have not been checked.';
+    fact = 'The proxy is applying rules. The rest has not been checked.';
   }
   const block = $('status-block');
   block.dataset.state = state;
@@ -577,7 +578,7 @@ function learningSummary(data) {
   if (on) return plural(on, 'learned rule is', 'learned rules are') + ' in force and ' + plural(trial, 'candidate is', 'candidates are') + ' on trial. Next learning run at ' + next + '.';
   const lists = data.labels?.lists;
   const since = formattedDate(data.labels?.watching_since ? data.labels.watching_since + 'T12:00:00' : null, dayFormat);
-  const recording = lists ? 'Egress Guard is recording how ' + lists + ' public block lists change' + (since ? ' (since ' + since + ')' : '') + ', so it can prove when it finds something first. ' : '';
+  const recording = lists ? 'Flypaper is recording how ' + lists + ' public block lists change' + (since ? ' (since ' + since + ')' : '') + ', so it can prove when it finds something first. ' : '';
   return recording + 'Nothing learned blocks anything yet' + (trial ? '; ' + plural(trial, 'candidate is', 'candidates are') + ' on trial' : '') + '. Next run at ' + next + '.';
 }
 
@@ -742,10 +743,10 @@ function renderAttention() {
   const canary = $('canary-summary');
   const monitorRows = Array.isArray(status?.canaries) ? status.canaries : [];
   const counted = monitorRows.filter((item) => Number.isSafeInteger(item.alerts) && item.alerts >= 0);
-  canary.hidden = !counted.length;
-  if (counted.length) {
-    const total = counted.reduce((sum, item) => sum + item.alerts, 0);
-    const label = plural(total, 'canary notification', 'canary notifications') + ' recorded';
+  const total = counted.reduce((sum, item) => sum + item.alerts, 0);
+  canary.hidden = !total;
+  if (total) {
+    const label = plural(total, 'canary alert', 'canary alerts') + ' recorded';
     const includesTests = counted.some((item) => item.alert_count_includes_setup_tests === true);
     const detail = includesTests && total > 0 ? 'The total can include setup tests.' : '';
     if (changed('canary-summary', [label, detail])) {
@@ -1092,9 +1093,41 @@ function exposureNumber(value, label, large = false) {
   return node;
 }
 
+// The hero's one insect, set in the names of the trackers that were stopped. Its kind is what most of them were for.
+const INSECT = [['recording', /replay|recording/i], ['ads', /advert/i], ['tracking', /./]];
+
+function renderFollowers(data) {
+  const owners = data?.state === 'available' && Array.isArray(data.owners) ? data.owners : [];
+  const hours = Number(data?.window?.requested_hours || $('exposure-hours').value);
+  $('followers-period').textContent = data?.state === 'available' ? 'Last ' + (hours === 1 ? 'hour' : hours === 168 ? '7 days' : hours + ' hours') : '';
+  const rows = owners.filter((row) => row.owner && row.matched > 0).sort((a, b) => b.matched - a.matched).slice(0, 5);
+  $('followers-list').replaceChildren(...(rows.length ? rows.map((row) => {
+    const item = element('li', null, 'party');
+    const domain = row.domains?.[0]?.matched_domain || row.domains?.[0]?.host || '';
+    const mark = window.EGCompanies?.markNode({name: row.owner, domain});
+    const stopped = element('span', row.blocked ? formatCount(row.blocked) + ' stopped' : 'None stopped', 'verdict num');
+    if (row.blocked) item.dataset.state = 'blocked';
+    const words = element('span', null, 'party-words');
+    words.append(element('span', row.owner, 'name'));
+    if (row.allowed) words.append(element('span', formatCount(row.allowed) + ' got through', 'where num'));
+    if (mark) item.append(mark);
+    item.append(words, stopped);
+    return item;
+  }) : [element('li', data?.state === 'available' ? 'No known tracking company in this period.'
+    : data?.state === 'collecting' ? 'The first results appear here in a few minutes.' : 'This could not be read. Refresh to try again.', 'empty-row')]));
+
+  const stopped = owners.flatMap((row) => Array.isArray(row.domains) ? row.domains : []).filter((row) => row.blocked > 0).sort((a, b) => b.blocked - a.blocked);
+  const kinds = {ads: 0, tracking: 0, recording: 0};
+  for (const row of stopped) kinds[INSECT.find(([, pattern]) => pattern.test(row.categories?.join(' ') || 'other'))[0]] += row.blocked;
+  const kind = Object.keys(kinds).sort((a, b) => kinds[b] - kinds[a])[0];
+  $('hero-art').replaceChildren(...(stopped.length && window.WebBugs
+    ? [window.WebBugs.figure(kind, stopped.map((row) => row.matched_domain || row.host).join(' '), {rows: 40, turn: 16})] : []));
+}
+
 function renderExposure(data) {
   if (!changed('exposure', data)) return;
   window.EGMonitor.update({exposure: data});
+  renderFollowers(data);
   const content = $('exposure-content');
   $('exposure-period').textContent = periodLabel(data?.window) || (data?.state === 'collecting' ? 'Collecting the first interval' : 'Recorded window unavailable');
   if (data?.state !== 'available' || !data.totals) {

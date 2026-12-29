@@ -336,6 +336,9 @@ class Handler(BaseHTTPRequestHandler):
                   "/app.js": ("app.js", "text/javascript; charset=utf-8"),
                   "/monitor.js": ("monitor.js", "text/javascript; charset=utf-8"),
                   "/fingerprint-lab.js": ("fingerprint-lab.js", "text/javascript; charset=utf-8"),
+                  "/bugs.js": ("bugs.js", "text/javascript; charset=utf-8"),
+                  "/marks.js": ("marks.js", "text/javascript; charset=utf-8"),
+                  "/companies.js": ("companies.js", "text/javascript; charset=utf-8"),
                   "/workspace.css": ("workspace.css", "text/css; charset=utf-8"),
                   "/app.css": ("app.css", "text/css; charset=utf-8")}
         if parsed.path not in routes:
