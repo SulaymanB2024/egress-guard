@@ -1,7 +1,7 @@
 /* What was blocked on each tab, for the popup.
- * Unpacked builds hear every match through onRuleMatchedDebug and keep one log per tab: host, path, request type and
+ * Unpacked builds learn of every match from worker/match-log.js and keep one log per tab: host, path, request type and
  * list, counted, at most 100 entries, mirrored to storage.session so a stopped worker keeps it. Packed builds cannot
- * see addresses; they get per-list counts from getMatchedRules. A navigation starts a new log, except the tracker or
+ * ask Chrome which rule matched; the popup then points to the toolbar count. A navigation starts a new log, except the tracker or
  * redirector that led to it, which is carried into the page it opened.
  * This module owns the log:<tabId> and nav:<tabId> session keys, the carried navigation, and the size limits. */
 (function (root) {
@@ -12,9 +12,9 @@
 
   /**
    * @param {object} deps chrome; hosts (core/hosts.js); dnr (core/dnr.js); ownUrl, this extension's fixed-id origin;
-   *   listOf(rule) -> {list, ruleId} or null, the worker's reading of which list a matched rule belongs to.
+   *   visible, whether matches can be seen at all (worker/match-log.js `available`).
    */
-  function create({chrome: C, hosts, dnr, ownUrl, listOf}) {
+  function create({chrome: C, hosts, dnr, ownUrl, visible}) {
     const logs = new Map();           // tabId -> Promise<{items: [...]}>
     const carried = new Map();        // tabId -> {at, item}: the navigation-level match that led to this page load
     let flushTimer = null;
@@ -34,7 +34,7 @@
       }, 200);
     }
 
-    /** One matched request (onRuleMatchedDebug) that `source` says was blocked by a list. */
+    /** One matched request that `source` says was blocked by a list. */
     async function record(request, source) {
       let parsed;
       try { parsed = new URL(request.url); } catch { return; }
@@ -69,28 +69,12 @@
 
     /**
      * What the popup can honestly show about blocked requests on a tab:
-     *   "debug"  (unpacked builds) every blocked endpoint, from onRuleMatchedDebug;
-     *   "counts" (packed builds) per-list counts from getMatchedRules, which reports rules, never addresses;
-     *   "badge"  when neither is available (or Chrome's getMatchedRules quota is spent): the toolbar badge only.
+     *   "debug"  (unpacked builds) every blocked endpoint;
+     *   "badge"  (packed builds) the toolbar badge only.
      */
     async function report(tabId) {
-      const D = C.declarativeNetRequest;
-      if (!Number.isInteger(tabId)) return {feedback: D.onRuleMatchedDebug ? "debug" : "badge", blocked: []};
-      if (D.onRuleMatchedDebug) return {feedback: "debug", blocked: (await log(tabId)).items.map((x) => ({...x}))};
-      if (!D.getMatchedRules) return {feedback: "badge", blocked: []};
-      try {
-        const since = (await C.storage.session.get(`nav:${tabId}`))[`nav:${tabId}`];
-        const {rulesMatchedInfo = []} = await D.getMatchedRules({tabId, ...(Number.isFinite(since) ? {minTimeStamp: since} : {})});
-        const counts = {};
-        for (const info of rulesMatchedInfo) {
-          const source = listOf(info.rule);
-          if (!source) continue;
-          counts[source.list] = (counts[source.list] || 0) + 1;
-        }
-        return {feedback: "counts", blocked: [], counts};
-      } catch {
-        return {feedback: "badge", blocked: []};
-      }
+      if (!visible) return {feedback: "badge", blocked: []};
+      return {feedback: "debug", blocked: Number.isInteger(tabId) ? (await log(tabId)).items.map((x) => ({...x})) : []};
     }
 
     /** A closed tab: drop its log at once, then its stored copy. */

@@ -6,8 +6,9 @@
 (function (root) {
   "use strict";
 
-  /** @param {object} deps chrome; hosts (core/hosts.js); sync(), recompiles the browser policy (only called later, never during create). */
-  function create({chrome: C, hosts, sync, cleanCookie = null}) {
+  /** @param {object} deps chrome; hosts (core/hosts.js); sync(), recompiles the browser policy (only called later, never during create);
+   *   blockedList(d) -> Promise<list|null>, the list that blocked the request in an onErrorOccurred event (worker/match-log.js). */
+  function create({chrome: C, hosts, sync, cleanCookie = null, blockedList = null}) {
     // ---- learning layer (docs/learning-system.md) -----------------------------------------------------------------
     // webRequest is read-only in MV3: the worker watches what Chrome actually sends and learns from it in the background.
     // Observed with onSendHeaders and onErrorOccurred and no extra info, so Chrome hands the worker only the URL, type and
@@ -46,7 +47,7 @@
     const suspects = new Map();       // tabId -> {site, hosts, at}: reloaded within RELOAD_WINDOW of a block, so it may have broken
     const selfReloads = new Set();    // tabs the worker reloads itself (Pause and reload): not a breakage signal of their own
     const navFired = new Map();       // tabId -> decision keys a navigation's address fired (before Chrome rewrote it)
-    const matchedCategory = new Map();// requestId -> list that blocked it (onRuleMatchedDebug, unpacked builds)
+    const matchedCategory = new Map();// requestId -> list that blocked it (worker/match-log.js, unpacked builds)
     const urlIndex = new Map(LEARNED_URLS.entries.filter((e) => e && typeof e.host === "string" && typeof e.path === "string")
       .map((e) => [e.host + e.path, {id: e.id, key: `url:${e.host}${e.path}`, max: e.max === "T2" ? "T2" : "T1"}]));
     const fpMemory = fpApi ? fpApi.createMemory() : null;
@@ -468,7 +469,11 @@
       C.webRequest.onSendHeaders.addListener((d) => { if (learnerState) observeRequest(d); else learnerLoaded.then(() => observeRequest(d)).catch(() => {}); },
         {urls: ["http://*/*", "https://*/*"]});
       if (C.webRequest.onErrorOccurred) C.webRequest.onErrorOccurred.addListener((d) => {
-        if (learnerState) observeBlocked(d); else learnerLoaded.then(() => observeBlocked(d)).catch(() => {});
+        // The list that blocked it is looked up after the fact (worker/match-log.js), so wait for its name.
+        Promise.all([learnerLoaded, blockedList ? blockedList(d) : null]).then(([, list]) => {
+          if (list) matchedCategory.set(d.requestId, list);
+          observeBlocked(d);
+        }).catch(() => {});
       }, {urls: ["http://*/*", "https://*/*"]});
       if (C.tabs && C.tabs.onRemoved) C.tabs.onRemoved.addListener((tabId) => {
         tabTop.delete(tabId); pages.delete(tabId); navFired.delete(tabId); suspects.delete(tabId); selfReloads.delete(tabId);

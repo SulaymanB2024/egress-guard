@@ -29,7 +29,8 @@
 
   // ---- learning layer (worker/learning.js; docs/learning-system.md) ----
   // Created here, before anything else registers a listener, exactly where its listeners were registered inline.
-  const learn = root.EGWorkerLearning.create({chrome: C, hosts, sync: () => sync(), cleanCookie: async (cookie) => {
+  const matches = root.EGWorkerMatchLog.create({chrome: C, onMatched: (info) => onMatched(info)});
+  const learn = root.EGWorkerLearning.create({chrome: C, hosts, sync: () => sync(), blockedList: matches.listFor, cleanCookie: async (cookie) => {
     await ready;
     if (modeFor(hosts.siteOf(cookie.domain.replace(/^\./, ""))) !== "relaxed") await onCookie({removed: false, cookie});
   }});
@@ -210,7 +211,6 @@
   // origins we can name: the site, www., and every origin of that site open in a tab. Other subdomains that are not
   // open keep theirs until they are visited with the site open, and the popup says so.
   async function clearWorkers(site) {
-    if (!C.browsingData || !C.browsingData.remove) return {ok: false, origins: []};
     const origins = new Set(["https:", "http:"].flatMap((scheme) => [`${scheme}//${site}`, `${scheme}//www.${site}`]));
     const tabs = await C.tabs.query({url: ["http://*/*", "https://*/*"]}).catch(() => []);
     for (const t of tabs) {
@@ -219,6 +219,8 @@
       if (hosts.siteOf(u.hostname) === site) origins.add(u.origin);
     }
     const list = [...origins].sort();
+    // Optional permission, asked for by the click in the popup (worker/messages.js).
+    if (!C.browsingData || !C.browsingData.remove) return {ok: false, origins: []};
     await C.browsingData.remove({origins: list}, {serviceWorkers: true, cacheStorage: true});
     return {ok: true, origins: list};
   }
@@ -335,8 +337,8 @@
     return false;
   }
 
-  // ---- per-tab blocked log (worker/blocked-log.js; unpacked builds report matches through onRuleMatchedDebug) ----
-  const blocked = root.EGWorkerBlockedLog.create({chrome: C, hosts, dnr, ownUrl: OWN, listOf});
+  // ---- per-tab blocked log (worker/blocked-log.js; matches come from worker/match-log.js) ----
+  const blocked = root.EGWorkerBlockedLog.create({chrome: C, hosts, dnr, ownUrl: OWN, visible: matches.available});
   const importedCosmetic = root.EGWorkerImportedCosmetic.create({chrome: C, cosmetic: root.EGCosmeticList || null});
 
   // A large list is split across rulesets "threats", "threats-2", …; they are one list to the user.
@@ -355,9 +357,10 @@
     return list ? {list} : null;
   }
 
+  /** One rule that acted on a request. Returns the name of the list that blocked it, or null. */
   async function onMatched(info) {
     const {request, rule} = info;
-    if (!request || request.tabId === undefined || request.tabId < 0) return;
+    if (!request || request.tabId === undefined || request.tabId < 0) return null;
     // A cleaned navigation (parameters removed or a redirector unwrapped) counts as a cleaned link.
     if (rule.rulesetId === "params" || rule.rulesetId === "links" || (rule.rulesetId === "_dynamic" && pol.decorationIds.has(rule.ruleId))) bump("links", request.tabId);
     const source = listOf(rule);
@@ -375,11 +378,12 @@
       if (matchedCategory.size >= 1000) matchedCategory.clear();
       matchedCategory.set(request.requestId, source.list);
     }
-    if (!source) return;
+    if (!source) return null;
     easing.observe(request, source);
     countWeek("blocked");
     if (source.list === "threats") countWeek("threats");
     await blocked.record(request, source);
+    return source.list;
   }
 
   function retireTab(tabId) {
@@ -404,7 +408,6 @@
   if (C.runtime.onInstalled) C.runtime.onInstalled.addListener((details) => {
     if (details && details.reason === "install" && C.tabs && C.tabs.create) C.tabs.create({url: `${OWN}welcome.html`}).catch(() => {});
   });
-  if (C.declarativeNetRequest.onRuleMatchedDebug) C.declarativeNetRequest.onRuleMatchedDebug.addListener((info) => { onMatched(info).catch(() => {}); });
   const protection = root.EGProtectionState.create(C);
   protection.ready.catch(() => {});
 
