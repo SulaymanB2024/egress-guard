@@ -6,6 +6,7 @@ const vm = require("node:vm");
 const {randomUUID} = require("node:crypto");
 const hosts = require("../../browser/core/hosts.js");
 const code = fs.readFileSync(require("node:path").join(__dirname, "../../browser/worker/site-reset.js"), "utf8");
+const optional = fs.readFileSync(require("node:path").join(__dirname, "../../browser/worker/optional.js"), "utf8");
 const sender = {id: "abc", url: "chrome-extension://abc/site-reset.html?tab=1", tab: {id: 9, incognito: false}, frameId: 0};
 function fake({failCache = false} = {}) {
   const tabs = [
@@ -27,7 +28,7 @@ function fake({failCache = false} = {}) {
   }}, webNavigation:{getFrame:async ({tabId})=>frameData.get(tabId)?.find(x=>x.frameId===0)}, browsingData:{remove:async (scope, types)=>{
     calls.push(["remove",JSON.parse(JSON.stringify(scope)),JSON.parse(JSON.stringify(types))]);if(types.cache&&failCache)throw new Error("cache unavailable");
   }}};
-  const ctx = vm.createContext({URL, crypto:{randomUUID}, chrome, console, setTimeout,clearTimeout});vm.runInContext(code,ctx);
+  const ctx = vm.createContext({URL, crypto:{randomUUID}, chrome, console, setTimeout,clearTimeout});vm.runInContext(optional,ctx);vm.runInContext(code,ctx);
   const create = () => ctx.EGWorkerSiteReset.create({chrome,hosts,ownUrl:"chrome-extension://abc/"});
   return {create, tabs, frameData, calls, saved};
 }

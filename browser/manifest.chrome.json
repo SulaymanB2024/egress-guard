@@ -7,16 +7,12 @@
   "minimum_chrome_version": "145",
   "permissions": [
     "declarativeNetRequest",
-    "declarativeNetRequestFeedback",
     "storage",
     "alarms",
     "cookies",
     "contextMenus",
-    "offscreen",
-    "clipboardWrite",
     "scripting",
     "webNavigation",
-    "browsingData",
     "webRequest"
   ],
   "host_permissions": [
@@ -114,7 +110,10 @@
     "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'self'; frame-ancestors 'none'"
   },
   "optional_permissions": [
+    "browsingData",
+    "clipboardWrite",
     "nativeMessaging",
+    "offscreen",
     "privacy"
   ]
 }

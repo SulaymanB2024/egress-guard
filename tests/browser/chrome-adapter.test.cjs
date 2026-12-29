@@ -16,7 +16,7 @@ const fixture = JSON.parse(read("tests/browser/fixtures/publisher/rules.json"));
 const ID = dnr.extensionIdFromHex(crypto.createHash("sha256").update(Buffer.from(manifest.key, "base64")).digest("hex"));
 const EXT = `chrome-extension://${ID}/`;
 const START = Date.UTC(2026, 10, 20, 12, 0, 0);
-const WORKER = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/store.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/cookies.js", "core/dnr.js", "core/protection-state.js", "core/browser-privacy.js", "core/privacy-hardening.js", "core/weekly.js", "worker/imported-cosmetic.js", "worker/consent.js", "worker/blocked-log.js", "worker/copy-link.js", "worker/bounce.js", "worker/learning.js", "worker/policy.js", "worker/messages.js", "worker/scriptlets.js", "worker/easing.js", "background-chrome.js"];
+const WORKER = ["core/psl-data.js", "core/hosts.js", "core/selectors.js", "core/rules.js", "core/store.js", "core/links.js", "core/param-data.js", "core/param-policy.js", "core/params.js", "core/cookies.js", "core/dnr.js", "core/protection-state.js", "core/browser-privacy.js", "core/privacy-hardening.js", "core/weekly.js", "worker/imported-cosmetic.js", "worker/consent.js", "worker/optional.js", "worker/match-log.js", "worker/blocked-log.js", "worker/copy-link.js", "worker/bounce.js", "worker/learning.js", "worker/policy.js", "worker/messages.js", "worker/scriptlets.js", "worker/easing.js", "background-chrome.js"];
 const event = () => { const fns = []; return {addListener: (fn) => fns.push(fn), fns, fire: (...a) => Promise.all(fns.map((f) => f(...a)))}; };
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(setImmediate); };
 
@@ -61,6 +61,7 @@ async function worker({stored = fixture, packed = false, extraLocal = {}, extraS
     storage: {local: area(local, "local"), session: area(session, "session")},
     alarms: {create: (name, info) => alarms.set(name, info), clear: async (name) => alarms.delete(name), get: async (name) => alarms.get(name), onAlarm: event()},
     tabs: {created: [], reloaded: [], reload: async (id) => { chrome.tabs.reloaded.push(id); }, create: async (props) => { chrome.tabs.created.push(props); return {id: 99, ...props}; }, get: async (id) => ({id, url: tabUrl}), update: async (id, props) => { updates.push({id, ...props}); return {id}; }, onUpdated: event(), onRemoved: event(), sendMessage: async (tabId, msg) => { tabMessages.push({tabId, msg}); }, query: async () => JSON.parse(JSON.stringify(tabs))},
+    webRequest: {onBeforeRedirect: event(), onErrorOccurred: event()},
     webNavigation: {onBeforeNavigate: event(), onCommitted: event(), onTabReplaced: event(), onErrorOccurred: event()},
     action: {setBadgeBackgroundColor: async () => {}},
     cookies: {onChanged: event(), remove: async (d) => { cookieCalls.push({op: "remove", ...d}); }, set: async (d) => { cookieCalls.push({op: "set", ...d}); }},
@@ -71,17 +72,15 @@ async function worker({stored = fixture, packed = false, extraLocal = {}, extraS
       updateDynamicRules: async ({removeRuleIds = [], addRules = []}) => { fail("dynamicUpdate", {removeRuleIds, addRules}); dynamicUpdates.push(JSON.parse(JSON.stringify({removeRuleIds, addRules}))); dynamicRules = JSON.parse(JSON.stringify([...dynamicRules.filter((r) => !removeRuleIds.includes(r.id)), ...addRules])); },
       updateSessionRules: async ({removeRuleIds = [], addRules = []}) => { fail("sessionUpdate", {removeRuleIds, addRules}); sessionRules = JSON.parse(JSON.stringify([...sessionRules.filter((r) => !removeRuleIds.includes(r.id)), ...addRules])); },
       getSessionRules: async () => sessionRules.map((r) => ({...r})),
-      onRuleMatchedDebug: event(),
-      testMatchOutcome: async ({url, type}) => ({matchedRules: type === "main_frame" && threats.some((d) => new URL(url).hostname === d || new URL(url).hostname.endsWith(`.${d}`)) ? [{ruleId: 2, rulesetId: "threats"}] : []}),
-      getMatchedRules: async ({tabId}) => ({rulesMatchedInfo: matchedInfo.filter((m) => m.tabId === tabId)}),
+      testMatchOutcome: async ({url, type}) => ({matchedRules: outcomes.has(url) ? [outcomes.get(url)] : type === "main_frame" && threats.some((d) => new URL(url).hostname === d || new URL(url).hostname.endsWith(`.${d}`)) ? [{ruleId: 2, rulesetId: "threats"}] : []}),
       setExtensionActionOptions: async () => {},
     },
   };
-  const matchedInfo = [];
+  const outcomes = new Map();     // url -> the rule Chrome says acted on it
   const updates = [];
   const cookieCalls = [], browsingCalls = [];
   const fetched = [];
-  if (packed) { delete chrome.declarativeNetRequest.onRuleMatchedDebug; delete chrome.declarativeNetRequest.testMatchOutcome; }
+  if (packed) delete chrome.declarativeNetRequest.testMatchOutcome;
   // Only the worker's own packaged ruleset may be fetched (the CSP allows connect-src 'self' and nothing else).
   const disk = {build: "0".repeat(32)};
   const fetch = async (url) => {
@@ -107,18 +106,26 @@ async function worker({stored = fixture, packed = false, extraLocal = {}, extraS
   };
   // What the warning page sends: the address it is showing.
   const cont = (blocked = "https://login.bad.example/x?y=1", tabId = 4, shown = blocked, frameId = 0) => warning({type: "continue-once", url: shown}, blocked, tabId, frameId);
-  const matched = (tabId, url, type, rulesetId, ruleId = 1) => chrome.declarativeNetRequest.onRuleMatchedDebug.fire({request: {tabId, url, type}, rule: {ruleId, rulesetId}});
+  // A rule acted on a request: Chrome reports a blocked request or a rule's redirect, and names the rule when asked.
+  let requests = 0;
+  const matched = async (tabId, url, type, rulesetId, ruleId = 1) => {
+    outcomes.set(url, {ruleId, rulesetId});
+    const d = {requestId: String(++requests), tabId, url, type, method: "GET"};
+    if (["params", "links", "surrogates"].includes(rulesetId)) await chrome.webRequest.onBeforeRedirect.fire({...d, statusCode: 307, statusLine: "HTTP/1.1 307 Internal Redirect", redirectUrl: "https://changed.example/"});
+    else await chrome.webRequest.onErrorOccurred.fire({...d, error: "net::ERR_BLOCKED_BY_CLIENT"});
+    await settle();
+  };
   const unwrapPage = (msg, link, tabId = 6, frameId = 0) => { const url = `${EXT}unwrap.html#${link}`; return send(msg, {url, frameId, tab: {id: tabId, url}}); };
-  return {updates, disk, reloads, ctx, chrome, clock, faults, tabs, local, session, alarms, tabMessages, popup, page, warning, cont, matched, matchedInfo, fetched, nativeCalls, api: ctx.__EGBackground, cookieCalls, browsingCalls, unwrapPage, send, dynamicUpdates,
+  return {updates, disk, reloads, ctx, chrome, clock, faults, tabs, local, session, alarms, tabMessages, popup, page, warning, cont, matched, fetched, nativeCalls, api: ctx.__EGBackground, cookieCalls, browsingCalls, unwrapPage, send, dynamicUpdates,
     dynamic: () => dynamicRules, sessionRules: () => sessionRules};
 }
 
 test("manifest (Chrome): MV3 service worker, DNR rulesets, minimal permissions, fixed id, no remote code", () => {
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.background.service_worker, "background.js");
-  // cookies: tracking cookies removed as they are set; contextMenus + offscreen + clipboardWrite: "Copy clean link".
+  // cookies: tracking cookies removed as they are set; contextMenus: "Copy clean link". Every reason: docs/permissions.md.
   // webRequest: read-only observation that feeds the cross-site tracker learner (core/learner.js); MV3 cannot block with it.
-  assert.deepEqual([...manifest.permissions].sort(), ["alarms", "browsingData", "clipboardWrite", "contextMenus", "cookies", "declarativeNetRequest", "declarativeNetRequestFeedback", "offscreen", "scripting", "storage", "webNavigation", "webRequest"]);
+  assert.deepEqual([...manifest.permissions].sort(), ["alarms", "contextMenus", "cookies", "declarativeNetRequest", "scripting", "storage", "webNavigation", "webRequest"]);
   assert.deepEqual(manifest.host_permissions, ["http://*/*", "https://*/*"]);
   // Rulesets are written by the build (scripts/build-browser.mjs); the source manifest lists none.
   assert.deepEqual(manifest.declarative_net_request.rule_resources, []);
@@ -304,21 +311,11 @@ test("built-in ad-slot hiding is on by default and switches off per site from th
   assert.deepEqual(w.local.egressGuardGenericOff, []);
 });
 
-test("packed build: popup gets per-list counts from getMatchedRules and says it cannot name addresses", async () => {
+test("packed build: no per-address log, so the popup points to the toolbar count", async () => {
   const w = await worker({packed: true});
-  await w.chrome.tabs.onUpdated.fire(1, {status: "loading", url: "https://publisher.example/a"}, {});
-  await settle();
-  const t = w.clock.now;
-  w.matchedInfo.push(
-    {tabId: 1, timeStamp: t, rule: {ruleId: 3, rulesetId: "trackers"}}, {tabId: 1, timeStamp: t, rule: {ruleId: 3, rulesetId: "trackers"}},
-    {tabId: 1, timeStamp: t, rule: {ruleId: 1, rulesetId: "cname"}}, {tabId: 1, timeStamp: t, rule: {ruleId: 2, rulesetId: "params"}},
-    {tabId: 1, timeStamp: t, rule: {ruleId: 100000, rulesetId: "_session"}}, {tabId: 2, timeStamp: t, rule: {ruleId: 3, rulesetId: "trackers"}});
   const state = await w.popup({type: "popup-state", tabId: 1, tabUrl: "https://publisher.example/a"});
-  assert.equal(state.feedback, "counts");
-  assert.deepEqual({...state.counts}, {trackers: 2, cname: 1});
+  assert.equal(state.feedback, "badge");
   assert.equal(state.blocked.length, 0);
-  delete w.chrome.declarativeNetRequest.getMatchedRules;
-  assert.equal((await w.popup({type: "popup-state", tabId: 1, tabUrl: "https://publisher.example/a"})).feedback, "badge");
   const unpacked = await worker();
   assert.equal((await unpacked.popup({type: "popup-state", tabId: 1, tabUrl: "https://publisher.example/a"})).feedback, "debug");
 });
