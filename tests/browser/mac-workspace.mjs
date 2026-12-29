@@ -10,10 +10,11 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const assets = path.join(root, 'macos/control-center/dashboard');
 const source = fs.readFileSync(path.join(assets, 'index.html'), 'utf8');
 const start = source.indexOf('<div class="monitor-workspace"');
-const end = source.indexOf('<details class="workspace-archive">', start);
+const end = source.indexOf('<details class="workspace-archive disclosure">', start);
+assert(start >= 0 && end > start, 'workspace markup not found in index.html');
 const workspace = source.slice(start, end);
 const detail = JSON.parse(fs.readFileSync(path.join(root, 'tests/fixtures/connection-detail.json')));
-const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/app.css"><link rel="stylesheet" href="/workspace.css"><main>${workspace}<div id="lab-content"></div></main><script src="/monitor.js"></script><script src="/fingerprint-lab.js"></script><script>
+const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/app.css"><link rel="stylesheet" href="/workspace.css"><main>${workspace}<select id="exposure-hours"><option value="24" selected>24 hours</option></select><div id="lab-content"></div></main><script src="/monitor.js"></script><script src="/fingerprint-lab.js"></script><script>
 window.actions=[]; window.reads=[]; window.base=${JSON.stringify(detail)};
 window.pending={};
 EGMonitor.attach({api:async(url)=>{
@@ -22,7 +23,7 @@ EGMonitor.attach({api:async(url)=>{
   const value=structuredClone(base);value.host=host;
   if(host==='unknown.example') {value.observation.available=false; value.observation.passed=null;value.observation.blocked=null;}
   return value;
-},action:(action,host)=>actions.push({action,host})});
+},action:(action,host)=>actions.push({action,host}),canChangeRule:()=>true});
 window.events=[{host:'metrics.example',decision:'allowed',at:1800000000},{host:'ads.example',decision:'blocked',at:1799999999}];
 EGMonitor.update({events});
 </script>`;
@@ -54,11 +55,11 @@ try {
   await check("actions.length===1 && actions[0].action==='block' && actions[0].host==='metrics.example'", 'Action delegates exact host to authenticated controller');
   await js("document.querySelector('[data-filter=blocked]').click()");
   await check("document.querySelectorAll('.destination').length===1 && document.querySelector('.destination').dataset.host==='ads.example'", 'Blocked filter follows recorded evidence');
-  await check("document.getElementById('monitor-detail').innerText.includes('metrics.example')", 'Filtering list preserves selected inspector');
+  await check("document.getElementById('monitor-detail').innerText.includes('ads.example')", 'A filter that hides the selection moves it to the first visible site');
   await js("EGMonitor.update({events:[{host:'day.example',decision:'blocked',at:1799971200,day_only:true}]})");
   await check("!document.querySelector('.destination-record .caption').textContent.includes(':')", 'Day-only records do not fabricate a clock time');
   await js("EGMonitor.update({events:[]})");
-  await check("document.getElementById('monitor-detail').innerText.includes('metrics.example')", 'Selection survives recent sample eviction');
+  await check("document.getElementById('monitor-detail').innerText.includes('ads.example')", 'Selection survives recent sample eviction');
   const inspect = async host => js(`document.getElementById('monitor-search').value=${JSON.stringify(host)};document.getElementById('monitor-search').dispatchEvent(new Event('input'));document.getElementById('monitor-search-form').dispatchEvent(new Event('submit',{cancelable:true}));`);
   await inspect('old.example');
   assert(await waitFor(() => js("document.querySelector('#monitor-detail h2').textContent==='old.example' && document.querySelector('.policy-decision')"), 1000));
@@ -79,7 +80,7 @@ try {
   await js("EGFingerprint.render({fingerprint_lab:{probe_count:1,observation_count:48,configuration:{profiles_per_arm:2,sites:2,rounds:2},context_counts:{top:8},summary:{stable_cross_site:1,stable_across_profiles:1,incomplete:0,inconsistent:0},probes:[{id:'canvas-render',version:1,family:'rendering',status:'MEASURED',contexts_measured:['top'],persistence:'STABLE',cross_profile:'STABLE'}]}})");
   await check("document.querySelector('.lab-table tbody tr').innerText.includes('Stable')", 'Lab renders persistence and probe provenance');
   await js("EGFingerprint.render(null)");
-  await check("document.getElementById('lab-content').innerText.includes('No versioned probe run')", 'Missing lab cannot appear as a measured pass');
+  await check("document.getElementById('lab-content').innerText.includes('This test has not been run yet')", 'Missing lab cannot appear as a measured pass');
   console.log(JSON.stringify({status:'PASS',checks,native:true,live_policy_writes:0}));
 } finally {
   await chrome.close();
