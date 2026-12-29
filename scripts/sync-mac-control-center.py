@@ -32,7 +32,8 @@ def main():
     mapping = [(adapter / name, runtime / name) for name in
                ("dashboard_core.py", "dashboard_server.py", "dashboard_overview.py", "input_shaper.py")]
     mapping += [(adapter / "dashboard" / name, runtime / "dashboard" / name) for name in
-                ("index.html", "app.js", "app.css", "monitor.js", "workspace.css", "fingerprint-lab.js", "PRODUCT.md", "DESIGN_REFERENCES.md")]
+                ("index.html", "app.js", "app.css", "monitor.js", "workspace.css", "fingerprint-lab.js",
+                 "bugs.js", "marks.js", "companies.js", "PRODUCT.md", "DESIGN_REFERENCES.md")]
     mapping += [(ROOT / "src/egress_guard/evaluation_status.py", runtime / "evaluation_status.py"),
                 (ROOT / "src/egress_guard/evaluation_outcome.py", runtime / "evaluation_outcome.py"),
                 (ROOT / "src/egress_guard/fingerprint_report.py", runtime / "fingerprint_report.py"),

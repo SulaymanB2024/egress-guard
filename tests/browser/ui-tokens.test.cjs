@@ -71,6 +71,13 @@ test("extension CSS uses only token colours, type sizes and spacing", () => {
   assert.ok(sizes.size <= 5, `more than five font sizes: ${[...sizes].join(", ")}`);
 });
 
+test("the Mac dashboard carries the same tokens, insect, logos and company names", () => {
+  const D = "macos/control-center/dashboard/", hint = "run node scripts/copy-design-tokens.mjs";
+  assert.ok(read(D + "app.css").startsWith(TOKENS), `${D}app.css must open with tokens.css; ${hint}`);
+  for (const file of ["bugs.js", "core/marks.js", "core/companies.js"])
+    assert.ok(read(D + file.split("/").pop()) === read(`browser/${file}`), `${D}${file.split("/").pop()} differs from browser/${file}; ${hint}`);
+});
+
 test("the embed placeholder's inlined tokens equal tokens.css in light and dark", () => {
   const guard = read("browser/page-guard.js");
   const start = guard.indexOf("const PLACEHOLDER_TOKENS = ") + "const PLACEHOLDER_TOKENS = ".length;

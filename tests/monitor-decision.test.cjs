@@ -105,7 +105,7 @@ async function fixture(browser, folder, width = 1440, colorScheme = 'light') {
     }
     if (!url.pathname.startsWith('/api/')) {
       const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
-      if (!['index.html', 'app.js', 'monitor.js', 'workspace.css', 'app.css', 'fingerprint-lab.js'].includes(file))
+      if (!['index.html', 'app.js', 'monitor.js', 'workspace.css', 'app.css', 'fingerprint-lab.js', 'marks.js', 'companies.js', 'bugs.js'].includes(file))
         return route.abort();
       return route.fulfill({
         path: path.join(folder, file),
@@ -202,7 +202,7 @@ test('review ranks decisions separately from the overlapping activity sample and
   await page.fill('#monitor-search', '');
   await pick('metrics.example');
   await page.locator('[data-action=allow]').waitFor();
-  await page.locator('summary').filter({hasText: 'About this evidence'}).click();
+  await page.locator('summary').filter({hasText: 'How this is counted'}).click();
   await refresh();
   assert.equal(await page.locator('.inspector-limitations').evaluate((el) => el.open), true);
   assert.equal(await page.evaluate(() => document.activeElement.tagName), 'SUMMARY');
