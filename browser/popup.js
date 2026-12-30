@@ -447,9 +447,18 @@
     $("stopped-all").textContent = rest ? `${fmt(rest)} more in Blocked` : "";
   }
 
+  /** A hold-back someone reviewed for this build and nothing else: not a fault, so it stays out of the status and off
+   *  the main screen. The same test the build applies (scripts/build-browser.mjs), plus lists that have gone stale. */
+  function reviewedOnly(c) {
+    const p = c && c.parameters, none = (list) => !(list || []).length;
+    return Boolean(p && p.reduced && !p.disabled && none(p.unsafe) && !none(p.quarantined) &&
+      p.quarantined.every((name) => (p.reviewedQuarantined || []).includes(name)) &&
+      none(c.missing) && none(c.ineffective) && none(c.stale) && !c.development && !(c.cosmetics && c.cosmetics.reduced));
+  }
+
   /** Why the status is not Protected, on the main view, in one line, with the details one click away. */
   function renderCause(state, policyState, contentIssue) {
-    const coverage = state && state.coverage;
+    const coverage = state && !reviewedOnly(state.coverage) ? state.coverage : null;
     let text = null, details = true;
     if (!policyState.issue && state && state.site && typeof state.paused !== "number") {
       const stale = (coverage && coverage.stale || []).length, missing = (coverage && coverage.missing || []).length;
@@ -659,9 +668,10 @@
       const refreshNeeded = (coverage.missing || []).length || (coverage.stale || []).length || (coverage.ineffective || []).length;
       $("coverage-note").textContent = parts.join(". ") + (refreshNeeded
         ? ". Refresh the lists and rebuild."
+        : reviewedOnly(coverage) ? ". Reviewed for this build."
         : ". Review the build coverage receipt before relying on the reduced policy.");
     }
-    return {issue, reduced};
+    return {issue, reduced: reduced && !reviewedOnly(coverage)};
   }
 
   async function connectLocalLearning() {
