@@ -813,7 +813,7 @@ try {
       await cdp("Emulation.setEmulatedMedia", {features: [{name: "prefers-color-scheme", value: scheme}]}, pop);
       await cdp("Emulation.setDeviceMetricsOverride", {width: 360, height: 600, deviceScaleFactor: 2, mobile: false}, pop);
       await navigate(pop, `chrome-extension://${id}/popup.html`);
-      await evaluate(pop, "document.getElementById('tab-learning').click()");
+      await evaluate(pop, "document.getElementById('row-settings').click(); document.getElementById('row-hood').click()");
       await until(pop, "!document.getElementById('learning-group').hidden && !document.getElementById('week-group').hidden", "popup learning tab rendered");
       await sleep(300);
       const {data} = await cdp("Page.captureScreenshot", {format: "png"}, pop);

@@ -15,12 +15,6 @@
   <p id="status" class="status" data-state="neutral" role="status"><span class="dot hollow" id="status-dot" aria-hidden="true"></span><span class="word" id="status-word">Checking…</span></p>
   <p id="site" class="site host">Loading…</p>
 </header>
-<div id="tabs" class="tabs" role="tablist" aria-label="Protection details" hidden>
-  <button type="button" role="tab" id="tab-page" aria-controls="panel-page" aria-selected="true">This site</button>
-  <button type="button" role="tab" id="tab-blocked" aria-controls="panel-blocked" aria-selected="false" tabindex="-1">Blocked <span class="count" id="blocked-tab-count"></span></button>
-  <button type="button" role="tab" id="tab-learning" aria-controls="panel-learning" aria-selected="false" tabindex="-1">Learning</button>
-  <button type="button" role="tab" id="tab-settings" aria-controls="panel-settings" aria-selected="false" tabindex="-1">Settings</button>
-</div>
 
 <main>
 <p id="error" class="inline-error" role="alert" hidden></p>
@@ -29,7 +23,7 @@
   <button type="button" id="read-retry" class="btn">Check again</button>
 </div>
 
-<section id="panel-page" class="panel" role="tabpanel" aria-labelledby="tab-page">
+<section id="panel-page" class="panel">
   <div id="page-view">
     <section id="repair-panel" class="repair-panel" aria-labelledby="repair-title" hidden>
       <h2 id="repair-title">Site repair</h2>
@@ -45,7 +39,7 @@
         <h3>Still blocked?</h3>
         <p id="repair-evidence"></p>
         <button class="link" type="button" id="repair-blocks">Review browser activity <span aria-hidden="true">→</span></button>
-        <p>Check Monitor on your Mac for DNS or proxy blocks. The site can also deny access.</p>
+        <p><span id="repair-mac" hidden>Check Monitor on your Mac for DNS or proxy blocks. </span>The site can also deny access.</p>
       </div>
     </section>
     <div class="repair-notice" id="repair-notice" role="status" hidden>
@@ -73,39 +67,24 @@
     </div>
     <div id="broke" class="callout" data-state="reduced" role="status" hidden>
       <p><strong class="state-text">Recent block.</strong> <span id="broke-text"></span></p>
-      <button type="button" class="btn" id="broke-pause">Pause and reload</button>
+      <button type="button" class="btn" id="broke-pause">Turn off and reload</button>
     </div>
     <div id="eased" class="callout" data-state="reduced" role="status" hidden>
       <p id="eased-text"></p>
     </div>
     <button type="button" class="link notice-more" id="notice-more" hidden></button>
     <div id="paused" hidden>
-      <p id="paused-text" class="sr-only">Paused on this site</p>
+      <p id="paused-text" class="sr-only">Turned off on this site</p>
       <button type="button" class="btn primary go" id="resume">Turn back on</button>
-      <p id="paused-note" class="hint" hidden>Turns back on by itself.</p>
+      <p id="paused-note" class="hint" hidden></p>
     </div>
     <div class="control" id="protection" hidden>
       <div class="head" id="site-control">
-        <button type="button" class="btn primary go" id="pause" aria-describedby="pause-desc" title="For 15 minutes: Relaxed level, no element hiding and no link or cookie cleaning on this site, and the page reloads. Malware and phishing blocking stays on.">Pause on this site</button>
-        <p id="pause-scope" class="hint">Page broken? This pauses 15 minutes and reloads.</p>
-        <span id="pause-desc" hidden>Pauses protection on this site for 15 minutes and reloads the page. Malware and phishing blocking stays on.</span>
+        <button type="button" class="btn primary go" id="pause" aria-describedby="pause-desc">Turn off on this site</button>
+        <p id="pause-scope" class="hint">Page broken? This reloads it without blocking. <button type="button" class="link" id="pause-quick">Only 15 minutes</button></p>
+        <span id="pause-desc" hidden>Turns Flypaper off on this site until you turn it back on, and reloads the page. Malware and phishing blocking stays on.</span>
       </div>
       <button type="button" id="repair-toggle" class="link repair-toggle" aria-controls="repair-panel" aria-expanded="false" hidden><span id="repair-label">Fix this site</span></button>
-      <div id="mode-options" class="mode-options" hidden>
-        <h2 id="mode-h">Protection level</h2>
-        <p class="t-caption muted" id="mode-summary">Checking…</p>
-        <div id="modes" class="seg" role="group" aria-labelledby="mode-h"></div>
-      </div>
-      <p id="isolation-note" class="note t-caption muted" role="status" hidden></p>
-      <p id="worker-note" class="note t-caption muted" role="status" hidden></p>
-    </div>
-    <div id="page-details" class="page-details" hidden>
-      <h2 class="detail-heading">What happened on this page</h2>
-      <p id="who" class="who t-caption muted" hidden></p>
-      <ul id="stopped" class="list stopped" aria-label="What was stopped"></ul>
-      <p id="stopped-more" class="t-caption muted" hidden><button type="button" class="link" id="stopped-all"></button></p>
-      <p id="consent-line" class="status consent-line t-caption" role="status" data-state="neutral" hidden></p>
-      <p id="glance-line" class="glance t-caption muted" hidden><button type="button" class="link" id="glance"></button></p>
     </div>
   </div>
   <div id="unsupported" class="empty" hidden>
@@ -114,31 +93,29 @@
   </div>
   <nav id="home-rows" class="home-rows">
     <button type="button" class="nav-row" id="row-blocked"><span>What was blocked</span><span class="trail"><span id="row-blocked-count"></span> ›</span></button>
-    <button type="button" class="nav-row" id="row-settings"><span>Settings</span><span class="trail">›</span></button>
+    <button type="button" class="nav-row" id="row-settings"><span>Options</span><span class="trail">›</span></button>
   </nav>
 </section>
 
 <section id="view-blocked" class="view" aria-labelledby="view-blocked-title" hidden>
   <h2 id="view-blocked-title" tabindex="-1">Nothing blocked</h2>
   <ul id="view-blocked-list" class="plain-rows"></ul>
-  <button type="button" class="nav-row" id="row-addresses"><span>Every address</span><span class="trail">›</span></button>
-</section>
-
-<section id="view-settings" class="view" aria-labelledby="view-settings-title" hidden>
-  <h2 id="view-settings-title" tabindex="-1">Settings</h2>
-  <label class="nav-row" id="uninvited-item" hidden><span>Close pop-ups you didn’t ask for<small>Newsletter and app boxes. Never agrees to anything.</small></span><input class="switch" type="checkbox" id="uninvited-on"></label>
-  <label class="nav-row" id="consent-quick-item" hidden><span>Refuse cookie prompts<small>Never presses Accept.</small></span><input class="switch" type="checkbox" id="consent-quick"></label>
-  <button type="button" class="nav-row" id="row-strength" hidden><span>Strength for this site</span><span class="trail"><span id="row-strength-word"></span> ›</span></button>
-  <button type="button" class="nav-row" id="row-pick" hidden><span>Block something on this page</span><span class="trail">›</span></button>
-  <button type="button" class="nav-row" id="report-open"><span>Weekly report</span><span class="trail">›</span></button>
-  <button type="button" class="nav-row" id="row-advanced"><span>Advanced</span><span class="trail">›</span></button>
-</section>
-
-<section id="panel-blocked" class="panel" role="tabpanel" aria-labelledby="tab-blocked" hidden>
   <section class="group" id="exceptions-group" hidden>
     <h2>Allowed for now</h2>
     <ul id="exceptions" class="list"></ul>
   </section>
+  <ul class="list tools">
+      <li><button type="button" class="row tool" id="pick"><span class="main"><span class="line1">Block an element…</span></span><span class="trail" aria-hidden="true">-&gt;</span></button></li>
+  </ul>
+  <div id="page-details" class="page-details">
+    <p id="who" class="who t-caption muted" hidden></p>
+    <ul id="stopped" class="list stopped" aria-label="Also cleaned up"></ul>
+    <p id="stopped-more" class="t-caption muted" hidden><button type="button" class="link" id="stopped-all"></button></p>
+    <p id="consent-line" class="status consent-line t-caption" role="status" data-state="neutral" hidden></p>
+    <p id="glance-line" class="glance t-caption muted" hidden><button type="button" class="link" id="glance"></button></p>
+  </div>
+  <details class="disclosure" id="panel-blocked" hidden>
+  <summary>Every address and your rules</summary>
   <section class="group" id="breakdown-group" hidden>
     <h2>By reason <span class="num">Blocked</span></h2>
     <ul id="breakdown" class="list"></ul>
@@ -165,21 +142,52 @@
     </form>
     <ul id="rules" class="list"></ul>
   </section>
-  <section class="group" id="tools-group">
-    <h2>On this page</h2>
-    <ul class="list tools">
-      <li><button type="button" class="row tool" id="pick"><span class="main"><span class="line1">Block an element…</span></span><span class="trail" aria-hidden="true">-&gt;</span></button></li>
+  </details>
+</section>
+
+<section id="view-settings" class="view" aria-labelledby="view-settings-title" hidden>
+  <h2 id="view-settings-title" tabindex="-1">Options</h2>
+  <section class="group" id="site-options">
+    <h3 class="detail-heading">This site</h3>
+    <div id="mode-options" class="mode-options">
+      <h4 id="mode-h" class="sr-only">Strength for this site</h4>
+      <p class="t-caption muted" id="mode-summary">Checking…</p>
+      <div id="modes" class="seg" role="group" aria-labelledby="mode-h"></div>
+    </div>
+    <p id="isolation-note" class="note t-caption muted" role="status" hidden></p>
+    <p id="worker-note" class="note t-caption muted" role="status" hidden></p>
+    <details class="disclosure" id="tools-group">
+      <summary>Fix or reset this site</summary>
+      <ul class="list tools">
       <li id="semantic-item" hidden><button type="button" class="row tool" id="semantic-review"><span class="main"><span class="line1">Review sponsored cards…</span><span class="line2">Optional on-device analysis · Experimental</span></span><span class="trail" aria-hidden="true">-&gt;</span></button></li>
       <li id="generic-item" hidden><button type="button" class="row tool" id="generic" aria-describedby="generic-note"><span class="main"><span class="line1" id="generic-label">Show hidden ad slots</span><span class="line2" id="generic-note"></span></span><span class="trail" aria-hidden="true">-&gt;</span></button></li>
       <li><button type="button" class="row tool" id="restore" aria-describedby="hidden"><span class="main"><span class="line1" id="restore-label">Restore everything hidden here</span><span class="line2" id="hidden"></span></span><span class="trail" aria-hidden="true">-&gt;</span></button></li>
       <li id="clean-item" hidden><button type="button" class="row tool" id="clean-toggle" aria-pressed="false" aria-describedby="clean-note"><span class="main"><span class="line1" id="clean-label">Stop cleaning on this site</span><span class="line2" id="clean-note"></span></span><span class="trail" aria-hidden="true">-&gt;</span></button></li>
       <li id="isolate-item" hidden><button type="button" class="row tool" id="isolate" aria-pressed="false" aria-describedby="isolate-note"><span class="main"><span class="line1" id="isolate-label">Isolate this site</span><span class="line2" id="isolate-note">Blocks everything from other sites. Sign-in may stop working.</span></span><span class="trail" aria-hidden="true">-&gt;</span></button></li>
       <li id="site-reset-item" hidden><button type="button" class="row tool" id="site-reset"><span class="main"><span class="line1">Reset site data and cache…</span><span class="line2">Review the site tabs and data to clear.</span></span><span class="trail" aria-hidden="true">-&gt;</span></button></li>
-    </ul>
+      </ul>
+    </details>
+  </section>
+  <section class="group" id="all-options">
+    <h3 class="detail-heading">All sites</h3>
+    <label class="nav-row" id="uninvited-item" hidden><span>Close pop-ups you didn’t ask for<small>Newsletter and app boxes. Never agrees to anything.</small></span><input class="switch" type="checkbox" id="uninvited-on"></label>
+  <label class="nav-row" id="consent-quick-item" hidden><span>Refuse cookie prompts<small>Reject or necessary-only, never Accept.</small></span><input class="switch" type="checkbox" id="consent-quick"></label>
+    <section class="group" id="defaults-group">
+    <h2 id="default-h">Strength for other sites</h2>
+    <div id="default-modes" class="seg" role="group" aria-labelledby="default-h"></div>
+  </section>
+    <button type="button" class="nav-row" id="report-open"><span>Weekly report</span><span class="trail">›</span></button>
+    <button type="button" class="nav-row" id="row-hood"><span>Under the hood<small>Block lists, learning, link scanners</small></span><span class="trail">›</span></button>
+  </section>
+  <section class="group" id="off-group" hidden>
+    <h3 class="detail-heading">Turned off on</h3>
+    <ul id="off-sites" class="list"></ul>
   </section>
 </section>
 
-<section id="panel-learning" class="panel" role="tabpanel" aria-labelledby="tab-learning" hidden>
+<section id="view-hood" class="view" aria-labelledby="view-hood-title" hidden>
+  <h2 id="view-hood-title" tabindex="-1">Under the hood</h2>
+  <div id="panel-learning" hidden>
   <p id="learning-tiers" class="status learning-status" data-state="neutral" hidden></p>
   <section class="group" id="week-group" hidden>
     <h2>This week</h2>
@@ -194,19 +202,11 @@
       <p id="learning-desc" class="note t-caption muted">Flypaper watches what sites send: companies that receive the same identifier on three sites, link parameters that carry your id from site to site, and site cookies whose values go to trackers. Each one is on trial for a week before it does anything, first by removing cookies or parameters, a week later by blocking. Anything that breaks a page is rolled back. Sign-in, payments, fraud checks and consent tools are never learned. Allow undoes one for good.</p>
     </details>
   </section>
-</section>
-
-<section id="panel-settings" class="panel" role="tabpanel" aria-labelledby="tab-settings" hidden>
-  <section class="group" id="defaults-group">
-    <h2 id="default-h">Default for other sites</h2>
-    <div id="default-modes" class="seg" role="group" aria-labelledby="default-h"></div>
+  </div>
+  <div id="panel-settings" hidden>
+  <section class="group" id="scanned-group">
     <label class="setting"><span>Always open scanned links directly</span><input class="switch" type="checkbox" id="scanned-direct" aria-describedby="scanned-desc"></label>
     <p id="scanned-desc" hidden>Off, the default: a Safe Links, Proofpoint, Mimecast, Barracuda or Trend Micro link first shows where it leads, and Continue goes through your mail's scanner. On: every scanned link whose address is readable opens straight away, skipping the scanner's click-time check. Malware and phishing blocking applies either way.</p>
-  </section>
-  <section class="group" id="consent-group" hidden>
-    <h2>Cookie prompts</h2>
-    <label class="setting"><span>Reject every cookie prompt</span><input class="switch" type="checkbox" id="consent-on" aria-describedby="consent-desc"></label>
-    <p id="consent-desc" class="note t-caption muted">Answers with Reject or necessary-only, never Accept, then checks what the site saved. A saved acceptance, including an old one or a site's default, is changed to necessary-only. Paused sites are left alone.</p>
   </section>
   <section class="group provenance" id="lists-group">
     <h2>Block lists <span class="num">Updated</span></h2>
@@ -232,11 +232,9 @@
     <p id="native-note" class="note t-caption muted" role="status">Check the installed proxy’s policy, transport and logging receipts. This does not prove that this browser uses the proxy.</p>
     <button type="button" class="btn" id="native-check">Check local proxy</button>
   </section>
+  </div>
 </section>
 </main>
-<footer class="popup-footer">
-  <button type="button" id="advanced-toggle" class="advanced-toggle" aria-expanded="false" aria-controls="tabs mode-options page-details"><span id="advanced-label">Advanced</span></button>
-</footer>
 <script src="core/marks.js"></script>
 <script src="core/icons.js"></script>
 <script src="core/companies.js"></script>

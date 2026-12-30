@@ -1,4 +1,4 @@
-/* The popup answers one question, then offers one button. Everything else is a row or behind Advanced. */
+/* The popup answers one question, then offers one button. Everything else is a row. */
 :root { --popup-w: 340px; --popup-h: 580px; --popup-rest: 468px; --bar-h: 48px; --tabs-h: 44px; --footer-h: 48px; }
 html { overflow-x: hidden; }
 body { width: min(var(--popup-w), 100vw); background: var(--ground); }
@@ -16,19 +16,11 @@ body { width: min(var(--popup-w), 100vw); background: var(--ground); }
   text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
 .link:hover { text-decoration-color: currentColor; }
 
-.tabs { padding: 0 var(--s4); gap: var(--s4); }
-.tabs [role="tab"] { display: inline-flex; align-items: center; gap: var(--s1); min-height: var(--tabs-h); padding: 0; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px;
-  background: transparent; color: var(--muted); font: var(--w-regular) var(--t-caption)/var(--lh-caption) var(--font-sans); white-space: nowrap; cursor: pointer; }
-.tabs [role="tab"][aria-selected="true"] { color: var(--ink); font-weight: var(--w-strong); border-bottom-color: var(--ink); }
-.tabs [role="tab"]:hover { color: var(--ink); }
-.tabs .count:empty { display: none; }
-
 main { max-height: calc(var(--popup-h) - var(--bar-h)); overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; }
-body[data-advanced="true"] main { max-height: calc(var(--popup-h) - var(--bar-h) - var(--tabs-h) - var(--footer-h)); }
 main > .inline-error { padding: var(--s3) var(--s5) 0; }
 .panel { display: flex; flex-direction: column; padding: var(--s4); }
 #panel-page { padding: 0 var(--s5) var(--s2); }
-body:not([data-advanced="true"]) #panel-page:not([hidden]) { min-height: calc(var(--popup-rest) - var(--bar-h)); }
+#panel-page:not([hidden]) { min-height: calc(var(--popup-rest) - var(--bar-h)); }
 #page-view { flex: 1; display: flex; flex-direction: column; }
 #unsupported { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: var(--s3); padding: var(--s5) 0; }
 .headline, .answer, .badge-only h1 { font-size: calc(var(--t-title) * 2); line-height: 1.12; font-weight: var(--w-strong); letter-spacing: -.03em; text-wrap: balance; overflow-wrap: anywhere; }
@@ -114,10 +106,9 @@ button.row .line1, button.row .line2 { display: block; }
 .activity-face { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: var(--s2) 0 var(--s4); }
 .summary { display: flex; flex-direction: column; gap: var(--s3); }
 .summary .num { font-variant-numeric: tabular-nums; }
-.answer-art { --art: 4.4px; display: flex; align-items: flex-end; height: 96px; overflow: hidden; }
+.answer-art { --art: 8px; display: flex; align-items: flex-end; overflow: hidden; }
 .answer-art[hidden], .summary .lede[hidden] { display: none; }
 .answer-art .type-art { color: var(--muted); }
-.answer-art[data-state="threat"] { --art: 3.3px; height: 64px; }
 .answer-art[data-state="threat"] .type-art, .answer[data-state="threat"] { color: var(--threat); }
 .summary .lede, .summary .also, .summary .allowed, #unsupported-note { color: var(--muted); font-size: var(--t-body); line-height: var(--lh-body); }
 .summary .also strong { color: var(--ink); font-weight: var(--w-strong); }
@@ -142,10 +133,10 @@ button.row .line1, button.row .line2 { display: block; }
 .repair-toggle { align-self: center; margin: calc(-1 * var(--s2)) 0 var(--s3); min-height: var(--hit-touch); color: var(--accent-ink); font-size: var(--t-caption); }
 #paused:not([hidden]) { display: flex; flex-direction: column; }
 #mode-summary:empty, #mode-summary[hidden] { display: none; }
-body:not([data-advanced="true"]) #protection { position: sticky; bottom: 0; background: var(--ground); }
+#protection { position: sticky; bottom: 0; background: var(--ground); }
 
 /* Rows: the way into everything else. */
-.home-rows[hidden], body[data-advanced="true"] .home-rows { display: none; }
+.home-rows[hidden] { display: none; }
 .nav-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); width: 100%; min-height: var(--hit-touch); padding: var(--s2) 0; border: 0; border-top: 1px solid var(--line); background: transparent; color: var(--ink); font: var(--w-regular) var(--t-body)/var(--lh-body) var(--font-sans); text-align: left; cursor: pointer; }
 .nav-row[hidden] { display: none; }
 .nav-row .trail { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -160,10 +151,6 @@ body:not([data-advanced="true"]) #protection { position: sticky; bottom: 0; back
 .plain-row[data-state="threat"] small { color: var(--threat); }
 
 /* Advanced keeps the full controls; its way back sits at the foot. */
-.popup-footer { display: none; }
-body[data-advanced="true"] .popup-footer { display: flex; align-items: center; min-height: var(--footer-h); padding: 0 var(--s4); box-shadow: 0 -1px 0 color-mix(in srgb, var(--ink) 6%, transparent); }
-body[data-advanced="true"] .popup-footer:has(#advanced-toggle[hidden]) { display: none; }
-.advanced-toggle { width: 100%; min-height: var(--hit-touch); border: 0; background: transparent; color: var(--ink); cursor: pointer; font: var(--w-strong) var(--t-caption)/var(--lh-caption) var(--font-sans); text-align: left; }
 .icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 
 #panel-page[data-repair="true"] #page-view > :not(#repair-panel) { display: none; }
@@ -213,3 +200,11 @@ main .callout, main .callout[data-state], main .cause, main .cause[data-state] {
 #eased-text .link { margin-block: calc(-1 * var(--s3)); }
 #isolation-note { margin-bottom: var(--s3); }
 #pause:disabled + #pause-scope { display: none; }
+
+/* One insect, drawn big enough to read. Blocked and Options are one list each; detail opens in place. */
+#view-blocked .stopped .row[data-reason] { display: none; }
+#view-blocked .stopped:not(:has(.row:not([data-reason]))) { display: none; }
+.view .group { margin-top: var(--s4); }
+.view .detail-heading { margin: 0; }
+.nav-row small { display: block; }
+#pause-scope .link { font: inherit; }

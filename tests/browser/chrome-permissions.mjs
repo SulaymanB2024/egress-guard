@@ -77,7 +77,6 @@ const parts = [
     const popup = await open(`chrome-extension://${id}/popup.html?tab=${tab}`);
     await waitFor(() => popup.eval(`Boolean(document.querySelector('[data-mode="strict"]'))`), 15000);
     await popup.click("#row-settings");
-    await popup.click("#row-advanced");
     await waitFor(() => popup.eval(`!document.getElementById("mode-options").hidden`), 5000);
     for (const [mode, name] of [["strict", "Strict"], ["noscript", "No scripts"]]) {
       await site.eval(STORE);
