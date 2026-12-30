@@ -119,7 +119,9 @@ test("extension pages: no inline scripts or styles, no remote resources, at most
     assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/, `${f}: inline script`);
     assert.doesNotMatch(html, /<style\b|\sstyle="/, `${f}: inline style`);
     assert.doesNotMatch(html, /(src|href)="(https?:)?\/\//, `${f}: remote resource`);
-    for (const view of html.split(/<main\b|<section id="panel-/).slice(1)) {
+    // The popup shows "Turn back on" (#paused) instead of "Pause" (#protection), never both.
+    const shown = f === "popup.html" ? html.replace(/<button[^>]*\bid="resume"[^>]*>/, "") : html;
+    for (const view of shown.split(/<main\b|<section id="panel-/).slice(1)) {
       assert.ok((view.match(/class="btn primary/g) || []).length <= 1, `${f}: more than one filled button in a view`);
     }
   }

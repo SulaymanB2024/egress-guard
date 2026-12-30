@@ -10,9 +10,10 @@
 <body>
 <header class="bar">
   <button id="repair-back" type="button" class="link back-link" hidden><span aria-hidden="true">←</span> Back to site</button>
-  <span class="mark" aria-hidden="true"></span>
+  <button id="view-back" type="button" class="link back-link" hidden><span aria-hidden="true">‹</span> Back</button>
   <span class="brand">Flypaper</span>
-  <button type="button" class="btn quiet report-entry" id="report-open">Privacy report <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12 12 4M5 4h7v7"/></svg></button>
+  <p id="status" class="status" data-state="neutral" role="status"><span class="dot hollow" id="status-dot" aria-hidden="true"></span><span class="word" id="status-word">Checking…</span></p>
+  <p id="site" class="site host">Loading…</p>
 </header>
 <div id="tabs" class="tabs" role="tablist" aria-label="Protection details" hidden>
   <button type="button" role="tab" id="tab-page" aria-controls="panel-page" aria-selected="true">This site</button>
@@ -29,16 +30,6 @@
 </div>
 
 <section id="panel-page" class="panel" role="tabpanel" aria-labelledby="tab-page">
-  <div class="site-heading">
-    <div class="site-name"><span class="context-label">This site</span><p id="site" class="site host">Loading…</p></div>
-    <p id="status" class="status t-headline" data-state="neutral" role="status"><span class="dot hollow" id="status-dot" aria-hidden="true"></span><span class="word" id="status-word">Checking…</span></p>
-  </div>
-  <p id="mac-protection" class="cause t-caption" role="status" data-state="reduced" hidden><span id="mac-protection-text"></span> <button type="button" class="link" id="mac-protection-continue">Continue degraded</button></p>
-  <p id="cause" class="cause t-caption" role="status" data-state="reduced" hidden><span id="cause-text"></span> <button type="button" class="link" id="cause-more">Details</button></p>
-  <div id="strict-preparation" class="callout" data-state="reduced" role="status" hidden>
-    <p id="preparation-note"></p>
-    <button type="button" class="btn" id="prepare-site" hidden>Prepare this site</button>
-  </div>
   <div id="page-view">
     <section id="repair-panel" class="repair-panel" aria-labelledby="repair-title" hidden>
       <h2 id="repair-title">Site repair</h2>
@@ -63,6 +54,16 @@
     <div class="activity-face">
       <section id="summary" class="summary" aria-label="This page"></section>
     </div>
+  <p id="mac-protection" class="cause t-caption" role="status" data-state="reduced" hidden><span id="mac-protection-text"></span> <button type="button" class="link" id="mac-protection-continue">Continue degraded</button></p>
+  <p id="cause" class="cause t-caption" role="status" data-state="reduced" hidden><span id="cause-text"></span> <button type="button" class="link" id="cause-more">Details</button></p>
+  <div id="strict-preparation" class="callout" data-state="reduced" role="status" hidden>
+    <p id="preparation-note"></p>
+    <button type="button" class="btn" id="prepare-site" hidden>Prepare this site</button>
+  </div>
+    <div id="uninvited" class="callout" role="status" hidden>
+      <p id="uninvited-text"></p>
+      <button type="button" class="link" id="uninvited-undo">Undo</button>
+    </div>
     <div id="rebuilt" class="callout" data-state="reduced" role="status" hidden>
       <p><strong class="state-text">Newer lists have been built.</strong> Reload Flypaper in chrome://extensions to use them.</p>
     </div>
@@ -77,19 +78,22 @@
     <div id="eased" class="callout" data-state="reduced" role="status" hidden>
       <p id="eased-text"></p>
     </div>
-    <div id="paused" class="callout" data-state="reduced" hidden>
-      <p id="paused-text">Paused on this site</p>
-      <button type="button" class="btn primary" id="resume">Resume</button>
+    <button type="button" class="link notice-more" id="notice-more" hidden></button>
+    <div id="paused" hidden>
+      <p id="paused-text" class="sr-only">Paused on this site</p>
+      <button type="button" class="btn primary go" id="resume">Turn back on</button>
+      <p id="paused-note" class="hint" hidden>Turns back on by itself.</p>
     </div>
-    <p id="paused-note" class="paused-note t-caption muted" hidden>Malware and phishing blocking stays on.</p>
     <div class="control" id="protection" hidden>
       <div class="head" id="site-control">
-        <div><h2>Page not working?</h2><p class="t-caption muted" id="mode-summary">Checking…</p><p id="pause-scope" class="t-caption muted">Pause for 15 min and reload.</p></div>
-        <button type="button" class="btn" id="pause" aria-describedby="pause-desc" title="For 15 minutes: Relaxed level, no element hiding and no link or cookie cleaning on this site, and the page reloads. Malware and phishing blocking stays on.">Pause</button>
+        <button type="button" class="btn primary go" id="pause" aria-describedby="pause-desc" title="For 15 minutes: Relaxed level, no element hiding and no link or cookie cleaning on this site, and the page reloads. Malware and phishing blocking stays on.">Pause on this site</button>
+        <p id="pause-scope" class="hint">Page broken? This pauses 15 minutes and reloads.</p>
         <span id="pause-desc" hidden>Pauses protection on this site for 15 minutes and reloads the page. Malware and phishing blocking stays on.</span>
       </div>
+      <button type="button" id="repair-toggle" class="link repair-toggle" aria-controls="repair-panel" aria-expanded="false" hidden><span id="repair-label">Fix this site</span></button>
       <div id="mode-options" class="mode-options" hidden>
         <h2 id="mode-h">Protection level</h2>
+        <p class="t-caption muted" id="mode-summary">Checking…</p>
         <div id="modes" class="seg" role="group" aria-labelledby="mode-h"></div>
       </div>
       <p id="isolation-note" class="note t-caption muted" role="status" hidden></p>
@@ -105,9 +109,29 @@
     </div>
   </div>
   <div id="unsupported" class="empty" hidden>
-    <p class="t-title" id="unsupported-title">Browser pages can't be filtered</p>
+    <p class="headline" id="unsupported-title">Browser pages can't be filtered</p>
     <p id="unsupported-note" class="muted">Open a website to see what Flypaper blocks on it.</p>
   </div>
+  <nav id="home-rows" class="home-rows">
+    <button type="button" class="nav-row" id="row-blocked"><span>What was blocked</span><span class="trail"><span id="row-blocked-count"></span> ›</span></button>
+    <button type="button" class="nav-row" id="row-settings"><span>Settings</span><span class="trail">›</span></button>
+  </nav>
+</section>
+
+<section id="view-blocked" class="view" aria-labelledby="view-blocked-title" hidden>
+  <h2 id="view-blocked-title" tabindex="-1">Nothing blocked</h2>
+  <ul id="view-blocked-list" class="plain-rows"></ul>
+  <button type="button" class="nav-row" id="row-addresses"><span>Every address</span><span class="trail">›</span></button>
+</section>
+
+<section id="view-settings" class="view" aria-labelledby="view-settings-title" hidden>
+  <h2 id="view-settings-title" tabindex="-1">Settings</h2>
+  <label class="nav-row" id="uninvited-item" hidden><span>Close pop-ups you didn’t ask for<small>Newsletter and app boxes. Never agrees to anything.</small></span><input class="switch" type="checkbox" id="uninvited-on"></label>
+  <label class="nav-row" id="consent-quick-item" hidden><span>Refuse cookie prompts<small>Never presses Accept.</small></span><input class="switch" type="checkbox" id="consent-quick"></label>
+  <button type="button" class="nav-row" id="row-strength" hidden><span>Strength for this site</span><span class="trail"><span id="row-strength-word"></span> ›</span></button>
+  <button type="button" class="nav-row" id="row-pick" hidden><span>Block something on this page</span><span class="trail">›</span></button>
+  <button type="button" class="nav-row" id="report-open"><span>Weekly report</span><span class="trail">›</span></button>
+  <button type="button" class="nav-row" id="row-advanced"><span>Advanced</span><span class="trail">›</span></button>
 </section>
 
 <section id="panel-blocked" class="panel" role="tabpanel" aria-labelledby="tab-blocked" hidden>
@@ -211,10 +235,7 @@
 </section>
 </main>
 <footer class="popup-footer">
-  <button type="button" id="repair-toggle" class="btn repair-toggle" aria-controls="repair-panel" aria-expanded="false" hidden>
-    <span id="repair-label">Fix this site</span>
-  </button>
-  <button type="button" id="advanced-toggle" class="advanced-toggle" aria-expanded="false" aria-controls="tabs mode-options page-details"><span id="advanced-label">Details &amp; settings</span><span class="disclosure-arrow" aria-hidden="true">⌄</span></button>
+  <button type="button" id="advanced-toggle" class="advanced-toggle" aria-expanded="false" aria-controls="tabs mode-options page-details"><span id="advanced-label">Advanced</span></button>
 </footer>
 <script src="core/marks.js"></script>
 <script src="core/icons.js"></script>

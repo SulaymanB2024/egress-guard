@@ -24,9 +24,10 @@ for (const [name, initial, fresh, expected, navigate] of [
       requestRules: [], cosmeticRules: [], exceptions: [], blocked: [], cleaning: {on: true, links: 0, cookies: 0},
     })},
     tabs: {query: async () => [{id: 1, url: "https://publisher.example/"}], sendMessage: async (id, {type}) => {
-      if (type !== "status") actions.push(type);
+      const read = type === "status" || type === "uninvited-status";
+      if (!read) actions.push(type);
       if (paused === null) throw new Error("No receiving end");
-      if (type !== "status") paused = type === "restore-page";
+      if (!read) paused = type === "restore-page";
       return {site, paused, semantic:{documentId}, reason: "Restored.", hidden: 0, shown: 0, protectedRules: [], overbroadRules: []};
     }},
   };
