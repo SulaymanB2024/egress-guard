@@ -22,7 +22,7 @@ async function launch(options={}) {
     button.focus=()=>{if (!button.disabled && !button.hidden) focus();};
   }
   const chrome={
-    runtime:{getManifest:()=>({manifest_version:3}),sendMessage:async m=>{
+    runtime:{getManifest:()=>({manifest_version:3,optional_permissions:['nativeMessaging']}),sendMessage:async m=>{
       calls.push(m);
       if(m.type==="popup-state") return options.read ? options.read(state): {...state};
       if(m.type!=="set-compatibility") throw Error("Unexpected change");

@@ -82,7 +82,7 @@
     if (!root.WebBugs) return;
     const slot = el("div", "answer-art");
     slot.dataset.state = lead === "threat" ? "threat" : "neutral";
-    slot.append(root.WebBugs.figure(lead === "threat" ? "threat" : lead ? "ads" : "other", text(lead) || "flypaper", {rows: 20, turn: 14}));
+    slot.append(root.WebBugs.figure(lead === "threat" ? "threat" : lead ? "ads" : "other", text(lead) || "flypaper", {rows: 13, turn: 14}));
     box.append(slot);
   }
   const busiest = (blocked) => (kind) => {
@@ -112,7 +112,7 @@
     const bad = [...new Set(blocked.filter((b) => b.list === "threats").map((b) => b.host))];
     if (paused) {
       picture(box, {}, () => state.site);
-      box.append(...answer(sum, {solo: `Paused until ${clock(state.paused)}.`}), el("p", "lede", "Dangerous sites are still blocked."));
+      box.append(...answer(sum, {solo: state.off ? "Turned off on this site." : `Paused until ${clock(state.paused)}.`}), el("p", "lede", "Dangerous sites are still blocked."));
       return;
     }
     const counts = byKind(blocked);
@@ -145,7 +145,7 @@
     for (const [id, n] of rows) { const k = COUNTED[id] || "other"; counts[k] = (counts[k] || 0) + n; }
     picture(box, counts, () => "");
     if (typeof state.paused === "number") {
-      box.append(...answer(total, {solo: `Paused until ${clock(state.paused)}.`}), el("p", "lede", "Dangerous sites are still blocked."));
+      box.append(...answer(total, {solo: state.off ? "Turned off on this site." : `Paused until ${clock(state.paused)}.`}), el("p", "lede", "Dangerous sites are still blocked."));
       return;
     }
     if (counts.threat) box.append(...answer(total, {state: "threat", solo: "We stopped a dangerous address."}),
