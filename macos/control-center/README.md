@@ -40,9 +40,7 @@ reconnect through the launcher after a dashboard restart.
 `evaluation_status.py` and the shared learning store are copied from their owning
 sources rather than maintained here. The nightly health reader prefers bounded
 structured status; older installations retain a bounded legacy-log fallback.
-See [the architecture audit](../../docs/audits/architecture-2026-12-03.md) for the
-remaining live/package differences and [privacy evaluations](../../docs/privacy-evaluation.md)
-for repeatable tests and interpretation.
+See [privacy evaluations](../../docs/privacy-evaluation.md) for repeatable tests and interpretation.
 
 The native client reads `/api/connection` for one selected hostname: saved policy,
 bounded historical proxy decisions and attribution are separate fields. Unknown

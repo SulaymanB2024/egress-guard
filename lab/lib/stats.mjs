@@ -23,21 +23,6 @@ export function medianInterval(values, z = 1.96) {
   return {n, median: round(m), low: round(low), high: round(high), relative: m > 0 ? Math.round((high - low) / 2 / m * 1000) / 1000 : null};
 }
 
-/**
- * The difference of medians (b minus a) with a 95% percentile bootstrap interval. A fixed seed keeps the report
- * reproducible from the same samples.
- */
-export function medianDifference(a, b, {resamples = 4000, seed = 20261204} = {}) {
-  const x = sorted(a), y = sorted(b);
-  if (x.length < 6 || y.length < 6) return {difference: null, low: null, high: null};
-  let s = seed % 2147483647 || 1;
-  const draw = (v) => { const out = new Array(v.length); for (let i = 0; i < v.length; i++) { s = s * 16807 % 2147483647; out[i] = v[s % v.length]; } return out; };
-  const diffs = [];
-  for (let i = 0; i < resamples; i++) diffs.push(median(draw(y)) - median(draw(x)));
-  diffs.sort((p, q) => p - q);
-  return {difference: round(median(y) - median(x)), low: round(diffs[Math.floor(0.025 * resamples)]), high: round(diffs[Math.ceil(0.975 * resamples) - 1])};
-}
-
 // Lower-tail critical value of the signed rank sum under independent symmetric paired differences.
 // Its distribution is the sum of independently included ranks 1..n (each with probability 1/2).
 const signedRankCriticals = new Map();

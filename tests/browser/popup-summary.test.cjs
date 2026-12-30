@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
-const {Document, userClick} = require("./dom-stub.cjs");
+const {Document, userClick} = require("./support/dom-stub.cjs");
 
 function load() {
   const document = new Document(), context = vm.createContext({document});

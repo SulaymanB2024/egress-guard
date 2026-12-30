@@ -3,7 +3,7 @@
 What it learns from: the companion's telemetry (core/telemetry.js) in the learning store, one row per (top site, third
 party, day) with request types, the party's host names, up to eight paths seen and up to eight paths blocked and which
 list blocked them, plus identifier evidence. Optional extra rows come from batch files (`--batches`, one /learn batch per
-line, as tests/browser/telemetry-crawl.mjs writes them; files in <learn dir>/browser-batches/ are always read) while the
+line, as tests/browser/native/telemetry-crawl.mjs writes them; files in <learn dir>/browser-batches/ are always read) while the
 owner's own telemetry builds up.
 
 Labels: a path is a tracker when a tracking list blocked it in the browser (EasyPrivacy, the tracker host lists, the
@@ -57,7 +57,6 @@ TYPE_LIMITED_LISTS = {"beacons": frozenset({"ping"})}
 # model score. A type-gap address is proposed only when EasyPrivacy holds the very filter the learned rule will be,
 # `||host+path^` for every site and request type, and no exception might lift part of it (abp.Matcher.covering);
 # otherwise it is held (lab/data/learner-fixtures.json, "dual-use endpoint" and "scoped source rule").
-TYPE_WIDE_LISTS = frozenset({"beacons"})
 WORDS = ("track", "pixel", "collect", "beacon", "analytic", "event", "log", "stat", "metric", "ads", "adserv", "tag", "gtm",
          "impression", "click", "sync", "match", "cookie", "visit", "telemetry", "measure", "rum", "insight", "conversion",
          "px", "1x1", "count", "hit", "ping", "audience", "segment", "identify", "fingerprint", "fp", "uid", "user",
@@ -557,7 +556,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "publish":
         print("published:", json.dumps(publish(db, gate_days=args.gate_days)))
         return 0
-    # Batch files kept next to the store (a training crawl, tests/browser/telemetry-crawl.mjs) count as extra data.
+    # Batch files kept next to the store (a training crawl, tests/browser/native/telemetry-crawl.mjs) count as extra data.
     kept = sorted((store.learn_dir() / "browser-batches").glob("*.jsonl"))
     rows = read_rows(db, args.days, [*kept, *args.batches])
     matcher = abp.Matcher.from_file(args.easyprivacy) if args.easyprivacy.exists() else None

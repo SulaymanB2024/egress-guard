@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import {execFileSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
-import {DEFAULT_CHROME, attachWorker, launch, removeProfile, sleep, stockProfile, waitFor, waitForBackground} from "../tests/browser/cdp.mjs";
+import {DEFAULT_CHROME, attachWorker, launch, removeProfile, sleep, stockProfile, waitFor, waitForBackground} from "../tests/browser/support/cdp.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const argv = process.argv.slice(2), option = (name, or) => argv.includes(name) ? argv[argv.indexOf(name) + 1] : or;

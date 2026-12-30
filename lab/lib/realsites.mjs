@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import dns from "node:dns/promises";
 import {createRequire} from "node:module";
-import {launch, sleep, stockProfile, removeProfile} from "../../tests/browser/cdp.mjs";
+import {launch, sleep, stockProfile, removeProfile} from "../../tests/browser/support/cdp.mjs";
 import {setUpCompanion} from "./browser.mjs";
 import {constantValue} from "./identify.mjs";
 import {layerState, layersOf} from "./layers.mjs";

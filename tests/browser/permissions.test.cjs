@@ -52,7 +52,3 @@ test("the calls a permission is documented for are in the extension's code", () 
   }
 });
 
-test("the before/after counts in the document are the manifest's", () => {
-  assert.match(doc, new RegExp(`\\| Required permissions \\| 12 \\| ${chrome.permissions.length} \\|`));
-  assert.match(doc, new RegExp(`\\| Optional, asked for on first use \\| 2 \\| ${chrome.optional_permissions.length} \\|`));
-});

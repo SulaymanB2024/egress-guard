@@ -1,17 +1,14 @@
 """Authenticated, loopback-only control surface for this Mac's protection."""
 from __future__ import annotations
 
-import argparse
 import hmac
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
-import plistlib
 import secrets
 import stat
-import subprocess
 import sys
 import socket
 import tempfile

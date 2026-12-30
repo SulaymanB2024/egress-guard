@@ -11,7 +11,7 @@ const dateFormat = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'num
 const numberFormat = new Intl.NumberFormat();
 const PAGE = 15;
 
-// Check states: [word, state] where state is one of the design system's states (DESIGN.md section 4).
+// Check states: [word, state] where state is one of the design system's states.
 const stateLabels = {
   active: ['On', 'protected'], admin_required: ['Needs admin', 'reduced'], allowed: ['Allowed', 'protected'],
   degraded: ['Needs attention', 'reduced'], disabled: ['Off', 'neutral'], down: ['Off', 'unprotected'],
@@ -147,7 +147,7 @@ function stateWord(state) {
   return node;
 }
 
-/* ---------- Fitting text (DESIGN.md section 8) ---------- */
+/* ---------- Fitting text ---------- */
 
 const measure = document.createElement('canvas').getContext('2d');
 

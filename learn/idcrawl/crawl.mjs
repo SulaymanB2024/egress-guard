@@ -9,7 +9,7 @@ import {randomUUID} from "node:crypto";
 import {spawnSync} from "node:child_process";
 import {createRequire} from "node:module";
 import {fileURLToPath} from "node:url";
-import {launch, sleep, stockProfile, removeProfile, DEFAULT_CHROME} from "../../tests/browser/cdp.mjs";
+import {launch, sleep, stockProfile, removeProfile, DEFAULT_CHROME} from "../../tests/browser/support/cdp.mjs";
 import {ARMS, BODY_LIMIT, MAX_FIELDS, createDifferentialRun, structuralPath} from "./differential.mjs";
 import {makeConsentExtension, enableRejectOnly} from "./consent.mjs";
 // Existing real-site scorer still imports these pure legacy helpers.

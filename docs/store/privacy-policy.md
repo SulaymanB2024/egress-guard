@@ -46,4 +46,4 @@ Change any setting from the toolbar button. Removing Flypaper from Chrome delete
 
 A new version of this policy will be posted on this page with a new date. Its full history is public. If Flypaper ever
 needs to handle your data in a new way, it will ask you first. Ask a question at
-[github.com/SulaymanB2024/egress-guard/issues](https://github.com/SulaymanB2024/egress-guard/issues).
+[github.com/SulaymanB2024/flypaper/issues](https://github.com/SulaymanB2024/flypaper/issues).

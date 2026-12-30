@@ -4,7 +4,7 @@
 const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 const crypto = require("node:crypto"), vm = require("node:vm");
-const helper = import("./native-regex-attestation.mjs");
+const helper = import("./support/native-regex-attestation.mjs");
 const rule = (id, regexFilter, extra = {}) => ({id, action: {type: "block"}, condition: {regexFilter}, ...extra});
 async function fixture(work) {
   // Match the reader's canonical spelling so open/read race hooks exercise the

@@ -9,7 +9,7 @@ themselves listed but have listed hosts underneath (google.com with an ads subdo
 their owner also runs trackers, which is exactly the hard case. The Tranco list IDs, dates and counts are stored in the
 `datasets` table so every number can be traced to a stable list.
 
-Caveat (docs/learning-research-2026-12.md): popular domains are an easy negative class, so a false-positive rate measured
+Caveat: popular domains are an easy negative class, so a false-positive rate measured
 here is a floor. The backtest also reports the rate on the hard negatives (domains lists removed or excepted).
 Standard library only.
 """

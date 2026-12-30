@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const {parseHTML, event, allText} = require("./dom-stub.cjs");
+const {parseHTML, event, allText} = require("./support/dom-stub.cjs");
 const model = require("../../browser/core/local-model.js");
 const read = name => fs.readFileSync(path.join(__dirname, "../../browser", name), "utf8");
 const snapshot = () => ({ok: true, documentId: "doc-1", domGeneration: 2, candidates: [

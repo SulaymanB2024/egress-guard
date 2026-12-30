@@ -2,7 +2,7 @@
  *
  * These predicates recognize literal URL protocols, including publishers' same-origin reverse proxies.
  * They cannot identify arbitrarily renamed/encoded fields, opaque POST bodies, or server-to-server traffic.
- * The independently frozen evaluation corpus predates this module; see docs/tracking-protocols-0.10.md.
+ * See docs/tracking-protocols.md.
  */
 (function (root) {
   "use strict";

@@ -79,7 +79,7 @@ test("the worker reads the scoped rules once, answers per host and retries an un
 });
 
 test("a page applies the scoped rules the worker sends, unless its own address turns them off", async () => {
-  const H = require("./content-harness.cjs");
+  const H = require("./support/content-harness.cjs");
   const full = compiler.compileCosmetics(["publisher.example##.specific-ad\n@@||publisher.example/account^$elemhide\n##.generic-ad"]);
   const split = compiler.splitForPage(full);
   const scoped = C.hostScopedRules("publisher.example", split.worker);

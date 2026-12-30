@@ -1,6 +1,4 @@
 """Measurement integrity: failures, timeouts and absent controls never pass."""
-import json
-import os
 from pathlib import Path
 import stat
 import sys
@@ -44,7 +42,7 @@ class EvaluationTests(unittest.TestCase):
 
     def test_oversized_report_and_invalid_status_refuse(self):
         with tempfile.TemporaryDirectory() as directory:
-            file = Path(directory) / "large.json"; file.write_bytes(b" " * (e.MAX_REPORT + 1))
+            file = Path(directory) / "large.json"; file.write_bytes(b" " * (1024 * 1024 + 1))
             with self.assertRaises(ValueError):
                 e.read_json(file)
         with self.assertRaises(ValueError):

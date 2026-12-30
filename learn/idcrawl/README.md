@@ -17,4 +17,4 @@ No model retraining, automatic publication, live-browser telemetry expansion or 
 
 `crawl.mjs` temporarily re-exports the old pure in-memory `tokensOf`/`label` helpers for the currently shipped real-site scorer. They are not used by the nightly engine and should disappear when that owner adopts the strict library above.
 
-Synthetic checks: `node --test tests/browser/idcrawl-differential.test.cjs tests/browser/id-model.test.cjs`; `python3 -B -m unittest tests.test_learn_crawl_quality tests.test_learn_retention tests.test_learn_id_model`; serialized native fixture `node tests/browser/idcrawl-headless.mjs`.
+Synthetic checks: `node --test tests/browser/idcrawl-differential.test.cjs tests/browser/id-model.test.cjs`; `python3 -B -m unittest tests.test_learn_crawl_quality tests.test_learn_retention tests.test_learn_id_model`; serialized native fixture `node tests/browser/native/idcrawl-headless.mjs`.

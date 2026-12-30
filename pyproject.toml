@@ -24,12 +24,12 @@ dependencies = ["mitmproxy==12.3.1"]
 egress-guard = "egress_guard.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/SulaymanB2024/egress-guard"
-Issues = "https://github.com/SulaymanB2024/egress-guard/issues"
-Source = "https://github.com/SulaymanB2024/egress-guard"
+Homepage = "https://github.com/SulaymanB2024/flypaper"
+Issues = "https://github.com/SulaymanB2024/flypaper/issues"
+Source = "https://github.com/SulaymanB2024/flypaper"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/egress_guard", "learn"]
 
 [tool.hatch.build.targets.sdist]
-include = ["/src", "/browser", "/tests", "/scripts", "/docs", "/macos", "/learn/*.py", "/README.md", "/LICENSE", "/SECURITY.md", "/CONTRIBUTING.md", "/THIRD_PARTY_NOTICES.md", "/DESIGN_REFERENCES.md", "/pyproject.toml", "/requirements"]
+include = ["/src", "/browser", "/tests", "/scripts", "/docs", "/macos", "/learn/*.py", "/README.md", "/LICENSE", "/SECURITY.md", "/CONTRIBUTING.md", "/THIRD_PARTY_NOTICES.md", "/pyproject.toml", "/requirements"]

@@ -58,10 +58,6 @@ def dga_model(tranco: dict[str, int], hosts: Iterable[str], limit: int = 100_000
     return BigramModel.fit(x for x in labels if x)
 
 
-def _days_between(a: float, b_date: str) -> float:
-    return (a - time.mktime(time.strptime(b_date, "%Y-%m-%d"))) / DAY
-
-
 def sibling_features(hosts: Iterable[str], index) -> dict[str, dict]:
     """Same-owner siblings: share of other hosts under the same registrable domain that a list names by an entry
     that does not also cover this host (so a listed parent domain doesn't make every child trivially 'sibling-listed')."""

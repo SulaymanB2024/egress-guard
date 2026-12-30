@@ -1,6 +1,5 @@
 """Generation/ID snapshot checks. Never read real Chrome or install a profile."""
 import json
-import os
 from pathlib import Path
 import plistlib
 import stat
@@ -10,7 +9,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "os/macos/chrome-policies.sh"
+SCRIPT = ROOT / "macos/chrome-policy/chrome-policies.sh"
 EXPECTED_A = {
     "DnsOverHttpsMode": "off", "BuiltInDnsClientEnabled": False, "QuicAllowed": False,
     "PrivacySandboxAdTopicsEnabled": False, "PrivacySandboxSiteEnabledAdsEnabled": False,

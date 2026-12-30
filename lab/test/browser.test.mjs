@@ -10,7 +10,7 @@ import {startServer} from "../lib/server.mjs";
 import {openBrowser} from "../lib/browser.mjs";
 import {createSuite} from "../suite/engine.mjs";
 import {TESTS} from "../suite/tests.mjs";
-import {DEFAULT_CHROME} from "../../tests/browser/cdp.mjs";
+import {DEFAULT_CHROME} from "../../tests/browser/support/cdp.mjs";
 
 test("a tracker hit that arrives after the page is done still counts", {skip: !fs.existsSync(DEFAULT_CHROME) && "Chrome is not installed"}, async () => {
   const pixel = TESTS.find((t) => t.id === "pixel");

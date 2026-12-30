@@ -168,21 +168,6 @@ def out_of_fold(rows: list[dict], C: float, folds: int = 5):
     return oof
 
 
-def best_f1_threshold(scores, y) -> float:
-    order = sorted(zip(scores, y), key=lambda t: -t[0])
-    pos = sum(y)
-    best, best_t, tp = -1.0, 1.01, 0
-    for i, (s, label) in enumerate(order, 1):
-        tp += label
-        if i < len(order) and order[i][0] == s:
-            continue
-        p, r = tp / i, tp / pos if pos else 0
-        f1 = 2 * p * r / (p + r) if p + r else 0
-        if f1 > best:
-            best, best_t = f1, s
-    return float(best_t)
-
-
 def recall_matched_threshold(scores, y, target: float) -> float:
     """The highest threshold whose recall is at least `target`: as many identifiers as the rules find, fewer false ones."""
     order = sorted(zip(scores, y), key=lambda t: -t[0])

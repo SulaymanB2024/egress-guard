@@ -1,7 +1,6 @@
 """Domain learner (learn/domain_*.py): name features, inputs, infrastructure, feature rows, promotion policy."""
 import gzip
 import io
-import json
 import math
 import os
 import sqlite3

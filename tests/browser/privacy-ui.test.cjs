@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
-const {parseHTML, event, allText} = require("./dom-stub.cjs");
+const {parseHTML, event, allText} = require("./support/dom-stub.cjs");
 const privacy = require("../../browser/core/browser-privacy.js");
 const read = file => fs.readFileSync(path.join(__dirname, "../../browser", file), "utf8");
 function receipt(selected = [], extra = {}) {

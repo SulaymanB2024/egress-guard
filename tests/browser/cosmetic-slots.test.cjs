@@ -1,6 +1,6 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert/strict");
-const H = require("./content-harness.cjs"), C = require("../../browser/core/cosmetic.js");
+const H = require("./support/content-harness.cjs"), C = require("../../browser/core/cosmetic.js");
 const {compileCosmetics} = require("../../scripts/lib/cosmetic-compiler.cjs");
 const page = (options = {}) => H.content({generic: true, semantic: false, data: compileCosmetics(["##.simple-ad", C.reviewedSiteRules()]), ...options});
 const mutate = (p, target, type = "attributes", extra = {}) => { p.t.emit([{type, target, ...extra}]); p.t.flush(); };

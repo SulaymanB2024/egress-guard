@@ -24,7 +24,7 @@ class LearningHealthTests(unittest.TestCase):
 
     def run_steps(self, steps, load):
         with patch.object(nightly, "STEPS", steps), patch.object(nightly.importlib, "import_module", side_effect=load):
-            with patch.object(nightly.traceback, "print_exc"), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 return nightly.main([])
 
     def test_failure_preserves_last_success_and_later_steps_run(self):

@@ -1,7 +1,6 @@
 /* Popup: the everyday view shows site protection, recorded stops, known gaps and a scoped recovery action.
  * Details & settings reveals the protection levels, reasons, address list, local learning and defaults.
- * Tabs follow the ARIA tabs pattern. Layout and wording follow docs/design/DESIGN.md section 12 and
- * docs/design/principles.md.
+ * Tabs follow the ARIA tabs pattern. Layout and wording follow docs/design/README.md.
  * Works in Firefox (browser.*) and Chrome (chrome.*). All page-derived strings are set with textContent. */
 (function (root) {
   "use strict";
@@ -32,10 +31,6 @@
     ["user", ["user"], "Your rules", "Blocked because you asked"],
   ];
   const GROUP_OF = new Map(GROUPS.flatMap(([key, ids]) => ids.map((id) => [id, key])));
-  // Match counts are not the number of distinct ads, companies or visible ad units. The mixed host list has
-  // no ad/tracker attribution; do not guess which kind a match on it was or count it in both columns.
-  const TRACKER_LISTS = new Set(["cname", "fp-trackers", "easyprivacy", "replay", "ad-recovery", "beacons",
-    "surrogates", "learned", "learned-browser-T2", "learned-collector"]);
   const STOPPED_REASONS = 4;
   const LIST_ORDER = ["threats", "trackers", "cname", "fp-trackers", "easyprivacy", "replay", "ad-recovery", "beacons", "easylist", "links", "surrogates", "preparation", "isolated", "strict", "noscript", "embeds", "user"];
   // Categories whose entries are a request you could let through for a while. Unwrapped links are navigations.
@@ -75,7 +70,7 @@
   const typeName = (t) => TYPE_NAMES[t] || t;
   const plural = (n, one, many) => (n === 1 ? one : many);
 
-  /** Counts: grouped below 10,000; compact with one decimal from there (DESIGN.md section 7). */
+  /** Counts: grouped below 10,000; compact with one decimal from there. */
   function fmt(n) {
     const v = Number(n) || 0;
     if (v < 10000) return v.toLocaleString("en-US");
@@ -85,9 +80,9 @@
   const clock = (ms) => new Date(ms).toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"});
   const shortDate = (seconds) => new Date(seconds * 1000).toLocaleDateString("en-US", {month: "short", day: "numeric"});
 
-  // ---- truncation (DESIGN.md section 8) -------------------------------------------------------------------------
+  // ---- truncation ---------------------------------------------------------------------------------------------------
   /** Hostnames truncate in the middle by whole labels, keeping the registrable domain; never inside a label unless
-   *  the registrable domain alone does not fit. Same algorithm as fitHost() in docs/design/mockups/mac-activity.html. */
+   *  the registrable domain alone does not fit. */
   function fitHost(host, max) {
     if (host.length <= max) return host;
     const L = host.split(".");
@@ -1088,7 +1083,7 @@
 
   /**
    * Learning tab: what Flypaper worked out by itself (each with its evidence, its state and an undo) and what it
-   * did for you this week. The shared words (docs/design/DESIGN.md, "One grammar on every surface"): on trial (not
+   * did for you this week. The shared words: on trial (not
    * acting yet), in effect, rolled back after a page broke, allowed by you.
    */
   function renderLearning(state) {

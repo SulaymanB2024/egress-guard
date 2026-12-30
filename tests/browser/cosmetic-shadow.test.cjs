@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const H = require("./content-harness.cjs");
+const H = require("./support/content-harness.cjs");
 const C = require("../../browser/core/cosmetic.js");
 const compiler = require("../../scripts/lib/cosmetic-compiler.cjs");
 const data = (...extra) => compiler.compileCosmetics([C.reviewedSiteRules(), ...extra]);

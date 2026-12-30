@@ -21,7 +21,7 @@
     //   core/telemetry.js     daily aggregates and feedback, posted to the local guard's learning store
     // The identifying-cookie evidence comes from Chrome's cookie store, looked up once per party and cached, not from each
     // request's Cookie header: reading headers needs `extraHeaders`, which routes every request's headers through the
-    // extension (tests/browser/learner-perf.mjs measures the difference).
+    // extension (tests/browser/native/learner-perf.mjs measures the difference).
     const learnerApi = root.EGLearner || null;
     const tiersApi = root.EGTiers || null, telemetryApi = root.EGTelemetry || null;
     const decoApi = root.EGDecorations || null, fpApi = root.EGFpCookies || null;

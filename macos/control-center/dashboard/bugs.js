@@ -1,7 +1,7 @@
 /* The one ASCII accent: an insect set in type. "Web bug" is the old name for a tracking pixel.
  * Each insect is typeset from the text of what it stands for, such as the blocked address. Its colour and size come from
  * the page's CSS (.type-art in tokens.css). Use one per view, in a picture slot, never as interface.
- * The same file ships in the extension and the Mac dashboard. Maps come from docs/design/review/ascii. */
+ * The same file ships in the extension and the Mac dashboard. */
 (function (root) {
   "use strict";
   const KIND = Object.freeze({ads: "fly", tracking: "mosquito", recording: "moth", threat: "wasp", other: "beetle"});

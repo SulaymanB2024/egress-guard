@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const {measureActionWindow, summarizeActionWindows, assessFirstPartyActionWindows} = require("./collector-byte-windows.cjs");
+const {measureActionWindow, summarizeActionWindows, assessFirstPartyActionWindows} = require("./support/collector-byte-windows.cjs");
 const row = (host, port, bytes) => ({host, peer_port: port, application_bytes: bytes, proxy_route_observed: true});
 const snap = connections => ({connections, decrypted_origin_application_bytes: connections.reduce((sum, r) => sum + r.application_bytes, 0), handler_errors: 0, overflow: false});
 const window = (target, nonTarget, port) => ({kind: "ga4", byteWindow: measureActionWindow(snap([]),

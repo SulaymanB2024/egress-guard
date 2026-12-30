@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {classifyHeader, summarizeHeaders, summarizeRows, REALMS} from "../research/gpc-realms.mjs";
+import {classifyHeader, summarizeHeaders, summarizeRows, REALMS} from "../gpc-realms.mjs";
 
 test("a single exact Sec-GPC value expresses the preference", () => {
   assert.equal(classifyHeader(["Sec-GPC", "1", "Accept", "text/html"]), "opt-out");

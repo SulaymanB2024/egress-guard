@@ -61,7 +61,7 @@ named there check them.
 4. **Shadow first, one step at a time.** A decision starts at T0 (logged only). It moves up one tier after 7 days at its
    tier, provided it fired on at least one site in that time and there was no breakage signal (`tiers.js` `tick`).
    - T1 strips cookies and parameters, including a corroborated query field at a scoped reporting endpoint.
-   - T2 blocks subresources. A reporting body-only decision requires two clean shadow weeks and evidence of a firing in the second week before it can block its exact endpoint and transport. Mixed-use observations veto that publisher’s body decision. See [the reporting endpoint ADR](architecture/learned-reporting-endpoints.md).
+   - T2 blocks subresources. A reporting body-only decision requires two clean shadow weeks and evidence of a firing in the second week before it can block its exact endpoint and transport. Mixed-use observations veto that publisher’s body decision.
    - The classifier's addresses also wait 7 nights of predictions with no breakage feedback before they reach a feed
      (`browser_classifier.publish`).
    - The classifier's threshold is the lowest score with at least 95% out-of-fold list-label precision and 20 positives.
@@ -76,29 +76,11 @@ named there check them.
      brings them back at their tiers (`policy.js` `compileLearned`, `tests/browser/chrome-adapter.test.cjs`).
    - `feeds/OFF` makes every consumer ignore every learned feed (`tests/browser/build.test.cjs`, `tests/test_learn_store.py`).
 
-### What is enforced, and why (Dec 4, 2026)
-
-Nothing yet, and that is correct for now: no shadow decision on this Mac meets the rule. The public lists already block
-nearly every tracker the owner's browsing reaches. The unlisted hosts that received identifiers in the week to Dec 4 are
-the owner's own services, sign-in, payments, bot checks and content: Google, OpenAI and ChatGPT, Stripe, auth0,
-Cloudflare, PerimeterX, Google Fonts and image CDNs. What sat in shadow:
-
-| Learner | In shadow on Dec 4 | Evidence | Why it is not promoted |
-| --- | --- | --- | --- |
-| Companion cross-site learner | `chatgpt.com` since Dec 3; `google.com` undone by the owner on Dec 3 | The owner's ChatGPT session cookie went with the side-panel requests on github.com, coinbase.com, youtube.com and google.com: 116 fires | It is the owner's own site. It would have started stripping its cookies on about Dec 10. It is now dropped by rule 3. Link decorations and first-party cookies: nothing learned. |
-| URL classifier | No predictions on any night | AUC 0.85. The top 20 out-of-fold scores are all listed; precision falls to 0.90 by the top 30 | The threshold sits at the 20-positive line, so some nights it passes and others it does not. At any threshold, the unlisted candidates with evidence are bot checks (never learned), Google's CSP reports on Google's own pages (dropped by rule 2) and page content. |
-| Domain risk model | 621 hosts at T0; 7 at or above the calibrated threshold 0.975 | Name, ASN and CNAME features | Five are popular (kwcdn.com, wix.com, bambuser and others). One is a consent host (condenastdigital.com) and one is a test name with no second signal. The single T3 host (Dec 1) was dropped when a list added it. |
-| Proxy app telemetry | Two proposals since Dec 1: `ephemeralcounters.api.roblox.com` (RobloxPlayer) and `logging.googleapis.com` (language_server) | The name says telemetry, and the lists already block Roblox's other telemetry hosts | Neither app has been seen since Dec 1. The proxy promotes only through `learn.py block HOST`. |
-
-Decisions become enforceable when the evidence appears, with no change to the bar. The nightly republishes the feeds
-every night. The companion promotes on its own alarm.
-
 ## Performance budget
 
-Measured Dec 1, 2026 on the live proxy: a connection decision takes about 0.06 ms (p50) and at most about 1 ms (p99),
-at 4% CPU. Every change must keep p99 at or under 1 ms, add under 1 point of CPU, and leave page loads unchanged within
-noise. Learned feeds are sets and DNR rules; regex rules are not used for learned entries (the companion's regex budget
-is 938 of 1000 on Dec 4, 2026).
+A connection decision takes about 0.06 ms (p50) and at most about 1 ms (p99),
+at 4% CPU on an Apple silicon Mac. Every change must keep p99 at or under 1 ms, add under 1 point of CPU, and leave page loads unchanged within
+noise. Learned feeds are sets and DNR rules; regex rules are not used for learned entries.
 
 ## Measurement
 
@@ -108,27 +90,17 @@ did it cost (latency, CPU). Lead time is measured by backtest: train on the list
 features, score the domains the lists added after D, and record how many days earlier the score crossed the threshold.
 Baselines to beat: the union of lists, "newly registered under 14 days", and same-owner siblings. Lists as labels are
 circular (they teach a model to copy the lists), so promotion also requires behavioural evidence from this Mac.
-The label history, benign set, backtest harness (`learn/backtest.py`), baselines and weekly metrics are described in
-[learning-evaluation.md](learning-evaluation.md).
+The label history is in `learn/history.py`, the benign set in `learn/benign.py`, the backtest harness in
+`learn/backtest.py` and the weekly metrics in `learn/metrics.py`.
 
-## Workstreams
+## Browser learning
 
-| Workstream | Builds | Owns |
-| --- | --- | --- |
-| Labels and evaluation | Daily label history, backfill from public list history, benign set (Tranco), backtest harness, weekly metrics ([details](learning-evaluation.md)) | `learn/store.py`, `learn/record_labels.py`, `learn/labels.py`, `learn/history.py`, `learn/benign.py`, `learn/backtest.py`, `learn/metrics.py`, `learn/names.py` |
-| Domain risk and malware early warning ([design](learning-domain.md)) | Lexical, registration-age (NRD), DGA, look-alike (dnstwist permutations plus Unicode confusables) and infrastructure (IP, ASN, CNAME) features; calibrated model; DNS learned feed | `learn/domain*`, DNS builder integration |
-| Browser intelligence | Companion telemetry to the store, shadow/tiers/demotion in the extension, learned link-decoration stripping (PURL), offline URL classifier compiled to rules (AdFlush, URL-only), first-party tracking-cookie stripping (CookieGraph-lite) | `browser/` |
-| App telemetry (proxy) | Per-app connection features, explainable rules, proxy learned feed | live `guard.py` |
-
-Already in place: cross-site tracker learning in the companion (`browser/core/learner.js`), consent rejection with
-read-back, email click-tracker handling, and CNAME-target matching in the DNS filter.
-
-Browser intelligence: the companion optionally sends per-site aggregates and feedback over a registered local native pipe
+The companion optionally sends per-site aggregates and feedback over a registered local native pipe
 (`browser/core/telemetry.js`), runs every learned decision through shadow, T1 and T2 with per-site and global demotion
 (`browser/core/tiers.js`), learns link decorations (`browser/core/decorations.js`) and first-party tracking cookies
 (`browser/core/fp-cookies.js`), and enforces the offline URL classifier's addresses (`learn/browser_classifier.py`, uv
 environment `learn/browser`) through the off-by-default `learned-browser-T1/T2` rulesets. The learned-browser feeds hold a
-host or an exact host/path per line. Page-load cost is measured by `tests/browser/learner-perf.mjs`.
+host or an exact host/path per line. Page-load cost is measured by `tests/browser/native/learner-perf.mjs`.
 
 The browser keeps structural path types and observation counts for the local day each request occurred.
 It detaches the current batch before native delivery, so a slow or failed call leaves newer observations alone.
@@ -140,6 +112,6 @@ the optional external DNS enrichment policy.
 
 ## Research basis
 
-See [learning-research-2026-12.md](learning-research-2026-12.md): the 2026 SoK on tracker detection, PURL (USENIX
-Security 2024), AdFlush, CookieGraph (CCS 2023), TrackerSift (IMC 2021), Duumviri (NDSS 2025), DarkDNS (IMC 2024),
-Blocklist-Forecast (RAID 2024) and others, with licenses of every label source.
+PURL (USENIX Security 2024) for link decorations, AdFlush (WWW 2024) for the URL classifier, CookieGraph (CCS 2023) for
+first-party tracking cookies, TrackerSift (IMC 2021), Duumviri (NDSS 2025), DarkDNS (IMC 2024) and Blocklist-Forecast
+(RAID 2024). Licenses of the label sources are in [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES.md).

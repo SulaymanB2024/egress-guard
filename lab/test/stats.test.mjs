@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {median, medianInterval, medianDifference, pairedHodgesLehmann} from "../lib/stats.mjs";
+import {median, medianInterval, pairedHodgesLehmann} from "../lib/stats.mjs";
 import {assessInterval, assertQuietWindow, costInventory, costStudy, TIME_BUDGET} from "../lib/cost.mjs";
 import {saveStudy, latestStudy} from "../lib/results.mjs";
 import fs from "node:fs";
@@ -14,14 +14,6 @@ test("the median's interval comes from order statistics and narrows as samples g
   assert.deepEqual([i.n, i.median, i.low, i.high], [100, 50.5, 40, 61], "ranks 40 and 61 for n = 100 by the normal approximation");
   assert.ok(medianInterval(Array.from({length: 400}, (_, k) => 100 + (k % 10))).relative < 0.05);
   assert.equal(medianInterval([1, 2, 3]).low, null, "too few samples for an interval");
-});
-
-test("the difference of medians is reproducible and its interval covers the true shift", () => {
-  const a = Array.from({length: 200}, (_, k) => 30 + ((k * 7) % 11)), b = a.map((v) => v + 12);
-  const d = medianDifference(a, b);
-  assert.equal(d.difference, 12);
-  assert.ok(d.low <= 12 && d.high >= 12);
-  assert.deepEqual(medianDifference(a, b), d, "same seed, same answer");
 });
 
 test("paired Hodges–Lehmann uses Walsh averages of matched differences and exact signed-rank bounds", () => {

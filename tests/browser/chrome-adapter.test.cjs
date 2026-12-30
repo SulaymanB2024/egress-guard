@@ -22,7 +22,6 @@ const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(setIm
 
 // Threat-listed names in the fake browser (the real worker asks Chrome's testMatchOutcome, or reads its own ruleset).
 const THREATS = ["bad.example", "other-bad.example"];
-const isListed = (host) => THREATS.some((d) => host === d || host.endsWith(`.${d}`));
 
 async function worker({stored = fixture, packed = false, extraLocal = {}, extraSession = {}, initialDynamic = [], initialSession = [], now = START, faults = {}, threats = THREATS, learning = false, why = null, tabUrl = null, bounceDomains = [], bounceRules = null,
   tabs = [{id: 1, url: "https://publisher.example/article"}]} = {}) {
@@ -1546,7 +1545,7 @@ test("a party learned before it joined NEVER_LEARN (google.com) stops watching a
   assert.deepEqual(Object.keys(w.api.learning.state().tiers.decisions), ["party:newtracker.example"]);
 });
 
-test("a learned party the user opens as a site on a second day stops acting at once (the owner's chatgpt.com, Dec 2026)", async () => {
+test("a learned party the user opens as a site on a second day stops acting at once", async () => {
   const L = require("../../browser/core/learner.js"), T = require("../../browser/core/tiers.js");
   const learner = L.createState(), tiers = T.createState(), long = START - 30 * 86400000;
   for (const party of ["chatgpt.com", "newtracker.example"]) {

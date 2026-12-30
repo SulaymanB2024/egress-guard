@@ -4,14 +4,10 @@ import json
 import hashlib
 import hmac
 import http.client
-from pathlib import Path
 import sqlite3
-import subprocess
-import sys
 import threading
 import time
 import secrets
-from urllib.parse import quote
 import webbrowser
 
 from .config import config_path, initialize, load_config

@@ -9,7 +9,6 @@ from __future__ import annotations
 import importlib
 import sys
 import time
-import traceback
 
 from learn.health import RunHealth, UNAVAILABLE, PARTIAL
 

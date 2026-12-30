@@ -556,7 +556,7 @@ addons = [EgressGuard(), LoopbackOnly()]
 
     def snapshot(self):
         try:
-            signal = os.read(self.meter_read_fd, 1)
+            os.read(self.meter_read_fd, 1)
             # EOF while the child should be running is also incomplete evidence.
             # One byte is a failure signal; EOF is a broken diagnostics channel.
             self.meter_failed = True

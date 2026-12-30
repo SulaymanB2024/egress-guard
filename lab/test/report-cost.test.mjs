@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {findingRows, costSection} from "../lib/report.mjs";
 
-const findings = [{title: "t", study: "clean", cardLabel: "added:", above: 6, why: "w", fix: "f", owner: "o"}];
+const findings = [{title: "t", study: "clean", cardLabel: "added:", above: 6, why: "w", fix: "f", where: "o"}];
 const card = {standard: {tests: [], label: "Standard"}};
 const study = (over = {}, d = {difference: 4, low: 3, high: 5}) => ({started: "2026-12-05T00:00:00Z", source: {commit: "abcdef0"}, study: {
   mode: "wall-clock", rounds: 30, converged: true, base: "chrome", hostLoad: {max: 2, limit: 4}, confidence: {level: 0.95}, gate: {passed: false},

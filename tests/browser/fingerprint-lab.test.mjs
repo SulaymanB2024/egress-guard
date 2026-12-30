@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {assess, sanitize, SURFACES, assessCreep, sanitizeCreep, CREEP_COMPONENTS} from "./fingerprint-assessment.mjs";
+import {assess, sanitize, SURFACES, assessCreep, sanitizeCreep, CREEP_COMPONENTS} from "./support/fingerprint-assessment.mjs";
 
 function arms() {
   const sample = (site, round, protectedArm) => ({site, round, control: true, headerGpc: protectedArm ? "1" : null,

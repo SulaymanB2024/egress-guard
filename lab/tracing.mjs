@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import {fileURLToPath} from "node:url";
-import {launch, attachWorker, waitForBackground, waitFor, sleep, stockProfile, removeProfile, DEFAULT_CHROME} from "../tests/browser/cdp.mjs";
+import {launch, attachWorker, waitForBackground, waitFor, sleep, stockProfile, removeProfile, DEFAULT_CHROME} from "../tests/browser/support/cdp.mjs";
 import {startServer, html, gif, send, readBody} from "./lib/server.mjs";
 import {createSuite} from "./suite/engine.mjs";
 import {TESTS} from "./suite/tests.mjs";

@@ -114,7 +114,7 @@ export function findingRows(findings, C, main, cost = null) {
   };
   return `<ol class="gaps">${findings.map((f) => {
     const s = status(f);
-    return `<li><h3>${esc(f.title)}</h3><p class="st ${s.open ? "open" : "done"}">${esc(s.text)}</p><p>${esc(f.why)}</p><p><b>Fix.</b> ${esc(f.fix)}</p><p class="own">Owner: ${esc(f.owner)}</p></li>`;
+    return `<li><h3>${esc(f.title)}</h3><p class="st ${s.open ? "open" : "done"}">${esc(s.text)}</p><p>${esc(f.why)}</p><p><b>Fix.</b> ${esc(f.fix)}</p><p class="own">Code: ${esc(f.where)}</p></li>`;
   }).join("")}</ol>`;
 }
 

@@ -1,5 +1,5 @@
 """Outcome summaries are exact counts of ledger rows in every history mode."""
-from datetime import datetime, timedelta
+from datetime import datetime
 import http.client
 import json
 from pathlib import Path

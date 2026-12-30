@@ -10,7 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {fileURLToPath, pathToFileURL} from "node:url";
-import {launch, sleep, waitFor} from "../../tests/browser/cdp.mjs";
+import {launch, sleep, waitFor} from "../../tests/browser/support/cdp.mjs";
 import {rawSession} from "./streams.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));

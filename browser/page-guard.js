@@ -132,7 +132,7 @@
   const EMBED_KINDS = {youtube: "video", tiktok: "video", x: "post", instagram: "post", facebook: "post", disqus: "comments"};
   // The placeholder sits in a closed shadow root on someone else's page, so it cannot use the extension's ui.css:
   // these are the design tokens it needs, copied from docs/design/tokens.css (tests/browser/ui-tokens.test.cjs
-  // fails if any value drifts), and the component rules of docs/design/mockups/placeholder.html.
+  // fails if any value drifts).
   const PLACEHOLDER_TOKENS = {
     light: {"--paper": "#f6f7f9", "--raised": "#ffffff", "--sunken": "#eef0f3", "--ink": "#15171c", "--muted": "#5a606c", "--edge": "#85858d",
       "--fill-primary": "#242426", "--on-primary": "#ffffff", "--focus": "#585860", "--unprotected": "#913f37"},

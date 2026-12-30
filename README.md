@@ -1,97 +1,77 @@
 # Flypaper
 
-Flypaper blocks ads and trackers in Chrome. Open the shield to see what each site tried to load. Blocking and browser learning run on your computer.
-It was called Egress Guard until December 2026; the repository and the `egress-guard` command keep that name.
+Flypaper blocks ads, trackers and dangerous sites in Chrome. Everything runs on your computer. It is free and open
+source (MIT).
 
-[Install in Chrome](#install-in-chrome) · [Download the Chrome ZIP for v0.12.2](https://github.com/SulaymanB2024/egress-guard/releases/download/v0.12.2/egress-guard-chrome-0.12.2.zip)
+![The popup before and after turning Flypaper off on one site](docs/store/images/2-one-click.png)
 
 - **Blocks ads and trackers** before they load, from well-known public block lists.
-- **Says no to cookie prompts** for you, then checks the site kept your answer.
+- **Stops known malware and phishing sites** and shows a warning page instead.
+- **Answers cookie prompts** with "reject", then checks the site kept your answer.
 - **Takes tracking out of links**, including the click trackers in marketing email.
-- **Learns new trackers** from what sites actually send, on your computer. A new one is watched for a week before
-  anything is blocked, and undone if a site breaks.
-- **Shows you what it stopped** on each site, in plain words, with one click to pause it if a site misbehaves.
-
-Flypaper is free and open source (MIT). The screenshots below show [v0.12.2](https://github.com/SulaymanB2024/egress-guard/releases/tag/v0.12.2). Changes on the main branch may arrive in a later download.
-
-![Chrome popup and first-run page using a synthetic example](https://raw.githubusercontent.com/SulaymanB2024/egress-guard/v0.12.2/docs/design/review/current/product-overview.png)
-
-[Popup at 390 px](https://github.com/SulaymanB2024/egress-guard/blob/v0.12.2/docs/design/review/current/popup-after-390-light.png) · [Welcome page at 1440 px](https://github.com/SulaymanB2024/egress-guard/blob/v0.12.2/docs/design/review/current/welcome-after-1440.png)
+- **Learns new trackers** from what sites send, on your computer. A new one is watched for a week before anything is
+  blocked, and undone if a site breaks.
 
 ## Install in Chrome
 
-You need Chrome 145 or newer on a Mac, Windows or Linux computer. It takes about two minutes.
+You need Chrome 145 or newer on a Mac, Windows or Linux computer.
 
-1. **Download** `egress-guard-chrome-<version>.zip` from the
-   [latest release](https://github.com/SulaymanB2024/egress-guard/releases), then double-click it to unzip.
-   Move the folder somewhere it can stay, such as your Documents folder: Chrome runs it from there.
-2. **Open** `chrome://extensions` (type it into Chrome's address bar and press Return).
-3. **Turn on Developer mode** with the switch in the top-right corner.
-4. **Click Load unpacked** and choose the folder you unzipped.
+1. Download `egress-guard-chrome-<version>.zip` from the
+   [latest release](https://github.com/SulaymanB2024/flypaper/releases/latest) and unzip it. Move the folder somewhere
+   it can stay: Chrome runs it from there.
+2. Open `chrome://extensions` and turn on **Developer mode** in the top-right corner.
+3. Click **Load unpacked** and choose the folder.
 
-A welcome page checks that the block lists are on and shows how to pin the shield. Protection is ready to use;
-optional choices are under **Settings**.
+A welcome page checks that the block lists are on.
 
-Flypaper is not in the Chrome Web Store, so Chrome loads it this way. Chrome may remind you at startup that a
-developer-mode extension is installed; that is expected.
+**Update:** replace the files in that folder with the new ones, then click the reload arrow on Flypaper in
+`chrome://extensions`. Your settings are kept. **Remove:** click **Remove** there.
 
-## Using it
+## Use it
 
-Click the shield in Chrome's toolbar on any site:
+Click Flypaper in Chrome's toolbar. The number on its button counts what was blocked on the page.
 
-- **The number** is what was blocked on this page. Below it, what was stopped and why: trackers, ads, cookie
-  prompts, tracking links.
-- Cards a page labels **Promoted**, **Sponsored**, **Ad**, **Paid content** and similar are hidden and the grid closes
-  up. Unlabelled affiliate links and a site's own promotions are left alone. Turning ad hiding off for the site,
-  **Restore this page**, pausing or site repair brings the cards back.
-- If you see **Fix this site** in Chrome, try it before pausing. **Start site repair** keeps unfamiliar link details
-  and reveals items automatically classified as ads. It leaves ad lists, known tracker blocking, fingerprint rules and
-  your own hides in place. It won't reload a form. It lasts up to ten minutes on the exact HTTPS origin in this tab.
-  Select **End site repair** to undo it sooner. Leaving the origin ends it too. A site refusal or a DNS or proxy block
-  needs separate diagnosis. This control is in the source build and may be missing from your installed version.
-- **Pause** relaxes protection on the site across tabs for 15 minutes and reloads this page. In builds with site repair,
-  look under **Details & settings**. Malware and phishing blocking stays on.
-- **Details & settings** opens the protection levels, activity, and learned trackers. Each learned tracker has an **Allow** action.
+- **Turn off on this site** reloads a broken page without blocking, until you turn it back on. **Only 15 minutes** does
+  the same for a short time. Known malware and phishing sites stay blocked either way.
+- **What was blocked** lists each address and the reason.
+- **Options** has the strength for each site, cookie prompts, pop-up boxes, a weekly report and learned trackers.
 
-If a site is dangerous (on a malware or phishing list), Chrome shows Flypaper's warning page instead of loading it.
+## Privacy
 
-## Update or remove
+Block lists ship inside the extension; nothing is looked up online while you browse. What Flypaper counts and learns
+stays in your Chrome profile. See the [data flow](docs/privacy-data-flow.md) and the
+[permissions](docs/permissions.md).
 
-- **Update:** download the new zip, replace the files in the same folder, then click the reload arrow on Flypaper
-  in `chrome://extensions`. Your settings and learned trackers are kept.
-- **Remove:** click **Remove** on Flypaper in `chrome://extensions`. Nothing is left behind.
+Flypaper does not make a browser anonymous. Some fingerprinting and cache identifiers remain; the
+[limits](docs/browser-companion-limits.md) list what was tested.
 
-## What stays private
+## Filter the whole Mac (optional)
 
-The block lists ship inside the extension; nothing is looked up online while you browse. What Flypaper counts and
-learns stays in your Chrome profile. Optional sharing with the Mac learner uses a separately registered native
-messaging host for your exact extension ID, after you connect it in Settings. Aggregates never use the system proxy.
-Common path identifiers are redacted before storage; query and cookie values are not included.
+A local proxy for macOS filters other apps too, with a private dashboard. It needs Python and the Terminal. Start with
+the [technical overview](docs/technical-overview.md#install-on-macos). The command and package are still named
+`egress-guard`, Flypaper's earlier name.
 
-Domain learning also runs locally by default. Optional external DNS enrichment requires permission for each exact
-hostname, excludes known private destinations and internal namespaces before lookup, and supports your chosen HTTPS
-resolver or `--no-enrichment`. Block-list updates download public lists. See the [data flow and setup](docs/privacy-data-flow.md).
+## Code
 
-Flypaper blocks listed fingerprinting vendors. It does not make a browser anonymous: remaining fingerprint
-surfaces can link visits, and some cache identifiers survive cookie clearing. See the [tested limits](docs/browser-companion-limits.md).
+| Folder | What is in it |
+| --- | --- |
+| [`browser/`](browser) | The Chrome and Firefox extension. `core/` is shared logic, `worker/` the background modules |
+| [`src/egress_guard/`](src/egress_guard) | The local proxy, its command line and web dashboard (Python) |
+| [`learn/`](learn) | Offline learning: label history, models and backtests |
+| [`macos/`](macos) | The Mac dashboard, Chrome policies and the input shaper |
+| [`lab/`](lab) | Measures tracking and speed in throwaway browsers |
+| [`scripts/`](scripts) | Build, package and audit tools |
+| [`tests/`](tests) | Python tests, extension tests in `browser/`, real-browser checks in `browser/native/` |
+| [`docs/`](docs) | How each part works |
 
-## Protect the whole Mac (optional)
+Build the extension and run its tests (Node 20 or newer):
 
-Flypaper also includes a local proxy for macOS that filters other apps, with a private control dashboard. It
-needs Python and some comfort with the Terminal. See the
-[technical overview](docs/technical-overview.md#install-on-macos) for installation, the full feature list, every
-block reason and the known limits.
+```sh
+node scripts/build-browser.mjs
+node --test tests/browser/*.test.{cjs,mjs}
+```
 
-[os/macos](os/macos/README.md) adds two Chrome policies that block third-party cookies and Chrome's reporting to
-Google, and change nothing a page can read.
-
-## For developers
-
-- Build the companion from source and choose its block lists: [browser companion](docs/browser-companion.md).
-- Package a release build for the steps above: `node scripts/package-companion.mjs` (after
-  `node scripts/build-browser.mjs --redistributable`; see [filter-list coverage](docs/filter-list-coverage.md) and the notices).
-- Design system and the principles we build by: [docs/design](docs/design/DESIGN.md),
-  [principles](docs/design/principles.md).
-- Tests: `node --test tests/browser/*.test.{cjs,mjs}` and `node tests/browser/chrome-headless.mjs`.
-- [Contributing](CONTRIBUTING.md), [code of conduct](CODE_OF_CONDUCT.md), [security policy](SECURITY.md),
-  [third-party notices](THIRD_PARTY_NOTICES.md). Bugs and ideas go in [issues](https://github.com/SulaymanB2024/egress-guard/issues).
+More: [architecture](docs/architecture.md) · [building the extension](docs/browser-companion.md) ·
+[block lists](docs/filter-list-coverage.md) · [learning](docs/learning-system.md) · [design](docs/design/README.md) ·
+[releasing](docs/releasing.md) · [contributing](CONTRIBUTING.md) · [security](SECURITY.md) ·
+[third-party notices](THIRD_PARTY_NOTICES.md)

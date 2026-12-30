@@ -17,7 +17,7 @@ SCALE = {0, 1, 2, 4, 8, 12, 16, 24, 32, 48, 64}
 NAMED_PX = {
     1.5: "chevron stroke, same as tokens .disclosure",
     6: "chevron size, same as tokens .disclosure",
-    36: "tab height (DESIGN.md section 6, Tabs)",
+    36: "tab height",
     40: "one-line wide list row (section 6, List row)",
     56: "dashboard header bar and two-line phone row (mockup)",
     88: "Activity decision and time columns (section 2, Dashboard)",

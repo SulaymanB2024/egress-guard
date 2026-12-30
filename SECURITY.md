@@ -2,11 +2,11 @@
 
 ## Supported release
 
-Version 0.12.x is the current alpha development line. Fixes target this line; consult the release page for published artifacts and the qualification record before upgrading. The application does not execute downloaded application updates automatically.
+Only the latest release gets fixes. The application does not execute downloaded application updates automatically.
 
 ## Report a vulnerability
 
-Use [GitHub private vulnerability reporting](https://github.com/SulaymanB2024/egress-guard/security/advisories/new). Avoid public issues for exploitable details or credential disclosures. Include the affected version, operating system, relevant configuration, expected boundary, minimal synthetic reproduction and practical impact. Never include live keys or real browsing logs.
+Use [GitHub private vulnerability reporting](https://github.com/SulaymanB2024/flypaper/security/advisories/new). Avoid public issues for exploitable details or credential disclosures. Include the affected version, operating system, relevant configuration, expected boundary, minimal synthetic reproduction and practical impact. Never include live keys or real browsing logs.
 
 ## Security boundaries
 

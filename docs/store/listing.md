@@ -1,6 +1,6 @@
 # Chrome Web Store listing
 
-Paste-ready text for each field. Draft until Sulayman approves it.
+The text of each field on the store page.
 
 ## Store listing tab
 
@@ -34,13 +34,13 @@ Paste-ready text for each field. Draft until Sulayman approves it.
 > WHY CHROME ASKS FOR ACCESS TO ALL SITES
 > Ads and trackers can be on any site, so Flypaper has to work on every site.
 >
-> Flypaper is open source: github.com/SulaymanB2024/egress-guard
+> Flypaper is open source: github.com/SulaymanB2024/flypaper
 
 **Category:** Privacy & Security. **Language:** English.
 
-**Homepage URL:** https://github.com/SulaymanB2024/egress-guard
+**Homepage URL:** https://github.com/SulaymanB2024/flypaper
 
-**Support URL:** https://github.com/SulaymanB2024/egress-guard/issues
+**Support URL:** https://github.com/SulaymanB2024/flypaper/issues
 
 **Mature content:** No.
 
@@ -79,11 +79,11 @@ visited sites is kept. What stays on the person's computer is their own settings
 Google's pages do not define "collect" for these boxes, so read the dashboard's own wording before submitting. If it
 counts data that never leaves the computer, tick **Web history**, because the settings name sites a person changed.
 
-**Certifications:** the code supports these three. Sulayman ticks them, because they are his statements.
+**Certifications:** the code supports these three. The publisher ticks them.
 
 - Data is not sold or transferred to third parties.
 - Data is not used for anything unrelated to blocking ads, trackers and dangerous sites.
 - Data is not used to judge credit or for lending.
 
-**Privacy policy URL** (works once this branch is on main):
-https://github.com/SulaymanB2024/egress-guard/blob/main/docs/store/privacy-policy.md
+**Privacy policy URL:**
+https://github.com/SulaymanB2024/flypaper/blob/main/docs/store/privacy-policy.md

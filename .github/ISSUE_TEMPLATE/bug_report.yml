@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Do not post security vulnerabilities here. Use [private vulnerability reporting](https://github.com/SulaymanB2024/egress-guard/security/advisories/new) instead.
+        Do not post security vulnerabilities here. Use [private vulnerability reporting](https://github.com/SulaymanB2024/flypaper/security/advisories/new) instead.
         Never paste real browsing history, cookies, keys or tokens.
   - type: dropdown
     id: component
@@ -15,7 +15,7 @@ body:
         - Chrome extension
         - macOS proxy and dashboard
         - Local learning
-        - Chrome policies (os/macos)
+        - Chrome policies (macos/chrome-policy)
         - Other
     validations:
       required: true

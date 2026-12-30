@@ -1,5 +1,4 @@
-// Fingerprint probes in the evaluation registry's contract (tests/browser/fingerprint/registry.mjs and
-// docs/collaboration/FINGERPRINT_ADAPTER.md): {id, version, family, scope, contexts, timeout_ms, permission, source, run}.
+// Fingerprint probes in the evaluation registry's contract (tests/browser/fingerprint/registry.mjs): {id, version, family, scope, contexts, timeout_ms, permission, source, run}.
 // They cover families the registry did not have. The registry serializes each `run` into every execution realm, so
 // a run uses only its argument and the platform: no imports and no closure. `run(env)` returns
 // {value, positive, checks} or calls env.unsupported(reason). `positive` is a control that the API really answered;

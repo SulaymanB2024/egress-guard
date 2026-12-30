@@ -5,7 +5,7 @@ const compiler = require("../../scripts/lib/cosmetic-compiler.cjs");
 const C = require("../../browser/core/cosmetic.js");
 const S = require("../../browser/core/cosmetic-selectors.js");
 const manual = require("../../browser/core/selectors.js");
-const H = require("./content-harness.cjs");
+const H = require("./support/content-harness.cjs");
 const build = (...lines) => compiler.compileCosmetics([lines.join("\n")]);
 const genericPage = (options) => H.content({generic: true, semantic: false, ...options});
 const mutate = (p, target, type = "attributes", more = {}) => { p.t.emit([{type, target, ...more}]); p.t.flush(); };

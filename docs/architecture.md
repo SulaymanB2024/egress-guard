@@ -32,6 +32,6 @@ Public native activation is disabled in this release. A per-user process cannot 
 
 Per-user background jobs and state are intentionally unprivileged. A local administrator or process already running as this user can interfere with them. The product does not parse every protocol, identify all applications reliably, prevent all data exfiltration or intercept ordinary HTTPS payloads.
 
-## Decisions made for this release
+## Scope
 
-The public edition excludes private corporate-agent inspection, broad certificate trust, machine-specific update installers and automatic account lockouts. It uses separate defaults and state paths from the local prototype. Installation does not change networking; users configure individual proxy-aware clients. Future machine-wide routing needs an OS-managed endpoint whose ownership is verified across boot, logout and service failure.
+Flypaper does not install a trusted certificate or decrypt HTTPS. Installation does not change networking; users configure individual proxy-aware clients. Future machine-wide routing needs an OS-managed endpoint whose ownership is verified across boot, logout and service failure.

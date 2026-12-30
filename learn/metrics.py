@@ -28,8 +28,7 @@ import json
 import sqlite3
 import statistics
 import sys
-import time
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from learn import labels as labels_mod

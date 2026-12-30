@@ -1,7 +1,7 @@
 /* Flypaper design tokens and base components.
    One file for every web surface (popup, warning and interstitial pages, embed placeholder, dashboard, scorecard)
-   and the reference values for the SwiftUI app (see DESIGN.md, "macOS mapping").
-   Rules live in docs/design/DESIGN.md. Nothing here may add a colour that is not a state, a purpose, ink or ground. */
+   and the reference values for the SwiftUI app.
+   Rules live in docs/design/README.md. Nothing here may add a colour that is not a state, a purpose, ink or ground. */
 
 :root {
   color-scheme: light dark;
@@ -273,7 +273,7 @@ ul, ol { list-style: none; }
 @media (pointer: coarse) { :root { --hit: var(--hit-touch); } }
 
 /* ==== Web dashboard. Everything above this line is docs/design/tokens.css, byte for byte (tests/test_web_design.py). ====
-   Below: layout and the dashboard's own components, built only from the tokens above (DESIGN.md sections 2, 6, 12). */
+   Below: layout and the dashboard's own components, built only from the tokens above. */
 
 /* Container: 12 columns, 1152 max content, 24 gutters, 32 margins; one column at <= 720 with 16 margins. */
 .wrap { max-width: 1216px; margin: 0 auto; padding: 0 var(--s6) var(--s7); }

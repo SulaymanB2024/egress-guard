@@ -1,6 +1,6 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert/strict");
-const {content, settle, parseHTML} = require("./content-harness.cjs");
+const {content, settle, parseHTML} = require("./support/content-harness.cjs");
 const {isLabel} = require("../../browser/core/promoted.js");
 
 const fragment = (p, markup) => { const node = parseHTML(`<html><body>${markup}</body></html>`).body.children[0]; return node; };

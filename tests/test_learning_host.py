@@ -1,4 +1,3 @@
-import copy
 import io
 import json
 import os
@@ -12,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from egress_guard import learning_host, native_host
-from learn import ingest, path_privacy, store
+from learn import ingest, path_privacy
 
 
 def frame(value):
