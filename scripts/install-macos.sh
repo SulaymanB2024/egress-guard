@@ -59,7 +59,7 @@ def install():
         raise RuntimeError("A release dependency lock is missing, linked or invalid.") from error
 
     install_root = Path.home()
-    for name in ("Library", "Application Support", "Flypaper"):
+    for name in ("Library", "Application Support", "Egress Guard"):
         install_root /= name
         install_root.mkdir(mode=0o700, exist_ok=True)
         info = install_root.lstat()
