@@ -312,6 +312,8 @@
     return mode === "relaxed" || (Number.isFinite(until) && until > Date.now());
   }});
   ready.then(() => scriptlets.sync()).catch(() => {});
+  // The full-page-box rule is on pages only while its setting is on (worker/uninvited.js).
+  root.EGWorkerUninvited.create({chrome: C}).sync();
 
   // ---- is a host on the bundled malware and phishing list? ---------------------------------
   // Unpacked builds ask Chrome itself (testMatchOutcome). Packed builds lack that API, so the worker reads its own
