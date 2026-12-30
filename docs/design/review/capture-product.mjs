@@ -116,7 +116,9 @@ try {
   verify(await popup.ev("document.getElementById('tabs').hidden && document.getElementById('page-details').hidden && document.getElementById('mode-options').hidden"), "advanced content starts collapsed");
   verify(await popup.ev("document.getElementById('blocked-count').textContent===String(__state.blocked.reduce((n,b)=>n+b.count,0))"), "page count is the fixture's total");
   await popup.ev("document.getElementById('pause').focus()"); await popup.key("Tab");
-  verify(await popup.ev("document.activeElement.id==='advanced-toggle'"), "simple view keyboard reaches disclosure");
+  verify(await popup.ev("document.activeElement.id==='row-blocked'"), "simple view keyboard reaches the rows under Pause");
+  await popup.key("Tab"); await popup.key("Enter");
+  await popup.ev("document.getElementById('row-advanced').focus()");
   await popup.key("Enter");
   verify(await popup.ev("document.activeElement.id==='tab-page' && document.getElementById('advanced-toggle').getAttribute('aria-expanded')==='true'"), "opening details focuses its tabs");
   await popup.shot("popup-details-360"); await popup.key("ArrowRight");
@@ -132,7 +134,7 @@ try {
   await popup.key("Home");
   verify(await popup.ev("document.activeElement.id==='tab-page'"), "Home returns to site tab");
   await popup.key("Escape");
-  verify(await popup.ev("document.getElementById('tabs').hidden && document.activeElement.id==='advanced-toggle'"), "Escape collapses details and returns focus");
+  verify(await popup.ev("document.getElementById('tabs').hidden && document.activeElement.id==='row-settings'"), "Escape collapses details and returns focus");
   await popup.ev("document.getElementById('pause').click()"); await sleep(30);
   verify(await popup.ev("document.getElementById('status-word').textContent==='Paused' && !document.getElementById('resume').hidden && document.getElementById('pause').hidden && document.activeElement.id==='resume'"), "pause shows Resume and retains focus");
   await popup.audit(true); await popup.shot("popup-paused-360");
