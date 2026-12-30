@@ -161,9 +161,11 @@
   function render(box, {state, page, sums, open}) {
     box.replaceChildren();
     const allowed = allowances(state);
-    if (state.feedback === "badge") {
-      const p = el("div", "badge-only");
-      p.append(el("h1", "words solo", "Check the toolbar button"), el("p", "lede", "Chrome shows the count there."));
+    if (state.feedback === "badge") {   // an installed copy: Chrome shows the count, the popup cannot read it
+      const off = typeof state.paused === "number", p = el("div", "badge-only");
+      picture(box, {}, () => state.site);
+      p.append(el("h1", "words solo", !off ? "Flypaper is on here." : state.off ? "Turned off on this site." : `Paused until ${clock(state.paused)}.`),
+        el("p", "lede", off ? "Dangerous sites are still blocked." : "The number on its toolbar button counts what was blocked."));
       box.append(p, Object.assign(el("span", "", "–"), {id: "blocked-count", hidden: true}));   // no count in this build
     } else if (state.feedback === "counts") renderCounts(box, sums, state);
     else renderPage(box, {all: state.blocked || [], state, page});
@@ -201,7 +203,7 @@
       if (rest) row("Other addresses", "A broad block list or your own rule", fmt(rest));
     }
     for (const [n, words] of extras(state, page)) row(`Also: ${words}`, "", fmt(n));
-    title.textContent = total === null ? "What was blocked" : total ? `${fmt(total)} ${total === 1 ? "thing" : "things"} blocked` : "Nothing blocked";
+    title.textContent = total === null ? "Your rules" : total ? `${fmt(total)} ${total === 1 ? "thing" : "things"} blocked` : "Nothing blocked";
     ul.replaceChildren(...rows);
     return total;
   }
