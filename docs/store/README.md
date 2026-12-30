@@ -33,7 +33,7 @@ Each upload needs a higher version number than the last one.
 | Peter Lowe's list and Phishing Army are left out | Their terms do not clearly allow us to pass them on |
 | No learned addresses from this Mac | They come from one person's browsing |
 | No `nativeMessaging`, so no link to the Mac app | The store cannot install or review the app |
-| Learning is off until the person turns it on | It keeps a list of visited sites |
+| Learning is left out: its files are not in the package | It keeps a list of visited sites |
 | Its own description, icons and `licenses/` folder | The store and the list licences require them |
 
 Closing full-page boxes is off by default in both builds.

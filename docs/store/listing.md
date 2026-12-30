@@ -29,10 +29,7 @@ Paste-ready text for each field. Draft until Sulayman approves it.
 > YOUR DATA
 > Flypaper sends nothing about you to us or anyone else. Its block lists come inside the extension.
 >
-> Your settings, and the sites you turned off, stay on your computer.
->
-> LEARNING IS YOUR CHOICE
-> Flypaper can also learn new trackers from the sites you visit. This is off until you turn it on. When it is on, Flypaper keeps a list of sites you visited in the last 30 days, on your computer only, to see which companies follow you between them. It never records private windows.
+> It keeps no list of the sites you visit. Your settings, and the sites you turned off, stay on your computer.
 >
 > WHY CHROME ASKS FOR ACCESS TO ALL SITES
 > Ads and trackers can be on any site, so Flypaper has to work on every site.
@@ -75,9 +72,10 @@ Paste-ready text for each field. Draft until Sulayman approves it.
 
 **Remote code:** No. Every script and block list is inside the package.
 
-**Data use:** tick **Web history**. Learning, when a person turns it on, keeps a list of visited sites on their computer.
-Leave the rest unticked: nothing else is collected, and nothing leaves the browser. Check this against the dashboard's
-own wording before submitting.
+**Data use:** "I do not collect any user data", with no category ticked. Nothing leaves the browser and no list of
+visited sites is kept. What stays on the person's computer is their own settings, which the privacy policy lists.
+Google's pages do not define "collect" for these boxes, so read the dashboard's own wording before submitting. If it
+counts data that never leaves the computer, tick **Web history**, because the settings name sites a person changed.
 
 **Certifications:** the code supports these three. Sulayman ticks them, because they are his statements.
 
