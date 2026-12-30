@@ -395,6 +395,7 @@
     root.EGSummary.render($("summary"), {state, page, sums, labelOf, open: () => setView("blocked", true)});
     const total = root.EGSummary.list($("view-blocked-title"), $("view-blocked-list"), {state, page, sums, labelOf});
     $("row-blocked-count").textContent = total === null ? "" : fmt(total);
+    $("row-blocked-label").textContent = total === null ? "Your rules" : "What was blocked";
   }
 
   /** Who it came from: the registrable domains that were blocked most, as people recognise companies by them. */

@@ -64,13 +64,13 @@ test("a paused site says so, keeps the dangerous-site promise and shows no headl
   assert.ok(find("#blocked-count").hidden);
 });
 
-test("badge-only feedback cannot promise protection while paused", () => {
+test("badge-only feedback says a turned-off site is off, never that Flypaper is on", () => {
   const {find, total, title} = summary({feedback: "badge", paused: Date.now() + 60000});
-  assert.doesNotMatch(find(".badge-only").textContent, /blocking is on|still blocked/i);
-  assert.match(find(".badge-only").textContent, /toolbar/i);
+  assert.match(find(".badge-only").textContent, /^Paused until \d\d:\d\d\./);
+  assert.doesNotMatch(find(".badge-only").textContent, /is on here|toolbar/i);
   assert.ok(find("#blocked-count").hidden);
   assert.equal(total, null);
-  assert.equal(title, "What was blocked");
+  assert.equal(title, "Your rules");
 });
 
 test("counts-only feedback totals matching lists without identifying hosts", () => {
