@@ -1,6 +1,6 @@
 # Third-party notices
 
-The application code is MIT licensed. Downloaded blocking feeds retain their own licenses and are not bundled in source or wheel releases. The Public Suffix List is bundled separately under MPL-2.0. A locally built Chrome browser companion (`dist-browser/chrome`, never committed) contains rulesets, parameter policy and generic/scoped cosmetic data derived from the feeds below; see the browser companion section.
+The application code is MIT licensed. Downloaded blocking feeds retain their own licenses and are not bundled in source or wheel releases. The Public Suffix List is bundled separately under MPL-2.0. The Chrome extension, built locally or packaged for the Chrome Web Store and never committed, contains rulesets, parameter policy and generic/scoped cosmetic data derived from the feeds below; see the browser companion section.
 
 | Component | Role | License/source |
 | --- | --- | --- |
@@ -16,7 +16,7 @@ The application code is MIT licensed. Downloaded blocking feeds retain their own
 
 ## Browser companion builds
 
-`scripts/build-browser.mjs` compiles the proxy's verified HaGeZi (GPL-3.0), AdGuard CNAME (MIT), URLhaus via malware-filter (CC0-1.0 and MIT; host names only) and Phishing Army snapshots into Chrome `declarativeNetRequest` rulesets. HaGeZi, AdGuard and URLhaus licenses permit this. Phishing Army adds no restriction of its own, but its upstream sources' terms continue to apply; check them before passing a build on, especially commercially. The proxy's HaGeZi encrypted-DNS list is not compiled.
+`scripts/build-browser.mjs` compiles the proxy's verified HaGeZi (GPL-3.0), AdGuard CNAME (MIT), URLhaus via malware-filter (CC0-1.0 and MIT; host names only) and Phishing Army snapshots into Chrome `declarativeNetRequest` rulesets. HaGeZi, AdGuard and URLhaus licenses permit this. Phishing Army adds no restriction of its own, but its upstream sources' terms continue to apply, so it is compiled only into local builds. `--redistributable` builds, including the Chrome Web Store package, leave it out. The proxy's HaGeZi encrypted-DNS list is not compiled.
 
 The companion's fixed ad-slot selectors (`browser/core/cosmetic.js`) are a first-party list under the project's MIT license. Builds additionally compile a restricted subset of EasyList/EasyPrivacy and AdGuard Base (GPL-3.0) generic ID/class rules, scoped selectors (including bounded native `:has()` and entity scopes), exact-selector exceptions and cosmetic page exceptions into `core/cosmetic-data.js` and `core/cosmetic-scoped.json`; that generated data keeps the upstream source license. The index and selector/compiler code are first-party implementation, not a relicensing of the imported filter data.
 

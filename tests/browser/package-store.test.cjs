@@ -55,3 +55,15 @@ test("the audit refuses a package that would break, or that says something untru
   assert.throws(make(f => { f["popup.html"] = '<script src="https://cdn.example/x.js"></script>'; }), /from a website/);
   assert.throws(make(f => { delete f["icons/128.png"]; }), /icons\/128\.png is missing/);
 });
+
+test("the listing gives the shipped summary and one reason for every permission, and no other", async () => {
+  const {storeManifest, STORE_DESCRIPTION} = await import(path.join(ROOT, "scripts/package-store.mjs"));
+  const {manifest} = storeManifest({...source, key: DER});
+  const listing = fs.readFileSync(path.join(ROOT, "docs/store/listing.md"), "utf8");
+  assert.ok(listing.includes(`> ${STORE_DESCRIPTION}\n`));
+  const reasons = listing.split("**Permission reasons:**")[1].split("**Remote code:**")[0];
+  const listed = [...reasons.matchAll(/^\| `(\w+)`( \(optional\))? \|/gm)];
+  assert.deepEqual(listed.filter(row => !row[2]).map(row => row[1]).sort(), [...manifest.permissions].sort());
+  assert.deepEqual(listed.filter(row => row[2]).map(row => row[1]).sort(), [...manifest.optional_permissions].sort());
+  for (const host of manifest.host_permissions) assert.ok(reasons.includes(`\`${host}\``), host);
+});
