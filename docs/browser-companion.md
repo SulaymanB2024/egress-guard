@@ -57,7 +57,7 @@ The reviewed 0.9 URL Tracking Protection snapshot has one unrepresentable named 
 node scripts/build-browser.mjs --allow-parameter-quarantine analytics_trace_id
 ```
 
-That acknowledgment cannot permit missing threat feeds, a disabled parameter policy, ambiguous all-parameter exceptions or another newly quarantined name. The popup and build receipt continue to report the one-name reduction. An updated upstream list can require a new review.
+That acknowledgment cannot permit missing threat feeds, a disabled parameter policy, ambiguous all-parameter exceptions or another newly quarantined name. The build receipt and the popup's Under the hood screen continue to report the one-name reduction; the popup's status and main screen do not. An updated upstream list can require a new review.
 
 ### Check the sources before a release
 

@@ -600,3 +600,18 @@ test("with learning off, kept finds are listed as paused and an empty list shows
   const empty = await popupWith({...STATE, learning: {...off, decorations: []}}, undefined, {chrome: true});
   assert.equal(empty.text("learning-count"), "");
 });
+
+test("a reviewed hold-back stays under the hood; anything unreviewed, missing or stale still shows Reduced", async () => {
+  const parameters = {reduced: true, disabled: false, unsafe: [], quarantined: ["analytics_trace_id"], reviewedQuarantined: ["analytics_trace_id"]};
+  const coverage = {complete: false, missing: [], ineffective: [], stale: [], development: false, parameters};
+  const ok = await popupWith({...STATE, coverage}, undefined, {chrome: true});
+  assert.equal(ok.text("status-word"), "Protected");
+  assert.equal(ok.$("cause").hidden, true);
+  assert.equal(ok.$("coverage-note").hidden, false);
+  assert.match(ok.text("coverage-note"), /1 parameter name.*Reviewed for this build/);
+  for (const change of [{parameters: {...parameters, quarantined: ["analytics_trace_id", "other"]}}, {missing: ["x"]}, {stale: ["x"]}, {ineffective: ["x"]}]) {
+    const bad = await popupWith({...STATE, coverage: {...coverage, ...change}}, undefined, {chrome: true});
+    assert.equal(bad.text("status-word"), "Reduced", JSON.stringify(change));
+    assert.equal(bad.$("cause").hidden, false, JSON.stringify(change));
+  }
+});
