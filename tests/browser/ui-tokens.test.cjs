@@ -320,7 +320,8 @@ test("popup opens with one site action and keeps advanced choices reversible by 
   assert.equal(p.$("page-details").hidden, true);
   assert.equal(p.$("advanced-toggle").getAttribute("aria-expanded"), "false");
   assert.equal(p.text("mode-summary"), "", "the everyday view does not restate the default level");
-  userClick(p.$("advanced-toggle"));
+  userClick(p.$("row-settings"));
+  userClick(p.$("row-advanced"));
   assert.equal(p.$("tabs").hidden, false);
   assert.equal(p.$("mode-options").hidden, false);
   userClick(p.$("tab-settings"));
@@ -331,7 +332,7 @@ test("popup opens with one site action and keeps advanced choices reversible by 
   assert.equal(p.$("panel-page").hidden, false);
   assert.equal(p.$("tabs").hidden, true);
   assert.equal(p.$("advanced-toggle").getAttribute("aria-expanded"), "false");
-  assert.equal(p.doc.activeElement, p.$("advanced-toggle"));
+  assert.equal(p.doc.activeElement.id, "row-settings", "focus returns to the row that led to Advanced");
   assert.equal(p.sent.filter(message => message.type !== "popup-state").length, 0, "looking at settings changes no protection preference");
   const broke = await popupWith({...STATE, suspect: {hosts: ["tracker-fixture.test"]}});
   assert.equal(broke.$("broke").hidden, false);
@@ -370,9 +371,10 @@ test("popup: a paused site says Paused until HH:MM, offers a filled Resume, and 
   assert.equal(p.$("status").getAttribute("data-state"), "reduced");
   assert.equal(p.$("paused").hidden, false);
   assert.equal(p.text("paused-text"), "Paused on this site until 15:42");
-  assert.equal(p.$("resume").className, "btn primary", "Resume is the one filled button");
+  assert.deepEqual(p.$("resume").classList.filter((c) => c !== "go"), ["btn", "primary"], "Resume is the one filled button");
   assert.equal(p.$("paused-note").hidden, false);
-  assert.equal(p.text("paused-note"), "Malware and phishing blocking stays on.");
+  assert.equal(p.text("paused-note"), "Turns back on by itself.");
+  assert.match(p.text("summary"), /Dangerous sites are still blocked\./);
   assert.equal(p.$("pause").hidden, true);
   const modes = p.$("modes").childNodes;
   assert.ok(modes.every((b) => b.disabled), "levels cannot change while paused");
@@ -570,9 +572,11 @@ test("site overview separates known ad, tracker and threat matches without guess
     counts: {easylist: 5, easyprivacy: 7, trackers: 9, replay: 2, threats: 1, strict: 3},
     exceptions: [{id:"a", host:"t.example", path:"/p", type:"image", msLeft:60000}]}, undefined, {chrome:true});
   assert.equal(p.text("blocked-count"), "27");
-  const rows = p.$("summary").querySelector(".kinds").childNodes;
-  assert.match(allText(rows[0]), /1$/, "a stopped threat always leads, however small");
-  assert.deepEqual(rows.slice(1).map(li => allText(li).replace(/^\D+/, "")), ["9", "7", "5"], "then the largest lists");
+  assert.match(p.text("summary"), /We stopped a dangerous address/, "a stopped threat always leads, however small");
+  const rows = p.$("view-blocked-list").childNodes;
+  assert.match(allText(rows[0]), /1$/);
+  assert.match(allText(rows[0]), /Malware/);
+  assert.deepEqual(rows.slice(1, 6).map(li => allText(li).replace(/^\D+/, "")), ["9", "7", "5", "3", "2"], "then the largest lists");
   assert.match(p.text("summary"), /1 address is allowed/);
   assert.equal(p.$("page-details").hidden, true, "primary counts live outside advanced details");
   const unknown = await popupWith({...STATE, feedback:"badge", blocked:[]}, undefined, {chrome:true});
