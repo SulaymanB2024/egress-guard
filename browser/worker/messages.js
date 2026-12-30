@@ -15,7 +15,7 @@
     crossesIsolation, ISOLATION_REPAIR_ERROR, loadEmbed, isThreat, blocked, addScannerPass, schedule, learn, learningOn, siteOfUrl, telemetryApi,
     saveAggSoon, PASS_BASE, bump, CONTINUE_MINUTES, addContinue, consent, learnerApi, learnerLoaded, readTabs, preparedHostScope, preparationForUrl,
     preparationFor, weekTotals, rulesApi, isolationFor, savedModeFor, countsReady, counts, MAX_MODE_SITES, saveModes, copyClean, isolationSelected,
-    requestedPausedUntil, endPauses, MAX_PAUSES, PAUSE_MINUTES, savePauses, clearWorkers, MAX_ALLOWED_HOSTS, tiersApi, saveLearner, decoApi, fpApi,
+    requestedPausedUntil, endPauses, MAX_PAUSES, PAUSE_MINUTES, FOREVER, markSite, savePauses, clearWorkers, MAX_ALLOWED_HOSTS, tiersApi, saveLearner, decoApi, fpApi,
     MAX_GENERIC_OFF, GENERIC_KEY, EXCEPTION_MINUTES_MAX, dropEndpointsNow, serial, hardeningStatus, setHardeningNow, retryHardeningNow,
     browserPrivacy, recentBlocks, breakageSignal, decisionState, urlIndex, suspectOf, expectReload, easing = null, siteReset = null}) {
     // ---- messaging -------------------------------------------------------------------
@@ -402,7 +402,8 @@
             isolation: isolationFor(hosts.siteOf(host), host),
             mode: modeFor(hosts.siteOf(host), host), siteMode: pol.applied ? pol.applied.modes.sites[hosts.siteOf(host)] || null : null, defaultMode: pol.applied ? pol.applied.modes.defaultMode : "unknown",
             requestedMode: savedModeFor(hosts.siteOf(host)), requestedDefaultMode: shared.modes.defaultMode,
-            paused: pausedUntil(hosts.siteOf(host)), resumeMode: savedModeFor(hosts.siteOf(host)),
+            paused: pausedUntil(hosts.siteOf(host)), off: pausedUntil(hosts.siteOf(host)) === FOREVER,
+            offSites: Object.keys(shared.pauses).filter((s) => shared.pauses[s] === FOREVER).sort(), resumeMode: savedModeFor(hosts.siteOf(host)),
             suspect: pausedUntil(hosts.siteOf(host)) || !suspectOf ? null : suspectOf(message.tabId, hosts.siteOf(host)),
             eased: easing ? easing.forSite(hosts.siteOf(host)) : [],
             strictAllowed: [...(pol.applied && pol.applied.modes.allowHosts[hosts.siteOf(host)] || [])],
@@ -426,23 +427,27 @@
         }
         case "copy-clean": return copyClean(message.url, message.tabUrl);
         case "pause-site": case "resume-site": {
-          const site = hosts.siteOf(hosts.hostOfUrl(message.tabUrl) || "");
+          // Options turns a site back on with no tab for it, so it names the site.
+          const site = hosts.siteOf(hosts.hostOfUrl(message.tabUrl) || (message.type === "resume-site" && typeof message.site === "string" ? message.site : ""));
           if (!site || !hosts.canScopeSite(site)) return {error: "Open a web page with a safely scoped registrable site first."};
           if (message.type === "pause-site") {
-            if (isolationSelected(site)) return {error: "Isolation cannot be paused. Choose another site mode explicitly to relax it."};
+            const forever = message.forever === true;
+            if (!forever && isolationSelected(site)) return {error: "Isolation cannot be paused. Choose another site mode explicitly to relax it."};
             // Fixed length; a running pause is not extended (Resume, then Pause again, starts a new one).
-            if (requestedPausedUntil(site)) return {error: "This site is already paused.", until: requestedPausedUntil(site)};
+            // A timed pause can become "off"; off is already all there is.
+            const running = requestedPausedUntil(site);
+            if (running && (!forever || running === FOREVER)) return {error: "This site is already paused.", until: running};
             await endPauses();
-            if (Object.keys(shared.pauses).length >= MAX_PAUSES) return {error: "Too many sites are paused."};
-            shared.pauses[site] = Date.now() + PAUSE_MINUTES * 60000;
+            if (!(site in shared.pauses) && Object.keys(shared.pauses).length >= MAX_PAUSES) return {error: "Too many sites are paused."};
+            shared.pauses[site] = forever ? FOREVER : Date.now() + PAUSE_MINUTES * 60000;
           } else {
             if (!(site in shared.pauses)) return {ok: true, site, until: null};
             delete shared.pauses[site];
           }
-          await savePauses(); await apply(); await broadcastSite(site);
+          await savePauses(); await apply(); await broadcastSite(site); await markSite(site);
           if (message.type === "pause-site") noteBreakage(site, "pause");
-          // Pause and reload: the page loads again without the blocking that may have broken it.
-          if (message.type === "pause-site" && message.reload === true && Number.isInteger(message.tabId) && message.tabId >= 0 && C.tabs && C.tabs.reload) {
+          // The page loads again without the blocking that may have broken it (or with it back, on the way back on).
+          if (message.reload === true && Number.isInteger(message.tabId) && message.tabId >= 0 && C.tabs && C.tabs.reload) {
             if (expectReload) expectReload(message.tabId);
             await C.tabs.reload(message.tabId).catch(() => {});
           }
