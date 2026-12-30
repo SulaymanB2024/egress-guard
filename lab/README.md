@@ -50,7 +50,7 @@ measurement, speech voices, media devices, screen and window, CSS media queries,
 Client Hints, math and engine quirks, timer resolution, WebRTC, permissions, storage quota, battery and sensors, plus
 the HTTP headers the server saw. Each is read on site A, again on A, on site B, after a restart, and on both sites in
 two more fresh profiles, which gives its stability. Nine families are also probes in the evaluation registry
-(`collector/probes.mjs`, appended to `tests/browser/fingerprint/registry.mjs`), so the lab and Codex's fingerprint
+(`collector/probes.mjs`, appended to `tests/browser/fingerprint/registry.mjs`), so the lab and the fingerprint
 runner read them with the same code. Its entropy comes from published population studies (`data/entropy.json`) or
 is reported as unknown; it is never guessed.
 
@@ -139,7 +139,7 @@ flight, and checks that must hold with the shaper on: every event trusted, no `i
 `keyup` before its `keydown`, clicks inside the target, and `scrollY` moving by the summed wheel deltas. Headless
 Chrome gets no real HID input, so the event tap itself is checked by hand with the same page (see
 `macos/input-shaper/README.md`). The shaper adds no page code, so CreepJS's headless and stealth scores cannot move
-in the lab; the manual check confirms them in the owner's own Chrome.
+in the lab; the manual check confirms them in your own Chrome.
 
 **Real sites.** `--real-sites` visits each site in `data/real-sites.json` (a dated sample of about 200 sites in 15
 categories) once in plain Chrome and once in Standard, each in a fresh headless profile deleted as soon as the site is
@@ -225,7 +225,7 @@ separate Chrome-vs-Standard baseline stays in `*.cost.json`.
 The parent was a frozen copy of the installed companion. The no-op loaded that exact artifact in both arms. A
 second disposable copy added a document-start script on the two lab load pages, performing a fixed number of
 integer multiplications and additions (200,000 iterations, 160 additional script bytes). A gross-slow control
-performed 16,000,000 iterations. Neither synthetic artifact was installed on the owner's browser. All three had
+performed 16,000,000 iterations. Neither synthetic artifact was installed in a real browser. All three had
 35,189 packaged and active DNR rules and 938 regex rules; the parent content-script payload was 781,726 bytes.
 
 | Control | 1-min load range | Tracker `TaskDuration` HL [95% CI], ms | Clean `TaskDuration` HL [95% CI], ms | Work gate |

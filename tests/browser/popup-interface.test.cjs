@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
-const {parseHTML, userClick, event} = require("./dom-stub.cjs");
+const {parseHTML, userClick, event} = require("./support/dom-stub.cjs");
 const html = fs.readFileSync(path.resolve(__dirname, "../../browser/popup.html"), "utf8");
 const wait = () => new Promise(resolve => setImmediate(resolve));
 const nowhere = () => new Promise(()=>{});

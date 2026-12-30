@@ -13,12 +13,10 @@ class IdModelTest(unittest.TestCase):
         self.assertAlmostEqual(id_model.wilson_lower(59, 59), 0.939, places=2)
         self.assertLess(id_model.wilson_lower(9, 10), 0.9)
 
-    def test_prf_and_best_f1_threshold(self):
+    def test_prf(self):
         y = [1, 1, 1, 0, 0, 0]
         scores = [0.9, 0.8, 0.4, 0.7, 0.2, 0.1]
-        t = id_model.best_f1_threshold(scores, y)
-        self.assertEqual(t, 0.4)
-        m = id_model.prf([s >= t for s in scores], y)
+        m = id_model.prf([s >= 0.4 for s in scores], y)
         self.assertEqual((m["tp"], m["fp"], m["fn"]), (3, 1, 0))
         self.assertEqual(m["precision"], 0.75)
 

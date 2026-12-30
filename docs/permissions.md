@@ -7,15 +7,6 @@ without its row here fails the suite. Warnings were read from Chrome 159 with
 
 The Chrome Web Store copy asks for the same permissions except `nativeMessaging`, because it has no link to the Mac app.
 
-## Chrome: before and after (Dec 29, 2026)
-
-| | 0.12.2 | Now |
-| --- | --- | --- |
-| Required permissions | 12 | 8 |
-| Optional, asked for on first use | 2 | 5 |
-| Removed | | `declarativeNetRequestFeedback` |
-| Warnings at install | "Read and change all your data on all websites", "Modify data you copy and paste" | "Read and change all your data on all websites" |
-
 ## Chrome: required
 
 "Own warning" is what Chrome would say about the permission alone. With site access granted, only the site warning shows.
@@ -45,23 +36,19 @@ the update and is not asked again.
 | `nativeMessaging` | Reads the Mac app's protection state | `runtime.sendNativeMessage` | The extension does not know whether the Mac app is running | Communicate with cooperating native applications |
 | `privacy` | Chrome's own privacy settings, on their settings page | `privacy.websites`, `privacy.network` | Those switches are unavailable | Change your privacy-related settings |
 
-## Removed
+## Naming the rule behind a block
 
-`declarativeNetRequestFeedback` listed what was blocked on a tab. The worker now sees the block through `webRequest` and
-asks `testMatchOutcome` which rule did it (`browser/worker/match-log.js`). Both logs ran side by side in one Chrome with
-the full lists: 120 of 124 entries matched on 12 live sites, 37 of 37 on 8 sites in Strict, and nothing extra appeared.
-What differs is the log, never the blocking:
-
-- Three of the four were one ad-block recovery script blocked by a header in its reply. The 15 rules that block this
-  way are not named in the log.
-- The fourth was one link cleaned by two rules in a row. It now counts as one cleaned link, not two.
+`declarativeNetRequestFeedback` is not requested. The worker sees a block through `webRequest` and asks
+`testMatchOutcome` which rule did it (`browser/worker/match-log.js`). Two cases are missing from the log, never from
+the blocking: a script blocked by a header in its reply is not named, and a link cleaned by two rules in a row counts
+once.
 
 Chrome offers `testMatchOutcome` to unpacked builds only, as it did the old event. A packed build shows the toolbar count.
 
 ## Without site access
 
 Chrome applies block and allow rules without site access. Redirect and header rules need it. Since Chrome 158 a rule
-that lacks access is skipped, so a plain block below it still acts. In the full build of Dec 29:
+that lacks access is skipped, so a plain block below it still acts. In the full build:
 
 | Works | Lost |
 | --- | --- |

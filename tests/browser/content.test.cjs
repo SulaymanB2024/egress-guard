@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const {parseHTML, userClick, scriptClick, event, allText} = require("./dom-stub.cjs");
+const {parseHTML, userClick, scriptClick, event, allText} = require("./support/dom-stub.cjs");
 const {RuleStore} = require("../../browser/core/store.js");
 const picker = require("../../browser/core/picker.js");
 

@@ -38,7 +38,6 @@ CRITICAL_HOSTS = (
     "azurewebsites.net", "microsoft.com",
     # These service roots sit below a provider parent. Adding one can cover
     # many independent buckets/accounts without adding the provider itself.
-    # Official endpoint references are in docs/feed-impact-0.12.md.
     "s3.amazonaws.com", "storage.googleapis.com", "blob.core.windows.net",
 )
 MAX_HEADER_BYTES = 4096

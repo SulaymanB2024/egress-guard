@@ -19,7 +19,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
-import {launch, sleep, stockProfile, removeProfile, DEFAULT_CHROME} from "../tests/browser/cdp.mjs";
+import {launch, sleep, stockProfile, removeProfile, DEFAULT_CHROME} from "../tests/browser/support/cdp.mjs";
 import {setUpCompanion} from "./lib/browser.mjs";
 import {buildCompanion} from "./lib/companion.mjs";
 

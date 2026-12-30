@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
-const {parseHTML, userClick} = require(path.resolve("tests/browser/dom-stub.cjs"));
+const {parseHTML, userClick} = require(path.resolve("tests/browser/support/dom-stub.cjs"));
 const html = fs.readFileSync("browser/popup.html", "utf8");
 
 for (const [name, initial, fresh, expected, navigate] of [

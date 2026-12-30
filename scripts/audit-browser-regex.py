@@ -15,7 +15,6 @@ import math
 import os
 import re
 import stat
-import sys
 
 MAX_MANIFEST_BYTES = 1024 * 1024
 MAX_RULESET_BYTES = 32 * 1024 * 1024

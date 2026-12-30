@@ -14,7 +14,7 @@ Chrome's webRequest documentation says headers related to caching are invisible 
 
 **Already closed.** Across sites: Chrome partitions its cache by top-level site, so this case is only a same-site respawn. In Strict: third-party scripts are blocked, and the lab shows both cases closed.
 
-**Explicit reset.** The companion offers **Reset site data and cache…** in the page tools. The confirmation identifies the affected site tabs and observed origins, closes the site tabs, clears publisher data and evicts participating HTTP-cache origins. See the [site reset ADR](architecture/site-reset.md). The cookie-only fresh-profile card keeps its original journey.
+**Explicit reset.** The companion offers **Reset site data and cache…** in the page tools. The confirmation identifies the affected site tabs and observed origins, closes the site tabs, clears publisher data and evicts participating HTTP-cache origins. The cookie-only fresh-profile card keeps its original journey.
 
 **Levers outside the extension.**
 - *Flypaper proxy.* It sees each request before Chrome's cache does. For cross-site subresources (`Sec-Fetch-Site: cross-site`) it can drop `ETag` from responses, so nothing stores the validator. It can also drop `If-None-Match` from requests. Applied to hosts no list allows, this closes the ETag case without touching first-party caching. The cached-script case would also need a capped `max-age` on those responses, at some cost to performance.
@@ -53,7 +53,7 @@ dynamic tags. DNR cannot compute an origin-only replacement, so these requests o
 Explicit Relaxed or repair scopes can restore a referrer. These controls do not change every `document.referrer` value
 or remove addresses a page deliberately places inside a request body or URL.
 
-**Validation.** `node tests/browser/chrome-hygiene.mjs` qualifies plain-Chrome leaks, then checks static, dynamic, and
+**Validation.** `node tests/browser/native/chrome-hygiene.mjs` qualifies plain-Chrome leaks, then checks static, dynamic, and
 late nested-frame requests at an actual HTTPS receiver. It also checks functional and same-origin controls, a source-scoped
 Relaxed setting, first-history cross-site popup names, and redirect cookies with distinct hosts, paths and partitions.
 

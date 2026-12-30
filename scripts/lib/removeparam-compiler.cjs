@@ -1,6 +1,6 @@
 /* Compile a deliberately bounded removeparam dialect into data plus Chrome DNR.
  * Upstream exceptions restrict the combined legacy/import policy. They never
- * become network allow rules. See docs/parameters-0.9.md for the exact dialect. */
+ * become network allow rules. See docs/parameters.md for the exact dialect. */
 "use strict";
 
 const params = require("../../browser/core/params.js");

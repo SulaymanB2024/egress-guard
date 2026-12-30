@@ -7,7 +7,7 @@
       "cardLabel": "fresh-profile pairs the fingerprint links:",
       "why": "Only blocking known fingerprinting vendors helps today. Canvas, window size, fonts, layout, language, screen and GPU are untouched at every level except No scripts, and any script that reads them gets far more than the 22 bits needed to single out one browser among 4 million.",
       "fix": "Start with the largest groups the lab measures: per-site, per-session noise on canvas, WebGL and audio readbacks (Brave's approach), applied at document_start in every frame and patched so it passes the lab's lie checks (no prototype, illegal invocation on a foreign receiver, same value in page, iframe and worker). Ship it in Strict first and gate it on this lab: profile and site pairs linked must fall to zero (the Linkability and lies table), lies must stay at zero.",
-      "owner": "Companion product lane; measured by this lab",
+      "where": "browser/",
       "of": "fingerprint.linkability.profiles.pairs"
     },
     {
@@ -18,7 +18,7 @@
       ],
       "why": "Standard removes cookies only for hosts on the tracker lists, so any new or unlisted tracker keeps a cross-site identifier and can pass it to partners. Strict and Isolated already stop both.",
       "fix": "Move Strict's third-party Cookie and Set-Cookie removal into Standard for image, ping, script and xmlhttprequest requests (FUNCTIONAL_HOSTS excepted). Frames keep their cookies, so sign-in and embeds still work.",
-      "owner": "Companion product lane (browser/core/dnr.js)"
+      "where": "browser/core/dnr.js"
     },
     {
       "title": "HSTS works as a supercookie at every level that runs scripts, Strict included",
@@ -28,7 +28,7 @@
       ],
       "why": "A tracker sets HSTS on a handful of its own subdomains, then reads the pattern back on any site, even after cookies are cleared.",
       "fix": "Remove the Strict-Transport-Security header from third-party subresource responses with one modifyHeaders rule (domainType thirdParty), as Safari does. First-party HSTS is untouched.",
-      "owner": "Companion product lane (browser/core/dnr.js)"
+      "where": "browser/core/dnr.js"
     },
     {
       "title": "Bounce tracking through ad-click redirectors keeps a first-party identifier",
@@ -38,15 +38,15 @@
       ],
       "why": "The bounce rule strips cookies only on BOUNCE_HOSTS, and www.googleadservices.com is not among them, although it is on the block lists. Unlisted redirectors are not covered at all.",
       "fix": "Feed the listed ad-click redirectors (googleadservices.com, ad.doubleclick.net, clickserve.dartsearch.net and their kin from the lists) into bounceDomains. For unlisted ones, clear the storage of sites that only ever appeared as redirect hops without a user interaction, as Chrome's bounce-tracking mitigation does.",
-      "owner": "Companion product lane (browser/core/dnr.js, links)"
+      "where": "browser/core/dnr.js"
     },
     {
       "title": "The GPC patch is a lie a fingerprinter can see",
       "card": "fingerprint.lies",
       "cardLabel": "lies detected:",
-      "why": "Codex's December 4 fix makes the getter reject foreign receivers and construction, but Chrome 158 has no native getter to wrap, so the fallback is a JavaScript getter whose source shows through Function.prototype.toString. The worker's navigator still has no GPC. Turning on Egress Guard therefore adds a rare, identifying signal.",
+      "why": "The getter rejects foreign receivers and construction, but Chrome 158 has no native getter to wrap, so the fallback is a JavaScript getter whose source shows through Function.prototype.toString. The worker's navigator still has no GPC. Turning on Egress Guard therefore adds a rare, identifying signal.",
       "fix": "In the fallback, wrap a native getter in a Proxy, as the native branch already does, so toString reads as native code; then rerun this lab. Workers will disagree as long as GPC is a page patch: either accept that, or drop the JS property and let the Sec-GPC header, which already goes with every request, carry the signal alone.",
-      "owner": "Codex (browser/page-gpc.js)"
+      "where": "browser/page-gpc.js"
     },
     {
       "title": "Cache and ETag identifiers come back after cookies are cleared",
@@ -56,7 +56,7 @@
       ],
       "why": "Chrome partitions the cache by site, so these do not cross sites, but a tracker restores its identifier on the same site after the person clears cookies. Strict stops it only because it blocks third-party scripts.",
       "fix": "Remove ETag from third-party responses and If-None-Match from third-party requests (modifyHeaders, domainType thirdParty), and clear the cache whenever the companion clears a site's cookies.",
-      "owner": "Companion product lane (browser/core/dnr.js)"
+      "where": "browser/core/dnr.js"
     },
     {
       "title": "window.name carries an identifier from one site to the next",
@@ -65,7 +65,7 @@
       ],
       "why": "Chrome clears window.name only when the browsing context group changes, which a script navigation does not do. Firefox and Safari clear it on every cross-site navigation.",
       "fix": "A document_start content script in the top frame clears window.name when document.referrer is empty or from another site.",
-      "owner": "Companion product lane"
+      "where": "browser/"
     },
     {
       "title": "A page's own unsafe-url referrer policy leaks full addresses",
@@ -74,7 +74,7 @@
       ],
       "why": "The companion rewrites the Referrer-Policy response header, but a meta referrer tag in the page sets the same policy and is not touched.",
       "fix": "In the same document_start script, rewrite meta referrer values unsafe-url, no-referrer-when-downgrade and origin-when-cross-origin to strict-origin-when-cross-origin as they are parsed.",
-      "owner": "Companion product lane"
+      "where": "browser/"
     },
     {
       "title": "Unlisted reporting paths still deliver data",
@@ -86,7 +86,7 @@
       ],
       "why": "Lists cannot know new hosts, parameters and paths. Standard already stops unlisted sendBeacon, but a keepalive fetch, which does the same job, gets through.",
       "fix": "Treat third-party fetch with keepalive like sendBeacon. Use these cases as labelled fixtures for the learner's unknown-host, parameter and path models.",
-      "owner": "Learning system (learn/)"
+      "where": "learn/"
     },
     {
       "title": "Standard adds a fixed cost to every page load, before it handles a single tracker",
@@ -94,8 +94,8 @@
       "cardLabel": "time added to a page with no third parties:",
       "above": 6,
       "why": "Measured December 4, 2026 on the clean page, every arm interleaved. Any extension that can see or change requests costs Chrome about 6 ms here before it does anything: a stub with the declarativeNetRequest permission and host access but no rules adds +6.0 ms (95% CI 4.45 to 7.5), and a stub with one empty webRequest listener adds +6.25 (3.7 to 8.3). A bare service worker or an empty document_start content script, in either world, adds nothing measurable. Navigation Timing puts that time between the response and DOM interactive, while the page's blocking stylesheet and script are fetched, because Chrome routes such an extension's requests through the browser process. Standard was +20.8 ms. After the companion loads its consent bundle and filter data on demand (PRs #47 and #48), it is about +12 ms (12.1, 9.4 to 14.5). That leaves about 6 ms above Chrome's floor: page-gpc.js in every frame (about 2.5), the remaining content scripts (about 2) and the 17 static rulesets (1 to 3 ms over the empty DNR stub in three studies of 100 to 150 rounds). No group of rules carries that last part. The 801 regex rules in params (of the 936 in use) add nothing alone: +5.95 ms (5.2 to 6.9) against the stub's +6.05 (5.3 to 6.5). Dropping params, the header rules (gpc, referrer, cookies, bounce), the large domain lists (threats, trackers, cname) or the URL filter lists (EasyList, EasyPrivacy, fp-trackers, filter-allow) each leaves the total within noise of all 17.",
-      "fix": "Judge Standard against Chrome's 6 ms floor for any request-handling extension, not against plain Chrome. What is left above it: a GPC signal without a MAIN-world script in every frame (Codex, browser/page-gpc.js) and fewer document_start content scripts. Converting regex rules to urlFilter would not make pages faster: they cost nothing measurable, because Chrome prefilters them by required substrings and matches the main-frame ones once per navigation. Measure with node lab/run.mjs --cost-study.",
-      "owner": "Companion product lane"
+      "fix": "Judge Standard against Chrome's 6 ms floor for any request-handling extension, not against plain Chrome. What is left above it: a GPC signal without a MAIN-world script in every frame (browser/page-gpc.js) and fewer document_start content scripts. Converting regex rules to urlFilter would not make pages faster: they cost nothing measurable, because Chrome prefilters them by required substrings and matches the main-frame ones once per navigation. Measure with node lab/run.mjs --cost-study.",
+      "where": "browser/"
     }
   ]
 }

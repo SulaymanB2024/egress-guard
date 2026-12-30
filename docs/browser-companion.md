@@ -1,8 +1,8 @@
-# Browser companion 0.11
+# Browser companion
 
 The companion supplies URL-level request rules, source-backed tracking-protocol signatures, maintained tracking-parameter and cookie cleaning, named-site isolation, indexed generic and scoped page-element hiding, optional local review of sponsored cards, and explicit Chrome profile privacy controls. Chrome is the primary implementation. Firefox retains manual HTTP/S request/cosmetic rules; it does not have the Chrome built-in list, protocol-signature, socket-deny, isolation, model or profile-control feature set.
 
-The extension remains an unsigned alpha. It works without the proxy. An optional read-only bridge can show the proxy's authenticated state in the popup; that connection does not route browser traffic or establish device-wide protection.
+It works without the proxy. An optional read-only bridge can show the proxy's authenticated state in the popup; that connection does not route browser traffic or establish device-wide protection.
 
 ## Build and load
 
@@ -47,11 +47,11 @@ Normal builds require every selected source. A Medium fallback does not fulfill 
 
 The compiler supports a bounded subset of filter syntax. A complete source receipt means the selected required sources are present and produced the required output; it does **not** mean every upstream rule was implemented. `rules/list-coverage.md` and `rules/list-coverage.json` reconcile each source's represented, duplicate, control, optional and dropped rows, as well as native DNR slots. The first bank fits the guaranteed 30,000 static rules; later positive non-regex sets are requested from Chrome's shared static pool and may be unavailable in a crowded profile. All list exceptions and safety rules stay in the first bank.
 
-Source-backed protocol signatures are compiled into the existing `fp-trackers` category at the hand-filter priority. They recognize selected exact URL fields and types even on publisher-owned routes; they do not inspect request bodies. The package includes `tracking-protocols.json` with source references and limits, a compiler hash, and a catalog hash in `rules/build.json`. See [the signatures](tracking-protocols-0.10.md) and [the fixed development benchmark](benchmarks/protocols-v1.md). Category toggles and explicit repair grants retain their existing authority. The category label is now **First-party tracking request** because these rules cover collection as well as scripts.
+Source-backed protocol signatures are compiled into the existing `fp-trackers` category at the hand-filter priority. They recognize selected exact URL fields and types even on publisher-owned routes; they do not inspect request bodies. The package includes `tracking-protocols.json` with source references and limits, a compiler hash, and a catalog hash in `rules/build.json`. See [the signatures](tracking-protocols.md). Category toggles and explicit repair grants retain their existing authority. The popup calls this category **First-party tracking request**.
 
-The `ad-recovery` category (**Ad-block recovery tracker**) covers Admiral. Its script collects page, session and segment ids and sends them in request bodies, under random two-word domains that rotate faster than lists follow. The [real-site study](../lab/README.md) of December 4, 2026 found it on weather.com and foxnews.com under domains on neither cached list. Every one answers with the same server name (`server: hoothoot/…`), so a response-header rule cancels any script, frame or data request that gets that answer before the page can use it. The first request to a new domain therefore still leaves the browser (a script load, with third-party cookies already stripped). The domains already seen are also blocked before the request leaves, including succeedscene.com, where a page posts its page id once the first domain is blocked (EasyList lets that domain's scripts load as a decoy). Relaxed and your own allow rules lift both.
+The `ad-recovery` category (**Ad-block recovery tracker**) covers Admiral. Its script collects page, session and segment ids and sends them in request bodies, under random two-word domains that rotate faster than lists follow. The [real-site study](../lab/README.md) found it on weather.com and foxnews.com under domains on neither cached list. Every one answers with the same server name (`server: hoothoot/…`), so a response-header rule cancels any script, frame or data request that gets that answer before the page can use it. The first request to a new domain therefore still leaves the browser (a script load, with third-party cookies already stripped). The domains already seen are also blocked before the request leaves, including succeedscene.com, where a page posts its page id once the first domain is blocked (EasyList lets that domain's scripts load as a decoy). Relaxed and your own allow rules lift both.
 
-The reviewed 0.9 URL Tracking Protection snapshot has one unrepresentable named exception for `analytics_trace_id`. It is preserved everywhere, including in overlapping built-in policy, rather than removed on an incorrectly guessed scope. After reviewing that documented tradeoff, build with:
+The reviewed URL Tracking Protection snapshot has one unrepresentable named exception for `analytics_trace_id`. It is preserved everywhere, including in overlapping built-in policy, rather than removed on an incorrectly guessed scope. After reviewing that documented tradeoff, build with:
 
 ```sh
 node scripts/build-browser.mjs --allow-parameter-quarantine analytics_trace_id
@@ -97,7 +97,7 @@ Ordinary endpoint exceptions are exact-path/type, bound to the source tab and to
 
 The threat warning has a separate two-step **Continue anyway** action. It permits the named host's navigation in that tab, with sanitation; the threat host's subresources remain blocked. This can produce an incomplete page. Leaving the site, closing the tab or expiry revokes the grant.
 
-Expiry uses scheduled worker reconciliation. Chrome does not provide a DNR rule with a built-in wall-clock expiration. Sleep, delayed alarms and API failures can delay revocation, so “15 minutes” is a scheduled lifetime, not a hard security lease. Browser restart clears session grants. See [the grant journal and recovery](enforcement-0.7.md).
+Expiry uses scheduled worker reconciliation. Chrome does not provide a DNR rule with a built-in wall-clock expiration. Sleep, delayed alarms and API failures can delay revocation, so “15 minutes” is a scheduled lifetime, not a hard security lease. Browser restart clears session grants.
 
 ### Named-site isolation
 
@@ -105,23 +105,23 @@ Choose **Isolated** under **Protection on this site** for a site whose cross-sit
 
 The popup reports whether isolation rules have been read back as installed. A failed activation must not display an isolated page. If a later change fails while the previous isolation remains confirmed, that retained state is reported separately. Sites that cannot be represented safely by the existing PSL domain conditions remain unsupported rather than receiving an unsafe broad scope.
 
-Isolation removes HTTP cookies, authorization and referrers on covered requests, and response `Set-Cookie`. Version 0.10 also removes the source-verified `X-POSTHOG-DISTINCT-ID`, `X-POSTHOG-SESSION-ID` and `X-POSTHOG-WINDOW-ID` fields from ordinary application requests in that scope. These operations stay above ordinary grants and cover initial navigations to the isolated destination. They do not remove unknown custom headers, generic tracing headers or identifiers encoded in bodies. The [research record](adversarial-tracking-0.10.md#a-separate-request-is-not-required) explains this separate channel.
+Isolation removes HTTP cookies, authorization and referrers on covered requests, and response `Set-Cookie`. It also removes the source-verified `X-POSTHOG-DISTINCT-ID`, `X-POSTHOG-SESSION-ID` and `X-POSTHOG-WINDOW-ID` fields from ordinary application requests in that scope. These operations stay above ordinary grants and cover initial navigations to the isolated destination. They do not remove unknown custom headers, generic tracing headers or identifiers encoded in bodies.
 
-Installing new rules does not terminate an existing WebSocket or WebTransport session. Use the browser's own Reload when appropriate. Isolation does not automatically reload, clear cookies, unregister workers or erase storage. First-party scripts can still read available storage and send identifiers to the first party. Outbound main-frame navigations, form submissions, popups, unrelated worker contexts, service-worker-generated responses, public IP and TLS identity need separate controls. This mode is a subresource boundary with HTTP header reduction, not an anonymous session. [Implementation and test contract](enforcement-0.9.md).
+Installing new rules does not terminate an existing WebSocket or WebTransport session. Use the browser's own Reload when appropriate. Isolation does not automatically reload, clear cookies, unregister workers or erase storage. First-party scripts can still read available storage and send identifiers to the first party. Outbound main-frame navigations, form submissions, popups, unrelated worker contexts, service-worker-generated responses, public IP and TLS identity need separate controls. This mode is a subresource boundary with HTTP header reduction, not an anonymous session.
 
 ### Maintained tracking-parameter policy
 
 The Chrome build converts a bounded subset of AdGuard/uBO URL Tracking Protection into top-level GET navigation rules and shared click-time data. Source exceptions constrain the same effective policy as built-in names, so an old global remover cannot undo a maintained exception. The build retains exact source hashes and conversion/quarantine diagnostics.
 
-Signed URLs, authentication flows, protected names, sensitive hosts and unsubscribe/preferences links have conservative preservation rules. Imported exceptions never become general network permissions. The fixed preservation brakes sit below header sanitation and apply only to top-level GET navigation, closing the former Strict subframe bypass.
+Signed URLs, authentication flows, protected names, sensitive hosts and unsubscribe/preferences links have conservative preservation rules. Imported exceptions never become general network permissions. The fixed preservation brakes sit below header sanitation and apply only to top-level GET navigation.
 
-The network compiler proves a removable key is present before applying a redirect. Unsupported remove-all, inversion, arbitrary-regex and scope forms remain counted rather than guessed. Page-side cleanup preserves untouched query spelling and order, but it is not evidence that an earlier request was cleaned. Native qualification must check the actual request received by the origin, including first-position keys and redirect iteration. [Supported syntax, preserved flows and limitations](parameters-0.9.md).
+The network compiler proves a removable key is present before applying a redirect. Unsupported remove-all, inversion, arbitrary-regex and scope forms remain counted rather than guessed. Page-side cleanup preserves untouched query spelling and order, but it is not evidence that an earlier request was cleaned. Native qualification must check the actual request received by the origin, including first-position keys and redirect iteration. [Supported syntax, preserved flows and limitations](parameters.md).
 
 Chrome reconstructs queries during a declarative transformation. The network policy therefore preserves links with bare or empty query components and encoded query keys; the page-side cleaner can retain those components exactly. The two bracketed tracking names `__cft__[0]` and `__xts__[0]` are deferred to page-side cleaning to avoid a matching rule whose native transformation changes nothing. Entity-based exemptions are conservatively widened to documented three-character DNS-label prefixes to fit Chrome's compiled-regex memory budget.
 
 ### Default Strict preparation
 
-Once default Strict's new policy is applied, scripts, subframes, fonts and objects are blocked on an unknown top-level site until its complete named policy is installed. Other subresources receive Cookie, Referer and Set-Cookie stripping. Navigation itself can proceed. This closes the earlier gap where a nested frame's same-origin resources could pass before the outer site's rules were ready. A prepared hosting company never releases independent private tenants.
+Once default Strict's new policy is applied, scripts, subframes, fonts and objects are blocked on an unknown top-level site until its complete named policy is installed. Other subresources receive Cookie, Referer and Set-Cookie stripping. Navigation itself can proceed. A nested frame's same-origin resources therefore cannot pass before the outer site's rules are ready. A prepared hosting company never releases independent private tenants.
 
 The popup distinguishes **Held**, **Prepared** and unknown preparation. **Prepare this site** requests the full policy and verifies it; it never reloads the page or replays a request. If early resources were held and the page is incomplete, use Chrome's Reload after preparation. A reload following a form submission still has the browser's normal resubmission implications.
 
@@ -129,7 +129,7 @@ IP literals, localhost, single-label hosts, public-suffix addresses and certain 
 
 Automatic preparation uses current tabs plus bounded in-memory navigation targets scheduled to expire after 60 seconds. Closing a tab drops its context; inactive sites are not restored from receipts at worker restart. Dynamic rules and local applied receipts can retain stale scopes until successful reconciliation. Preparation is not a persistent browsing-history cache or a hard deletion timer.
 
-The installed hold protects requests that race navigation events. Prewarming improves compatibility but has no timing guarantee. First extension activation/upgrade, failed migration, responses generated by service workers and Cache Storage retain explicit limits. Read [the 0.8 enforcement design](enforcement-0.8.md) before using default Strict as a blanket default.
+The installed hold protects requests that race navigation events. Prewarming improves compatibility but has no timing guarantee. First extension activation/upgrade, failed migration, responses generated by service workers and Cache Storage retain explicit limits.
 
 ## More page-level blocking
 
@@ -139,7 +139,7 @@ The content engine uses these mechanisms without a model:
 - Indexed generic ID/class rules and scoped cosmetic rules compiled from verified filter sources.
 - Conservative sponsored-card detection using a short disclosure and repeated linked-card structure.
 
-Imported rules use a restricted selector grammar and reversible hide records. Forms, editors, players, focused controls and protected structure are checked before hiding and during later changes. Work is processed in bounded subtree tasks, so a busy page no longer exhausts a per-minute counter and automatically restores every ad.
+Imported rules use a restricted selector grammar and reversible hide records. Forms, editors, players, focused controls and protected structure are checked before hiding and during later changes. Work is processed in bounded subtree tasks.
 
 Use **Rules → Block an element** for a manual rule. The picker tries a precise ID or attribute value before broader shared attributes. **Restore everything hidden here** and individual Show/Hide controls remain available.
 
@@ -149,7 +149,7 @@ Imported `#@#` exceptions suppress imported rules with the same canonical select
 
 Discovery and retained hides have explicit work/record caps. Reaching a cap or a degraded exception evaluation appears as reduced imported coverage in the popup. A legitimate source page exception is reported as an exemption, not an error.
 
-Cosmetic hiding changes display. It cannot undo a request, cookie write or impression that already happened. See [0.8 content engine details](content-0.8.md) and [the existing reversible/protected-content design](content-0.7.md).
+Cosmetic hiding changes display. It cannot undo a request, cookie write or impression that already happened.
 
 ## Learned trackers, cookie consent and email links (Chrome)
 
@@ -172,10 +172,9 @@ capability check. It never falls back to HTTP or trusts a proxy’s JSON identit
 batch. Turning learning off stops learning, sharing and learned rules; queued aggregates are discarded, while saved
 decisions remain available when learning is re-enabled. See [data flow, setup and retention](privacy-data-flow.md).
 
-
 **Cookie consent.** Every consent prompt is answered with Reject or necessary-only, never Accept, using DuckDuckGo's autoconsent rules (`browser/vendor/autoconsent/`, MPL-2.0, about 1,600 rules, opt-out only, heuristics limited to `reject`). `browser/consent-guard.js` cancels any scripted click on an accept-like control inside a consent prompt; your own clicks are untouched. After a prompt, and on every page load, the companion reads back what the site stored (`browser/core/consent-verify.js`: OneTrust, Cookiebot, IAB TCF v2, US Privacy, CookieYes, Didomi, TrustArc, Complianz, Iubenda). A stored acceptance, including an old one or a site's default for US visitors, is rewritten to necessary-only where the tool's record allows it (OneTrust groups, US Privacy) or removed so the prompt returns and is rejected. The popup says what happened on the current site. Pause turns consent handling off for that site.
 
-**Email links.** Click trackers that carry the destination in the address (Amazon SES `awstrack.me`, Substack, Mandrill) open the destination directly, so the sender records no click. Trackers that keep the destination on the sender's server (Salesforce Marketing Cloud, SparkPost, SendGrid, Constant Contact, Eloqua, Mailchimp, Uber) stop on a page that names the service and says opening it records the click; Don't open is the default. These formats come from a survey of real mail, not from guesses.
+**Email links.** Click trackers that carry the destination in the address (Amazon SES `awstrack.me`, Substack, Mandrill) open the destination directly, so the sender records no click. Trackers that keep the destination on the sender's server (Salesforce Marketing Cloud, SparkPost, SendGrid, Constant Contact, Eloqua, Mailchimp, Uber) stop on a page that names the service and says opening it records the click; Don't open is the default.
 
 ## Optional Chrome profile controls
 
@@ -183,7 +182,7 @@ Open **Settings → Browser privacy → Manage browser privacy**. Review the sev
 
 The page reports actual read-back values and ownership. Another extension or organization policy can prevent a requested setting from taking effect. **Release all controls** removes only Flypaper's overrides; it never writes back a stale copy of previous user preferences. This controller has its own queue, so a stalled request-policy update does not block privacy-setting recovery.
 
-These are regular-profile controls with compatibility costs, not IP masking or verified routing. WebRTC may still use TCP and expose a public address; Chrome's cookie exemptions remain possible. No Safe Browsing or password-manager setting is changed. A separate **Limit high-entropy Client Hints · Experimental** choice installs two fixed DNR rules without a new permission. It starts off, preserves all existing Permissions-Policy headers, and reports rule installation separately from native behavior. See [the current catalog and Client Hints boundaries](browser-privacy-0.11.md).
+These are regular-profile controls with compatibility costs, not IP masking or verified routing. WebRTC may still use TCP and expose a public address; Chrome's cookie exemptions remain possible. No Safe Browsing or password-manager setting is changed. A separate **Limit high-entropy Client Hints · Experimental** choice installs two fixed DNR rules without a new permission. It starts off, preserves all existing Permissions-Policy headers, and reports rule installation separately from native behavior.
 
 ## Optional local ad review
 
@@ -214,7 +213,7 @@ Use the ID actually shown in Chrome if your build identity differs. `--browser c
 
 In **Settings → Local proxy**, click **Check local proxy**. Chrome asks for the optional `nativeMessaging` permission. The popup then requests one read-only status receipt from `org.egress_guard.receipts` and validates its revision, coverage and logging acknowledgment.
 
-The bridge accepts only `status` and `capabilities`. It cannot change policy or routes, expose hostname history or credentials, or run arbitrary commands. Read the [protocol and registration details](core-0.7.md).
+The bridge accepts only `status` and `capabilities`. It cannot change policy or routes, expose hostname history or credentials, or run arbitrary commands.
 
 To remove the matching registration:
 
@@ -237,27 +236,14 @@ and nothing is sent; the refused site itself is never contacted. This is the one
 makes beyond its own packaged files, and `connect-src` names exactly that origin. It uses the existing
 `webNavigation` permission. [permissions.md](permissions.md) lists every permission.
 
-## Upgrade behavior
+## Updating
 
-- Chrome's minimum version remains 145. The extension now requires `webNavigation` for preparation hints and requests optional `privacy` only through the new settings page.
-- The 0.7 suffix/scope migration remains in place. Permissive older settings whose scope cannot be trusted are discarded; re-create only the repairs you still need.
-- An existing default Strict choice now has the preparation behavior and compatibility costs above after the new policy is applied. Standard remains available, and profile privacy choices start unapplied.
-- Saved settings may remain pending when Chrome or storage rejects an update. Check the popup receipt and retry.
-- Fresh Python configuration uses `history = "none"`. Existing explicit `full` or `aggregate` values are retained. Choose `none` in an existing configuration if wanted; old rows are not erased.
-- Refresh and rebuild to update packaged lists. They are not silently downloaded or replaced inside the running extension.
+Refresh and rebuild to update the packaged lists. They are never downloaded or replaced inside the running extension. If Chrome or its storage rejects an update, saved settings stay pending: check the popup and retry.
 
-## Qualification
-
-Run the isolated regressions:
+## Tests
 
 ```sh
-node --test tests/browser/*.test.cjs
+node --test tests/browser/*.test.{cjs,mjs}
 ```
 
-Optional real-browser fixture scripts remain in `tests/browser/`. They use throwaway profiles and loopback fixtures. They need a permitted Chrome environment and are separate from the DOM-stub/worker tests. The current source tests do not establish actual browser header behavior, CSS/SRI/CSP enforcement, model quality or installed-native-host operation.
-
-The dedicated `tests/browser/chrome-0.8.mjs` adds native imported-CSS cases, Chrome's hypothetical Strict rule evaluator and an optional visible privacy-permission/setting check. Its `--check` mode only validates fixture contracts and launches no browser. See [commands and the remaining native matrix](releasing.md#focused-08-chrome-fixture).
-
-Three tracking-lab gaps were tried in the extension and stay open for reasons outside its reach: the ETag case (#6), cross-site fingerprint linking (#1) and the first images under a page's own `unsafe-url` referrer in Standard (#8). [What the companion cannot close](browser-companion-limits.md) says why and which lever outside the extension would help.
-
-The [0.6 guide and measurements](browser-companion-0.6.md), [0.7 record](release-0.7.md), [0.8 record](release-0.8.md), [0.9 record](release-0.9.md) and [0.10 record](release-0.10.md) are historical evidence. Current checks and remaining target work are recorded in the [0.11 release notes](release-0.11.md).
+These use a model of Chrome's APIs. The scripts in [tests/browser/native](../tests/browser/native/README.md) run the built extension in a real Chrome with a throwaway profile and loopback pages; run them before a release. [What the companion cannot close](browser-companion-limits.md) lists the known gaps and which lever outside the extension would help.

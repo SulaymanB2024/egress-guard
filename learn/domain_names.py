@@ -221,9 +221,6 @@ class BigramModel:
             lp += math.log((self.counts.get(bg, 0) + 0.5) / (self.totals.get(bg[0], 0) + 0.5 * v))
         return lp / (len(s) - 1)
 
-    def to_json(self) -> str:
-        return json.dumps(self.counts, separators=(",", ":"), sort_keys=True)
-
 
 # ---------------------------------------------------------------- look-alikes
 

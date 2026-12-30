@@ -9,8 +9,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
-import {registerHooks, createRequire} from "node:module";
+import {createRequire} from "node:module";
 import {DEFAULT_CHROME, sleep, removeProfile, openAuditSession} from "./cosmetic/cdp.mjs";
+import {SAMPLE, freeGB} from "./lib/realsites.mjs";
 import {reference} from "./cosmetic/reference.mjs";
 import {detailLinks, installProbe, rejectConsent} from "./cosmetic/dom.mjs";
 import {arms, comparison, lossFlags, matchedSample} from "./cosmetic/metrics.mjs";
@@ -18,18 +19,6 @@ import {FILTER_LISTS, readCachedFilter} from "../scripts/build-browser.mjs";
 const require = createRequire(import.meta.url);
 const {siteOf} = require("../browser/core/hosts.js");
 
-// The shared loader presently has no after-load callback. Redirect just its import of
-// the existing CDP driver to an audit adapter; every other import/caller is unchanged.
-// Scoped to this process, removed immediately after import, no shared file edits.
-const real = new URL("./lib/realsites.mjs", import.meta.url).href;
-const adapter = new URL("./cosmetic/cdp.mjs", import.meta.url).href;
-const hooks = registerHooks({resolve(specifier, context, next) {
-  if (context.parentURL === real && specifier === "../../tests/browser/cdp.mjs") return {url: adapter, shortCircuit: true};
-  return next(specifier, context);
-}});
-const {loadRealSite, SAMPLE, freeGB} = await import(real);
-hooks.deregister();
-export {loadRealSite as loadAuditSite};
 const defaultSample = JSON.parse(fs.readFileSync(SAMPLE, "utf8"));
 
 export function pickDetail(links, home, category) {
@@ -400,7 +389,6 @@ async function run() {
     .filter(i => !opt.onlySites || opt.onlySites.includes(i)).map(i=>i-1);
   let next = 0, unreachableSites = 0;
   // Site configurations remain sequential to keep their conditions similar.
-  // Async-local inspection state keeps optional independent sites isolated.
   try {
     while (!stopping && next < order.length) {
       const i = order[next++], s = record.sites[i];

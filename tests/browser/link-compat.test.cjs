@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const params = require("../../browser/core/params.js");
 const policy = require("../../browser/core/param-policy.js");
-const {content, vm, read, settle, parseHTML} = require("./content-harness.cjs");
+const {content, vm, read, settle, parseHTML} = require("./support/content-harness.cjs");
 // A clearly synthetic opaque route, with enough distinct characters to
 // exercise the non-hex identifier classifier.
 const token = "Example-ABC-123-456";

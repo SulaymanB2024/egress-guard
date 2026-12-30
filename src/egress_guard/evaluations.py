@@ -20,13 +20,13 @@ import time
 import uuid
 from .evaluation_outcome import PROFILES, STATUSES, complete_checks, summarize
 from .fingerprint_report import summarize_fingerprint
-from .evaluation_store import MAX_REPORT, read_json, publish
+from .evaluation_store import read_json, publish
 
 
 
 # Native profiles: each script takes --chrome, --extension and --out and writes {nativeExecuted, checks, exposures}.
 # "tracking" is the lab (lab/README.md): tracker-judged tracking cases and fingerprint linking at every Protection level.
-NATIVE = {"browser": ("tests/browser/chrome-collector-lab.mjs", 660), "fingerprint": ("tests/browser/fingerprint-lab.mjs", 180),
+NATIVE = {"browser": ("tests/browser/native/chrome-collector-lab.mjs", 660), "fingerprint": ("tests/browser/native/fingerprint-lab.mjs", 180),
           "tracking": ("lab/run.mjs", 900)}
 
 
@@ -118,7 +118,7 @@ def evaluate(root, profiles, *, python=sys.executable, chrome=None, extension=No
         work = Path(work)
         def native_challenge(identifier, script, name, *, minimum_checks, baseline=False):
             output = work / (identifier + ".json")
-            argv = [node, "tests/browser/" + script, "--chrome", str(Path(chrome).absolute()),
+            argv = [node, "tests/browser/native/" + script, "--chrome", str(Path(chrome).absolute()),
                     "--extension", str(Path(extension).resolve()), "--out", str(output)]
             if baseline:
                 # Repeatability compares the supplied artifact with itself;
@@ -185,12 +185,12 @@ def evaluate(root, profiles, *, python=sys.executable, chrome=None, extension=No
                 continue
             if profile == "browser":
                 command("browser-behaviors", "browser", "Native companion behavior and functional controls",
-                        [node, "tests/browser/chrome-headless.mjs", "--chrome", str(Path(chrome).absolute())], 240)
+                        [node, "tests/browser/native/chrome-headless.mjs", "--chrome", str(Path(chrome).absolute())], 240)
                 command("browser-hygiene", "browser", "Popup names, nested referrers and redirect cookie identities",
-                        [node, "tests/browser/chrome-hygiene.mjs", "--chrome", str(Path(chrome).absolute())], 120)
+                        [node, "tests/browser/native/chrome-hygiene.mjs", "--chrome", str(Path(chrome).absolute())], 120)
                 if sys.platform == "darwin":
                     command("browser-local-learning", "browser", "Chrome native pipe and isolated learning store",
-                            [node, "tests/browser/native-learning.mjs", "--chrome", str(Path(chrome).absolute()),
+                            [node, "tests/browser/native/native-learning.mjs", "--chrome", str(Path(chrome).absolute()),
                              "--python", str(Path(python).absolute())], 90)
                 else:
                     rows.append(check("browser-local-learning", "browser", "Chrome native pipe and isolated learning store",

@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const {parseHTML, Document, event} = require("./dom-stub.cjs");
+const {parseHTML, Document, event} = require("./support/dom-stub.cjs");
 
 const root = path.join(__dirname, "../..");
 const read = (p) => fs.readFileSync(path.join(root, p), "utf8");

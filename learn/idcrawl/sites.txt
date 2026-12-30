@@ -1,5 +1,5 @@
 # Extra public sites for the differential identifier crawl (learn/idcrawl/crawl.mjs), after lab/data/real-sites.json.
-# Same list as tests/browser/telemetry-crawl.mjs. One URL per line.
+# Same list as tests/browser/native/telemetry-crawl.mjs. One URL per line.
 https://www.nytimes.com/
 https://www.washingtonpost.com/
 https://www.bbc.com/news

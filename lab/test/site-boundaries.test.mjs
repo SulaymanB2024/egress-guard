@@ -10,7 +10,7 @@ import {TESTS} from "../suite/tests.mjs";
 import {PUBLISHERS} from "../lib/site.mjs";
 import {startServer, html, gif, cookie, send} from "../lib/server.mjs";
 import {openBrowser} from "../lib/browser.mjs";
-import {DEFAULT_CHROME, removeProfile} from "../../tests/browser/cdp.mjs";
+import {DEFAULT_CHROME, removeProfile} from "../../tests/browser/support/cdp.mjs";
 
 const {siteOf} = createRequire(import.meta.url)("../../browser/core/hosts.js");
 const [A, B] = PUBLISHERS;

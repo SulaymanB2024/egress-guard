@@ -22,7 +22,6 @@ const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(setIm
 
 // Threat-listed names in the fake browser (the real worker asks Chrome's testMatchOutcome, or reads its own ruleset).
 const THREATS = ["bad.example", "other-bad.example"];
-const isListed = (host) => THREATS.some((d) => host === d || host.endsWith(`.${d}`));
 
 async function worker({stored = fixture, packed = false, extraLocal = {}, extraSession = {}, initialDynamic = [], initialSession = [], now = START, faults = {}, threats = THREATS, learning = false, why = null, tabUrl = null, bounceDomains = [], bounceRules = null,
   tabs = [{id: 1, url: "https://publisher.example/article"}]} = {}) {

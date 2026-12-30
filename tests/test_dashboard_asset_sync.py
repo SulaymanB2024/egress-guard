@@ -35,7 +35,7 @@ class AssetSyncTest(unittest.TestCase):
         self.assertEqual(self.sync().returncode, 0)
         before = {}
         expected = {'index.html', 'app.js', 'app.css', 'monitor.js', 'workspace.css',
-                    'fingerprint-lab.js', 'bugs.js', 'marks.js', 'companies.js', 'PRODUCT.md', 'DESIGN_REFERENCES.md'}
+                    'fingerprint-lab.js', 'bugs.js', 'marks.js', 'companies.js'}
         self.assertEqual(set(p.name for p in self.dashboard.iterdir()), expected)
         for path in self.dashboard.iterdir():
             self.assertEqual(path.read_bytes(), (SOURCE / path.name).read_bytes())
@@ -57,7 +57,7 @@ class AssetSyncTest(unittest.TestCase):
         self.dashboard.mkdir()
         marker = self.dashboard / 'index.html'
         marker.write_bytes((SOURCE / 'index.html').read_bytes())
-        link = self.dashboard / 'DESIGN_REFERENCES.md'
+        link = self.dashboard / 'companies.js'
         link.symlink_to(self.base / 'outside')
         self.assertEqual(self.sync('--install').returncode, 2)
         self.assertEqual(marker.read_bytes(), (SOURCE / 'index.html').read_bytes())

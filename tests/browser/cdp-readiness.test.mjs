@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {waitForBackground} from "./cdp.mjs";
+import {waitForBackground} from "./support/cdp.mjs";
 
 function browserFixture({presentAfter = 1, rejection = null} = {}) {
   let calls = 0; const handlers = new Map();

@@ -178,7 +178,6 @@ THREAT_TIERS = {
     "medium": Feed("hagezi-threat-intel", "HaGeZi Threat Intelligence (Medium)",
                    HAGEZI + "tif.medium-onlydomains.txt", 100_000, "threat", "threat-intel", "threat"),
 }
-THREATS = THREAT_TIERS["medium"]
 PHISHING = Feed("phishing-army", "Phishing Army", PHISHING_ARMY, 20_000, "threat", "phishing-feed", "phishing")
 # URLhaus malware-distribution hosts and IPs, republished by malware-filter without the popular
 # domains (Tranco, Umbrella and Cloudflare Radar top lists) whose compromised pages URLhaus also lists.

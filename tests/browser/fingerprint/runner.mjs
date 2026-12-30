@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
 import {performance} from "node:perf_hooks";
-import {launch, attachWorker, waitFor, waitForBackground} from "../cdp.mjs";
+import {launch, attachWorker, waitFor, waitForBackground} from "../support/cdp.mjs";
 import {REGISTRY, CONTEXTS, catalog} from "./registry.mjs";
 import {collectContexts} from "./contexts.mjs";
 import {HOSTS, startHost, restrictRequests} from "./host.mjs";

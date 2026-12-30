@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const {measureDeferredFirstParty, assessDeferredFirstParty} = require("./collector-byte-windows.cjs");
+const {measureDeferredFirstParty, assessDeferredFirstParty} = require("./support/collector-byte-windows.cjs");
 const row = (host, port, bytes, routed=true) => ({host, peer_port:port, application_bytes:bytes, proxy_route_observed:routed, closed:false});
 const snap = connections => ({connections, decrypted_origin_application_bytes:connections.reduce((s,r)=>s+r.application_bytes,0), handler_errors:0, overflow:false});
 function probe(before, scheduled, settled, extra={}) {return {...measureDeferredFirstParty(before,scheduled,settled,"publisher.test"), scheduled:true,timerFinished:true,attempted:true,receivedEvents:1,...extra};}

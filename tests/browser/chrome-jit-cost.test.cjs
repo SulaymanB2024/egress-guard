@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const loading = import("../../os/macos/chrome-jit-cost.mjs");
+const loading = import("../../macos/chrome-policy/chrome-jit-cost.mjs");
 
 test("paired JIT cost keeps each navigation pair together in resampling", async () => {
   const {pairedSummary} = await loading;

@@ -3,7 +3,7 @@
 // unpacked extension exists only inside the disposable crawl directory.
 import fs from "node:fs";
 import path from "node:path";
-import {attachWorker, waitFor} from "../../tests/browser/cdp.mjs";
+import {attachWorker, waitFor} from "../../tests/browser/support/cdp.mjs";
 
 export function makeConsentExtension(repo, dir) {
   const src = path.join(repo, "browser");

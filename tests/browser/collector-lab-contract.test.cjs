@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const os = require("node:os");
-const runner = import("./chrome-collector-lab.mjs");
+const runner = import("./native/chrome-collector-lab.mjs");
 const root = path.resolve(__dirname, "../..");
 
 test("--check performs source-only validation and cannot enter native work", async () => {
@@ -154,7 +154,7 @@ test("reused TCP source port remains a new metered connection; byte sizes are no
 });
 
 test("source retains real sender, received-byte path, exclusive output and explicit native omissions", () => {
-  const source = fs.readFileSync(path.join(__dirname, "chrome-collector-lab.mjs"), "utf8");
+  const source = fs.readFileSync(path.join(__dirname, "native/chrome-collector-lab.mjs"), "utf8");
   assert(source.includes("chrome.runtime.sendMessage("));
   assert(source.includes("/privacy.html`"));
   assert(source.includes('fs.openSync(options.out, "wx", 0o600)'));

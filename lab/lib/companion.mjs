@@ -1,5 +1,5 @@
 // Build the Egress Guard companion for Chrome from a git commit (or the working tree), with the same real
-// block lists, cached filters and learned feeds the owner's build uses. One build is cached per source state;
+// block lists, cached filters and learned feeds your build uses. One build is cached per source state;
 // older builds are deleted, because a full build is about 120 MB.
 import crypto from "node:crypto";
 import fs from "node:fs";

@@ -1,7 +1,7 @@
 /* Flypaper design tokens and base components.
    One file for every web surface (popup, warning and interstitial pages, embed placeholder, dashboard, scorecard)
-   and the reference values for the SwiftUI app (see DESIGN.md, "macOS mapping").
-   Rules live in docs/design/DESIGN.md. Nothing here may add a colour that is not a state, a purpose, ink or ground. */
+   and the reference values for the SwiftUI app.
+   Rules live in docs/design/README.md. Nothing here may add a colour that is not a state, a purpose, ink or ground. */
 
 :root {
   color-scheme: light dark;

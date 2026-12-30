@@ -31,7 +31,7 @@ import {nativeReport} from "./lib/native.mjs";
 import {assertQuietWindow, costStudy} from "./lib/cost.mjs";
 import {createSuite} from "./suite/engine.mjs";
 import {TESTS} from "./suite/tests.mjs";
-import {DEFAULT_CHROME, removeProfile} from "../tests/browser/cdp.mjs";
+import {DEFAULT_CHROME, removeProfile} from "../tests/browser/support/cdp.mjs";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CACHE = path.join(REPO, ".cache", "lab");

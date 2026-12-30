@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const S = require("../../browser/core/cosmetic-selectors.js");
 const manual = require("../../browser/core/selectors.js");
-const {parseHTML} = require("./dom-stub.cjs");
+const {parseHTML} = require("./support/dom-stub.cjs");
 const page = markup => parseHTML(`<html><head></head><body>${markup}</body></html>`);
 function program(selector) {
   const result = S.compileSelector(selector);

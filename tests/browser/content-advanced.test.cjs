@@ -1,6 +1,6 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert/strict");
-const {content, guard, event, walk, settle, read, vm} = require("./content-harness.cjs");
+const {content, guard, event, walk, settle, read, vm} = require("./support/content-harness.cjs");
 const cosmetic = require("../../browser/core/cosmetic.js"), semantic = require("../../browser/core/semantic.js");
 const {compileCosmetics} = require("../../scripts/lib/cosmetic-compiler.cjs");
 const rule = (selector) => ({id: "custom", kind: "cosmetic", site: "publisher.example", selector});

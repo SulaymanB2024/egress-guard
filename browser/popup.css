@@ -54,7 +54,7 @@ main > .inline-error { padding: var(--s3) var(--s5) 0; }
 .row:hover .fit-act, .row:focus-within .fit-act { display: inline; }
 .row:hover .fit-rest, .row:focus-within .fit-rest { display: none; }
 .acts { display: flex; gap: var(--s2); }
-/* At rest the action takes no space at all (DESIGN.md 8.5): one column, no gap. */
+/* At rest the action takes no space at all: one column, no gap. */
 .row.has-act:not(:hover):not(:focus-within), .row:not(.has-act):not(:has(> .trail)) { grid-template-columns: minmax(0, 1fr); }
 .row.has-act:not(:hover):not(:focus-within) .acts { display: none; }
 /* Temporary access is time-sensitive. Keep its undo action visible without hover. */

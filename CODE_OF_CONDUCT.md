@@ -9,7 +9,7 @@ private information and sustained disruption are not acceptable.
 ## Reporting
 
 Report conduct problems privately to the maintainer, [@SulaymanB2024](https://github.com/SulaymanB2024), through
-GitHub's [private reporting form](https://github.com/SulaymanB2024/egress-guard/security/advisories/new) (mark the
+GitHub's [private reporting form](https://github.com/SulaymanB2024/flypaper/security/advisories/new) (mark the
 report "Code of conduct" in its title) rather than in a public thread. Reports are kept confidential.
 
 The maintainer may edit or remove comments, commits and other contributions that break this code, and may

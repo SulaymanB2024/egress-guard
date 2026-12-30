@@ -5,7 +5,7 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import {execFileSync} from "node:child_process";
 import {createRequire} from "node:module";
-import {launch, attachWorker, waitFor, sleep, stockProfile} from "../../tests/browser/cdp.mjs";
+import {launch, attachWorker, waitFor, sleep, stockProfile} from "../../tests/browser/support/cdp.mjs";
 import {privacyBuild} from "./companion.mjs";
 import {costInventory, DURATION_METRICS} from "./cost.mjs";
 

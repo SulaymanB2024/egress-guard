@@ -4,10 +4,8 @@
 (function (root) {
   "use strict";
   const CO = root.EGCompanies;
-  const PURPOSES = ["ads", "tracking", "recording", "threat"];
   const WORD = {ads: "Ads", tracking: "Trackers", recording: "Recorders", threat: "Dangerous", other: "Other"};
-  const CAUGHT = "caught on this page", EACH = "Every catch counts, including repeats from the same address.";
-  const ROWS = 3;
+  const EACH = "Every catch counts, including repeats from the same address.";
   // An unmatched list or a user's own rule supplies no evidence of a specific purpose.
   const ATTRIBUTED = new Set(["threats", "easylist", "easyprivacy", "cname", "replay", "fp-trackers", "beacons"]);
   const fmt = (n) => Number(n || 0).toLocaleString("en-US");

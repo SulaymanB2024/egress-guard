@@ -2,9 +2,7 @@
 
 import http.client
 import json
-import socket
 from socketserver import StreamRequestHandler
-import ssl
 import threading
 import time
 import unittest

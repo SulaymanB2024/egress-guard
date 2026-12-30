@@ -1,13 +1,13 @@
 "use strict";
-// The extension's UI against the design system (docs/design/DESIGN.md, docs/design/tokens.css): one token source,
+// The extension's UI against the design system (docs/design/README.md, docs/design/tokens.css): one token source,
 // no off-token colours, sizes or spacing, contrast per section 4, no inline scripts or styles, and the popup's
-// keyboard and truncation rules. No browser; the real-browser audit is docs/design/review/capture.mjs --extension.
+// keyboard and truncation rules. No browser.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const {parseHTML, event, userClick, allText} = require("./dom-stub.cjs");
+const {parseHTML, event, userClick, allText} = require("./support/dom-stub.cjs");
 
 const root = path.resolve(__dirname, "../..");
 const read = (f) => fs.readFileSync(path.join(root, f), "utf8");
@@ -96,7 +96,7 @@ const lum = (hex) => {
 };
 const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
 
-test("contrast per DESIGN.md section 4, light and dark", () => {
+test("contrast of text and controls, light and dark", () => {
   for (const scheme of ["light", "dark"]) {
     const t = tokenValues(scheme);
     const text = [["ink", "paper"], ["ink", "raised"], ["ink", "sunken"], ["muted", "paper"], ["muted", "raised"], ["muted", "sunken"],
