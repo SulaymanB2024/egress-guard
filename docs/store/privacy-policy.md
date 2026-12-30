@@ -19,25 +19,12 @@ Cookie values are never saved. Flypaper does not record what you type.
 
 | What | How long |
 | --- | --- |
-| Your settings, your own block and allow rules, and the sites you turned off, paused or set to another mode | Until you change them or remove Flypaper. A pause ends by itself |
+| Your settings, your own block and allow rules, and the sites where you changed something: turned Flypaper off, paused it, picked another mode or brought back a box it closed | Until you change them or remove Flypaper. A pause ends by itself |
 | Daily counts, such as cookie prompts rejected. No site names | 7 days |
-| Sites where a block was loosened because the page was breaking: the site, the blocked address and the time | Up to 30 days |
 | The page address while a cookie prompt is being answered, one-time passes from the warning page, and counts for open tabs | In memory, until Chrome closes at the latest |
 
-If you use Strict mode, the saved rules also name the sites open in your tabs.
-
-## Learning, only if you turn it on
-
-"Learn new trackers" is off when you install Flypaper. If you turn it on, Flypaper notices companies that follow you
-from site to site and blocks them. To do that it keeps, on your computer:
-
-- up to 400 sites you visited, for 30 days;
-- which other companies those sites contacted, and on which sites;
-- names of tracking cookies, scrambled copies (hashes) of tracking codes, and the addresses that collect tracking data.
-
-A tracker it learned to block stays on record, with sites where it was seen, until you undo it or remove Flypaper.
-
-It never records private windows. Turning learning off stops the recording. Removing Flypaper erases what was kept.
+Flypaper keeps no list of the sites you visit. If you use Strict mode, the saved rules also name the sites open in your
+tabs.
 
 ## Ad review on your computer
 

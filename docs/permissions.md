@@ -5,6 +5,8 @@ Every permission the browser extension asks for, the feature that needs it, and 
 without its row here fails the suite. Warnings were read from Chrome 159 with
 `chrome.management.getPermissionWarningsByManifest`, not from memory.
 
+The Chrome Web Store copy asks for the same permissions except `nativeMessaging`, because it has no link to the Mac app.
+
 ## Chrome: before and after (Dec 29, 2026)
 
 | | 0.12.2 | Now |

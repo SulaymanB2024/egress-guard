@@ -2,7 +2,13 @@
 
 Browser protection works without an account, the Mac proxy, or external enrichment.
 
+The Chrome Web Store copy has no learning, no Mac app connection and no external enrichment, so nothing below applies to
+it. Its own policy is [store/privacy-policy.md](store/privacy-policy.md).
+
 ## Browser learning
+
+The extension keeps up to 400 sites you visited, for 30 days, to tell which companies follow you between them. The list
+stays in Chrome's local storage for the extension. Private windows are left out.
 
 The companion groups observations by the local day of the request, top site and third party. It records
 request types, blocked counts, destination hosts, parameter names and whether it saw evidence of an identifier.
