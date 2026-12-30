@@ -10,6 +10,8 @@
   const IS_FIREFOX = B.runtime.getManifest
     ? Boolean((B.runtime.getManifest().browser_specific_settings || {}).gecko)
     : Boolean(root.browser && !root.chrome);
+  // The Chrome Web Store copy does not list "nativeMessaging", so it has no Mac app and says nothing about one.
+  const MAC_APP = !IS_FIREFOX && Boolean(B.runtime.getManifest?.().optional_permissions?.includes("nativeMessaging"));
   const $ = (id) => document.getElementById(id);
   const FORM_TYPES = ["beacon", "ping", "xmlhttprequest", "image", "script", "sub_frame"];
   const EXCEPTION_MINUTES = 15;
@@ -48,8 +50,7 @@
   const TYPE_NAMES = {beacon: "Beacon", ping: "Ping", xmlhttprequest: "Fetch", image: "Image", imageset: "Image", script: "Script", stylesheet: "Stylesheet",
     font: "Font", media: "Media", sub_frame: "Frame", main_frame: "Page", object: "Plug-in", csp_report: "CSP report", websocket: "Socket",
     webtransport: "Transport", webbundle: "Web bundle", other: "Other"};
-  const TABS = ["page", "blocked", "learning", "settings"];
-  const VIEWS = ["blocked", "settings"];
+  const VIEWS = ["blocked", "settings", "hood"];
   const UNINVITED = "egressGuardUninvited";
   // What the closed box was asking for, in words.
   const BOXES = {newsletter: "a newsletter pop-up", "sign-up": "a sign-up box", app: "an app pop-up", "ad blocker": "an ad-blocker notice",
@@ -60,7 +61,7 @@
   let genericOn = true;
   let categories = {};
   let lastState = null;
-  let advanced = false;
+  let macFiltering = false;
   let repairing = false, repairVisible = false, changingRepair = false, repairTimer;
   let renderId = 0;
   let view = "home", noticesOpen = false;
@@ -156,11 +157,11 @@
   function fitVisible() {
     if (!LAYOUT) return;
     fitHeader();
-    if (currentTab === "page" && root.EGSummary && root.EGSummary.fit) root.EGSummary.fit($("summary"), document.querySelector("main"));
-    const panel = $(`panel-${currentTab}`);
-    if (!panel || panel.hidden) return;
-    for (const row of panel.querySelectorAll(".row")) fitRow(row);
-    // Details may scroll; the everyday view never grows to fit an advanced list.
+    if (view === "home") {
+      if (root.EGSummary && root.EGSummary.fit) root.EGSummary.fit($("summary"), document.querySelector("main"));
+      return;
+    }
+    for (const row of $(`view-${view}`).querySelectorAll(".row")) fitRow(row);
   }
   function fitHeader() {
     const site = $("site");
@@ -255,54 +256,24 @@
     return (meta && meta.label) || categories[id] || LIST_LABELS[id] || id;
   };
 
-  // ---- tabs (ARIA tabs pattern: arrows, Home and End move and select; one tab stop) -----------------------------
-  let currentTab = "page";
+  // ---- views -----------------------------------------------------------------------------------------------------
   let displayedPage = null;
-  /** The two everyday sub-views. "home" is the answer for this page. */
+  /** Home answers for this page. Blocked and Options sit one step away, Under the hood one step past Options. */
   function setView(name, focus = false) {
+    if (repairing && name !== "home") setRepairPanel(false);
     const from = view;
     view = name;
     for (const id of VIEWS) $(`view-${id}`).hidden = id !== name;
     document.body.setAttribute("data-view", view);
     $("view-back").hidden = view === "home";
-    $("panel-page").hidden = view !== "home" || currentTab !== "page";
-    if (focus) (view === "home" ? $(`row-${from}`) : $(`view-${view}-title`)).focus();
+    $("panel-page").hidden = view !== "home";
+    $("panel-blocked").hidden = view !== "blocked";
+    $("panel-settings").hidden = view !== "hood";
+    $("panel-learning").hidden = view !== "hood";
+    if (focus) (view === "home" || from === "hood" && view === "settings" ? $(`row-${from}`) : $(`view-${view}-title`)).focus();
     fitVisible();
   }
-  function setAdvanced(open, focus = false) {
-    if (repairing) setRepairPanel(false);
-    if (view !== "home") setView("home");
-    advanced = Boolean(open);
-    document.body.setAttribute("data-advanced", String(advanced));
-    $("tabs").hidden = !advanced;
-    $("page-details").hidden = !advanced;
-    $("mode-options").hidden = !advanced;
-    $("advanced-toggle").setAttribute("aria-expanded", String(advanced));
-    $("advanced-label").textContent = advanced ? "‹ Back to simple view" : "Advanced";
-    if (!advanced) selectTab("page");
-    if (focus) $(advanced ? `tab-${currentTab}` : "row-settings").focus();
-    fitVisible();
-  }
-  function selectTab(name, focus = false) {
-    if (name !== "page" && !advanced) setAdvanced(true);
-    currentTab = name;
-    for (const id of TABS) {
-      const t = $(`tab-${id}`), on = id === name;
-      t.setAttribute("aria-selected", String(on));
-      t.setAttribute("tabindex", on ? "0" : "-1");
-      $(`panel-${id}`).hidden = !on;
-    }
-    if (focus) $(`tab-${name}`).focus();
-    fitVisible();
-  }
-  function onTabKey(event) {
-    const visible = TABS.filter((id) => !$(`tab-${id}`).hidden);
-    const at = visible.indexOf(currentTab);
-    const to = {ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: visible.length - 1}[event.key];
-    if (to === undefined) return;
-    event.preventDefault();
-    selectTab(visible[(to + visible.length) % visible.length], true);
-  }
+  const back = () => setView(view === "hood" ? "settings" : "home", true);
 
   // ---- This page -------------------------------------------------------------------------------------------------
   function setStatus(state, word, hollow = false) {
@@ -418,14 +389,10 @@
     return out;
   }
 
-  function renderFocal(sum, feedback) {
-    $("blocked-tab-count").textContent = feedback === "badge" ? "" : fmt(sum);
-  }
-
   /** The answer for this page: companies and what they wanted (popup-summary.js). */
   function renderSiteOutcome(state, sums, page) {
     const labelOf = (id) => listLabel(id, state.lists || []);
-    root.EGSummary.render($("summary"), {state, page, sums, labelOf, open: () => selectTab("blocked", true)});
+    root.EGSummary.render($("summary"), {state, page, sums, labelOf, open: () => setView("blocked", true)});
     const total = root.EGSummary.list($("view-blocked-title"), $("view-blocked-list"), {state, page, sums, labelOf});
     $("row-blocked-count").textContent = total === null ? "" : fmt(total);
   }
@@ -505,9 +472,9 @@
   const NOTICES = ["mac-protection", "policy-issue", "strict-preparation", "broke", "uninvited", "cause", "rebuilt", "eased"];
   function oneNotice() {
     const waiting = NOTICES.map($).filter((n) => !n.hidden);
-    waiting.forEach((n, i) => n.setAttribute("data-queued", String(i > 0 && !noticesOpen && !advanced)));
+    waiting.forEach((n, i) => n.setAttribute("data-queued", String(i > 0 && !noticesOpen)));
     const more = $("notice-more");
-    more.hidden = advanced || noticesOpen || waiting.length < 2;
+    more.hidden = noticesOpen || waiting.length < 2;
     more.textContent = more.hidden ? "" : `${waiting.length - 1} more`;
   }
 
@@ -555,7 +522,6 @@
     const sums = totals(items, counted);
     const ids = Object.keys(sums).sort((a, b) => LIST_ORDER.indexOf(a) - LIST_ORDER.indexOf(b));
     const sum = ids.reduce((n, id) => n + sums[id], 0);
-    renderFocal(sum, state.feedback);
     renderWho(items, state.site);
 
     // Packed build: counts by reason only.
@@ -608,7 +574,7 @@
     $("exceptions").replaceChildren(...state.exceptions.map((e) => row({host: e.host, path: e.path, line2: `${typeName(e.type)} · ${minutesLeft(e.msLeft)}`},
       [["End now", async () => {
         await act({type: "remove-exception", id: e.id});
-        if (currentTab === "blocked" && document.activeElement === document.body) $("tab-blocked").focus();
+        if (view === "blocked" && document.activeElement === document.body) $("view-blocked-title").focus();
       }, `Remove exception for ${e.host}${e.path}`, true]])));
     // Timed exceptions sit at the top of Blocked: they are what you loosened, and they run out.
     $("exceptions-group").hidden = !state.exceptions.length;
@@ -789,7 +755,7 @@
 
   // The worker publishes a minimal receipt to extension-only session storage.
   function bindMacProtection() {
-    if (IS_FIREFOX || !B.storage?.session || !$('mac-protection')) return;
+    if (!MAC_APP || !B.storage?.session || !$('mac-protection')) return;
     const key = "egressGuardProtection", ack = "egressGuardProtectionAck";
     const line = $("mac-protection"), button = $("mac-protection-continue");
     let incident = null;
@@ -798,6 +764,8 @@
       const value = values[key];
       const fresh = value && Number.isFinite(value.expiresAt) && value.observedAt <= Date.now() && value.expiresAt > Date.now();
       const state = fresh ? value.state : "UNKNOWN";
+      const filtering = ["FULL", "DEGRADED_PROXY", "DEGRADED_DNS"].includes(state);
+      if (filtering !== macFiltering) { macFiltering = filtering; if (lastState && typeof lastState.paused === "number") render().catch(() => {}); }
       line.hidden = state === "FULL" && value.emergency === false;
       if (line.hidden) return;
       const messages = {DEGRADED_PROXY: "Mac proxy protection reduced.", DEGRADED_DNS: "Mac DNS protection reduced.",
@@ -820,14 +788,12 @@
 
   function setRepairPanel(open, focus = false) {
     if (open && !repairVisible) return;
-    if (open && advanced) setAdvanced(false);
     repairing = Boolean(open);
     $("panel-page").setAttribute("data-repair", String(repairing));
     $("repair-back").hidden = !repairing;
     $("repair-panel").hidden = !repairing;
     $("repair-toggle").setAttribute("aria-expanded", String(repairing));
     $("repair-toggle").hidden = !repairVisible || repairing;
-    $("advanced-toggle").hidden = repairing;
     $("home-rows").hidden = repairing;
     if (LAYOUT) document.querySelector("main").scrollTop = 0;
     if (focus) $(repairing ? "repair-back" : "repair-toggle").focus();
@@ -923,14 +889,12 @@
     ++renderId;
     lastState = null;
     renderRepair(null, null);
-    if (advanced) setAdvanced(false);
     showError("");
     $("delay-text").textContent = uncertainChange
       ? "The browser didn’t confirm the change. Check the current state before trying again."
       : "The extension hasn’t answered yet. Check its status before trying again.";
     $("read-delay").hidden = false;
     $("panel-page").hidden = true;
-    $("advanced-toggle").hidden = true;
     if (view !== "home") { setView("home"); $("panel-page").hidden = true; }
     $("read-retry").focus();
   }
@@ -941,8 +905,7 @@
     const state = await readWithin(B.runtime.sendMessage({type: "popup-state", tabId: tab.id, tabUrl: tab.url}), 2600);
     if (request !== renderId) return;
     if (!state || state.error) return showReadDelay();
-    $("panel-page").hidden = view !== "home" || currentTab !== "page";
-    $("advanced-toggle").hidden = repairing;
+    $("panel-page").hidden = view !== "home";
     showError("");
     lastState = state;
     const lists = (state && state.lists) || [];
@@ -962,23 +925,23 @@
       $("site").removeAttribute("title");
       const held = preparation && preparation.state === "held";
       setStatus(held ? "reduced" : "neutral", held ? "Held" : "Not filtered", !held);
-      for (const id of ["row-blocked", "row-strength", "row-pick"]) $(id).hidden = true;
+      $("row-blocked").hidden = true;
+      $("site-options").hidden = true;
+      $("off-group").hidden = true;
       $("page-view").hidden = true;
       $("unsupported").hidden = false;
       $("unsupported-title").textContent = held ? "This address cannot use site-scoped rules" : IS_FIREFOX ? "Browser pages can't be filtered" : "Chrome pages can't be filtered";
       $("unsupported-note").textContent = held ? "The default protection level is available in Settings. Browser privacy controls are also available there." : "Open a website to see what Flypaper blocks on it.";
-      $("tab-blocked").hidden = true;
       for (const id of ["pick", "restore"]) $(id).disabled = true;
       $("protection").hidden = true;
       $("cause").hidden = true;
-      renderFocal(0, "debug");
       oneNotice();
       fitVisible();
       return;
     }
     $("page-view").hidden = false;
     $("unsupported").hidden = true;
-    $("tab-blocked").hidden = false;
+    $("site-options").hidden = false;
     $("row-blocked").hidden = false;
     $("site").textContent = state.host;
     $("site").setAttribute("title", state.host);
@@ -1011,28 +974,29 @@
     $("paused").hidden = !sitePaused;
     $("paused-note").hidden = !sitePaused;
     $("site-control").hidden = sitePaused;
-    if (sitePaused) $("paused-text").replaceChildren(document.createTextNode("Paused on this site until "), el("strong", clock(state.paused), "num"));
+    if (sitePaused) {
+      $("paused-text").replaceChildren(...(state.off ? [document.createTextNode("Turned off on this site")]
+        : [document.createTextNode("Paused on this site until "), el("strong", clock(state.paused), "num")]));
+      $("paused-note").textContent = [state.off ? "Stays off until you turn it back on." : "Turns back on by itself.",
+        macFiltering ? "The Flypaper Mac app still filters this site." : ""].filter(Boolean).join(" ");
+    }
     $("rebuilt").hidden = sitePaused || policyState.issue || state.rebuilt !== true;
     $("pause").hidden = sitePaused;
-    $("pause").disabled = isolationSelected(state);
+    $("pause-quick").disabled = isolationSelected(state);
     $("mode-summary").textContent = isolationSelected(state) ? "Isolated · Change level in details" : $("mode-summary").textContent;
-    $("pause").setAttribute("aria-describedby", isolationSelected(state) ? "isolation-note" : "pause-desc");
-    for (const id of ["clean-toggle", "generic"]) $(id).disabled = sitePaused;
+        for (const id of ["clean-toggle", "generic"]) $(id).disabled = sitePaused;
+    renderOffSites(state);
     const contentIssue = Boolean(page && (page.generic && (page.generic.error || page.generic.pending) ||
       page.imported && ((page.imported.degradedFamilies || []).length || (page.imported.limits || []).length)));
     if (policyState.issue) setStatus("reduced", state.policy.state === "pending" ? "Pending" : "Degraded");
     else if (isolation && (isolation.state !== "applied" || isolation.active !== true)) setStatus("reduced", isolation.state === "pending" ? "Pending" : "Degraded");
-    else if (sitePaused) setStatus("reduced", "Paused");
+    else if (sitePaused) setStatus("reduced", state.off ? "Off" : "Paused");
     else if (preparation && preparation.state === "held") setStatus("reduced", "Preparing");
     else if (preparation && preparation.state === "unknown") setStatus("reduced", "Degraded");
     else if (IS_FIREFOX && typeof state.mode !== "string") setStatus("reduced", "Manual rules");
     else if (state.compatibilityAvailable && !page) setStatus("neutral", "No page reply", true);
     else setStatus(state.rebuilt === true || policyState.reduced || contentIssue ? "reduced" : "protected", state.rebuilt === true || policyState.reduced || contentIssue ? "Reduced" : "Protected");
     renderCause(state, policyState, contentIssue);
-    const level = MODES.find(([id]) => id === (sitePaused ? state.resumeMode : state.mode));
-    $("row-strength").hidden = typeof state.mode !== "string";
-    $("row-strength-word").textContent = level ? level[1] : "";
-    $("row-pick").hidden = !page;
 
     // Built-in ad-slot hiding (Chrome): on by default, switchable per site, takes effect at once on open tabs.
     const genericShown = Boolean(page && page.generic && page.generic.available && typeof state.generic === "boolean");
@@ -1059,7 +1023,14 @@
     renderUninvited(request);
   }
 
-  /** Cookie consent: one line on the page view (what this site stored), one switch in Settings. */
+  /** Sites you turned off, each with its way back on. */
+  function renderOffSites(state) {
+    const sites = state.offSites || [];
+    $("off-group").hidden = !sites.length;
+    $("off-sites").replaceChildren(...sites.map((site) => row({host: site}, [["Turn on", () => act({type: "resume-site", site}), `Turn Flypaper back on for ${site}`]])));
+  }
+
+  /** Cookie consent: one line on the page view (what this site stored), one switch in Options. */
   const CONSENT_TEXT = {
     rejected: "Cookie prompt rejected", hidden: "Cookie notice hidden; nothing was accepted", failed: "Cookie prompt could not be rejected automatically",
     prompt: "Cookie prompt found; rejecting", watching: null, off: null,
@@ -1068,10 +1039,8 @@
     const consent = state && state.consent;
     $("consent-quick-item").hidden = !consent;
     $("consent-quick").checked = Boolean(consent && consent.on === true);
-    $("consent-group").hidden = !consent;
     const line = $("consent-line");
     if (!consent) { line.hidden = true; return; }
-    $("consent-on").checked = consent.on === true;
     const tab = consent.tab;
     let text = null;
     // A state word first, as on every other surface: Confirmed when reading back the site's saved choice matched,
@@ -1115,7 +1084,6 @@
   function renderLearning(state) {
     const learning = state && state.learning;
     const week = state && state.week;
-    $("tab-learning").hidden = !learning && !week;
     renderWeek(week, state && state.consent, state && state.feedback);
     renderGlance(state);
     $("learning-group").hidden = !learning;
@@ -1123,7 +1091,8 @@
     if (!learning) return;
     $("learning-on").checked = learning.on === true;
     const parties = learning.learned || [], decorations = learning.decorations || [], cookies = learning.cookies || [], urls = learning.urls || [], collectors = learning.collectors || [];
-    $("learning-count").textContent = fmt(parties.length + decorations.length + cookies.length + urls.length + collectors.length);
+    const total = parties.length + decorations.length + cookies.length + urls.length + collectors.length;
+    $("learning-count").textContent = total || learning.on === true ? fmt(total) : "";
     const c = learning.counts || {shadow: 0, active: 0, demoted: 0};
     const parts = [c.active ? `${fmt(c.active)} in effect` : null, c.shadow ? `${fmt(c.shadow)} on trial` : null,
       c.demoted ? `${fmt(c.demoted)} rolled back` : null, c.undone ? `${fmt(c.undone)} allowed by you` : null].filter(Boolean);
@@ -1135,7 +1104,7 @@
     tiers.replaceChildren(dot, el("span", word, "word"),
       el("span", learning.on !== true ? "Learned protections are paused."
         : parts.length ? parts.join(" · ") : "Nothing learned yet. A new find is on trial for a week or longer before it acts.", "fact"));
-    const status = (x, acting) => x.state === "allowed" ? "Allowed by you" : x.state === "stopped" ? "Rolled back after a page broke" : x.state === "watching" ? "On trial, not acting yet" :
+    const status = (x, acting) => x.state === "allowed" ? "Allowed by you" : x.state === "stopped" ? "Rolled back after a page broke" : learning.on !== true ? "Paused while learning is off" : x.state === "watching" ? "On trial, not acting yet" :
       `${acting}${x.off ? ` (not on ${fmt(x.off)} site${x.off === 1 ? "" : "s"} where it broke)` : ""}`;
     const why = (w) => w.includes("shared-id") && w.includes("cookie") ? "a cookie and a shared identifier" : w.includes("shared-id") ? "a shared identifier" : "an identifying cookie";
     const rows = [
@@ -1151,7 +1120,7 @@
       ...urls.map((x) => row({host: x.subject, line2: `${status(x, x.tier === "T2" ? "Blocked" : "Cookies removed")} · address flagged by the offline classifier`},
         [["Allow", () => act({type: "learned-undo", kind: "url", subject: x.subject}), `Stop acting on ${x.subject}`]])),
       ...collectors.map((x) => {
-        const label = x.state === "allowed" ? "Allowed by you" : x.mixed ? "Stopped after mixed use" : x.off ? "Lifted after site repair" :
+        const label = x.state === "allowed" ? "Allowed by you" : learning.on !== true ? "Paused while learning is off" : x.mixed ? "Stopped after mixed use" : x.off ? "Lifted after site repair" :
           status(x, x.kind === "collector-body" ? "Report blocked" : "Identifier removed");
         return row({host: x.host, path: x.path, line2: `${label} · ${x.site}`},
           [["Allow", () => act({type: "learned-undo", kind: x.kind, subject: x.subject}), `Allow reporting at ${x.host}${x.path} on ${x.site}`]]);
@@ -1301,6 +1270,7 @@
       await B.tabs.create({url: B.runtime.getURL(`site-reset.html?tab=${tab.id}`)});
       root.close();
     });
+    $("repair-mac").hidden = !MAC_APP;
     bindMacProtection();
     $("read-retry").addEventListener("click", async () => {
       $("read-retry").disabled = true;
@@ -1313,14 +1283,8 @@
         if (!lastState && !$("read-delay").hidden) $("read-retry").focus();
       }
     });
-    for (const id of TABS) $(`tab-${id}`).addEventListener("click", () => selectTab(id));
-    $("advanced-toggle").addEventListener("click", () => setAdvanced(!advanced, true));
-    $("view-back").addEventListener("click", () => setView("home", true));
+    $("view-back").addEventListener("click", back);
     for (const id of VIEWS) $(`row-${id}`).addEventListener("click", () => setView(id, true));
-    $("row-addresses").addEventListener("click", () => selectTab("blocked", true));
-    $("row-advanced").addEventListener("click", () => setAdvanced(true, true));
-    $("row-strength").addEventListener("click", () => { setAdvanced(true); selectTab("page", true); });
-    $("row-pick").addEventListener("click", async () => { await tabMessage({type: "start-picker"}); root.close(); });
     $("notice-more").addEventListener("click", () => { noticesOpen = true; oneNotice(); });
     $("uninvited-undo").addEventListener("click", undoUninvited);
     $("uninvited-on").addEventListener("change", (event) => setUninvited(event.target.checked));
@@ -1328,17 +1292,15 @@
     await readUninvited();
     for (const id of ["repair-toggle", "repair-manage"]) $(id).addEventListener("click", () => setRepairPanel(true, true));
     $("repair-back").addEventListener("click", () => setRepairPanel(false, true));
-    $("repair-blocks").addEventListener("click", () => selectTab("blocked", true));
+    $("repair-blocks").addEventListener("click", () => setView("blocked", true));
     $("repair-start").addEventListener("click", () => changeRepair(true));
     $("repair-stop").addEventListener("click", () => changeRepair(false));
-    $("glance").addEventListener("click", () => selectTab("learning", true));
-    $("tabs").addEventListener("keydown", onTabKey);
+    $("glance").addEventListener("click", () => setView("hood", true));
     document.addEventListener("keydown", (event) => {
       // Escape closes the open sheet (the endpoint form), and focus returns to what opened it.
       if (event.key === "Escape" && !$("add-rule").hidden) { event.preventDefault(); openForm(false); }
       else if (event.key === "Escape" && repairing) { event.preventDefault(); setRepairPanel(false, true); }
-      else if (event.key === "Escape" && advanced) { event.preventDefault(); setAdvanced(false, true); }
-      else if (event.key === "Escape" && view !== "home") { event.preventDefault(); setView("home", true); }
+      else if (event.key === "Escape" && view !== "home") { event.preventDefault(); back(); }
     });
     $("pick").addEventListener("click", async () => { await tabMessage({type: "start-picker"}); root.close(); });
     $("semantic-review").addEventListener("click", async () => {
@@ -1347,9 +1309,9 @@
     });
     $("policy-retry").addEventListener("click", () => act({type: "retry-policy"}));
     $("prepare-site").addEventListener("click", () => act({type: "prepare-strict-site"}));
-    $("native-group").hidden = IS_FIREFOX || typeof B.runtime.sendNativeMessage !== "function";
+    $("native-group").hidden = !MAC_APP || typeof B.runtime.sendNativeMessage !== "function";
     $("native-check").addEventListener("click", checkNative);
-    $("learning-native-group").hidden = IS_FIREFOX || typeof B.runtime.sendNativeMessage !== "function";
+    $("learning-native-group").hidden = !MAC_APP || typeof B.runtime.sendNativeMessage !== "function";
     $("learning-native-connect").addEventListener("click", connectLocalLearning);
     $("privacy-group").hidden = IS_FIREFOX;
     $("report-open").hidden = IS_FIREFOX;
@@ -1357,19 +1319,19 @@
     $("privacy-open").addEventListener("click", openReport);
     $("restore").addEventListener("click", restoreOrResume);
     // Pause reloads the page, so one click both lifts the blocking and shows whether that was the cause.
-    const pauseAndReload = async () => { const r = await act({type: "pause-site", reload: true}); if (r && !r.error) $("resume").focus(); };
-    $("pause").addEventListener("click", pauseAndReload);
-    $("broke-pause").addEventListener("click", pauseAndReload);
-    $("resume").addEventListener("click", async () => { const r = await act({type: "resume-site"}); if (r && !r.error) $("pause").focus(); });
+    const pauseAndReload = async (forever) => { const r = await act({type: "pause-site", reload: true, ...(forever ? {forever: true} : {})}); if (r && !r.error) $("resume").focus(); };
+    $("pause").addEventListener("click", () => pauseAndReload(true));
+    $("broke-pause").addEventListener("click", () => pauseAndReload(true));
+    $("pause-quick").addEventListener("click", () => pauseAndReload(false));
+    $("resume").addEventListener("click", async () => { const r = await act({type: "resume-site", reload: true}); if (r && !r.error) $("pause").focus(); });
     $("generic").addEventListener("click", () => act({type: "set-generic", on: !genericOn}));
     $("clean-toggle").addEventListener("click", () => act({type: "set-clean", on: !$("clean-toggle").__on}));
     $("scanned-direct").addEventListener("change", (event) => act({type: "set-scanned-direct", on: event.target.checked}));
     $("learning-on").addEventListener("change", (event) => act({type: "learner-set", on: event.target.checked}));
-    $("consent-on").addEventListener("change", (event) => act({type: "consent-set", on: event.target.checked}));
     $("rule-add").addEventListener("click", () => openForm($("add-rule").hidden));
     $("isolate").addEventListener("click", () => act({type: "set-mode", mode: $("isolate").__on ? "default" : "isolated"}));
-    $("cause-more").addEventListener("click", () => selectTab("settings", true));
-    $("stopped-all").addEventListener("click", () => selectTab("blocked", true));
+    $("cause-more").addEventListener("click", () => setView("hood", true));
+    $("stopped-all").addEventListener("click", () => { $("panel-blocked").open = true; });
     $("rule-cancel").addEventListener("click", () => openForm(false));
     $("add-rule").addEventListener("submit", async (event) => {
       event.preventDefault();
