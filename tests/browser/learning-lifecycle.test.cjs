@@ -9,7 +9,7 @@ const src = fs.readFileSync(require.resolve("../../browser/worker/learning.js"),
 const cap = {schema: 1, ok: true, product: "egress-guard", transport: "native", learning: true};
 const input = {site: "paper.example", party: "counter.example", path: "/groups/joanne/example.html", type: "image"};
 
-async function worker({native = () => cap, off = false, saved = {}, cookies, sessionGet, sessionSet, localGet, localSet} = {}) {
+async function worker({native = () => cap, off = false, saved = {}, cookies, sessionGet, sessionSet, localGet, localSet, blockedList} = {}) {
   const calls = [], state = {off}, local = {}, session = {}, listeners = {}, observations = [];
   const listener = key => ({addListener(fn) { listeners[key] = fn; }});
   const chrome = {
@@ -23,7 +23,7 @@ async function worker({native = () => cap, off = false, saved = {}, cookies, ses
   const scope = vm.createContext({EGTelemetry: T, EGLearner: learner, Date, URL, clearTimeout,
     setTimeout: (fn, ms) => setTimeout(fn, ms).unref()});
   vm.runInContext(src, scope);
-  const learn = scope.EGWorkerLearning.create({chrome, hosts: {normalizeHost: h => h, siteOf: h => h}, sync: async () => {}});
+  const learn = scope.EGWorkerLearning.create({chrome, hosts: {normalizeHost: h => h, siteOf: h => h}, sync: async () => {}, blockedList});
   await learn.learnerLoaded;
   const add = (party = input.party) => T.request(learn.agg, {...input, party});
   const batches = () => calls.filter(m => m.command === "ingest").map(m => m.batch);
@@ -193,4 +193,17 @@ test("a failed settings read cannot implicitly opt into native sharing or overwr
   assert.equal(w.calls.length, 0);
   assert.equal(await w.learn.setEnabled(true), false);
   assert.deepEqual(w.local, {});
+});
+
+test("a block is filed under the page it happened on, even if the tab moves on before its list is known", async () => {
+  let name;
+  const w = await worker({blockedList: () => new Promise((resolve) => { name = resolve; })});
+  const open = (host) => w.listeners.request({tabId: 1, requestId: host, type: "main_frame", method: "GET", url: `https://${host}/`, requestHeaders: []});
+  open("first.example");
+  w.listeners.block({tabId: 1, requestId: "b", type: "script", method: "GET", url: "https://tracker.example/a.js", error: "net::ERR_BLOCKED_BY_CLIENT"});
+  open("second.example");
+  name("trackers");
+  await new Promise(setImmediate);
+  assert.deepEqual(Array.from(w.learn.recentBlocks("first.example"), (b) => b.host), ["tracker.example"]);
+  assert.equal(w.learn.recentBlocks("second.example").length, 0);
 });

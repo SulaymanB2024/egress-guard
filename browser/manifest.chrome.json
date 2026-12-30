@@ -7,16 +7,12 @@
   "minimum_chrome_version": "145",
   "permissions": [
     "declarativeNetRequest",
-    "declarativeNetRequestFeedback",
     "storage",
     "alarms",
     "cookies",
     "contextMenus",
-    "offscreen",
-    "clipboardWrite",
     "scripting",
     "webNavigation",
-    "browsingData",
     "webRequest"
   ],
   "host_permissions": [
@@ -63,7 +59,9 @@
         "core/param-data.js",
         "core/param-policy.js",
         "core/params.js",
-        "page-guard.js"
+        "page-guard.js",
+        "core/uninvited.js",
+        "page-uninvited.js"
       ],
       "run_at": "document_start",
       "all_frames": false
@@ -114,7 +112,10 @@
     "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'self'; frame-ancestors 'none'"
   },
   "optional_permissions": [
+    "browsingData",
+    "clipboardWrite",
     "nativeMessaging",
+    "offscreen",
     "privacy"
   ]
 }

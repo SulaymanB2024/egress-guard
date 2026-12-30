@@ -235,7 +235,7 @@ and grants nothing.
 `egress-guard.invalid` is a reserved name that only the local proxy answers. Without the proxy it does not resolve
 and nothing is sent; the refused site itself is never contacted. This is the one network request the Chrome worker
 makes beyond its own packaged files, and `connect-src` names exactly that origin. It uses the existing
-`webNavigation` permission.
+`webNavigation` permission. [permissions.md](permissions.md) lists every permission.
 
 ## Upgrade behavior
 

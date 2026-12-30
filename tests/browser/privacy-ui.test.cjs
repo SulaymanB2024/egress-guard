@@ -33,7 +33,7 @@ async function ui({granted = true, initial = receipt(), hardeningInitial = harde
     local: {get: async keys => Object.fromEntries(keys.filter(k => k in localReport).map(k => [k, localReport[k]]))},
     session: {get: async key => ({[key]: reportContext})}
   };
-  if (matches) chrome.declarativeNetRequest = {onRuleMatchedDebug: {}};
+  if (matches) chrome.declarativeNetRequest = {testMatchOutcome: {}};
   const ctx = vm.createContext({document: doc, chrome, EGBrowserPrivacy: privacy, addEventListener() {}});
   vm.runInContext(read("core/weekly.js"), ctx);
   vm.runInContext(read("privacy.js"), ctx); await ctx.__EGPrivacyUI.ready;

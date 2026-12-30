@@ -15,6 +15,13 @@ python3 scripts/sync-mac-control-center.py /absolute/existing-runtime
 python3 scripts/sync-mac-control-center.py /absolute/existing-runtime --install
 ```
 
+Run it from a Git checkout with a current `origin/main`. The check names, and
+`--install` refuses to replace, any runtime file whose content main has never
+had: a fix made only in the running folder. Commit that change to main first,
+byte for byte (it may be changed again in a later commit). Do not squash those
+two commits together, or the guard will no longer recognize the running copy.
+Nothing is written when any file is refused.
+
 For a dashboard-only update, add `--dashboard-only` to both commands. This
 checks or updates only static assets and documentation under `dashboard/`.
 The running server reads those files on each request. Reload the dashboard

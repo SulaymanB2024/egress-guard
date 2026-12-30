@@ -56,11 +56,11 @@ class AssetSyncTest(unittest.TestCase):
     def test_late_nonregular_target_stops_before_any_write(self):
         self.dashboard.mkdir()
         marker = self.dashboard / 'index.html'
-        marker.write_text('unchanged')
+        marker.write_bytes((SOURCE / 'index.html').read_bytes())
         link = self.dashboard / 'DESIGN_REFERENCES.md'
         link.symlink_to(self.base / 'outside')
         self.assertEqual(self.sync('--install').returncode, 2)
-        self.assertEqual(marker.read_text(), 'unchanged')
+        self.assertEqual(marker.read_bytes(), (SOURCE / 'index.html').read_bytes())
         self.assertFalse((self.base / 'outside').exists())
         self.assertEqual(set(self.dashboard.iterdir()), {marker, link})
 
@@ -92,3 +92,32 @@ class AssetSyncTest(unittest.TestCase):
         target.symlink_to(self.runtime / 'guard.py')
         self.assertEqual(self.sync_core('--install').returncode, 2)
         self.assertEqual((self.runtime / 'guard.py').read_text(), 'local-only')
+
+    def test_refuses_to_overwrite_a_live_change_main_never_had(self):
+        self.dashboard.mkdir()
+        edited = self.dashboard / 'app.js'
+        edited.write_text('// fixed in the live folder only\n')
+        check = self.sync()
+        self.assertEqual(check.returncode, 1)
+        self.assertIn('app.js', check.stderr)
+        result = self.sync('--install')
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn('app.js', result.stderr)
+        self.assertEqual(edited.read_text(), '// fixed in the live folder only\n')
+        self.assertEqual(list(self.dashboard.iterdir()), [edited], 'nothing else may be written either')
+
+    def test_replaces_an_older_version_that_main_had(self):
+        path = 'macos/control-center/dashboard_core.py'
+        def git(*command):
+            return subprocess.run(['git', '-C', str(ROOT), *command], capture_output=True, check=True).stdout
+        current = (ROOT / path).read_bytes()
+        older = next((body for body in (git('show', f'{commit}:{path}') for commit in
+                      git('log', '--format=%H', 'origin/main', '--', path).decode().split())
+                      if body != current), None)
+        if older is None:
+            self.skipTest('This checkout has no earlier history')
+        target = self.runtime / 'dashboard_core.py'
+        target.write_bytes(older)
+        result = self.sync_core('--install')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(target.read_bytes(), current)
