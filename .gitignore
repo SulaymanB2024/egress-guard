@@ -23,3 +23,4 @@ docs/design/review/after/
 docs/design/review/ext/
 docs/design/review/audit*.json
 macos/input-shaper/build/
+dist-store/
