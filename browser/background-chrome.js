@@ -253,8 +253,8 @@
     if (!change || change.removed || !change.cookie || !cookieRules) return;
     const c = change.cookie;
     let action = cookieRules.classify(c.name, c.domain);
-    const site = hosts.siteOf(c.domain.replace(/^\./, ""));
-    if (action === "remove" && learn.collector && site && [...tabTop.values()].includes(site)) {
+    const site = hosts.siteOf(c.domain.replace(/^\./, "")), regular = c.storeId !== "1";   // "1" is Chrome's private-window jar: cleaned, never learned from
+    if (action === "remove" && regular && learn.collector && site && [...tabTop.values()].includes(site)) {
       if (!learn.learning) await learnerLoaded;
       learn.collector.noteKnownCookie(c, site);
     }
@@ -262,7 +262,7 @@
       // CookieGraph-lite: index a script-readable first-party cookie; delete a learned tracking cookie once it acts.
       if (!learn.learning) await learnerLoaded;
       // Only cookies of sites open in a tab are first party anywhere; third-party cookie churn must not evict them.
-      if (learningOn() && [...tabTop.values()].includes(site)) fpApi.noteCookie(fpMemory, {site, name: c.name, value: c.value, domain: c.domain, httpOnly: c.httpOnly});
+      if (regular && learningOn() && [...tabTop.values()].includes(site)) fpApi.noteCookie(fpMemory, {site, name: c.name, value: c.value, domain: c.domain, httpOnly: c.httpOnly});
       if (fpApi.applies(learn.learning.fpCookies, {name: c.name, site, httpOnly: c.httpOnly})) {
         const tier = fired(tiersApi.keyOf("cookie", c.name), site, -1, (learn.learning.fpCookies.names[c.name] || {}).party || site, Date.now());
         if (tier && tier !== "T0") action = "remove";
@@ -290,7 +290,7 @@
     standsDown: (site) => savedModeFor(site) === "relaxed" || Boolean(pausedUntil(site))});
 
   // ---- breakage as a guardrail (worker/easing.js): curated rules that keep breaking a site are eased there ----
-  const easing = root.EGWorkerEasing.create({chrome: C, hosts, isThreat: (host) => isThreat(host), siteOfTab: (tabId) => tabTop.get(tabId) || null,
+  const easing = root.EGWorkerEasing.create({chrome: C, hosts, isThreat: (host) => isThreat(host), siteOfTab: (tabId) => tabTop.get(tabId) || null, isPrivate: learn.isPrivate,
     suspectOf: (tabId, site) => suspectOf(tabId, site), sync: () => sync()});
 
   // ---- reconciled browser policy (worker/policy.js) ----

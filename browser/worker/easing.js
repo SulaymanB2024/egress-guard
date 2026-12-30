@@ -142,7 +142,7 @@
    *   suspectOf(tabId, site) -> {hosts}|null (worker/learning.js: a reload just after a block, not one the worker made);
    *   sync() recompiles the policy.
    */
-  function create({chrome: C, hosts, isThreat, siteOfTab, suspectOf, sync}) {
+  function create({chrome: C, hosts, isThreat, siteOfTab, isPrivate = () => false, suspectOf, sync}) {
     let state = createState();
     const loaded = C.storage.local.get(KEY).then((r) => { state = cleanState(r[KEY]); }, () => {});
     const siteBlocks = new Map();        // site -> [{host, list, type, at}], newest last
@@ -154,6 +154,7 @@
       if (!source || !source.list || NEVER.test(source.list) || !request || request.type === "main_frame") return;
       const type = request.type || "other";
       if (!BREAKING_TYPES.has(type)) return;
+      if (isPrivate(request.tabId)) return;   // what breaks in a private window is not written down
       const site = siteOfTab(request.tabId) || (request.initiator ? hosts.siteOf(hosts.hostOfUrl(request.initiator) || "") : null);
       const host = hosts.normalizeHost(hosts.hostOfUrl(request.url) || "");
       if (!site || !host || hosts.siteOf(host) === site) return;

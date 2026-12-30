@@ -37,10 +37,11 @@ test("packaging acknowledges only reviewed parameter quarantines and preserves e
   const tmp = fs.mkdtempSync(path.join(cache, "package-quarantine-test-"));
   t.after(() => fs.rmSync(tmp, {recursive: true, force: true}));
   const name = "analytics_trace_id";
-  const lists = Object.fromEntries(Object.entries(feedSpecs("pro.plus")).map(([kind, specs]) => [kind, {
+  const listsFrom = (options) => Object.fromEntries(Object.entries(feedSpecs("pro.plus", "full", options)).map(([kind, specs]) => [kind, {
     names: ["fixture.example"], required: specs.map(spec => spec.id), sources: specs.map(spec => ({...spec,
       updated_at: Date.now() / 1000, sha256: "b".repeat(64)})),
   }]));
+  const lists = listsFrom({}), publicLists = listsFrom({redistributable: true});
   const source = {sha256: "a".repeat(64), fetched_at: Date.now() / 1000, stale: false};
   const filters = Object.fromEntries(FILTER_LISTS.map(spec => [spec.id, {source: {...source, ...spec},
     text: spec.kind === "parameters" ? `$removeparam=${name}\n@@/unrepresentable*path$removeparam=${name}\n$removeparam=other_tracking\n`
@@ -49,7 +50,9 @@ test("packaging acknowledges only reviewed parameter quarantines and preserves e
   const from = path.join(tmp, "dist", "chrome"), out = path.join(tmp, "release");
   assert.throws(() => packageCompanion({from, out, allowReduced: true}), /local-only filter data/);
   const publicFilters = Object.fromEntries(Object.entries(filters).filter(([id]) => !FILTER_LISTS.find(s => s.id === id)?.localOnly));
-  build({out: path.join(tmp, "dist"), lists, filters: publicFilters, requireComplete: true,
+  assert.throws(() => build({out: path.join(tmp, "dist"), lists, filters: publicFilters, requireComplete: true,
+    allowParameterQuarantine: [name], redistributable: true}), /omit local-only/, "Phishing Army cannot be passed on");
+  build({out: path.join(tmp, "dist"), lists: publicLists, filters: publicFilters, requireComplete: true,
     allowParameterQuarantine: [name], redistributable: true});
   const receiptPath = path.join(from, "rules", "build.json");
   const original = fs.readFileSync(receiptPath, "utf8");

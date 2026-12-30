@@ -9,18 +9,19 @@ const src = fs.readFileSync(require.resolve("../../browser/worker/learning.js"),
 const cap = {schema: 1, ok: true, product: "egress-guard", transport: "native", learning: true};
 const input = {site: "paper.example", party: "counter.example", path: "/groups/joanne/example.html", type: "image"};
 
-async function worker({native = () => cap, off = false, saved = {}, cookies, sessionGet, sessionSet, localGet, localSet, blockedList} = {}) {
+async function worker({native = () => cap, off = false, saved = {}, cookies, sessionGet, sessionSet, localGet, localSet, blockedList, tabs = [], store = false} = {}) {
   const calls = [], state = {off}, local = {}, session = {}, listeners = {}, observations = [];
   const listener = key => ({addListener(fn) { listeners[key] = fn; }});
   const chrome = {
     runtime: {sendNativeMessage: async (_, m) => { calls.push(m); return native(m); }},
+    tabs: {query: async () => tabs, onCreated: listener("tab"), onRemoved: listener("closed")},
     cookies, webRequest: {onSendHeaders: listener("request"), onErrorOccurred: listener("block")},
     permissions: {contains: async () => true, onRemoved: listener("removed")},
     storage: {local: {get: localGet || (async () => ({})), set: localSet || (async v => Object.assign(local, structuredClone(v)))},
       session: {get: sessionGet || (async () => saved), set: sessionSet || (async v => Object.assign(session, structuredClone(v)))}}};
   const learner = {validState: () => state, createState: () => state, prune() {}, learned: () => [], cookiesIdentify: () => true,
     queryIdentifiers: () => [], observe(_state, obs) { observations.push(obs); }};
-  const scope = vm.createContext({EGTelemetry: T, EGLearner: learner, Date, URL, clearTimeout,
+  const scope = vm.createContext({...(store ? {EGLists: {store: true}} : {}), EGTelemetry: T, EGLearner: learner, Date, URL, clearTimeout,
     setTimeout: (fn, ms) => setTimeout(fn, ms).unref()});
   vm.runInContext(src, scope);
   const learn = scope.EGWorkerLearning.create({chrome, hosts: {normalizeHost: h => h, siteOf: h => h}, sync: async () => {}, blockedList});
@@ -206,4 +207,35 @@ test("a block is filed under the page it happened on, even if the tab moves on b
   await new Promise(setImmediate);
   assert.deepEqual(Array.from(w.learn.recentBlocks("first.example"), (b) => b.host), ["tracker.example"]);
   assert.equal(w.learn.recentBlocks("second.example").length, 0);
+});
+
+const visit = (w, tabId, host) => {
+  w.listeners.request({tabId, type: "main_frame", url: `https://${host}/`});
+  w.listeners.request({tabId, type: "script", url: "https://counter.example/t.js", initiator: `https://${host}`});
+};
+
+test("a private window is never learned from, whether it was open before the worker or opened after it", async () => {
+  const w = await worker({tabs: [{id: 1, incognito: false}, {id: 2, incognito: true}]});
+  w.listeners.tab({id: 3, incognito: true});
+  for (const tabId of [2, 3]) visit(w, tabId, "private.example");
+  w.listeners.block({tabId: 2, type: "script", error: "net::ERR_BLOCKED_BY_CLIENT", url: "https://counter.example/t.js", initiator: "https://private.example", requestId: "1"});
+  await new Promise(setImmediate);
+  assert.equal(w.observations.length, 0);
+  assert.equal(T.empty(w.learn.agg), true);
+  assert.equal(w.learn.recentBlocks("private.example").length, 0);
+  visit(w, 1, "news.example");   // the same requests in an ordinary tab are what learning is for
+  await new Promise(setImmediate);
+  assert.equal(w.observations.length, 1);
+  assert.equal(T.empty(w.learn.agg), false);
+});
+
+test("the store copy learns nothing until the person turns learning on, and then remembers the choice", async () => {
+  const fresh = await worker({store: true});
+  assert.equal(fresh.learn.learningOn(), false);
+  visit(fresh, 1, "news.example");
+  assert.equal(fresh.observations.length, 0);
+  assert.equal(await fresh.learn.setEnabled(true), true);
+  const again = await worker({store: true, localGet: async () => ({egressGuardLearner: {schema: 1, parties: {}, visits: {}}})});
+  assert.equal(again.learn.learningOn(), true);
+  assert.equal((await worker()).learn.learningOn(), true);   // a local build keeps its default
 });

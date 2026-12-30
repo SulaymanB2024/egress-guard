@@ -91,7 +91,9 @@ export const THREAT_TIERS = {
   full: {id: "hagezi-threat-intel-full", name: "HaGeZi Threat Intelligence (Full)", url: HAGEZI + "tif-onlydomains.txt", minimum: 500000},
   medium: {id: "hagezi-threat-intel", name: "HaGeZi Threat Intelligence (Medium)", url: HAGEZI + "tif.medium-onlydomains.txt", minimum: 100000},
 };
-const PHISHING_ARMY = {id: "phishing-army", name: "Phishing Army", url: "https://phishing.army/download/phishing-army-domains.txt",
+// localOnly: Phishing Army states that it cannot grant rights over the providers it aggregates, so a build that is
+// passed on (--redistributable) leaves it out, as it leaves out Peter Lowe's list.
+const PHISHING_ARMY = {id: "phishing-army", name: "Phishing Army", localOnly: true, url: "https://phishing.army/download/phishing-army-domains.txt",
   minimum: 20000, license: {name: "Phishing Army terms (upstream sources' terms apply)", url: "https://phishing.army/license/"}};
 const URLHAUS = {id: "urlhaus-filter", name: "URLhaus malware hosts (malware-filter)",
   url: "https://malware-filter.gitlab.io/urlhaus-filter/urlhaus-filter-domains.txt", minimum: 1000, ips: true,
@@ -103,7 +105,7 @@ const URLHAUS = {id: "urlhaus-filter", name: "URLhaus malware hosts (malware-fil
  * medium snapshot is cached. The DoH list is not used: DNR cannot see Chrome's own secure-DNS lookups, and blocking
  * page requests to resolver hosts protects nothing.
  */
-export function feedSpecs(tier, threatTier = "full") {
+export function feedSpecs(tier, threatTier = "full", {redistributable = false} = {}) {
   const t = TIERS[tier];
   if (!t) throw new Error(`unknown tier ${tier}; use ${Object.keys(TIERS).join(", ")}`);
   if (!THREAT_TIERS[threatTier]) throw new Error(`unknown threat tier ${threatTier}; use full or medium`);
@@ -111,7 +113,7 @@ export function feedSpecs(tier, threatTier = "full") {
   return {
     threats: [
       {...URLHAUS, file: `${URLHAUS.id}.txt`},
-      {...PHISHING_ARMY, file: `${PHISHING_ARMY.id}.txt`},
+      ...(redistributable ? [] : [{...PHISHING_ARMY, file: `${PHISHING_ARMY.id}.txt`}]),
       threatTier === "full" ? hagezi("full", {fallback: hagezi("medium")}) : hagezi("medium"),
     ],
     trackers: [{id: `hagezi-${tier}`, file: `hagezi-${tier}.txt`, name: t.name, url: HAGEZI + `${tier}-onlydomains.txt`,
@@ -663,11 +665,11 @@ export function defaultFeedsDir() {
  * Load every list for `tier` from `feedsDir/blocklists`. Missing files are reported, never guessed. A missing
  * malware and phishing feed is fatal unless `allowMissing`: a build without it would silently protect nothing.
  */
-export function loadLists(feedsDir, {tier = "pro.plus", threatTier = "full", allowSmall = false, allowMissing = false, log = () => {}} = {}) {
+export function loadLists(feedsDir, {tier = "pro.plus", threatTier = "full", allowSmall = false, allowMissing = false, redistributable = false, log = () => {}} = {}) {
   const dir = path.join(feedsDir, "blocklists");
   const exists = (file) => { try { fs.lstatSync(file); return true; } catch { return false; } };
   const out = {};
-  for (const [kind, specs] of Object.entries(feedSpecs(tier, threatTier))) {
+  for (const [kind, specs] of Object.entries(feedSpecs(tier, threatTier, {redistributable}))) {
     const names = [];
     const sources = [];
     const emergencyNames = [];
@@ -696,6 +698,15 @@ export function loadLists(feedsDir, {tier = "pro.plus", threatTier = "full", all
     out[kind] = {names, sources, required: specs.map(spec => spec.id), development: allowSmall, ...(kind === "threats" ? {emergencyNames} : {})};
   }
   return out;
+}
+
+/** A manifest `key`: the base64 of an RSA public key in DER form, with or without the PEM lines around it. */
+export function checkedExtensionKey(text) {
+  const body = String(text).replace(/-----(BEGIN|END) PUBLIC KEY-----/g, "").replace(/\s+/g, "");
+  let key;
+  try { key = crypto.createPublicKey({key: Buffer.from(body, "base64"), format: "der", type: "spki"}); } catch { throw new Error("The extension key must be the public key from the Chrome Web Store dashboard"); }
+  if (key.asymmetricKeyType !== "rsa") throw new Error("The extension key must be an RSA public key");
+  return key.export({format: "der", type: "spki"}).toString("base64");
 }
 
 function chromeExtensionId(manifest) {
@@ -810,10 +821,13 @@ export function publishBuild(stage, out, rename = fs.renameSync) {
 }
 
 /** Build both browsers. Returns a summary. `lists` null means "no built-in lists". */
+/** Host feeds in `lists` that may not be passed on to other people. */
+const localOnlyFeeds = (lists) => (lists?.threats?.sources || []).filter(s => s.id === PHISHING_ARMY.id).map(s => s.id);
+
 export function buildCoverage(lists, filters, compilation = null, cosmeticData = null, parameterData = null, {redistributable = false, now = Date.now() / 1000} = {}) {
   const sourceDates = [];
   const stamp = value => Number.isFinite(value) ? value : null;
-  for (const [kind, specs] of Object.entries(feedSpecs("pro.plus"))) {
+  for (const [kind, specs] of Object.entries(feedSpecs("pro.plus", "full", {redistributable}))) {
     const sources = lists && lists[kind] && lists[kind].sources || [];
     const required = lists && lists[kind] && lists[kind].required || specs.map(spec => spec.id);
     for (const id of required) {
@@ -827,7 +841,7 @@ export function buildCoverage(lists, filters, compilation = null, cosmeticData =
     const found = filters?.[spec.id];
     sourceDates.push({id: spec.id, kind: "filter", present: Boolean(found), retrievedAt: stamp(found?.source?.fetched_at)});
   }
-  const sourceCount = Object.values(feedSpecs("pro.plus")).flat().length +
+  const sourceCount = Object.values(feedSpecs("pro.plus", "full", {redistributable})).flat().length +
     FILTER_LISTS.filter(spec => !redistributable || !spec.localOnly).length;
   const {missing, stale} = freshnessReport({sourceDates, sourceCount}, now);
   const ineffective = compilation ? FILTER_LISTS.filter(spec => (!spec.kind || spec.kind === "network") && filters && filters[spec.id] &&
@@ -846,8 +860,8 @@ export function buildCoverage(lists, filters, compilation = null, cosmeticData =
   if (cosmeticCoverage) cosmeticCoverage.reduced = cosmeticCoverage.disabledFamilies.length > 0 || cosmeticCoverage.quarantinedSelectors > 0;
   const parameterCoverage = parameterData ? {...parameterData.coverage, compilation: parameterData.stats} : null;
   return {schema: 1, complete: !missing.length && !ineffective.length && !development && !(cosmeticCoverage && cosmeticCoverage.reduced) && !(parameterCoverage && parameterCoverage.reduced), missing, stale: [...new Set(stale)], sourceDates, sourceCount,
-    localOnlySources: FILTER_LISTS.filter(f => f.localOnly && filters?.[f.id]).map(f => f.id),
-    omittedLocalOnly: redistributable ? FILTER_LISTS.filter(f => f.localOnly).map(f => f.id) : [],
+    localOnlySources: [...localOnlyFeeds(lists), ...FILTER_LISTS.filter(f => f.localOnly && filters?.[f.id]).map(f => f.id)],
+    omittedLocalOnly: redistributable ? [PHISHING_ARMY.id, ...FILTER_LISTS.filter(f => f.localOnly).map(f => f.id)] : [],
     ineffective, development, filterSyntax: "supported-subset", compilation: compilation || {},
     cosmetics: cosmeticCoverage,
     parameters: parameterCoverage,
@@ -929,8 +943,8 @@ export function compileLearnedUrls(learned) {
 
 export function build({out = path.join(ROOT, "dist-browser"), lists = null, filters = null, requireComplete = false, requireFresh = false, learned = null,
   allowParameterQuarantine = [], chunk = dnr.DEFAULT_CHUNK, maxRulesetBytes = MAX_RULESET_BYTES,
-  optimizeRegex = false, re2Python = "python3", redistributable = false} = {}) {
-  if (redistributable && FILTER_LISTS.some(f => f.localOnly && filters?.[f.id])) throw Error("Redistributable builds must omit local-only filter sources");
+  optimizeRegex = false, re2Python = "python3", redistributable = false, extensionKey = null, store = false} = {}) {
+  if (redistributable && (localOnlyFeeds(lists).length || FILTER_LISTS.some(f => f.localOnly && filters?.[f.id]))) throw Error("Redistributable builds must omit local-only filter sources");
   if (typeof optimizeRegex !== "boolean" || typeof re2Python !== "string" || !re2Python || re2Python.length > 4096 || re2Python.includes("\0")) {
     throw new Error("Regex optimization requires an explicit Boolean option and a bounded Python executable name");
   }
@@ -954,6 +968,9 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
   }
   const chromeManifest = JSON.parse(fs.readFileSync(path.join(SRC, "manifest.chrome.json"), "utf8"));
   const firefoxManifest = JSON.parse(fs.readFileSync(path.join(SRC, "manifest.json"), "utf8"));
+  // Threat and link rules redirect to pages named by the extension's own id, so an installation with another id (the
+  // Chrome Web Store assigns one) needs its public key here, at build time.
+  if (extensionKey !== null) chromeManifest.key = checkedExtensionKey(extensionKey);
   const id = chromeExtensionId(chromeManifest);
   const warningUrl = `chrome-extension://${id}/warning.html`;
   const unwrapUrl = `chrome-extension://${id}/unwrap.html`;
@@ -1186,7 +1203,7 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
     summary.build = buildId;
     const worker = [...CHROME_WORKER.map((f) => `// ---- ${f}\n${f === "core/param-data.js" ? parameterBody : f === "core/learned-urls.js" ? learnedUrls.body : fs.readFileSync(path.join(SRC, f), "utf8")}`),
       `// ---- vendor/autoconsent/autoconsent.cjs.js (MPL-2.0, unmodified, wrapped)\n${autoconsentWorker()}`,
-      `// ---- lists (generated)\nglobalThis.EGLists = Object.freeze(${JSON.stringify({extensionId: id, build: buildId, lists: meta, coverage: runtimeCoverage})});\n`,
+      `// ---- lists (generated)\nglobalThis.EGLists = Object.freeze(${JSON.stringify({extensionId: id, build: buildId, lists: meta, coverage: runtimeCoverage, ...(store ? {store: true} : {})})});\n`,
       `// ---- background-chrome.js\n${fs.readFileSync(path.join(SRC, "background-chrome.js"), "utf8")}`].join("\n");
     fs.writeFileSync(path.join(chrome, "background.js"), worker);
     fs.writeFileSync(path.join(chrome, "manifest.json"), JSON.stringify(chromeManifest, null, 2) + "\n");
@@ -1233,10 +1250,11 @@ function parseArgs(argv) {
     }
     else if (a === "--no-filters") args.noFilters = true;
     else if (a === "--redistributable") args.redistributable = true;
+    else if (a === "--extension-key") args.extensionKey = fs.readFileSync(path.resolve(next()), "utf8");
     else if (a === "--learned-feeds") args.learnedFeeds = path.resolve(next());
     else if (a === "--no-learned") args.noLearned = true;
     else if (a === "--accept-list-change") (args.acceptChange = args.acceptChange || []).push(next());
-    else if (a === "-h" || a === "--help") { console.log("usage: node scripts/build-browser.mjs [--feeds DIR] [--tier pro|pro.plus|ultimate] [--threat-tier full|medium] [--out DIR] [--no-lists] [--allow-missing] [--allow-parameter-quarantine NAME] [--filters DIR] [--offline] [--require-fresh] [--no-filters] [--redistributable] [--learned-feeds DIR | --no-learned] [--accept-list-change ID] [--optimize-regex [--re2-python PATH]]\n       node scripts/build-browser.mjs --check-freshness CHROME_DIR"); process.exit(0); }
+    else if (a === "-h" || a === "--help") { console.log("usage: node scripts/build-browser.mjs [--feeds DIR] [--tier pro|pro.plus|ultimate] [--threat-tier full|medium] [--out DIR] [--no-lists] [--allow-missing] [--allow-parameter-quarantine NAME] [--filters DIR] [--offline] [--require-fresh] [--no-filters] [--redistributable] [--extension-key FILE] [--learned-feeds DIR | --no-learned] [--accept-list-change ID] [--optimize-regex [--re2-python PATH]]\n       node scripts/build-browser.mjs --check-freshness CHROME_DIR"); process.exit(0); }
     else throw new Error(`unknown argument ${a}`);
   }
   if (args.re2Python && !args.optimizeRegex) throw new Error("--re2-python requires --optimize-regex");
@@ -1265,7 +1283,7 @@ async function runBuild(args) {
     if (!fs.existsSync(path.join(feeds, "blocklists"))) {
       throw new Error(`no feed cache at ${path.join(feeds, "blocklists")}. Run \`egress-guard refresh\` (or pass --feeds DIR), or build with --no-lists.`);
     }
-    lists = loadLists(feeds, {tier: args.tier, threatTier: args.threatTier || "full", allowSmall: args.allowSmall, allowMissing: args.allowMissing, log: (m) => console.warn(`warning: ${m}`)});
+    lists = loadLists(feeds, {tier: args.tier, threatTier: args.threatTier || "full", allowSmall: args.allowSmall, allowMissing: args.allowMissing, redistributable: Boolean(args.redistributable), log: (m) => console.warn(`warning: ${m}`)});
   }
   let filters = null;
   if (!args.noFilters) {
@@ -1276,7 +1294,7 @@ async function runBuild(args) {
   const summary = build({out: args.out, lists, filters, learned, chunk: args.chunk, allowParameterQuarantine: args.allowParameterQuarantine || [],
     requireComplete: args.lists && !args.noFilters && !args.allowMissing, requireFresh: Boolean(args.requireFresh),
     optimizeRegex: Boolean(args.optimizeRegex), re2Python: args.re2Python || "python3",
-    redistributable: Boolean(args.redistributable)});
+    redistributable: Boolean(args.redistributable), extensionKey: args.extensionKey ?? null});
   const report = freshnessReport(summary.coverage);
   if (report.stale.length) console.warn("warning: stale or invalid local source dates: " + report.stale.join(", "));
   if (report.olderPublications.length) console.warn("warning: publisher dates older than 48 hours: " + report.olderPublications.join(", "));
