@@ -5,6 +5,7 @@
 | [listing.md](listing.md) | Every field of the store page |
 | [privacy-policy.md](privacy-policy.md) | The public privacy policy |
 | [review.md](review.md) | The package checked against Google's rules |
+| `images/` | Screenshots and tile for the store page, made by `scripts/store-shots.mjs` |
 | `icons/`, `GPL-3.0.txt` | Copied into the package |
 
 ## Build it

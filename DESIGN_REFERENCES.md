@@ -138,3 +138,14 @@ The owner rejected the card-and-callout popup as ugly. [Mockup](docs/design/revi
 | 2026-12-29 | [Mullvad connection panel](https://mullvad.net/en/help/using-mullvad-vpn-app#connection-details) (logged above) | [Official capture](docs/design/references/mullvad-connection.png) | State in words first, one full-width action under it. | Map and technical block. | Popup second design | Claude |
 | 2026-12-29 | [Brave Shields](https://brave.com/shields/) (logged above) | [Official capture](docs/design/references/brave-shields-panel.jpg) | The remedy explained in one line beside the control. | Two panels of equal weight. | Popup second design | Claude |
 | 2026-12-29 | Existing [Brave Shields panel](https://brave.com/shields/), [Privacy Badger collapsed popup](https://github.com/EFForg/privacybadger) and [uBlock Origin popup](https://github.com/gorhill/uBlock) (logged above) | [Official capture](docs/design/references/brave-shields-panel.jpg), [collapsed](docs/design/references/privacybadger-popup-collapsed.jpg) | One answer, one control, one door to everything else. | A second interface behind "Advanced" that repeats the first. | Popup cut proposal, docs/design/review/popup-v3 | Claude |
+
+## Chrome Web Store pictures and icon, December 29
+
+The icon is a white fly on a dark shield: `docs/store/icons/`, the same shield as the toolbar. The pictures are in
+[docs/store/images](docs/store/images) and use the welcome page's colours and type.
+
+| Date | Reference | Screenshot | Take | Avoid | Used in | Added by |
+|---|---|---|---|---|---|---|
+| 2026-12-29 | [Ghostery store page](https://chromewebstore.google.com/detail/ghostery-tracker-ad-block/mlomiejdfkolichcflejclcbmpeaniij) | [Screenshot](docs/design/references/20261229-store-ghostery.jpg) | One headline beside the real popup. | All-capitals headlines, small text in a dimmed page. | Store screenshots | Claude |
+| 2026-12-29 | [1Password store page](https://chromewebstore.google.com/detail/1password/aeblfdkhhhdcdjpifhhbdiojplfjncoa) | [Screenshot](docs/design/references/20261229-store-1password.jpg) | Calm ground and one short sentence. | Award badges and drawn people. | Store screenshots | Claude |
+| 2026-12-29 | [uBlock Origin Lite store page](https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh) | [Screenshot](docs/design/references/20261229-store-ublock-lite.jpg) | The real product on a real page. | Settings pages with no explanation. | Store screenshots | Claude |

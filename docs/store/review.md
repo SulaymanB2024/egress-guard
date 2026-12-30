@@ -12,7 +12,7 @@ Checked December 29, 2026 against the
 | Browsing data explained in the listing | Pass | "Your data" in [listing.md](listing.md) |
 | Browsing data explained in the extension, with consent | Does not apply | No list of visited sites is kept: the learning code is not in the package, and `scripts/package-store.mjs` refuses one that has it |
 | Limited Use statement | Pass once on main | In the privacy policy |
-| No misleading claims | **Open** | See "What a store install cannot show" |
+| No misleading claims | Pass in a simulated store install | With the missing Chrome call removed, the popup, welcome page and report show no zero counts and promise no automatic fix. Look once more after the real install |
 | At most five brands named | Pass | The listing names none |
 | Licence notices | Pass | `licenses/` in the package, with GPL-3.0 and the source links |
 
@@ -37,4 +37,5 @@ Chrome tells an extension which rule blocked a request only when it is loaded fr
 - Flypaper cannot loosen a block by itself when a page breaks, so turning the site off is the fix.
 
 The popup, the privacy report and the screenshots must not show those zeros or promise automatic fixes. This was read in
-the code (`browser/worker/match-log.js`, `browser/background-chrome.js`). It has not been seen in a store install.
+the code (`browser/worker/match-log.js`, `browser/background-chrome.js`) and seen with the call removed from a test
+copy. It has not been seen in a real store install.
