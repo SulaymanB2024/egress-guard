@@ -26,7 +26,8 @@ node tests/browser/native/chrome-store.mjs PACKAGE.zip        # the exact store 
 | `list-artifact-native`, `list-conversion-native` | Chrome accepts the converted block lists |
 | `native-learning` | The link to the Mac learner |
 | `firefox-headless` | The Firefox build |
-| `idcrawl-headless`, `mac-workspace` | The ID crawler; the Mac dashboard |
+| `idcrawl-headless` | The ID crawler |
+| `mac-workspace`, `monitor-decision.test` | The Mac dashboard. The second needs Playwright on `NODE_PATH` |
 | `learner-perf`, `page-policy-bench`, `worker-metrics` | Speed and memory |
 
 These visit public websites: `real-sites`, `telemetry-crawl` and `fingerprint-demo`.
