@@ -165,7 +165,8 @@ test("the report uses the actual seven-day store and retained evidence, not a fa
   const packed = await ui({localReport,reportContext,matches:false});
   assert.equal(allText(packed.$("week-blocked")), "–");
   assert.equal(packed.$("week-chart").hidden, true);
-  assert.match(allText(packed.$("hero-words")), /Your week fills in as you browse/);
+  assert.equal(allText(packed.$("hero-words")), "Blocking is on.", "a copy that cannot count promises no weekly numbers");
+  assert.equal(packed.$("lab").hidden, true, "nor results measured with lists it does not carry");
   const empty = await ui({localReport:{},matches:true});
   assert.equal(allText(empty.$("week-blocked")), "–");
   assert.equal(empty.$("following-section").hidden, true, "no companies are shown before any are recorded");

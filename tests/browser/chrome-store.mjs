@@ -82,12 +82,20 @@ try {
   check("its worker starts", await wake(id));
   const own = `chrome-extension://${id}/`;
   let popup = await open(own + "popup.html");
-  const send = message => popup.run(`chrome.runtime.sendMessage(${JSON.stringify(message)})`);
+  // A real mouse press on the button a person sees, in the popup page for that tab.
+  const press = async (tab, selector) => {
+    const view = await open(`${own}popup.html?tab=${tab}`);
+    const ready = await waitFor(() => view.run(`(() => { const e = document.querySelector("${selector}"); return Boolean(e) && e.checkVisibility() && !e.disabled; })()`), 10000);
+    assert.ok(ready, `${selector} is not on the popup`);
+    const at = await view.run(`(() => { const e = document.querySelector("${selector}"); e.scrollIntoView({block: "center"}); const r = e.getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()`);
+    for (const type of ["mousePressed", "mouseReleased"]) await browser.cdp("Input.dispatchMouseEvent", {type, ...at, button: "left", clickCount: 1}, view.sessionId);
+    await sleep(500);
+  };
   const state = JSON.parse(await popup.run(`Promise.all([chrome.storage.local.get(null), chrome.permissions.getAll()]).then(([s, p]) => JSON.stringify({learner: s.egressGuardLearner || null, uninvited: s, granted: p.permissions, native: typeof chrome.runtime.sendNativeMessage, choices: chrome.runtime.getManifest().optional_permissions}))`));
   check("nothing beyond the listed permissions is granted", !state.granted.some(p => state.choices.includes(p)), state.granted.join(" "));
   check("the Mac app connection is absent", !state.choices.includes("nativeMessaging") && !state.granted.includes("nativeMessaging"));
   const welcome = await open(own + "welcome.html");
-  check("the welcome page shows learning off", await waitFor(() => welcome.run("!document.getElementById('learning').disabled && document.getElementById('learning').checked === false"), 5000));
+  check("the welcome page offers no learning switch", await waitFor(() => welcome.run("globalThis.__EGWelcome?.ready ? __EGWelcome.ready.then(() => !document.getElementById('learning-choice').checkVisibility()) : document.readyState === 'complete' && !document.getElementById('learning-choice').checkVisibility()"), 5000));
 
   const page = await open(url(SITES[0]));
   let seen = await reached(page, url(SITES[0]));
@@ -96,7 +104,8 @@ try {
   await sleep(1000);
   const kept = JSON.parse(await popup.run("chrome.storage.local.get(null).then(s => JSON.stringify(s))"));
   const naming = Object.entries(kept).filter(([, value]) => JSON.stringify(value).includes(SITES[0]));
-  check("the site visited is not written down while learning is off", !naming.length, naming.map(([key, value]) => `${key}: ${JSON.stringify(value).slice(0, 300)}`).join(" "));
+  check("nothing about learning is stored", !Object.keys(kept).some(key => /learn/i.test(key)), Object.keys(kept).join(" "));
+  check("the site visited is not written down", !naming.length, naming.map(([key, value]) => `${key}: ${JSON.stringify(value).slice(0, 300)}`).join(" "));
 
   const bad = `http://${THREAT}:${port}/login?next=1#top`;
   hits.clear(); await page.go(bad);
@@ -106,8 +115,8 @@ try {
 
   const tabId = async part => popup.run(`chrome.tabs.query({}).then(t => t.find(x => (x.url || "").includes(${JSON.stringify(part)}))?.id)`);
   await page.go(url(SITES[0]));
-  const off = await send({type: "pause-site", forever: true, reload: true, tabId: await tabId(SITES[0]), tabUrl: await page.run("location.href")});
-  check("a site can be turned off", off?.ok, off?.error);
+  await press(await tabId(SITES[0]), "#pause");
+  check("one click on the popup's button turns the site off", true);
   await sleep(1500);
   seen = await reached(page, url(SITES[0]));
   check("everything that could break that site now loads", seen.trackers.length === TRACKERS.length, seen.trackers.join(" "));
@@ -130,10 +139,10 @@ try {
   check("after a restart the warning page still opens", (await later.run("location.href")).startsWith(own + "warning.html"));
   popup = await open(own + "popup.html");
   await later.go(url(SITES[0]));
-  const on = await send({type: "resume-site", reload: true, tabId: await tabId(SITES[0]), tabUrl: await later.run("location.href")});
+  await press(await tabId(SITES[0]), "#resume");
   await sleep(1500);
   seen = await reached(later, url(SITES[0]));
-  check("turning the site back on blocks again", on?.ok && !seen.trackers.length);
+  check("turning the site back on blocks again", !seen.trackers.length);
   check("no page or worker threw an error", !errors.length, errors.slice(0, 3).join(" | "));
 } catch (error) {
   check(`the run finished: ${error.message}`, false);

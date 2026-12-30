@@ -179,18 +179,20 @@
   }
 
   function renderReport(data) {
-    const {dates, daily, totals, recordedStops, parties, learningOff, learning, listsAt} = data;
+    const {dates, daily, totals, reportsMatches, recordedStops, parties, learningOff, learning, listsAt} = data;
     $("report-period").textContent = `${dateLabel(dates[0])} – ${dateLabel(dates[6])}`;
     $("week-blocked").textContent = recordedStops === null ? "–" : fmt(recordedStops);
     $("week-blocked").dataset.state = recordedStops === null ? "unknown" : "normal";
-    $("hero-words").textContent = recordedStops === null ? "Blocking is on. Your week fills in as you browse." :
+    $("hero-words").textContent = recordedStops === null ? reportsMatches ? "Blocking is on. Your week fills in as you browse." : "Blocking is on." :
       `${plural(recordedStops, "ad or tracker", "ads and trackers")} blocked this week`;
     $("hero-title").dataset.empty = String(recordedStops === null);
     renderWeek(daily, recordedStops);
     renderCleanup(totals);
     renderParties(parties, learningOff);
     renderLearning(learning);
-    renderLab();
+    // Measured with the full lists, which only a copy loaded from a folder carries.
+    $("lab").hidden = !reportsMatches;
+    if (reportsMatches) renderLab();
     $("lists-note").hidden = !listsAt;
     $("lists-note").textContent = listsAt ? `Block lists updated ${dateLabel(new Date(listsAt))}.` : "";
   }

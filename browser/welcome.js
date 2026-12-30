@@ -42,7 +42,7 @@
     $("level-note").textContent = LEVEL_NOTES[level];
     $("consent").checked = state.consent === true;
     $("learning").checked = state.learning === true;
-    $("learning").disabled = state.learning === null;
+    $("learning-choice").hidden = state.learning === null;   // a build without learning has nothing to switch
     $("choices-summary").textContent = level === "strict" ? "Strict" : "Standard";
   }
 
@@ -98,6 +98,8 @@
     if (faces && co && co.markNode) faces.replaceChildren(...["Google", "Amazon", "Meta"].map((name) => co.markNode({name})));
   }
   drawMarks();
+  // Chrome says which rule blocked a request only to a copy loaded from a folder. Any other copy has no week to show.
+  $("report-step").hidden = !C.declarativeNetRequest?.testMatchOutcome;
 
   async function init() {
     for (const button of $("level").querySelectorAll("button")) {

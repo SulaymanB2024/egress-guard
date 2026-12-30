@@ -9,7 +9,7 @@ const src = fs.readFileSync(require.resolve("../../browser/worker/learning.js"),
 const cap = {schema: 1, ok: true, product: "egress-guard", transport: "native", learning: true};
 const input = {site: "paper.example", party: "counter.example", path: "/groups/joanne/example.html", type: "image"};
 
-async function worker({native = () => cap, off = false, saved = {}, cookies, sessionGet, sessionSet, localGet, localSet, blockedList, tabs = [], store = false} = {}) {
+async function worker({native = () => cap, off = false, saved = {}, cookies, sessionGet, sessionSet, localGet, localSet, blockedList, tabs = []} = {}) {
   const calls = [], state = {off}, local = {}, session = {}, listeners = {}, observations = [];
   const listener = key => ({addListener(fn) { listeners[key] = fn; }});
   const chrome = {
@@ -21,7 +21,7 @@ async function worker({native = () => cap, off = false, saved = {}, cookies, ses
       session: {get: sessionGet || (async () => saved), set: sessionSet || (async v => Object.assign(session, structuredClone(v)))}}};
   const learner = {validState: () => state, createState: () => state, prune() {}, learned: () => [], cookiesIdentify: () => true,
     queryIdentifiers: () => [], observe(_state, obs) { observations.push(obs); }};
-  const scope = vm.createContext({...(store ? {EGLists: {store: true}} : {}), EGTelemetry: T, EGLearner: learner, Date, URL, clearTimeout,
+  const scope = vm.createContext({EGTelemetry: T, EGLearner: learner, Date, URL, clearTimeout,
     setTimeout: (fn, ms) => setTimeout(fn, ms).unref()});
   vm.runInContext(src, scope);
   const learn = scope.EGWorkerLearning.create({chrome, hosts: {normalizeHost: h => h, siteOf: h => h}, sync: async () => {}, blockedList});
@@ -227,15 +227,4 @@ test("a private window is never learned from, whether it was open before the wor
   await new Promise(setImmediate);
   assert.equal(w.observations.length, 1);
   assert.equal(T.empty(w.learn.agg), false);
-});
-
-test("the store copy learns nothing until the person turns learning on, and then remembers the choice", async () => {
-  const fresh = await worker({store: true});
-  assert.equal(fresh.learn.learningOn(), false);
-  visit(fresh, 1, "news.example");
-  assert.equal(fresh.observations.length, 0);
-  assert.equal(await fresh.learn.setEnabled(true), true);
-  const again = await worker({store: true, localGet: async () => ({egressGuardLearner: {schema: 1, parties: {}, visits: {}}})});
-  assert.equal(again.learn.learningOn(), true);
-  assert.equal((await worker()).learn.learningOn(), true);   // a local build keeps its default
 });
