@@ -44,7 +44,9 @@ Paste-ready text for each field. Draft.
 
 **Mature content:** No.
 
-**Images:** icon `docs/store/icons/128.png`. Screenshots at 1280x800 are taken from the final popup and are not made yet.
+**Images:** icon `docs/store/icons/128.png`; screenshots `images/1-blocks-ads.png`, `images/2-one-click.png` and
+`images/3-warns-you.png` (1280x800); small tile `images/tile-440x280.png`. All are made from the packaged extension on
+made-up pages by `node scripts/store-shots.mjs PACKAGE.zip`. Run it again when the popup changes.
 
 ## Privacy tab
 
