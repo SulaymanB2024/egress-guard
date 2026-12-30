@@ -64,8 +64,6 @@
       learnerState = learnerApi.validState(stored[LEARNER_KEY]);
       // Preserve a known opt-out even if unrelated parts of the old schema are malformed.
       if (stored[LEARNER_KEY]?.off) learnerState.off = true;
-      // The Chrome Web Store copy keeps no browsing history until the person turns learning on.
-      if (root.EGLists?.store && !stored[LEARNER_KEY]) learnerState.off = true;
       learnerApi.prune(learnerState);
       const saved = stored[LEARNING_KEY] || {};
       learning = {tiers: tiersApi ? tiersApi.validState(saved.tiers) : null, decorations: decoApi ? decoApi.validState(saved.decorations) : null,

@@ -37,7 +37,7 @@ test("the audit refuses a package that would break, or that says something untru
     t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
     const {manifest} = storeManifest({...source, key: DER, declarative_net_request: {rule_resources: [{id: "threats", enabled: true, path: "rules/threats.json"}]}});
     const files = {"manifest.json": manifest, "rules/build.json": {build: "b", built_at: 1, coverage: {localOnlySources: []}},
-      "rules/threats.json": [{url: `chrome-extension://${ID}/warning.html`}], "core/learned-urls.js": 'globalThis.EGLearnedUrls = {"entries":[]};', "background.js": "1;"};
+      "rules/threats.json": [{url: `chrome-extension://${ID}/warning.html`}], "background.js": "1;"};
     for (const size of [16, 32, 48, 128]) files[`icons/${size}.png`] = "";
     change?.(files);
     for (const [name, value] of Object.entries(files)) {
@@ -49,7 +49,8 @@ test("the audit refuses a package that would break, or that says something untru
   assert.equal(make()().version, source.version);
   assert.throws(make(f => { f["manifest.json"].key = DER; }), /carries a key/);
   assert.throws(make(f => { f["rules/build.json"].coverage.localOnlySources = ["peter-lowe"]; }), /may not be passed on/);
-  assert.throws(make(f => { f["core/learned-urls.js"] = 'globalThis.EGLearnedUrls = {"entries":[["x.example",1]]};'; }), /learned on the building computer/);
+  assert.throws(make(f => { f["core/learner.js"] = "1;"; }), /must not learn from browsing/);
+  assert.throws(make(f => { f["background.js"] = "// ---- core/learned-urls.js\n1;"; }), /must not learn from browsing/);
   assert.throws(make(f => { f["rules/threats.json"] = [{url: `chrome-extension://${"a".repeat(32)}/warning.html`}]; }), /instead of/);
   assert.throws(make(f => { f["background.js"] = "new Function('return 1')()"; }), /run code from a string/);
   assert.throws(make(f => { f["popup.html"] = '<script src="https://cdn.example/x.js"></script>'; }), /from a website/);

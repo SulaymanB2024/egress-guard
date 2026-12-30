@@ -67,10 +67,10 @@
         </div>
         <div class="step-text">
           <h3 id="browse-h">Open it on any site</h3>
-          <p>See which companies were blocked and what they wanted. If a page breaks, Pause 15 min puts it right.</p>
+          <p>If a page breaks, one click turns Flypaper off there and reloads it.</p>
         </div>
       </li>
-      <li class="step" aria-labelledby="report-h">
+      <li class="step" id="report-step" aria-labelledby="report-h" hidden>
         <div class="step-art" aria-hidden="true">
           <div class="mini-chart"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
         </div>
@@ -101,15 +101,15 @@
           <span class="choice-head"><span class="h3">Reject cookie prompts</span><input class="switch" type="checkbox" id="consent" checked aria-describedby="consent-note"></span>
           <span class="t-caption muted" id="consent-note">Answers with Reject or “necessary only”, never Accept.</span>
         </label>
-        <label class="choice">
+        <label class="choice" id="learning-choice">
           <span class="choice-head"><span class="h3">Learn new trackers</span><input class="switch" type="checkbox" id="learning" checked aria-describedby="learning-note"></span>
-          <span class="t-caption muted" id="learning-note">Learns on this computer. A new tracker is watched for a week before it acts, and undone if a site breaks.</span>
+          <span class="t-caption muted" id="learning-note">Keeps a list of the sites you visited in the last 30 days, on this computer only, to find trackers that follow you between them. Private windows are left out.</span>
         </label>
       </div>
     </details>
     <details class="help-disclosure">
       <summary>If a site stops working</summary>
-      <p>Open Flypaper in the toolbar and choose <strong>Pause 15 min</strong>. The page reloads with lighter protection on that site. Malware and phishing blocking stays on. Choose <strong>Resume</strong> to turn full protection back on sooner.</p>
+      <p>Open Flypaper in the toolbar and choose <strong>Turn off on this site</strong>. The page reloads, and Flypaper stays off there until you choose <strong>Turn back on</strong>. Known malware and phishing sites stay blocked.</p>
     </details>
   </div>
 

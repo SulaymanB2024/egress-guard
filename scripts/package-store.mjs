@@ -13,7 +13,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import {execFileSync} from "node:child_process";
 import {fileURLToPath, pathToFileURL} from "node:url";
-import {build, checkedExtensionKey, loadFilters, loadLists} from "./build-browser.mjs";
+import {LEARNING_FILES, build, checkedExtensionKey, loadFilters, loadLists} from "./build-browser.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const STORE = path.join(ROOT, "docs", "store");
@@ -58,7 +58,8 @@ export function auditStoreFolder(dir, id) {
   const files = [...walk(dir)];
   if (manifest.key) problems.push("manifest.json carries a key");
   if (receipt.coverage.localOnlySources.length) problems.push("a list that may not be passed on is included");
-  if (!/entries":\[\]|entries: \[\]/.test(read("core/learned-urls.js"))) problems.push("addresses learned on the building computer are included");
+  // Learning keeps a list of visited sites, which the listing and the policy say this copy never does.
+  for (const file of LEARNING_FILES) if (files.includes(file) || read("background.js").includes(`// ---- ${file}\n`)) problems.push(`${file} is included, and this copy must not learn from browsing`);
   for (const rule of manifest.declarative_net_request.rule_resources) if (!files.includes(rule.path)) problems.push(`${rule.path} is missing`);
   for (const icon of Object.values(manifest.icons)) if (!files.includes(icon)) problems.push(`${icon} is missing`);
   const named = new Set();
@@ -85,9 +86,8 @@ export async function packageStore({key, draft = false, feeds, filtersDir, offli
   try {
     const lists = loadLists(feeds, {redistributable: true, log});
     const filters = await loadFilters(filtersDir || path.join(feeds, "browser-filters"), {offline, redistributable: true, log});
-    // learned: null. Addresses learned on this computer come from its owner's browsing and must never ship.
-    build({out: path.join(work, "dist"), lists, filters, learned: null, requireComplete: true, requireFresh,
-      allowParameterQuarantine: [...REVIEWED_PARAMETERS], redistributable: true, store: true, extensionKey});
+    build({out: path.join(work, "dist"), lists, filters, learning: false, requireComplete: true, requireFresh,
+      allowParameterQuarantine: [...REVIEWED_PARAMETERS], redistributable: true, extensionKey});
     const dir = path.join(work, "dist", "chrome");
     const {manifest} = storeManifest(JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8")));
     fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
