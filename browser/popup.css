@@ -208,3 +208,6 @@ main .callout, main .callout[data-state], main .cause, main .cause[data-state] {
 .view .detail-heading { margin: 0; }
 .nav-row small { display: block; }
 #pause-scope .link { font: inherit; }
+.view h2:focus-visible { outline: none; }   /* focused so a screen reader starts here; it is not a control */
+.view .group > h2 { font-size: var(--t-body); line-height: var(--lh-body); letter-spacing: 0; }
+#modes button { padding-inline: var(--s1); }
