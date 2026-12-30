@@ -209,3 +209,7 @@ main:has(#panel-page[data-repair="true"]) { max-height: calc(var(--popup-h) - va
 }
 /* No boxes: a notice is a sentence on the same white as everything else. */
 main .callout, main .callout[data-state], main .cause, main .cause[data-state] { padding: 0; border: 0; border-radius: 0; background: none; }
+/* A link at the end of a sentence keeps its touch target without pushing the line it sits on apart. */
+#eased-text .link { margin-block: calc(-1 * var(--s3)); }
+#isolation-note { margin-bottom: var(--s3); }
+#pause:disabled + #pause-scope { display: none; }
