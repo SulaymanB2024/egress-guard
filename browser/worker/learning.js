@@ -36,7 +36,7 @@
     const LEARN_ALARM = "eg-learn", LEARN_MINUTES = 5;
     const EMAIL_DIRECT = new Set(["ses", "substack", "mandrill"]);   // email click trackers that carry the destination
     // Optional local pipe, registered for this extension ID. Never use HTTP as a fallback: any system proxy can claim
-    // to be Egress Guard. Without this integration, learning remains inside the browser.
+    // to be Flypaper. Without this integration, learning remains inside the browser.
     const LEARNING_HOST = "org.egress_guard.learning";
     const BLOCK_WINDOW = 10 * 60000, RELOAD_WINDOW = 5000, MAX_SITE_BLOCKS = 32, MAX_BLOCK_SITES = 300;
     const tabTop = new Map();         // tabId -> registrable domain of the top-level page

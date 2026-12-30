@@ -1,4 +1,4 @@
-/* Egress Guard surrogate for Segment analytics.js: the snippet's queue is drained into no-ops. ready() and the
+/* Flypaper surrogate for Segment analytics.js: the snippet's queue is drained into no-ops. ready() and the
  * optional callbacks of track/page/identify/group/alias are called, so code waiting on them continues. */
 (function () {
   "use strict";

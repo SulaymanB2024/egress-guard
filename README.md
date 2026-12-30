@@ -1,6 +1,7 @@
-# Egress Guard
+# Flypaper
 
-Egress Guard blocks ads and trackers in Chrome. Open the shield to see what each site tried to load. Blocking and browser learning run on your computer.
+Flypaper blocks ads and trackers in Chrome. Open the shield to see what each site tried to load. Blocking and browser learning run on your computer.
+It was called Egress Guard until December 2026; the repository and the `egress-guard` command keep that name.
 
 [Install in Chrome](#install-in-chrome) · [Download the Chrome ZIP for v0.12.2](https://github.com/SulaymanB2024/egress-guard/releases/download/v0.12.2/egress-guard-chrome-0.12.2.zip)
 
@@ -11,7 +12,7 @@ Egress Guard blocks ads and trackers in Chrome. Open the shield to see what each
   anything is blocked, and undone if a site breaks.
 - **Shows you what it stopped** on each site, in plain words, with one click to pause it if a site misbehaves.
 
-Egress Guard is free and open source (MIT). The screenshots below show [v0.12.2](https://github.com/SulaymanB2024/egress-guard/releases/tag/v0.12.2). Changes on the main branch may arrive in a later download.
+Flypaper is free and open source (MIT). The screenshots below show [v0.12.2](https://github.com/SulaymanB2024/egress-guard/releases/tag/v0.12.2). Changes on the main branch may arrive in a later download.
 
 ![Chrome popup and first-run page using a synthetic example](https://raw.githubusercontent.com/SulaymanB2024/egress-guard/v0.12.2/docs/design/review/current/product-overview.png)
 
@@ -31,7 +32,7 @@ You need Chrome 145 or newer on a Mac, Windows or Linux computer. It takes about
 A welcome page checks that the block lists are on and shows how to pin the shield. Protection is ready to use;
 optional choices are under **Settings**.
 
-Egress Guard is not in the Chrome Web Store, so Chrome loads it this way. Chrome may remind you at startup that a
+Flypaper is not in the Chrome Web Store, so Chrome loads it this way. Chrome may remind you at startup that a
 developer-mode extension is installed; that is expected.
 
 ## Using it
@@ -52,17 +53,17 @@ Click the shield in Chrome's toolbar on any site:
   look under **Details & settings**. Malware and phishing blocking stays on.
 - **Details & settings** opens the protection levels, activity, and learned trackers. Each learned tracker has an **Allow** action.
 
-If a site is dangerous (on a malware or phishing list), Chrome shows Egress Guard's warning page instead of loading it.
+If a site is dangerous (on a malware or phishing list), Chrome shows Flypaper's warning page instead of loading it.
 
 ## Update or remove
 
-- **Update:** download the new zip, replace the files in the same folder, then click the reload arrow on Egress Guard
+- **Update:** download the new zip, replace the files in the same folder, then click the reload arrow on Flypaper
   in `chrome://extensions`. Your settings and learned trackers are kept.
-- **Remove:** click **Remove** on Egress Guard in `chrome://extensions`. Nothing is left behind.
+- **Remove:** click **Remove** on Flypaper in `chrome://extensions`. Nothing is left behind.
 
 ## What stays private
 
-The block lists ship inside the extension; nothing is looked up online while you browse. What Egress Guard counts and
+The block lists ship inside the extension; nothing is looked up online while you browse. What Flypaper counts and
 learns stays in your Chrome profile. Optional sharing with the Mac learner uses a separately registered native
 messaging host for your exact extension ID, after you connect it in Settings. Aggregates never use the system proxy.
 Common path identifiers are redacted before storage; query and cookie values are not included.
@@ -71,12 +72,12 @@ Domain learning also runs locally by default. Optional external DNS enrichment r
 hostname, excludes known private destinations and internal namespaces before lookup, and supports your chosen HTTPS
 resolver or `--no-enrichment`. Block-list updates download public lists. See the [data flow and setup](docs/privacy-data-flow.md).
 
-Egress Guard blocks listed fingerprinting vendors. It does not make a browser anonymous: remaining fingerprint
+Flypaper blocks listed fingerprinting vendors. It does not make a browser anonymous: remaining fingerprint
 surfaces can link visits, and some cache identifiers survive cookie clearing. See the [tested limits](docs/browser-companion-limits.md).
 
 ## Protect the whole Mac (optional)
 
-Egress Guard also includes a local proxy for macOS that filters other apps, with a private control dashboard. It
+Flypaper also includes a local proxy for macOS that filters other apps, with a private control dashboard. It
 needs Python and some comfort with the Terminal. See the
 [technical overview](docs/technical-overview.md#install-on-macos) for installation, the full feature list, every
 block reason and the known limits.

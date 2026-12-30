@@ -4,7 +4,7 @@ The full feature list, the Mac proxy install, its controls and its limits. The [
 
 Local ad, tracker and threat filtering for macOS, with a portable Python core.
 
-Egress Guard runs a loopback proxy and a private control dashboard. HTTPS keeps the origin server's certificate and encrypted contents. No root daemon, browser certificate trust, or account credentials are needed for filtering.
+Flypaper runs a loopback proxy and a private control dashboard. HTTPS keeps the origin server's certificate and encrypted contents. No root daemon, browser certificate trust, or account credentials are needed for filtering.
 
 **0.12.0 is alpha software.** Feed updates now replay a pinned public probe corpus through the actual saved policy before publication, with separate checks for expired temporary grants. Activated tunnels recheck admission while idle. The browser adds bounded prefixed Prebid identity-sync detection, and the controlled collector separates functional and tracking requests sharing one original-TLS connection. The native Chrome regex gate has now been exercised against the full production companion; see the December 3 audit and evaluation update below. New configurations retain no domain history by default. Read the [0.12 changes, evidence and remaining gaps](release-0.12.md). Historical benchmarks remain separate evidence.
 

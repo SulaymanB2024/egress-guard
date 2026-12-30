@@ -1,4 +1,4 @@
-/* Egress Guard surrogate for Google Analytics (analytics.js, ga.js): the same API, no network, no storage.
+/* Flypaper surrogate for Google Analytics (analytics.js, ga.js): the same API, no network, no storage.
  * hitCallback / eventCallback are called so links and forms that wait for a "sent" event still work. */
 (function () {
   "use strict";

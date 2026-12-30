@@ -1,6 +1,6 @@
 # Measuring filter decisions and attributing destinations
 
-This note describes the separate Egress Guard instrumentation implementation and
+This note describes the separate Flypaper instrumentation implementation and
 the scope of its local measurements. The public release notes list the features
 included in each published build.
 

@@ -1,6 +1,6 @@
 # Visible TLS hostname enforcement in 0.8
 
-Egress Guard now checks the server name visible in an initial TLS ClientHello as well as the destination named in HTTP CONNECT. Both names must independently pass the current policy before the proxy opens the upstream TCP connection. The original TLS bytes continue to the origin unchanged; there is no TLS termination, replacement certificate, trust-store change or decrypted-content inspection.
+Flypaper now checks the server name visible in an initial TLS ClientHello as well as the destination named in HTTP CONNECT. Both names must independently pass the current policy before the proxy opens the upstream TCP connection. The original TLS bytes continue to the origin unchanged; there is no TLS termination, replacement certificate, trust-store change or decrypted-content inspection.
 
 This strengthens a concrete boundary in the regular proxy. For example, a client can ask the proxy to connect to an IP address while sending `tracker.example` as its TLS server name. Previously, the IP address received a policy decision but that visible tracker hostname did not. Version 0.8 checks both. It also checks a different visible hostname behind an otherwise permitted CONNECT hostname.
 

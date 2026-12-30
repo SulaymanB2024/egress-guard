@@ -59,7 +59,7 @@ def install():
         raise RuntimeError("A release dependency lock is missing, linked or invalid.") from error
 
     install_root = Path.home()
-    for name in ("Library", "Application Support", "Egress Guard"):
+    for name in ("Library", "Application Support", "Flypaper"):
         install_root /= name
         install_root.mkdir(mode=0o700, exist_ok=True)
         info = install_root.lstat()
@@ -101,11 +101,11 @@ def install():
             )
             subprocess.run([*pip, "check"], check=True, env=pip_env)
         if not cli.is_file() or cli.is_symlink() or not os.access(cli, os.X_OK):
-            raise RuntimeError("The package did not install the Egress Guard command.")
+            raise RuntimeError("The package did not install the Flypaper command.")
     except (OSError, RuntimeError, subprocess.CalledProcessError, KeyboardInterrupt):
         shutil.rmtree(environment)
         raise
-    print(f"Installed Egress Guard. Run {shlex.quote(str(cli))} --help")
+    print(f"Installed Flypaper. Run {shlex.quote(str(cli))} --help")
 
 
 try:

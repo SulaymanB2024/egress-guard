@@ -32,7 +32,7 @@
       origins("publisher-origins", reply.publisher); origins("cache-origins", reply.cache);
       $("status").textContent = "Nothing has been cleared yet";
       show(true); $("confirm").disabled = false;
-    } catch { failure("Could not contact Egress Guard. Check again."); }
+    } catch { failure("Could not contact Flypaper. Check again."); }
   }
   $("confirm").addEventListener("click", async () => {
     if (!token) return;

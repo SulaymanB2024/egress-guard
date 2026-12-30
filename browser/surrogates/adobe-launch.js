@@ -1,4 +1,4 @@
-/* Egress Guard surrogate for Adobe Experience Platform Launch / DTM (_satellite) and AppMeasurement (s): no-ops. */
+/* Flypaper surrogate for Adobe Experience Platform Launch / DTM (_satellite) and AppMeasurement (s): no-ops. */
 (function () {
   "use strict";
   var w = window;

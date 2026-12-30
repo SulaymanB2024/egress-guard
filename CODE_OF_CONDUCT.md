@@ -1,6 +1,6 @@
 # Code of conduct
 
-Egress Guard follows the [Contributor Covenant, version 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/).
+Flypaper follows the [Contributor Covenant, version 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/).
 
 In short: be respectful, assume good faith, keep criticism about the work, and do not harass anyone in issues,
 pull requests, reviews or any other project space. Sexualized language, personal attacks, publishing someone's

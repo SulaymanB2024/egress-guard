@@ -1,4 +1,4 @@
-/* Egress Guard extension UI: the design system's tokens and base components, then the few shared additions
+/* Flypaper extension UI: the design system's tokens and base components, then the few shared additions
    every extension surface needs. The block from the first root block down to the end of the copied component set is
    docs/design/tokens.css byte for byte (tests/browser/ui-tokens.test.cjs fails if they drift): change it there and
    copy it here, never here alone. Rules: docs/design/DESIGN.md. */
@@ -58,7 +58,7 @@
   --record-ink: #be123c;
 
   /* Surfaces and accent for the companion pages: a white page, cards lifted by a soft shadow, one blue accent for what
-     Egress Guard did (chart bars, the ring, cut lines). Green stays the Protected state only. */
+     Flypaper did (chart bars, the ring, cut lines). Green stays the Protected state only. */
   --ground: #ffffff;   /* report and welcome page */
   --card: #ffffff;    /* a card on the ground */
   --hero: #ffffff;          /* the popup's answer panel, lifted like a card */

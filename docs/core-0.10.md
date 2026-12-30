@@ -1,6 +1,6 @@
 # Revocable opaque proxy tunnels in 0.10
 
-Version 0.10 rechecks an admitted CONNECT tunnel before forwarding each subsequent chunk in either direction. A new manual deny, a changed threat list, an expired temporary exception or a stricter transport profile can therefore stop an already established connection. TLS still terminates at the original destination. Egress Guard does not decrypt these chunks, parse their HTTP requests or replace the destination certificate.
+Version 0.10 rechecks an admitted CONNECT tunnel before forwarding each subsequent chunk in either direction. A new manual deny, a changed threat list, an expired temporary exception or a stricter transport profile can therefore stop an already established connection. TLS still terminates at the original destination. Flypaper does not decrypt these chunks, parse their HTTP requests or replace the destination certificate.
 
 This closes a specific limitation of 0.9. That version checked the CONNECT authority and the initial visible TLS name, then handed the stream to an unchecked opaque relay. Its socket-address guard checked each new TCP connection candidate, but it did not revisit an already connected peer when IP policy changed. An existing stream could consequently outlive the permission that admitted it.
 

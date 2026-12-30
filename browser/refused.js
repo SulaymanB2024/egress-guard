@@ -11,17 +11,17 @@
   const SOURCES = {
     "threat-intel": {state: "threat", title: "This site is on a malware and phishing list", list: "Malware and phishing"},
     "local-block": {title: "This site is on your block list", list: "Your block list",
-      how: "To unblock it, open Egress Guard, go to Rules and remove it from your block list."},
-    "configured-tracker": {title: "Egress Guard blocks this site as a tracker", list: "A tracker rule in Egress Guard's policy",
+      how: "To unblock it, open Flypaper, go to Rules and remove it from your block list."},
+    "configured-tracker": {title: "Flypaper blocks this site as a tracker", list: "A tracker rule in Flypaper's policy",
       how: "To allow it, add the name to this file. It takes effect within seconds.", file: true},
-    "tracker-feed": {title: "Egress Guard blocks this site as a tracker", list: "Ads and trackers",
+    "tracker-feed": {title: "Flypaper blocks this site as a tracker", list: "Ads and trackers",
       how: "To allow it, add the name to this file. It takes effect within seconds.", file: true,
-      brief: "To allow it for a while, open Egress Guard, go to Rules and look up the name. To allow it for good, add it to this file."},
-    "cname-feed": {title: "Egress Guard blocks this site as a hidden tracker", list: "Hidden trackers (first-party aliases)",
+      brief: "To allow it for a while, open Flypaper, go to Rules and look up the name. To allow it for good, add it to this file."},
+    "cname-feed": {title: "Flypaper blocks this site as a hidden tracker", list: "Hidden trackers (first-party aliases)",
       how: "To allow it, add the name to this file. It takes effect within seconds.", file: true,
-      brief: "To allow it for a while, open Egress Guard, go to Rules and look up the name. To allow it for good, add it to this file."},
+      brief: "To allow it for a while, open Flypaper, go to Rules and look up the name. To allow it for good, add it to this file."},
   };
-  const DNS = {title: "Egress Guard's DNS filter blocks this site", list: "The DNS filter's block lists",
+  const DNS = {title: "Flypaper's DNS filter blocks this site", list: "The DNS filter's block lists",
     how: "To allow it, add the name to this file. It takes effect within seconds.", file: true};
 
   function parse(href) {
@@ -42,7 +42,7 @@
   function init() {
     const target = parse(root.location.href);
     if (!target) { $("host").textContent = "Unknown address"; $("retry").disabled = true; $("copy").disabled = true; return; }
-    const about = target.layer === "dns-filter" ? DNS : (SOURCES[target.source] || {title: "Egress Guard blocks this site", list: "A block list"});
+    const about = target.layer === "dns-filter" ? DNS : (SOURCES[target.source] || {title: "Flypaper blocks this site", list: "A block list"});
     $("page").dataset.state = about.state || "reduced";
     $("title").textContent = about.title;
     // One box per label (dot included), so the hostname wraps only between labels.
@@ -51,11 +51,11 @@
       {className: "lbl", textContent: i < labels.length - 1 ? `${label}.` : label})));
     $("url").textContent = target.url;
     if (root.WebBugs) $("art").replaceChildren(root.WebBugs.figure(about.state === "threat" ? "threat" : "ads", target.host, {rows: 28, turn: -12}));
-    $("layer").textContent = target.layer === "dns-filter" ? "DNS filter (every app on this Mac)" : "Egress Guard proxy";
+    $("layer").textContent = target.layer === "dns-filter" ? "DNS filter (every app on this Mac)" : "Flypaper proxy";
     $("list").textContent = about.list;
     let how = target.canAllow && about.brief ? about.brief : about.how;
     // The guard says where its allow list lives; without that, name the list rather than a path.
-    if (how && about.file && !target.file) how = how.replace("to this file", "to Egress Guard's allow list");
+    if (how && about.file && !target.file) how = how.replace("to this file", "to Flypaper's allow list");
     if (how) { $("how").textContent = how; $("how").hidden = false; }
     if (about.file && target.file) { $("path").textContent = target.file; $("path-line").hidden = false; }
     document.title = `Blocked: ${target.host}`;

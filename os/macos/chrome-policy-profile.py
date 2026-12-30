@@ -176,9 +176,9 @@ def profile(policies: dict) -> dict:
         "PayloadIdentifier": PROFILE_ID,
         "PayloadUUID": stable_uuid(PROFILE_ID),
         "PayloadVersion": 1,
-        "PayloadDisplayName": f"Egress Guard: mandatory Chrome privacy ({tier})",
+        "PayloadDisplayName": f"Flypaper: mandatory Chrome privacy ({tier})",
         "PayloadDescription": "Review before installation. Device-wide managed Chrome preferences; removable by the owner.",
-        "PayloadOrganization": "Egress Guard",
+        "PayloadOrganization": "Flypaper",
         "PayloadScope": "System",
         "PayloadRemovalDisallowed": False,
         "PayloadContent": [{

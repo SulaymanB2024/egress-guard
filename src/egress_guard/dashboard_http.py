@@ -210,11 +210,11 @@ class Handler(BaseHTTPRequestHandler):
     def context_ok(self, *, post=False):
         expected = self.server.origin
         if len(self.headers.get_all("Host", [])) != 1 or self.headers.get("Host") != urlsplit(expected).netloc:
-            self.reply(403, {"message": "Use the local Egress Guard address"})
+            self.reply(403, {"message": "Use the local Flypaper address"})
             return False
         origin = self.headers.get("Origin")
         if (post and origin != expected) or (origin and origin != expected):
-            self.reply(403, {"message": "This action must come from Egress Guard"})
+            self.reply(403, {"message": "This action must come from Flypaper"})
             return False
         public_navigation = (self.command == "GET" and self.path == "/"
                              and self.headers.get("Sec-Fetch-Mode") == "navigate"
@@ -238,7 +238,7 @@ class Handler(BaseHTTPRequestHandler):
     def require_session(self, *, csrf=False):
         session = self.session()
         if not session:
-            self.reply(401, {"message": "Open the Egress Guard launcher to sign in locally"})
+            self.reply(401, {"message": "Open the Flypaper launcher to sign in locally"})
             return None
         if csrf and not hmac.compare_digest(self.headers.get("X-CSRF-Token", "").encode(), session["csrf"].encode()):
             self.reply(403, {"message": "Refresh the dashboard before changing protection"})
@@ -365,7 +365,7 @@ class Handler(BaseHTTPRequestHandler):
                     valid = (expires > time.time() and client == expected_client
                              and hmac.compare_digest(proof.encode(), self.server.proof("client", nonce, client).encode()))
             if not valid:
-                self.reply(401, {"message": "Open the Egress Guard launcher to connect locally"})
+                self.reply(401, {"message": "Open the Flypaper launcher to connect locally"})
                 return
             self.reply(200, {"token": self.server.new_bootstrap()})
             return
@@ -373,7 +373,7 @@ class Handler(BaseHTTPRequestHandler):
             token = data.get("token")
             if (self.headers.get("X-Mac-Guard") != "1" or not isinstance(token, str)
                     or not self.server.consume_bootstrap(token)):
-                self.reply(401, {"message": "Open the Egress Guard launcher to sign in locally"})
+                self.reply(401, {"message": "Open the Flypaper launcher to sign in locally"})
                 return
             key = self.server.new_session()
             self.reply(200, {"message": "Connected to this Mac", "session_token": key})

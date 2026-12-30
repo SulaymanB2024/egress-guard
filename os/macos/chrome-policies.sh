@@ -15,7 +15,7 @@
 #
 # Chrome on macOS loads values in the com.google.Chrome user defaults at Recommended level
 # (policy_loader_mac.mm). They become the default for each pref: a profile's own setting, or an extension
-# such as Egress Guard's optional controls, still wins. That is the same route the policies already on this
+# such as Flypaper's optional controls, still wins. That is the same route the policies already on this
 # Mac use.
 set -euo pipefail
 
@@ -119,7 +119,7 @@ mobileconfig() {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>PayloadDisplayName</key><string>Egress Guard: Chrome reporting off</string>
+  <key>PayloadDisplayName</key><string>Flypaper: Chrome reporting off</string>
   <key>PayloadIdentifier</key><string>local.egress-guard.chrome-reporting</string>
   <key>PayloadType</key><string>Configuration</string>
   <key>PayloadScope</key><string>User</string>

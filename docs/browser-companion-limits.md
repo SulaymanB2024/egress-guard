@@ -17,7 +17,7 @@ Chrome's webRequest documentation says headers related to caching are invisible 
 **Explicit reset.** The companion offers **Reset site data and cache…** in the page tools. The confirmation identifies the affected site tabs and observed origins, closes the site tabs, clears publisher data and evicts participating HTTP-cache origins. See the [site reset ADR](architecture/site-reset.md). The cookie-only fresh-profile card keeps its original journey.
 
 **Levers outside the extension.**
-- *Egress Guard proxy.* It sees each request before Chrome's cache does. For cross-site subresources (`Sec-Fetch-Site: cross-site`) it can drop `ETag` from responses, so nothing stores the validator. It can also drop `If-None-Match` from requests. Applied to hosts no list allows, this closes the ETag case without touching first-party caching. The cached-script case would also need a capped `max-age` on those responses, at some cost to performance.
+- *Flypaper proxy.* It sees each request before Chrome's cache does. For cross-site subresources (`Sec-Fetch-Site: cross-site`) it can drop `ETag` from responses, so nothing stores the validator. It can also drop `If-None-Match` from requests. Applied to hosts no list allows, this closes the ETag case without touching first-party caching. The cached-script case would also need a capped `max-age` on those responses, at some cost to performance.
 - *Chrome.* Clearing "Cookies and other site data" leaves the cache. Clearing "Cached images and files" in the same pass removes these identifiers too.
 - *DNS.* No lever: the identifier comes from a host that resolves normally.
 

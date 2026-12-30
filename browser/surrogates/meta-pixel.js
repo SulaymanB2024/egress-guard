@@ -1,4 +1,4 @@
-/* Egress Guard surrogate for the Meta (Facebook) pixel, fbevents.js: fbq() exists and does nothing. */
+/* Flypaper surrogate for the Meta (Facebook) pixel, fbevents.js: fbq() exists and does nothing. */
 (function () {
   "use strict";
   var w = window;

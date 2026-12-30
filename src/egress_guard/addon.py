@@ -326,17 +326,17 @@ class EgressGuard:
         host = flow.request.host
         policy = self.policy
         if policy is None or not policy.enforceable():
-            self._deny(flow, 503, "Egress Guard policy unavailable.")
+            self._deny(flow, 503, "Flypaper policy unavailable.")
             return False
         decision = policy.decision(host, flow.request.port)
         if decision["decision"] == "blocked":
             self._event(host, "blocked", decision["source"], transport)
-            self._deny(flow, 403, "Blocked by Egress Guard.")
+            self._deny(flow, 403, "Blocked by Flypaper.")
             return False
         if (reason := self._transport_refusal(policy, normalize_host(host), flow.request.port, transport)) is not None:
             self._event(host, "blocked", reason, transport)
             self._deny(flow, 503 if reason == "address-guard-unavailable" else 403,
-                       "Egress Guard refused this transport. Use an admitted HTTPS destination.")
+                       "Flypaper refused this transport. Use an admitted HTTPS destination.")
             return False
         self._event(host, "allowed", decision["source"], transport)
         return True
@@ -424,11 +424,11 @@ class EgressGuard:
         request = flow.request
         path, separator, query = request.path.partition("?")
         if request.scheme != "http" or request.port != 80 or request.method != "GET" or path != "/health":
-            self._deny(flow, 404, "Unknown Egress Guard endpoint.")
+            self._deny(flow, 404, "Unknown Flypaper endpoint.")
             return
         challenge = HEALTH_QUERY.fullmatch(query) if separator else None
         if separator and challenge is None:
-            self._deny(flow, 400, "Invalid Egress Guard health challenge.")
+            self._deny(flow, 400, "Invalid Flypaper health challenge.")
             return
         if self._has_body(request):
             flow.kill()
@@ -475,7 +475,7 @@ class EgressGuard:
             any(header in request.headers for header in CREDENTIAL_HEADERS)
         ):
             self._event(host, "blocked", "plaintext-credentials", "http")
-            self._deny(flow, 403, "Plaintext credentials blocked by Egress Guard. Use HTTPS.")
+            self._deny(flow, 403, "Plaintext credentials blocked by Flypaper. Use HTTPS.")
             return
         if self._apply(flow, "http"):
             request.stream = True

@@ -166,7 +166,7 @@
         return current?.id === id && current.url === tabUrl && !current.incognito && !current.discarded &&
           (!current.pendingUrl || current.pendingUrl === tabUrl);
       };
-      if (!await matches()) return {error: "The page changed. Open Egress Guard again on the page you want to repair."};
+      if (!await matches()) return {error: "The page changed. Open Flypaper again on the page you want to repair."};
       pruneRepairs();
       const {compatibilityHost: host, compatibilityOrigin: origin} = address;
       const site = hosts.siteOf(host);

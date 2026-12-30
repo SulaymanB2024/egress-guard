@@ -60,7 +60,7 @@ The dashboard's domain lookup now uses the same explanation semantics as `egress
 
 IPv4-mapped IPv6 forms use their IPv4 policy identity. For example, `8.8.8.8`, `::ffff:8.8.8.8`, and `[::ffff:808:808]` receive the same IP-feed and resolver-rule decision. Existing verified snapshots containing a mapped spelling remain enforceable during migration.
 
-Legacy numeric host spellings such as `0x08080808`, shortened IPv4 notation, or octal-looking dotted IPv4 are refused as invalid targets. Egress Guard does not ask the resolver to interpret these ambiguous spellings and then treat them as ordinary DNS names. Legitimate DNS names such as `0x8.example` remain valid.
+Legacy numeric host spellings such as `0x08080808`, shortened IPv4 notation, or octal-looking dotted IPv4 are refused as invalid targets. Flypaper does not ask the resolver to interpret these ambiguous spellings and then treat them as ordinary DNS names. Legitimate DNS names such as `0x8.example` remain valid.
 
 This is an IP policy consistency fix. It does not infer a hostname from an arbitrary IP, inspect encrypted request paths, or prevent an allowed server from acting as a relay. IP-based resolver decisions do not advertise a timed host exception that the domain-only control API cannot create.
 
@@ -76,7 +76,7 @@ The lifecycle tests use temporary files and mocked launchctl operations. Real ma
 
 The host name is `org.egress_guard.receipts`. Registration is optional and explicit. The companion should call it from its extension service worker using `runtime.sendNativeMessage`, which starts a one-request host process. Content scripts must not forward arbitrary objects to this bridge.
 
-Install Egress Guard into the Python environment that will remain available to Chrome. Then copy the exact extension ID shown in `chrome://extensions` and register it:
+Install Flypaper into the Python environment that will remain available to Chrome. Then copy the exact extension ID shown in `chrome://extensions` and register it:
 
 ```sh
 egress-guard native-host register --extension-id YOUR_32_CHARACTER_EXTENSION_ID --browser chrome
@@ -84,7 +84,7 @@ egress-guard native-host register --extension-id YOUR_32_CHARACTER_EXTENSION_ID 
 
 The placeholder must be replaced with an actual 32-character ID using letters `a` through `p`. Wildcards, URLs, and arbitrary executable paths are not accepted. `--browser chromium` selects Chromium's standard user location instead.
 
-Registration writes a fixed launcher in the current Egress Guard state directory and a private manifest in the browser's standard per-user `NativeMessagingHosts` directory. The launcher pins the current Python interpreter, Egress Guard state path, and configuration path, and runs Python with `-I -B`. Chrome's manifest lists one exact extension origin. The host also checks the origin passed by Chrome against its private registration receipt before reading a message.
+Registration writes a fixed launcher in the current Flypaper state directory and a private manifest in the browser's standard per-user `NativeMessagingHosts` directory. The launcher pins the current Python interpreter, Flypaper state path, and configuration path, and runs Python with `-I -B`. Chrome's manifest lists one exact extension origin. The host also checks the origin passed by Chrome against its private registration receipt before reading a message.
 
 Registration does not start the proxy, fetch feeds, create a dashboard identity key, change routing, or install a certificate. Running the CLI from an uninstalled source checkout is insufficient for the isolated launcher: install the package into the selected environment first.
 
@@ -143,7 +143,7 @@ For `status`, the envelope also contains:
 
 The receipt describes shared local proxy state. It does not establish which browser profile sent it, whether that profile is routed through the proxy, or whether other applications are filtered. Several browser profiles can share the same installed extension ID. Keeping this protocol read-only prevents an extension in one profile from granting a machine-wide exception on behalf of another.
 
-The wire format follows [Chrome's native messaging protocol](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging): UTF-8 JSON with a four-byte length in native byte order. Egress Guard imposes tighter application limits: 8 KiB inbound, 64 KiB outbound, nesting depth four, and five seconds total to read a request. The JSON decoder rejects duplicate fields and non-finite numbers. Status queries use bounded loopback health checks. The host emits only framed protocol output on stdout; failures use generic errors and do not expose local file contents or secret values.
+The wire format follows [Chrome's native messaging protocol](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging): UTF-8 JSON with a four-byte length in native byte order. Flypaper imposes tighter application limits: 8 KiB inbound, 64 KiB outbound, nesting depth four, and five seconds total to read a request. The JSON decoder rejects duplicate fields and non-finite numbers. Status queries use bounded loopback health checks. The host emits only framed protocol output on stdout; failures use generic errors and do not expose local file contents or secret values.
 
 Read-only health checks do not initialize missing state or trigger first-use identity-key creation. If the installation is unavailable or an expected runtime report cannot be authenticated, the extension receives unavailable/pending state. It must not replace that with an optimistic “protected” indicator.
 

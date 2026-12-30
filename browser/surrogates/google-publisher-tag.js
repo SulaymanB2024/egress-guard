@@ -1,4 +1,4 @@
-/* Egress Guard surrogate for Google Publisher Tag (gpt.js) and AdSense (adsbygoogle.js): the APIs exist, every
+/* Flypaper surrogate for Google Publisher Tag (gpt.js) and AdSense (adsbygoogle.js): the APIs exist, every
  * slot stays empty, nothing is requested. googletag.cmd functions run, so page code queued behind them continues. */
 (function () {
   "use strict";

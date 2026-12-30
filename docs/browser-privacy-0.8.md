@@ -2,7 +2,7 @@
 
 **Current extension update:** [Browser privacy 0.11](browser-privacy-0.11.md) retains this controller, separates seven current controls from three legacy advertising preferences, and adds a separate opt-in Client Hints experiment. The sections below describe the original 0.8 scope; the current UI calls its release action **Release profile settings**.
 
-Version 0.8 adds a separate page for managing ten fixed Chrome privacy settings. These settings address connections and browser features that ordinary page-request rules do not fully control. They apply to the current Chrome profile across sites. They do not install a network route, change the system proxy, hide the public IP address or verify that traffic uses Egress Guard.
+Version 0.8 adds a separate page for managing ten fixed Chrome privacy settings. These settings address connections and browser features that ordinary page-request rules do not fully control. They apply to the current Chrome profile across sites. They do not install a network route, change the system proxy, hide the public IP address or verify that traffic uses Flypaper.
 
 Open **Settings → Browser privacy → Manage browser privacy** in the Chrome popup. Review the choices, then select **Apply selected protections**. Chrome requests the optional `privacy` permission at that explicit action. Opening the page, checking a box, inspecting status or installing the extension does not apply an unsaved choice. The initial checked boxes are only a proposed selection. Applying them can produce a partial result, which the per-control receipts show.
 
@@ -25,7 +25,7 @@ The controller accepts only the identifiers in `browser/core/browser-privacy.js`
 | Disable the online spelling service | `services.spellingServiceEnabled = false` | Disables the remote spelling service while leaving local spell checking outside this control. |
 | Disable the navigation-error service | `services.alternateErrorPagesEnabled = false` | Disables Chrome's web service for resolving navigation errors. |
 
-These are profile settings, not per-site repair grants. A site permission in Egress Guard cannot bypass a selected profile restriction. Change the relevant selection deliberately if its compatibility cost is unacceptable. Safe Browsing, password managers, autofill and certificate verification are not in this catalog.
+These are profile settings, not per-site repair grants. A site permission in Flypaper cannot bypass a selected profile restriction. Change the relevant selection deliberately if its compatibility cost is unacceptable. Safe Browsing, password managers, autofill and certificate verification are not in this catalog.
 
 Chrome documents the setting semantics and their availability in its [privacy API reference](https://developer.chrome.com/docs/extensions/reference/api/privacy). The [Chromium WebRTC policy definition](https://chromium.googlesource.com/chromium/src/+/main/components/policy/resources/templates/policy_definitions/WebRtc/WebRtcIPHandling.yaml) describes the remaining TCP/public-interface behavior. The implementation does not reinterpret the name `disable_non_proxied_udp` as proof that every WebRTC connection uses a proxy.
 
@@ -33,7 +33,7 @@ Chrome documents the setting semantics and their availability in its [privacy AP
 
 Applying choices first writes a schema-checked local intent record containing a revision and selected catalog IDs. If that write fails, no browser setting is changed. Each selected control is then inspected through Chrome's `get({incognito: false})` API. The controller changes only settings that Chrome reports as controllable by this extension or already controlled by it. Every operation is followed by a fresh readback; successful completion of `set()` alone is insufficient.
 
-The page reports the current value and whether it comes from Egress Guard, another extension, Chrome preferences or a browser/organization policy. These distinctions matter:
+The page reports the current value and whether it comes from Flypaper, another extension, Chrome preferences or a browser/organization policy. These distinctions matter:
 
 - A selected setting at the intended value is effective, even if another owner currently supplies that value. The receipt calls this `effective-elsewhere`; it does not claim ownership.
 - A selected setting overridden to another value is degraded, and the page identifies the owner. The controller does not fight another extension or organization policy.
@@ -46,15 +46,15 @@ The page has a separate queue from DNR policy updates. If a request-rule API sta
 
 ## Release and recovery
 
-Unchecking a choice and applying it calls ChromeSetting `clear({scope: "regular"})` for that setting. **Release all controls** first saves an empty selection, then clears this extension's overrides. The implementation never writes a captured copy of an old user preference. That avoids overwriting a preference the user, another extension or an administrator changed while Egress Guard was active.
+Unchecking a choice and applying it calls ChromeSetting `clear({scope: "regular"})` for that setting. **Release all controls** first saves an empty selection, then clears this extension's overrides. The implementation never writes a captured copy of an old user preference. That avoids overwriting a preference the user, another extension or an administrator changed while Flypaper was active.
 
-Clearing also matters when another extension currently has higher precedence: Egress Guard can have a hidden lower-precedence override. The controller calls `clear()` even in that case. A failed clear remains `release-pending`; seeing another extension's current value is not proof that the hidden layer was removed. A subsequent worker restart retries the saved empty selection, so an interrupted release can recover without reconstructing the old values.
+Clearing also matters when another extension currently has higher precedence: Flypaper can have a hidden lower-precedence override. The controller calls `clear()` even in that case. A failed clear remains `release-pending`; seeing another extension's current value is not proof that the hidden layer was removed. A subsequent worker restart retries the saved empty selection, so an interrupted release can recover without reconstructing the old values.
 
 Use **Retry saved choices** after a transient API failure. It reconciles the persisted selection and reads the results again. With no saved intent, retry is read-only. If a permission has been revoked, the page reports that state; an unrelated permission event does not apply choices automatically. Applying again is the explicit path to request the optional permission.
 
 If saved state is malformed, the controller reports a configuration error and makes no inferred setting changes. Apply a new valid selection or release the controls to replace that intent. Missing APIs cannot be made effective by a successful storage write.
 
-ChromeSetting precedence and `clear()` semantics are defined in [Chrome's types reference](https://developer.chrome.com/docs/extensions/reference/api/types). Egress Guard uses the persistent `regular` scope. Chrome may inherit regular settings into incognito unless a separate scope overrides them; this page reads and attests only to the regular profile. It neither creates incognito-specific settings nor claims to verify every incognito window.
+ChromeSetting precedence and `clear()` semantics are defined in [Chrome's types reference](https://developer.chrome.com/docs/extensions/reference/api/types). Flypaper uses the persistent `regular` scope. Chrome may inherit regular settings into incognito unless a separate scope overrides them; this page reads and attests only to the regular profile. It neither creates incognito-specific settings nor claims to verify every incognito window.
 
 ## Message boundary and stored information
 

@@ -13,7 +13,7 @@
   const $ = (id) => document.getElementById(id);
   const FORM_TYPES = ["beacon", "ping", "xmlhttprequest", "image", "script", "sub_frame"];
   const EXCEPTION_MINUTES = 15;
-  const LIST_LABELS = {threats: "Malware and phishing", trackers: "Ads and trackers", cname: "Disguised trackers", user: "Your rules", learned: "Learned by Egress Guard", "learned-browser-T2": "Learned by Egress Guard (addresses)", "learned-collector": "Learned reporting endpoints"};
+  const LIST_LABELS = {threats: "Malware and phishing", trackers: "Ads and trackers", cname: "Disguised trackers", user: "Your rules", learned: "Learned by Flypaper", "learned-browser-T2": "Learned by Flypaper (addresses)", "learned-collector": "Learned reporting endpoints"};
   // This site's "what was stopped": block-list categories folded into reasons a person recognises, each with why it
   // was stopped. Order is severity, then the lists; anything unknown keeps its own label.
   const GROUPS = [
@@ -21,7 +21,7 @@
     ["ads", ["trackers", "easyprivacy", "fp-trackers", "ad-recovery", "beacons", "surrogates", "easylist"], "Ads and trackers", "Follow you from site to site"],
     ["disguised", ["cname"], "Disguised trackers", "Trackers using this site’s own name"],
     ["recording", ["replay"], "Recording and fingerprinting", "Record what you do, or identify your device"],
-    ["learned", ["learned", "learned-browser-T2", "learned-collector"], "Learned by Egress Guard", "Found on this computer, not from a list"],
+    ["learned", ["learned", "learned-browser-T2", "learned-collector"], "Learned by Flypaper", "Found on this computer, not from a list"],
     ["links", ["links"], "Link trackers skipped", "Went straight to the real address"],
     ["strict", ["strict", "preparation"], "Held by Strict", "Other companies’ scripts, frames and fonts"],
     ["noscript", ["noscript"], "Scripts off", "Scripts are off on this site"],
@@ -519,7 +519,7 @@
       $("blocked-empty-text").textContent = "This copy cannot list what was blocked; the toolbar badge shows Chrome's count.";
     } else if (state.feedback === "counts") {
       $("blocked-empty-title").textContent = "Nothing blocked on this page";
-      $("blocked-empty-text").textContent = "Addresses are listed only when Egress Guard is loaded unpacked.";
+      $("blocked-empty-text").textContent = "Addresses are listed only when Flypaper is loaded unpacked.";
     } else {
       $("blocked-empty-title").textContent = "Nothing blocked on this page";
       $("blocked-empty-text").textContent = "Trackers and ads appear here as the page loads them.";
@@ -788,7 +788,7 @@
       ? confirmed ? "Active until " + clockText : "Site repair not confirmed"
       : page ? "This tab only · 10 minutes" : "No response from this page";
     $("repair-description").textContent = !page
-      ? "Check the address and the browser’s error message first. Egress Guard can’t change a page it can’t reach."
+      ? "Check the address and the browser’s error message first. Flypaper can’t change a page it can’t reach."
       : "Show possible ads. Keep extra link details. Ad lists, tracker and fingerprint rules stay on.";
     $("repair-scope").textContent = active
       ? "This tab only. Leaving this site ends repair."
@@ -896,7 +896,7 @@
       $("page-view").hidden = true;
       $("unsupported").hidden = false;
       $("unsupported-title").textContent = held ? "This address cannot use site-scoped rules" : IS_FIREFOX ? "Browser pages can't be filtered" : "Chrome pages can't be filtered";
-      $("unsupported-note").textContent = held ? "The default protection level is available in Settings. Browser privacy controls are also available there." : "Open a website to see what Egress Guard blocks on it.";
+      $("unsupported-note").textContent = held ? "The default protection level is available in Settings. Browser privacy controls are also available there." : "Open a website to see what Flypaper blocks on it.";
       $("tab-blocked").hidden = true;
       for (const id of ["pick", "restore"]) $(id).disabled = true;
       $("protection").hidden = true;
@@ -1028,7 +1028,7 @@
   }
 
   /**
-   * Learning tab: what Egress Guard worked out by itself (each with its evidence, its state and an undo) and what it
+   * Learning tab: what Flypaper worked out by itself (each with its evidence, its state and an undo) and what it
    * did for you this week. The shared words (docs/design/DESIGN.md, "One grammar on every surface"): on trial (not
    * acting yet), in effect, rolled back after a page broke, allowed by you.
    */
@@ -1092,11 +1092,11 @@
     if (box.hidden) return;
     $("who").hidden = true;   // the callout names what was blocked; the "From …" line would say it twice
     const rest = hosts.length - 1;
-    $("broke-text").replaceChildren("Egress Guard blocked ", el("span", hosts[0], "host"), rest ? ` and ${fmt(rest)} more` : "", " just before you reloaded.");
+    $("broke-text").replaceChildren("Flypaper blocked ", el("span", hosts[0], "host"), rest ? ` and ${fmt(rest)} more` : "", " just before you reloaded.");
   }
 
   /**
-   * Blocks Egress Guard lifted on this site by itself, after the same blocked host kept coming before reloads or before
+   * Blocks Flypaper lifted on this site by itself, after the same blocked host kept coming before reloads or before
    * the owner paused or relaxed the site (worker/easing.js). The host still gets no cookies. Block again restores it
    * for good on this site.
    */

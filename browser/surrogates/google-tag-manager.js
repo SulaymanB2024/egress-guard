@@ -1,4 +1,4 @@
-/* Egress Guard surrogate for Google Tag Manager and gtag.js: no network, no storage.
+/* Flypaper surrogate for Google Tag Manager and gtag.js: no network, no storage.
  * Pages often wait for GTM before navigating (dataLayer.push({event, eventCallback})); the callback is called so
  * those links and forms still work. gtag("get", …, callback) gets undefined. */
 (function () {

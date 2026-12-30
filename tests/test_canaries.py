@@ -132,7 +132,7 @@ class CanaryMonitorTests(unittest.TestCase):
         args = self.notification.call_args.args[0]
         self.assertEqual(args[:2], ["/usr/bin/osascript", "-e"])
         self.assertNotIn(LABEL, args[2])
-        self.assertEqual(args[3:], ["--", f"Canary triggered: {LABEL} (2 events)", "Egress Guard canary alert"])
+        self.assertEqual(args[3:], ["--", f"Canary triggered: {LABEL} (2 events)", "Flypaper canary alert"])
         self.assertNotIn(NEW["src_ip"], repr(batch))
         self.assertNotIn(NEW["useragent"], repr(batch))
 
