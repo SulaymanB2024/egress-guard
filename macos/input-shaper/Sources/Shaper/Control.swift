@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-/// The on/off switch and the status line the control center reads, both in Egress Guard's state folder. Neither file
+/// The on/off switch and the status line the control center reads, both in Flypaper's state folder. Neither file
 /// ever holds input: only whether shaping is on, why, and when.
 struct ShaperFiles {
     let dir: URL

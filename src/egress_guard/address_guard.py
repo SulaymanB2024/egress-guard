@@ -32,7 +32,7 @@ def supported(loop) -> bool:
 
 def _denied() -> PermissionError:
     # A fixed message avoids leaking a target or policy detail into transport logs.
-    return PermissionError(errno.EACCES, "Egress Guard refused the TCP address")
+    return PermissionError(errno.EACCES, "Flypaper refused the TCP address")
 
 
 class _Dispatcher:

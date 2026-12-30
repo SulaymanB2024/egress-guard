@@ -50,7 +50,7 @@ condition: {
 
 The exclusion checks presence, not a guessed value grammar. Empty headers, multiple fields, unusual casing, conflicting keys, invalid syntax and large existing values all decline this document-policy insertion. The outgoing request rule remains separate and does not depend on a response arriving. Chrome documents response-header conditions and their timing in its [DNR reference](https://developer.chrome.com/docs/extensions/reference/api/declarativeNetRequest#type-RuleCondition).
 
-This is a deliberate coverage limit: a document with an existing policy can still expose detailed UA values to its scripts unless its own policy restricts them. Another extension can independently alter response headers; Egress Guard does not claim authority over that extension. Native testing must check the actual response and document behavior, not just reproduce this condition in JavaScript.
+This is a deliberate coverage limit: a document with an existing policy can still expose detailed UA values to its scripts unless its own policy restricts them. Another extension can independently alter response headers; Flypaper does not claim authority over that extension. Native testing must check the actual response and document behavior, not just reproduce this condition in JavaScript.
 
 Primary source inspection was pinned to Chromium commit `43721015c05f1c69cfa571cb8f6780837a00c976`:
 
@@ -95,7 +95,7 @@ Google [announced retirement of Topics, Protected Audience, Attribution Reportin
 
 The three setting IDs remain valid so existing choices and hidden extension overrides can still be inspected and released. Previously authorized selections remain selected. New users do not get those legacy boxes preselected, and the page reports legacy preference confirmations separately from current setting confirmations. There is no automatic release, re-enabling or migration to an invented replacement API.
 
-Profile receipts now label their evidence `chrome-setting-readback` and keep `behaviorVerified: false`. A confirmed value establishes the value returned by Chrome, not collector behavior. **Release profile settings** removes only Egress Guard's ChromeSetting layers; **Release Client Hints control** removes only the experimental DNR pair.
+Profile receipts now label their evidence `chrome-setting-readback` and keep `behaviorVerified: false`. A confirmed value establishes the value returned by Chrome, not collector behavior. **Release profile settings** removes only Flypaper's ChromeSetting layers; **Release Client Hints control** removes only the experimental DNR pair.
 
 ### WebRTC remains a routing control with limits
 
@@ -105,7 +105,7 @@ Actual qualification needs a controlled STUN/TURN receiver, known proxy/exit con
 
 ## 4. GPC audit and deliberate limits
 
-Egress Guard's existing eligible request rules send `Sec-GPC: 1`. Its MAIN-world document script supplies `navigator.globalPrivacyControl` only if no property already exists. This update also checks for an **own** property on `navigator`, so it does not install a misleading prototype fallback behind an existing own value.
+Flypaper's existing eligible request rules send `Sec-GPC: 1`. Its MAIN-world document script supplies `navigator.globalPrivacyControl` only if no property already exists. This update also checks for an **own** property on `navigator`, so it does not install a misleading prototype fallback behind an existing own value.
 
 Existing true and false values are preserved without invoking their getters. A frozen prototype, missing document `Navigator` or unavailable context receives no fabricated success. Re-injection does not replace the first installed getter. Worker globals are outside this script.
 

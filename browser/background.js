@@ -18,7 +18,7 @@
   const tabTop = new Map();   // tabId -> last main_frame URL (browser data, never page data)
   const tabLog = new Map();   // tabId -> [{host, path, type, ruleId, count}]
   let loaded = false;
-  const ready = store.load().then(() => { loaded = true; for (const msg of store.rejected) console.warn("Egress Guard dropped a stored entry:", msg); return schedule(); });
+  const ready = store.load().then(() => { loaded = true; for (const msg of store.rejected) console.warn("Flypaper dropped a stored entry:", msg); return schedule(); });
 
   async function schedule() {
     await B.alarms.clear(ALARM);

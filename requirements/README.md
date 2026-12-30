@@ -16,7 +16,7 @@ To query OSV explicitly:
 python3 -B scripts/audit-dependencies.py --online
 ```
 
-Only release package names and versions are sent. Browsing activity, installed software inventory, user configuration and credentials are excluded. All platform branches are checked. Exit status is `0` for a complete query with no known matches, `1` for unresolved advisory matches, and `2` when review could not complete. Offline inventory mode also returns `0` and labels itself `inventory_only`. Results do not determine whether an affected path is reachable in Egress Guard.
+Only release package names and versions are sent. Browsing activity, installed software inventory, user configuration and credentials are excluded. All platform branches are checked. Exit status is `0` for a complete query with no known matches, `1` for unresolved advisory matches, and `2` when review could not complete. Offline inventory mode also returns `0` and labels itself `inventory_only`. Results do not determine whether an affected path is reachable in Flypaper.
 
 ## Current upstream boundary — November 18, 2026
 
@@ -29,7 +29,7 @@ The locks contain Tornado 6.5.10 because released mitmproxy 12.3.1 requires `tor
 | [RedirectHandler redirects](https://github.com/tornadoweb/tornado/security/advisories/GHSA-pw9p-v7r6-gx4p) | Tornado 6.6.0 |
 | [Redirect follow-up](https://github.com/tornadoweb/tornado/security/advisories/GHSA-5cjw-f85j-cv6r) | Tornado 6.6.1 |
 
-Source tracing and an isolated import check found no affected path through the shipped commands. Egress Guard selects `DumpMaster` and its h11/mitmproxy HTTP parsing. Its dashboard and outbound clients use the Python standard library. Loading the regular proxy, parser and onboarding app imported zero Tornado modules. The separate `mitmweb` executable starts a Tornado server; it is not Egress Guard's dashboard and is outside this assessment.
+Source tracing and an isolated import check found no affected path through the shipped commands. Flypaper selects `DumpMaster` and its h11/mitmproxy HTTP parsing. Its dashboard and outbound clients use the Python standard library. Loading the regular proxy, parser and onboarding app imported zero Tornado modules. The separate `mitmweb` executable starts a Tornado server; it is not Flypaper's dashboard and is outside this assessment.
 
 The package alerts remain open. The dependency constraint is preserved, and no patched-version or clean-scan claim is made. Re-lock and repeat transport checks when a maintained parent release permits Tornado 6.6.1 or later. [Upstream PR #8566](https://github.com/mitmproxy/mitmproxy/pull/8566) currently permits 6.6.0 only and does not resolve the follow-up advisory.
 

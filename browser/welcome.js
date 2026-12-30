@@ -14,7 +14,7 @@
 
   async function send(message) {
     const reply = await C.runtime.sendMessage(message);
-    if (!reply || reply.error) throw new Error(reply && reply.error ? reply.error : "Egress Guard did not answer.");
+    if (!reply || reply.error) throw new Error(reply && reply.error ? reply.error : "Flypaper did not answer.");
     return reply;
   }
   function showError(message) { $("error").textContent = message || ""; $("error").hidden = !message; }
@@ -30,10 +30,10 @@
     $("check-fact").textContent = waiting
       ? "Asking Chrome which block lists are on."
       : unavailable
-      ? "Egress Guard could not read Chrome’s current protection state. Reload this page to try again."
+      ? "Flypaper could not read Chrome’s current protection state. Reload this page to try again."
       : check.state === "on"
-      ? (check.entries > 0 ? `Egress Guard now blocks ${million(check.entries)} known ad, tracker and malware addresses in Chrome. There is nothing to set up.` : "Egress Guard now blocks ads, trackers and malware in Chrome. There is nothing to set up.")
-      : `Chrome reports ${fmt(check.enabled)} of ${fmt(check.expected)} block lists on.${check.missing && check.missing.length ? ` Missing: ${check.missing.join(", ")}.` : ""} Reload Egress Guard in chrome://extensions.`;
+      ? (check.entries > 0 ? `Flypaper now blocks ${million(check.entries)} known ad, tracker and malware addresses in Chrome. There is nothing to set up.` : "Flypaper now blocks ads, trackers and malware in Chrome. There is nothing to set up.")
+      : `Chrome reports ${fmt(check.enabled)} of ${fmt(check.expected)} block lists on.${check.missing && check.missing.length ? ` Missing: ${check.missing.join(", ")}.` : ""} Reload Flypaper in chrome://extensions.`;
   }
 
   function renderChoices(state) {
@@ -71,7 +71,7 @@
     $("pin").dataset.done = String(pinned);
     $("pin-how").textContent = pinned
       ? "It’s in your toolbar. Click it on any site."
-      : "Click the puzzle piece in Chrome’s toolbar, then the pin next to Egress Guard.";
+      : "Click the puzzle piece in Chrome’s toolbar, then the pin next to Flypaper.";
     // Chrome sends no event when the user pins an extension; look again while this page is in view.
     clearTimeout(pinTimer);
     if (!pinned && document.visibilityState === "visible") pinTimer = setTimeout(checkPinned, 1500);

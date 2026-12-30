@@ -542,7 +542,7 @@ mixed with the top-level site, delivered to every frame (including
 channel no page script can reach, which this pass could not prove. The
 worker unregisters the old scripts on installs that had it on.
 
-Egress Guard never generates fake traffic to trackers or advertisers (no
+Flypaper never generates fake traffic to trackers or advertisers (no
 automatic ad clicks, fake page views or decoy searches): that sends deceptive
 requests to third parties, costs them money, can break site terms, and makes
 this browser more conspicuous, not less.
@@ -561,7 +561,7 @@ own level:
 | No scripts | Strict, plus every script the site's pages request is blocked and a `script-src 'none'` Content-Security-Policy is appended to them, so inline scripts do not run either. Switching a site to No scripts (or Strict) unregisters its service workers and clears its Cache Storage, so a worker cannot serve cached pages and scripts no rule sees. That reaches the origins the extension can name (the site, `www.`, and every origin of the site open in a tab); another subdomain's worker stays until Chrome's own site-data clearing removes it, and the popup says so |
 
 **Click-to-load.** Under Strict and No scripts a held embed is replaced by a
-local placeholder in the embed's own box: "Held by Egress Guard", the
+local placeholder in the embed's own box: "Held by Flypaper", the
 provider and kind ("YouTube video"), **Load video** and a quiet **Load signed
 in**. One real click (synthetic clicks are
 ignored) adds a session rule for that provider in that tab only and loads it;

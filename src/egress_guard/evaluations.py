@@ -91,7 +91,7 @@ def outcome(result):
 def evaluate(root, profiles, *, python=sys.executable, chrome=None, extension=None, creepjs=None):
     root = Path(root).resolve()
     if not (root / "tests/privacy_lab.py").is_file() or not (root / "scripts/qualify-channel-lab.py").is_file():
-        raise ValueError("Use a matching Egress Guard source checkout")
+        raise ValueError("Use a matching Flypaper source checkout")
     profiles = list(dict.fromkeys(profiles))
     if not profiles or any(p not in PROFILES for p in profiles):
         raise ValueError("Unknown evaluation profile")

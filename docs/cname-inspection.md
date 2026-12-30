@@ -20,7 +20,7 @@ rules classify that individual name.
 
 Contacts are limited to the configured system resolver path, which can serve
 a cached answer or query its existing upstream. macOS may send `.local`
-lookups to the local network using multicast DNS. Egress Guard adds no fallback
+lookups to the local network using multicast DNS. Flypaper adds no fallback
 resolver or DNS settings, activity records, or cache. The operating system
 and its configured resolvers follow their own caching and retention policies.
 Use ASCII Punycode labels for international names whose Unicode spelling

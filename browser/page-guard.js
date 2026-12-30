@@ -201,11 +201,11 @@
       if (w > 0) wrap.style.maxWidth = `${Math.min(w, 2000)}px`;
       if (h > 0) wrap.style.minHeight = `${Math.min(h, 2000)}px`;
     }
-    // "Held by Egress Guard" (caption) -> provider and kind (title) -> Load (primary) and Load signed in (quiet).
+    // "Held by Flypaper" (caption) -> provider and kind (title) -> Load (primary) and Load signed in (quiet).
     const kind = EMBED_KINDS[provider.id] || "content";
     const who = document.createElement("p"); who.className = "w";
     const mark = document.createElement("span"); mark.className = "mk"; mark.setAttribute("aria-hidden", "true");
-    who.append(mark, document.createTextNode("Held by Egress Guard"));
+    who.append(mark, document.createTextNode("Held by Flypaper"));
     const title = document.createElement("p"); title.className = "t"; title.textContent = `${provider.name} ${kind}`;
     const note = document.createElement("p"); note.className = "n"; note.setAttribute("role", "alert"); note.hidden = true;
     const button = document.createElement("button"); button.type = "button"; button.textContent = `Load ${kind}`;

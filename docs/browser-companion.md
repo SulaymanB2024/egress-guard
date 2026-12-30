@@ -181,7 +181,7 @@ decisions remain available when learning is re-enabled. See [data flow, setup an
 
 Open **Settings → Browser privacy → Manage browser privacy**. Review the seven current choices and click **Apply selected protections** to request Chrome's optional `privacy` permission. Three legacy advertising preferences remain manageable for release and compatibility, are unchecked for new setup, and have a separate count. No settings change merely by opening the page. Current choices cover speculative loading, non-proxied WebRTC UDP, link auditing, third-party cookies, search suggestions and selected remote browser services.
 
-The page reports actual read-back values and ownership. Another extension or organization policy can prevent a requested setting from taking effect. **Release all controls** removes only Egress Guard's overrides; it never writes back a stale copy of previous user preferences. This controller has its own queue, so a stalled request-policy update does not block privacy-setting recovery.
+The page reports actual read-back values and ownership. Another extension or organization policy can prevent a requested setting from taking effect. **Release all controls** removes only Flypaper's overrides; it never writes back a stale copy of previous user preferences. This controller has its own queue, so a stalled request-policy update does not block privacy-setting recovery.
 
 These are regular-profile controls with compatibility costs, not IP masking or verified routing. WebRTC may still use TCP and expose a public address; Chrome's cookie exemptions remain possible. No Safe Browsing or password-manager setting is changed. A separate **Limit high-entropy Client Hints · Experimental** choice installs two fixed DNR rules without a new permission. It starts off, preserves all existing Permissions-Policy headers, and reports rule installation separately from native behavior. See [the current catalog and Client Hints boundaries](browser-privacy-0.11.md).
 
@@ -196,7 +196,7 @@ Open the popup on a public web page, choose **Rules → Review sponsored cards**
 
 The classifier can return `paid-placement`, `organic`, `essential-commerce` or `uncertain`. It receives short whitelisted fields, not raw page HTML, cookies, request bodies, form values or arbitrary attributes. Visible URLs, email addresses and obvious long IDs are redacted by extraction. Known sensitive surfaces are excluded by heuristics, and public-page confirmation is still required because those heuristics are incomplete.
 
-The model cannot create selectors, run JavaScript, grant network access, change protection levels or call the native host. Output is schema-checked. The content engine independently rejects unknown, protected, changed or expired candidates. Snapshots expire after two minutes; source navigation discards the UI's snippets and cancels inference. Every analysis gets a separate session that is destroyed afterward. There is no cloud fallback and snippets are not persisted by Egress Guard.
+The model cannot create selectors, run JavaScript, grant network access, change protection levels or call the native host. Output is schema-checked. The content engine independently rejects unknown, protected, changed or expired candidates. Snapshots expire after two minutes; source navigation discards the UI's snippets and cancels inference. Every analysis gets a separate session that is destroyed afterward. There is no cloud fallback and snippets are not persisted by Flypaper.
 
 Model support is detected at runtime using the [Chrome Prompt API](https://developer.chrome.com/docs/ai/prompt-api). The model needs substantial local resources and is not shipped inside this repository. Its availability, ad-classification accuracy, latency and language coverage require target-device testing. It is optional, experimental and outside the request decision path. Deterministic protections continue without it.
 
@@ -226,7 +226,7 @@ egress-guard native-host unregister \
 
 ## When the proxy refuses a page (Chrome)
 
-With the Egress Guard proxy as the system proxy, a blocked site is refused with a labelled 403 to its CONNECT
+With the Flypaper proxy as the system proxy, a blocked site is refused with a labelled 403 to its CONNECT
 (`X-Egress-Guard: blocked; layer=proxy|dns-filter`). Chrome shows that only as `ERR_TUNNEL_CONNECTION_FAILED`.
 On that error for a top-level load, the worker asks `http://egress-guard.invalid/why?host=NAME` which layer refused
 the name and replaces the error with `refused.html`: the layer, the list, and where to allow it. The page explains

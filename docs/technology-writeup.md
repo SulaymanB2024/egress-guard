@@ -1,6 +1,6 @@
 # Beyond domain lists: inspecting hidden trackers and reviewing sponsor timings
 
-Egress Guard 0.2.0 adds two explicit tools around the existing filtering proxy:
+Flypaper 0.2.0 adds two explicit tools around the existing filtering proxy:
 system-resolver CNAME inspection and a privacy-conscious SponsorBlock timing
 export. Both expand what a user can investigate. Neither silently changes the
 traffic or content already being allowed by the filtering policy.

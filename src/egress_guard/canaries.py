@@ -345,7 +345,7 @@ class CanaryMonitor:
         if count := len(row["pending"]):
             try:
                 _notify(f"Canary triggered: {row['label']} ({count} {'event' if count == 1 else 'events'})",
-                        "Egress Guard canary alert")
+                        "Flypaper canary alert")
             except CanaryError as exc:
                 error = error or str(exc)
             else:
@@ -373,7 +373,7 @@ class CanaryMonitor:
             self._write(rows)
             if row["failures"] >= 3 and not row["health_alerted"]:
                 try:
-                    _notify(f"Repeated polling failures for {row['label']}", "Egress Guard canary monitor")
+                    _notify(f"Repeated polling failures for {row['label']}", "Flypaper canary monitor")
                 except CanaryError:
                     pass
                 else:

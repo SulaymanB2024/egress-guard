@@ -127,7 +127,7 @@ class LoopbackClientTests(unittest.TestCase):
     def rejected_launcher(self, server):
         self.select(server)
         with patch.object(dashboard_app.webbrowser, "open", return_value=True) as browser:
-            with self.assertRaisesRegex(ValueError, "Start a healthy Egress Guard dashboard"):
+            with self.assertRaisesRegex(ValueError, "Start a healthy Flypaper dashboard"):
                 dashboard_app.open_dashboard()
         browser.assert_not_called()
 

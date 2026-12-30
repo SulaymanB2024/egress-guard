@@ -64,7 +64,7 @@
       <section id="summary" class="summary" aria-label="This page"></section>
     </div>
     <div id="rebuilt" class="callout" data-state="reduced" role="status" hidden>
-      <p><strong class="state-text">Newer lists have been built.</strong> Reload Egress Guard in chrome://extensions to use them.</p>
+      <p><strong class="state-text">Newer lists have been built.</strong> Reload Flypaper in chrome://extensions to use them.</p>
     </div>
     <div id="policy-issue" class="callout" data-state="reduced" role="status" hidden>
       <p id="policy-note"></p>
@@ -106,7 +106,7 @@
   </div>
   <div id="unsupported" class="empty" hidden>
     <p class="t-title" id="unsupported-title">Browser pages can't be filtered</p>
-    <p id="unsupported-note" class="muted">Open a website to see what Egress Guard blocks on it.</p>
+    <p id="unsupported-note" class="muted">Open a website to see what Flypaper blocks on it.</p>
   </div>
 </section>
 
@@ -167,7 +167,7 @@
     <label class="setting"><span>Learn trackers from what sites send</span><input class="switch" type="checkbox" id="learning-on" aria-describedby="learning-desc"></label>
     <details class="disclosure">
       <summary>How a learned tracker earns its place</summary>
-      <p id="learning-desc" class="note t-caption muted">Egress Guard watches what sites send: companies that receive the same identifier on three sites, link parameters that carry your id from site to site, and site cookies whose values go to trackers. Each one is on trial for a week before it does anything, first by removing cookies or parameters, a week later by blocking. Anything that breaks a page is rolled back. Sign-in, payments, fraud checks and consent tools are never learned. Allow undoes one for good.</p>
+      <p id="learning-desc" class="note t-caption muted">Flypaper watches what sites send: companies that receive the same identifier on three sites, link parameters that carry your id from site to site, and site cookies whose values go to trackers. Each one is on trial for a week before it does anything, first by removing cookies or parameters, a week later by blocking. Anything that breaks a page is rolled back. Sign-in, payments, fraud checks and consent tools are never learned. Allow undoes one for good.</p>
     </details>
   </section>
 </section>
@@ -200,7 +200,7 @@
   </section>
   <section class="group" id="learning-native-group" hidden>
     <h2>Local learning</h2>
-    <p id="learning-native-note" class="note t-caption muted" role="status">Connect learning with the local Egress Guard app.</p>
+    <p id="learning-native-note" class="note t-caption muted" role="status">Connect learning with the local Flypaper app.</p>
     <button type="button" class="btn" id="learning-native-connect">Connect local learning</button>
   </section>
   <section class="group" id="native-group" hidden>

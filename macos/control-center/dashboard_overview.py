@@ -44,7 +44,7 @@ REASONS = (
     ("threats", "Malware and phishing", "Known dangerous sites"),
     ("trackers", "Ads and trackers", "On public block lists"),
     ("cloaked", "Disguised trackers", "Hidden behind a site's own name"),
-    ("learned", "Learned on this Mac", "Found by Egress Guard, not yet on a list"),
+    ("learned", "Learned on this Mac", "Found by Flypaper, not yet on a list"),
     ("yours", "Your rules", "Domains you blocked"),
     ("dns", "DNS filter lists", "Names only the DNS filter lists"),
     ("other", "Rules since changed", "Blocked earlier today; no rule matches now"),
@@ -238,7 +238,7 @@ class Overview:
                  "value_label": "Chrome profiles covered"}
         if not data or data.get("status") not in ("ok", "denied", "no_chrome"):
             return {**layer, "state": "neutral", "word": "Not checked",
-                    "detail": "Open the Egress Guard Mac app once to check Chrome profiles."}
+                    "detail": "Open the Flypaper Mac app once to check Chrome profiles."}
         checked = data.get("checked_at") if type(data.get("checked_at")) in (int, float) else None
         layer["checked_at"] = checked
         if data["status"] == "denied":

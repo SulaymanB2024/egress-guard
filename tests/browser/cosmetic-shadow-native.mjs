@@ -78,7 +78,7 @@ try {
   const {targetId}=await browser.cdp("Target.createTarget",{url:"about:blank"});
   const page=(await browser.cdp("Target.attachToTarget",{targetId,flatten:true})).sessionId;
   let context=null;
-  browser.on("Runtime.executionContextCreated",(p,s)=>{if(s===page&&(p.context.name.includes("Egress Guard")||p.context.origin.startsWith("chrome-extension://")))context=p.context.id;});
+  browser.on("Runtime.executionContextCreated",(p,s)=>{if(s===page&&(p.context.name.includes("Flypaper")||p.context.origin.startsWith("chrome-extension://")))context=p.context.id;});
   browser.on("Runtime.executionContextDestroyed",(p,s)=>{if(s===page&&p.executionContextId===context)context=null;});
   await browser.cdp("Runtime.enable",{},page);await browser.cdp("Page.enable",{},page);
   const state=()=>browser.evaluate(page,`(()=>{const e=document.getElementById("entry")?.shadowRoot;if(!e)return null;const f=e.getElementById("feed").shadowRoot,n=e.getElementById('nav-feed').shadowRoot;

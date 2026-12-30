@@ -55,7 +55,7 @@ try {
   const {targetId} = await browser.cdp("Target.createTarget", {url: "about:blank"});
   const page = (await browser.cdp("Target.attachToTarget", {targetId, flatten: true})).sessionId;
   let contentContext = null;
-  browser.on("Runtime.executionContextCreated", (p, s) => { if (s === page && p.context.name.includes("Egress Guard")) contentContext = p.context.id; });
+  browser.on("Runtime.executionContextCreated", (p, s) => { if (s === page && p.context.name.includes("Flypaper")) contentContext = p.context.id; });
   browser.on("Runtime.executionContextsCleared", (_, s) => { if (s === page) contentContext = null; });
   await browser.cdp("Runtime.enable", {}, page);
   await browser.cdp("Page.enable", {}, page);

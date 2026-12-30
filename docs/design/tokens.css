@@ -1,4 +1,4 @@
-/* Egress Guard design tokens and base components.
+/* Flypaper design tokens and base components.
    One file for every web surface (popup, warning and interstitial pages, embed placeholder, dashboard, scorecard)
    and the reference values for the SwiftUI app (see DESIGN.md, "macOS mapping").
    Rules live in docs/design/DESIGN.md. Nothing here may add a colour that is not a state, a purpose, ink or ground. */
@@ -58,7 +58,7 @@
   --record-ink: #be123c;
 
   /* Surfaces and accent for the companion pages: a white page, cards lifted by a soft shadow, one blue accent for what
-     Egress Guard did (chart bars, the ring, cut lines). Green stays the Protected state only. */
+     Flypaper did (chart bars, the ring, cut lines). Green stays the Protected state only. */
   --ground: #ffffff;   /* report and welcome page */
   --card: #ffffff;    /* a card on the ground */
   --hero: #ffffff;          /* the popup's answer panel, lifted like a card */

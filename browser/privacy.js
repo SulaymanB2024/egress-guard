@@ -242,7 +242,7 @@
       else if (!row.supported) text = "This Chrome control is unavailable.";
       else if (row.state === "unknown") text = "Current value could not be verified.";
       else {
-        const owner = row.levelOfControl === "controlled_by_this_extension" ? "Egress Guard" : row.levelOfControl === "controlled_by_other_extensions" ? "another extension" : row.levelOfControl === "not_controllable" ? "browser or organization policy" : "Chrome preferences";
+        const owner = row.levelOfControl === "controlled_by_this_extension" ? "Flypaper" : row.levelOfControl === "controlled_by_other_extensions" ? "another extension" : row.levelOfControl === "not_controllable" ? "browser or organization policy" : "Chrome preferences";
         const value = typeof row.value === "boolean" ? (row.value ? "enabled" : "disabled") : row.value;
         text = `Current: ${value}. Controlled by ${owner}.`;
         if (row.selected) text += row.effective ? " Requested setting value is confirmed." : " Requested setting value is not confirmed.";

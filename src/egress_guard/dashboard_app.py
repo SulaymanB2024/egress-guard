@@ -324,7 +324,7 @@ def open_dashboard():
             raise ValueError("The local connection could not be established")
         url = f"{origin}/#{result['token']}"
     except (OSError, ValueError, http.client.HTTPException):
-        raise ValueError("Start a healthy Egress Guard dashboard before opening its controls") from None
+        raise ValueError("Start a healthy Flypaper dashboard before opening its controls") from None
     finally:
         connection.close()
     if not webbrowser.open(url):

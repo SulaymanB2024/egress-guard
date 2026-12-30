@@ -1,6 +1,6 @@
-# Egress Guard local workspace
+# Flypaper local workspace
 
-Egress Guard helps a person understand and control ad and tracker destinations on their Mac. Monitor opens first. It shows a searchable destination list beside the selected destination's evidence, with a full-width inspector and a return path on phone.
+Flypaper helps a person understand and control ad and tracker destinations on their Mac. Monitor opens first. It shows a searchable destination list beside the selected destination's evidence, with a full-width inspector and a return path on phone.
 
 | Surface | Decision | Content |
 | --- | --- | --- |

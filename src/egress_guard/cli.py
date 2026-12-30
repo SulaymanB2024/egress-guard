@@ -44,7 +44,7 @@ def run_proxy() -> None:
     if not executable.is_file():
         discovered = shutil.which("mitmdump")
         if not discovered:
-            raise ValueError("The installed mitmproxy transport is missing. Reinstall Egress Guard.")
+            raise ValueError("The installed mitmproxy transport is missing. Reinstall Flypaper.")
         executable = Path(discovered)
     confdir = private_dir(data_dir() / "transport")
     os.environ["EGRESS_GUARD_DATA"] = str(data_dir())

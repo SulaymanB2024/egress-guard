@@ -1,6 +1,6 @@
 # Roadmap and lanes
 
-Owner direction, December 3, 2026: Egress Guard is a **tracker and ad blocker**. Make it the best at that, measured by
+Owner direction, December 3, 2026: Flypaper is a **tracker and ad blocker**. Make it the best at that, measured by
 an evaluation lab that is itself the best fingerprinter we can build (an evolution of CreepJS). Make it something people
 would actually install and use: excellent UI and UX, an install that just works, and an efficient, well-designed
 codebase. Malware and phishing work is paused; existing threat lists stay on, but nothing new is built there.

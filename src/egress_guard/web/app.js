@@ -24,14 +24,14 @@ const stateLabels = {
 // Ledger block sources in plain language. Unknown values are shown as recorded.
 const reasons = {
   'tracker-feed': 'Ad or tracker list', tracker: 'Ad or tracker list', ads: 'Ad or tracker list',
-  'cname-feed': 'Cloaked tracker (CNAME)', 'cname-cloak': 'Cloaked tracker (CNAME)',
-  'threat-intel': 'Threat intelligence', malware: 'Malware', phishing: 'Phishing',
+  'cname-feed': 'Disguised tracker', 'cname-cloak': 'Disguised tracker',
+  'threat-intel': 'Known threat', malware: 'Malware', phishing: 'Phishing',
   'local-block': 'Your block rule', 'local-allow': 'Your allow rule', 'temporary-exception': 'Temporarily allowed',
-  'tracker-paused': 'Ad filtering paused', 'dashboard-exception': 'Exempt dashboard host', 'no-match': 'No rule matched',
-  'plaintext-credentials': 'Password sent unencrypted', 'not-ready': 'Filters not ready', 'non-tls-tunnel': 'Non-TLS tunnel refused',
-  'plaintext-http': 'Hardened profile requires HTTPS', 'literal-connect': 'Literal CONNECT target refused',
-  'connect-port': 'CONNECT port not admitted', 'address-guard-unavailable': 'TCP address guard unavailable',
-  'invalid-host': 'Malformed hostname', 'invalid-request': 'Malformed request', doh: 'Encrypted DNS server',
+  'tracker-paused': 'Ad filtering paused', 'dashboard-exception': 'Always-allowed dashboard', 'no-match': 'No rule matched',
+  'plaintext-credentials': 'Password sent unencrypted', 'not-ready': 'Filters not ready', 'non-tls-tunnel': 'Unencrypted connection refused',
+  'plaintext-http': 'Unencrypted page refused', 'literal-connect': 'Raw IP address refused',
+  'connect-port': 'Unusual port refused', 'address-guard-unavailable': 'Address check unavailable',
+  'invalid-host': 'Invalid web address', 'invalid-request': 'Invalid request', doh: 'Encrypted DNS server',
   'malware-feed': 'Malware list', 'phishing-feed': 'Phishing list', 'lookalike-domain': 'Look-alike domain',
   'doh-feed': 'Encrypted DNS server', 'safety-list': 'Built-in safety list',
   'ip-literal': 'Direct IP address (not filtered)', 'nonstandard-port': 'Unusual port (not filtered)',
@@ -41,8 +41,8 @@ const sourceCategory = {
   'malware-feed': 'threats', 'phishing-feed': 'threats', 'lookalike-domain': 'threats', 'doh-feed': 'doh', doh: 'doh',
   'tracker-feed': 'ads', tracker: 'ads', ads: 'ads', 'cname-feed': 'cname', 'cname-cloak': 'cname', 'local-block': 'manual',
 };
-const categoryLabels = {threats: 'Threats', ads: 'Ads and trackers', cname: 'Cloaked trackers', doh: 'Encrypted DNS servers', manual: 'Your rules', other: 'Other'};
-const categoryWords = {threats: 'Threat', ads: 'Ad or tracker', cname: 'Cloaked tracker', doh: 'Encrypted DNS server', manual: 'Your rule', other: 'Other'};
+const categoryLabels = {threats: 'Threats', ads: 'Ads and trackers', cname: 'Disguised trackers', doh: 'Encrypted DNS servers', manual: 'Your rules', other: 'Other'};
+const categoryWords = {threats: 'Threat', ads: 'Ad or tracker', cname: 'Disguised tracker', doh: 'Encrypted DNS server', manual: 'Your rule', other: 'Other'};
 
 const records = new Map();
 let status = null;
@@ -272,7 +272,7 @@ async function api(path, options = {}) {
   }
   if (response.status === 401) {
     expiredSession();
-    throw new Error('Open the Egress Guard launcher to sign in again.');
+    throw new Error('Open the Flypaper launcher to sign in again.');
   }
   const isJSON = response.headers.get('content-type')?.includes('application/json');
   const body = isJSON ? await response.json().catch(() => null) : null;
@@ -366,7 +366,7 @@ function renderHealth() {
     setStatus('reduced', 'Reduced', 'Saved rules are not applied yet');
   } else {
     const updated = filters.map((item) => date(item.updated_at)).filter(Boolean).sort((a, b) => a - b)[0];
-    setStatus('protected', 'Protected', 'Filtering apps on the proxy' + (updated ? ' · lists updated ' + ago(updated) : ''));
+    setStatus('protected', 'Protected', 'Filtering apps that use the proxy' + (updated ? ' · lists updated ' + ago(updated) : ''));
   }
 
   $('pause').hidden = state !== 'active' || !durationOptions(c.pause_minutes).length;
@@ -400,7 +400,7 @@ function renderSetup(state, filters, proxyUp) {
   if (status && (state === 'degraded' || state === 'unknown')) {
     if (!feedsReady(filters)) steps.push(['Download the block lists: ', 'egress-guard refresh']);
     if (!proxyUp) steps.push(['Start the proxy: ', 'egress-guard start']);
-    steps.push(['Set an app or browser to use the HTTP proxy ', '127.0.0.1:' + (proxyPort() || '…'), ' for HTTP and HTTPS.']);
+    steps.push(['In an app or browser, set the HTTP proxy to ', '127.0.0.1:' + (proxyPort() || '…'), ' for HTTP and HTTPS.']);
   }
   if (!changed('setup', steps)) return;
   $('setup').hidden = !steps.length;
@@ -697,7 +697,7 @@ function renderThreats(mode, data) {
   $('threats-empty-title').textContent = mode === 'none' ? 'History is off' : data ? 'No threats this week' : 'No threats yet';
   $('threats-empty-text').textContent = mode === 'none'
     ? 'Threats are still blocked; turn history on to list them here.'
-    : 'Malware, phishing and look-alike sites appear here when Egress Guard blocks them.';
+    : 'Malware, phishing and look-alike sites appear here when Flypaper blocks them.';
   let rows = [];
   if (week && mode === 'full') {
     rows = list(threats.recent).map((item) => [item.host, reasonText(item.source), timeNode(item.at)]);
@@ -987,23 +987,23 @@ function actionDetails(action, host) {
   const c = status.controls || {};
   switch (action) {
     case 'pause':
-      return ['Pause ad filtering?', 'Ads and trackers on proxy connections can load until filtering resumes. Malware and phishing filtering stays on.', 'Pause filtering', durationOptions(c.pause_minutes)];
+      return ['Pause ad filtering?', 'Apps using the proxy can load ads and trackers until filtering resumes. Malware and phishing sites stay blocked.', 'Pause filtering', durationOptions(c.pause_minutes)];
     case 'resume':
-      return ['Resume ad filtering?', 'The proxy applies its ad and tracker filters immediately.', 'Resume filtering'];
+      return ['Resume ad filtering?', 'Ad and tracker blocking starts again now.', 'Resume filtering'];
     case 'allow':
-      return ['Allow ' + host + ' for a while?', host + ' skips the ad and tracker lists until the time runs out. Only this hostname is affected; threat filtering still applies.', 'Allow domain', durationOptions(c.allow_minutes)];
+      return ['Allow ' + host + ' for a while?', host + ' skips the ad and tracker lists until the time runs out. Only this exact address is allowed. Threats are still blocked.', 'Allow domain', durationOptions(c.allow_minutes)];
     case 'remove_allow':
-      return ['Remove this temporary allow?', 'Normal filter rules apply to ' + host + ' immediately.', 'Remove allow'];
+      return ['Remove this temporary allow?', 'Your usual lists apply to ' + host + ' again now.', 'Remove allow'];
     case 'block':
-      return ['Block ' + host + '?', 'The proxy blocks ' + host + ' and its subdomains until you remove the block.', 'Block domain'];
+      return ['Block ' + host + '?', 'Flypaper blocks ' + host + ' and its subdomains until you remove the block.', 'Block domain'];
     case 'unblock':
-      return ['Remove your block on ' + host + '?', 'The proxy checks ' + host + ' against the remaining rules.', 'Remove block'];
+      return ['Remove your block on ' + host + '?', 'Your other lists still apply to ' + host + '.', 'Remove block'];
     case 'refresh_filters':
-      return ['Update the block lists?', 'The service checks its configured sources for newer lists.', 'Update lists'];
+      return ['Update the block lists?', 'Flypaper checks for newer lists.', 'Update lists'];
     case 'pause_canaries':
-      return ['Pause canary alerts for 15 minutes?', 'Alerts are muted for 15 minutes. The monitor keeps recording events.', 'Pause alerts'];
+      return ['Pause canary alerts for 15 minutes?', 'Alerts are muted for 15 minutes. Events are still recorded.', 'Pause alerts'];
     case 'resume_canaries':
-      return ['Resume canary alerts?', 'The monitor shows notifications for new events immediately.', 'Resume alerts'];
+      return ['Resume canary alerts?', 'You will be notified of new events again.', 'Resume alerts'];
     default:
       return null;
   }

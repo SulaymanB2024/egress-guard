@@ -51,7 +51,7 @@
   <details class="card report-disclosure profile-controls" id="profile-controls">
     <summary id="profile-summary">Chrome privacy settings</summary>
     <div class="profile-settings">
-  <p>Tick the Chrome settings Egress Guard should keep on, then apply. They cover every site in this Chrome profile. They are not a VPN and do not hide your IP address.</p>
+  <p>Tick the Chrome settings Flypaper should keep on, then apply. They cover every site in this Chrome profile. They are not a VPN and do not hide your IP address.</p>
   <p id="status" role="status" aria-live="polite">Reading browser privacy status…</p>
   <p id="error" class="inline-error" role="alert" hidden></p>
   <form id="choices" aria-label="Browser privacy choices">
@@ -64,7 +64,7 @@
   </form>
   <section aria-labelledby="release-heading">
     <h2 id="release-heading">Give these settings back to Chrome</h2>
-    <p>Egress Guard stops managing them. Chrome goes back to your own preferences, other extensions and any rules from your organization.</p>
+    <p>Flypaper stops managing them. Chrome goes back to your own preferences, other extensions and any rules from your organization.</p>
     <button type="button" class="btn quiet" id="release" disabled>Give settings back</button>
   </section>
   <details class="experts">
@@ -89,7 +89,7 @@
   </section>
   <section aria-labelledby="signals-heading">
     <h2 id="signals-heading">Privacy signals and boundaries</h2>
-    <p>Egress Guard’s request rules send Sec-GPC: 1. Its document script makes navigator.globalPrivacyControl agree with that header: it supplies the property where none exists and replaces Chrome’s own accessor when it reads false (Chrome itself sends no GPC). A value that is already true, or one that cannot be replaced, is kept; worker JavaScript is outside that script. This is an opt-out signal, not proof that a site honors it. Egress Guard changes Do Not Track only when you select Stop sending Do Not Track above, and only to turn it off.</p>
+    <p>Flypaper’s request rules send Sec-GPC: 1. Its document script makes navigator.globalPrivacyControl agree with that header: it supplies the property where none exists and replaces Chrome’s own accessor when it reads false (Chrome itself sends no GPC). A value that is already true, or one that cannot be replaced, is kept; worker JavaScript is outside that script. This is an opt-out signal, not proof that a site honors it. Flypaper changes Do Not Track only when you select Stop sending Do Not Track above, and only to turn it off.</p>
   </section>
   </details>
     </div>

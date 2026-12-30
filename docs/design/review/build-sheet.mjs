@@ -33,7 +33,7 @@ const html = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Egress Guard: before and after</title>
+<title>Flypaper: before and after</title>
 <link rel="stylesheet" href="../tokens.css">
 <style>
   .wrap { max-width: 1440px; margin: 0 auto; padding: var(--s6) var(--s6) var(--s8); }
@@ -52,7 +52,7 @@ const html = `<!doctype html>
 <body>
 <div class="wrap">
 <header>
-  <h1 class="t-headline">Egress Guard: before and after</h1>
+  <h1 class="t-headline">Flypaper: before and after</h1>
   <p>Every surface at its real size, light and dark. Rules: <a href="../DESIGN.md">DESIGN.md</a>. Annotated failures: <a href="../do-dont.html">do / don't</a>. Click an image for full size.</p>
 </header>
 ${surfaces.map(([title, note, b, a]) => `<section>

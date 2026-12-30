@@ -737,7 +737,7 @@ export function joinNames(names) {
 }
 
 function notice(lists, filters = {}, protocols = false) {
-  const lines = ["Egress Guard Companion: bundled list data", "",
+  const lines = ["Flypaper: bundled list data", "",
     "The extension code is MIT licensed. The rulesets in rules/ are generated from the lists below and keep",
     "their upstream licenses. HaGeZi lists are GPL-3.0: if you pass this build to anyone else, include this",
     "notice, the GPL-3.0 text (https://www.gnu.org/licenses/gpl-3.0.txt) and the list sources linked here.",
