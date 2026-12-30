@@ -16,7 +16,10 @@
 (function (root) {
   "use strict";
   const B = root.chrome, U = root.EGUninvited;
-  if (!B || !B.runtime || !U || root.top !== root || root.__EGUninvited || typeof document === "undefined") return;
+  if (!B || !B.runtime || !U || root.top !== root || typeof document === "undefined") return;
+  // The worker adds this file only while the setting is on, and to tabs already open when it is switched on. A second
+  // copy does nothing; a copy cut off by an extension update gives back what it hid and makes way.
+  if (root.__EGUninvited) { if (root.__EGUninvited.live()) return; root.__EGUninvited.retire(); }
 
   const OPENED_MS = 5000, GAP_MS = 400, RETURNS = 3, MAX_CLOSES = 8, BEHIND = 400, MAX_NODES = 1500;
   const STARTS = [300, 1500, 3000, 6000, 10000, 20000, 40000];
@@ -30,6 +33,8 @@
   const now = () => performance.now();
   let on = false, stopped = false, busy = false, timer = null, lastCheck = -1e9, dueAt = Infinity;
   let gesture = -1e9, scrollKey = -1e9, clearAt = 0, address = location.href, nextId = 0, bodySeen = null, configRun = 0;
+  // Added to a page the person has already clicked in: they may have opened whatever covers it, so that counts as a click now.
+  if (document.body && navigator.userActivation?.hasBeenActive) gesture = now();
   const theirs = new WeakSet(), returns = new Map(), closed = [], starts = [];
   const cost = {checks: 0, ms: 0, max: 0, covers: 0};
 
@@ -239,6 +244,7 @@
 
   async function check() {
     timer = null; dueAt = Infinity;
+    if (!live()) { retire(); return; }   // cut off from the extension, it could be neither switched off nor undone
     if (!on || stopped || busy || document.visibilityState !== "visible") return;
     if (location.href !== address) { address = location.href; begin(); }   // a single-page app went to another page
     if (U.purposeful(address)) return;
@@ -301,10 +307,14 @@
     if (run !== configRun) return;
     if (!known && attempt < RETRY.length) setTimeout(() => { if (run === configRun) configure(attempt + 1); }, RETRY[attempt]);
     if (on === next) return;
-    if (!next) restoreAll();
-    on = next;
-    if (on) { begin(); schedule(); } else { clearTimeout(timer); timer = null; dueAt = Infinity; for (const t of starts.splice(0)) clearTimeout(t); watcher.disconnect(); bodySeen = null; }
+    if (next) { on = true; begin(); schedule(); } else end();
   }
+  function end() {
+    restoreAll(); on = false;
+    clearTimeout(timer); timer = null; dueAt = Infinity; for (const t of starts.splice(0)) clearTimeout(t); watcher.disconnect(); bodySeen = null;
+  }
+  function live() { try { return Boolean(B.runtime?.id); } catch { return false; } }
+  function retire() { stopped = true; configRun++; end(); }
   function status() {
     return {on: on && !stopped && !U.purposeful(location.href), stopped, closed: closed.map(({id, how, ask, said, at, undone}) => ({id, how, ask, said, at, undone})), cost: {...cost}};
   }
@@ -341,5 +351,5 @@
     configure();
   });
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => configure(), {once: true}); else configure();
-  root.__EGUninvited = Object.freeze({status, undo, look: () => { const b = look(); return b && {ask: b.ask || null, leave: b.leave || null, text: b.text || ""}; }});
+  root.__EGUninvited = Object.freeze({status, undo, live, retire, look: () => { const b = look(); return b && {ask: b.ask || null, leave: b.leave || null, text: b.text || ""}; }});
 })(globalThis);
