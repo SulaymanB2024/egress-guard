@@ -233,8 +233,8 @@ test("popup in a packed build shows counts by list and says it cannot name addre
   assert.match(text("hero-note"), /cannot see which addresses/);
   assert.equal(doc.getElementById("breakdown-group").hidden, false, "counts by reason are listed");
   const badge = await popupWith({...BASE_STATE, feedback: "badge", blocked: []});
-  assert.equal(badge.doc.getElementById("blocked-empty").hidden, false);
-  assert.match(badge.text("blocked-empty"), /toolbar badge/);
+  assert.equal(badge.doc.getElementById("blocked-empty").hidden, true, "no empty list an installed copy cannot fill");
+  assert.equal(badge.text("panel-blocked-label"), "Your rules");
   assert.equal(badge.text("blocked-count"), "–", "no count is invented");
   const debug = await popupWith({...BASE_STATE, feedback: "debug", blocked: []});
   assert.equal(debug.doc.getElementById("hero-note").hidden, true);
