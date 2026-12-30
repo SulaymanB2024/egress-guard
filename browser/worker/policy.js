@@ -186,6 +186,10 @@
       });
     }
 
+    /** Sites turned off until you turn them back on. They survive every reset that revokes temporary permissions. */
+    const FOREVER = Number.MAX_SAFE_INTEGER;
+    const lasting = (pauses) => Object.fromEntries(Object.entries(pauses).filter(([, until]) => until === FOREVER));
+
     async function loadState() {
       await Promise.all([store.load(), loadGenericOff(), loadModes(), loadHardening(), loadPauses().then((ended) => { endedWhileAsleep = ended; }), retireNoise().catch(() => {})]);
       const [session, local] = await Promise.all([C.storage.session.get(GRANT_KEY), C.storage.local.get(CONTROLLER_KEY)]);
@@ -193,10 +197,10 @@
       if (savedReceipt && savedReceipt.schema === 2 && Number.isFinite(savedReceipt.observedAt)) lastWall = Math.max(savedReceipt.observedAt, Number(savedReceipt.clockHighWater) || 0);
       for (const msg of store.rejected) if (!policy.warnings.includes(msg)) policy.warnings.push(msg);
       if (savedReceipt && savedReceipt.epoch !== EPOCH) {
-        store.exceptions = []; shared.pauses = {};
+        store.exceptions = []; shared.pauses = lasting(shared.pauses);
         policy.warnings.push("Temporary permissions were revoked after an extension or policy-bundle update.");
       }
-      for (const site of Object.keys(shared.pauses)) if (shared.modes.sites[site] === "isolated") delete shared.pauses[site];
+      for (const [site, until] of Object.entries(shared.pauses)) if (until !== FOREVER && shared.modes.sites[site] === "isolated") delete shared.pauses[site];
       // Complete the conservative migration before any newly compiled permissions.
       await Promise.all([store.save(), saveModes(), savePauses()]);
       loaded = true;
@@ -327,12 +331,12 @@
         await saveModes().catch((error) => { shared.modes = nextModes; policy.warnings.push(`Threat reclassification could not be saved: ${String(error.message || error)}`); });
       }
       if (rollback) {
-        grants = []; shared.pauses = {}; prewarmContexts.clear();
+        grants = []; shared.pauses = lasting(shared.pauses); prewarmContexts.clear();
         policy.warnings.push("The system clock moved backwards; temporary permissions were revoked.");
-        await savePauses().catch(() => { shared.pauses = {}; });
+        await savePauses().catch(() => { shared.pauses = lasting(shared.pauses); });
       }
       let expiredPause = false;
-      for (const [site, until] of Object.entries(shared.pauses)) if (until <= now || shared.modes.sites[site] === "isolated") { delete shared.pauses[site]; expiredPause = true; }
+      for (const [site, until] of Object.entries(shared.pauses)) if (until <= now || (until !== FOREVER && shared.modes.sites[site] === "isolated")) { delete shared.pauses[site]; expiredPause = true; }
       if (expiredPause) {
         const desired = clone(shared.pauses);
         await savePauses().catch((error) => { shared.pauses = desired; policy.warnings.push(`Expired pauses could not be saved: ${String(error.message || error)}`); });
@@ -461,7 +465,7 @@
       const activeSites = [...new Set(Object.keys(tabIdsBySite).map((h) => hosts.siteOf(h)).filter((site) => site && safelyScopedSite(site)))].sort();
       const requestedModes = clone(effectiveModes());
       const topSites = preparationCandidates(activeSites, requestedModes, now);
-      const compiled = dnr.compileUserState(store.rules.filter((r) => r.action !== "allow"), [], now);
+      const compiled = dnr.compileUserState(store.rules.filter((r) => r.action !== "allow"), [], now, {off: requestedModes.off});
       const persistent = dnr.compileUserState(store.rules.filter((r) => r.action === "allow"), [], now, {firstId: PERSISTENT_ALLOW_BASE, tabIdsBySite});
       endpointIds = Object.fromEntries(store.exceptions.filter((exc) => Number.isInteger(endpointIds[exc.id])).map((exc) => [exc.id, endpointIds[exc.id]]));
       const usedEndpoints = new Set(Object.values(endpointIds).flatMap((id) => [id, id + 1]));
@@ -479,7 +483,10 @@
         endpointGroups.push({id: exc.id, ruleId, exception: clone(exc)});
       }
       const siteModes = dnr.compileModes(requestedModes, {topSites});
-      const hardeningRules = hardeningApi ? hardeningApi.compile({enabled: hardening.enabled, priority: dnr.PRIORITY.clientHints}) : [];
+      const offSites = requestedModes.off || [];
+      // Header hardening is the one blocking tier above "off", so a site that is off is excluded from it by name.
+      const hardeningRules = (hardeningApi ? hardeningApi.compile({enabled: hardening.enabled, priority: dnr.PRIORITY.clientHints}) : [])
+        .map((rule) => (offSites.length ? {...rule, condition: {...rule.condition, excludedRequestDomains: offSites, excludedTopDomains: offSites}} : rule));
       const learnedRules = learnerApi ? await compileLearned() : [];
       await reconcileLearnedRulesets();
       // Eased rules stand only where the curated lists are what blocks: a site on Strict, No scripts or Isolation blocks
@@ -564,7 +571,7 @@
       await C.alarms.clear(ALARM);
       const now = Date.now();
       const times = [...store.rules, ...store.exceptions, ...grants].map((x) => x.expiresAt)
-        .concat(Object.values(shared.pauses), [...prewarmContexts.values()].map((entry) => entry.expiresAt)).filter((t) => Number.isFinite(t) && t > now);
+        .concat(Object.values(shared.pauses).filter((t) => t !== FOREVER), [...prewarmContexts.values()].map((entry) => entry.expiresAt)).filter((t) => Number.isFinite(t) && t > now);
       if (times.length) await C.alarms.create(ALARM, {when: Math.max(Math.min(...times), now + 1000)});
       await C.alarms.create(RECOVERY_ALARM, {delayInMinutes: 1, periodInMinutes: 1});
     }

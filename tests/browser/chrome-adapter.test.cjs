@@ -1690,3 +1690,55 @@ test("eased rules: compiled for their site, shown in the popup, gone after Block
   assert.deepEqual((await w.popup({type: "popup-state", tabId: 1, tabUrl})).eased, []);
   assert.ok(w.local.egressGuardEasing.kept["publisher.example cdn.widget-fixture.test"]);
 });
+
+// ---- off for a site, until turned back on ------------------------------------------------------------------------
+const FOREVER = Number.MAX_SAFE_INTEGER;
+const offFor = (w, site) => w.dynamic().some((r) => r.priority === dnr.PRIORITY.off && r.action.type === "allowAllRequests" && r.condition.requestDomains.includes(site));
+const ownBlocks = (w, site) => w.dynamic().filter((r) => r.priority === dnr.PRIORITY.userBlock && (r.condition.topDomains || []).includes(site));
+const storedOff = (site) => ({egressGuardPauses: {schema: 2, scope: "top-level-psl-v2", items: {[site]: FOREVER}}});
+
+test("off: one message turns every breaking layer off for a site, your own rules included, and on puts them back", async () => {
+  const w = await worker();
+  const tabUrl = "https://publisher.example/article";
+  await w.popup({type: "set-mode", tabId: 1, tabUrl, mode: "strict"});
+  const added = await w.popup({type: "add-request-rule", tabId: 1, tabUrl, host: "cdn.other.example", path: "/x.js", types: ["script"]});
+  assert.ok(!added || !added.error, added && added.error);
+  const own = ownBlocks(w, "publisher.example").length;
+  assert.ok(own > 0, "your rule blocks while the site is on");
+  assert.equal((await w.popup({type: "pause-site", tabId: 1, tabUrl, forever: true})).until, FOREVER);
+  assert.ok(offFor(w, "publisher.example") && cleanOffFor(w, "publisher.example"));
+  assert.equal(ownBlocks(w, "publisher.example").length, 0, "your own block rules stand down too");
+  assert.ok(dnr.PRIORITY.off < dnr.PRIORITY.threat, "malware and phishing blocking stays above it");
+  assert.equal(w.alarms.get("eg-expiry")?.when === FOREVER, false, "no alarm is set for never");
+  const state = await w.popup({type: "popup-state", tabId: 1, tabUrl});
+  assert.equal(state.off, true);
+  assert.deepEqual([...state.offSites], ["publisher.example"]);
+  assert.deepEqual([...(await w.page({type: "page-rules"})).rules], []);
+  assert.equal((await w.page({type: "guard-config"})).clean, false);
+  // Options turns it back on by name, with no tab for it.
+  assert.equal((await w.popup({type: "resume-site", site: "publisher.example"})).ok, true);
+  assert.equal(offFor(w, "publisher.example"), false);
+  assert.equal(ownBlocks(w, "publisher.example").length, own);
+  assert.equal((await w.popup({type: "popup-state", tabId: 1, tabUrl})).mode, "strict", "the level you had is back");
+});
+
+test("off: it survives a restart and works under Isolation, where a timed pause is still refused", async () => {
+  const w = await worker({extraLocal: storedOff("publisher.example"), now: START + 400 * 86400000});
+  assert.ok(offFor(w, "publisher.example"));
+  assert.equal(w.local.egressGuardPauses.items["publisher.example"], FOREVER);
+  const tabUrl = "https://publisher.example/article";
+  await w.popup({type: "resume-site", tabUrl});
+  await w.popup({type: "set-mode", tabId: 1, tabUrl, mode: "isolated"});
+  assert.match((await w.popup({type: "pause-site", tabUrl})).error, /cannot be paused/);
+  assert.equal((await w.popup({type: "pause-site", tabUrl, forever: true})).ok, true);
+  assert.ok(offFor(w, "publisher.example"));
+  assert.equal(w.dynamic().some((r) => r.priority === dnr.PRIORITY.isolation && (r.condition.topDomains || []).includes("publisher.example")), false);
+});
+
+test("off: a timed pause can become off, and the toolbar says so", async () => {
+  const w = await worker();
+  const tabUrl = "https://publisher.example/article";
+  await w.popup({type: "pause-site", tabId: 1, tabUrl});
+  assert.equal((await w.popup({type: "pause-site", tabId: 1, tabUrl, forever: true})).until, FOREVER);
+  assert.match((await w.popup({type: "pause-site", tabId: 1, tabUrl, forever: true})).error, /already/);
+});

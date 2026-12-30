@@ -113,13 +113,14 @@
   }
 
   // ---- timed per-site pause (popup only) ------------------------------------------------------------------------
-  // Pause: for PAUSE_MINUTES the site (registrable domain) runs at Relaxed, with no element hiding and no link or
-  // cookie cleaning. It is an overlay on the saved settings, never a change to them, so when it ends (alarm, Resume,
+  // Off for a site: nothing that can break a page runs on that registrable domain (lists, your own block rules,
+  // element hiding, script defences and stand-ins, link and cookie cleaning, header rules); malware and phishing
+  // blocking stays. It lasts PAUSE_MINUTES (the old Pause) or until turned back on (FOREVER). It is an overlay on the saved settings, never a change to them, so when it ends (alarm, Resume,
   // or a worker or browser restart after the expiry) the site's own level and settings simply apply again. The threat
-  // list, the warning page and the user's block rules are untouched (they sit above Relaxed). Only the popup can start
-  // or end it; a running pause cannot be extended. Stored in storage.local as {site: expiresAt}.
+  // list and the warning page are untouched. Only the popup can start or end it; a timed pause cannot be extended
+  // (it can be made permanent). A timed pause is refused under Isolation; turning a site off is not. Stored in storage.local as {site: expiresAt}.
   const PAUSE_KEY = "egressGuardPauses";
-  const PAUSE_MINUTES = 15, MAX_PAUSES = 50;
+  const PAUSE_MINUTES = 15, MAX_PAUSES = 200, FOREVER = Number.MAX_SAFE_INTEGER;
   let pauses = {}, savedPauses = {};
   /** Load stored pauses, dropping anything malformed or expired. Returns the sites whose pause ended while asleep. */
   async function loadPauses() {
@@ -129,7 +130,7 @@
     pauses = {};
     const entries = stored && stored.schema === 2 && stored.scope === "top-level-psl-v2" && stored.items && typeof stored.items === "object" ? stored.items : {};
     for (const [site, until] of Object.entries(entries).slice(0, MAX_PAUSES)) {
-      if (hosts.siteOf(site) !== site || !hosts.canScopeSite(site) || !Number.isFinite(until) || until > now + PAUSE_MINUTES * 60000) continue;
+      if (hosts.siteOf(site) !== site || !hosts.canScopeSite(site) || !Number.isFinite(until) || (until !== FOREVER && until > now + PAUSE_MINUTES * 60000)) continue;
       if (until > now) pauses[site] = until; else ended.push(site);
     }
     savedPauses = clone(pauses);
@@ -141,10 +142,10 @@
       savedPauses = clone(pauses);
     } catch (error) { pauses = clone(savedPauses); noteError(error); throw error; }
   }
-  const requestedPausedUntil = (site) => (site && modes.sites[site] !== "isolated" && pauses[site] > Date.now() ? pauses[site] : null);
+  const requestedPausedUntil = (site) => (site && pauses[site] > Date.now() && (pauses[site] === FOREVER || modes.sites[site] !== "isolated") ? pauses[site] : null);
   // Applied pauses stay visible until the actual allow is removed, even if its
   // scheduled deadline passed while Chrome slept or rejected a rule update.
-  const pausedUntil = (site) => (site && pol.applied && pol.applied.effectiveModes.sites[site] !== "isolated" && pol.applied.pauses[site]) || null;
+  const pausedUntil = (site) => (site && pol.applied && (pol.applied.pauses[site] === FOREVER || pol.applied.effectiveModes.sites[site] !== "isolated") && pol.applied.pauses[site]) || null;
   /** End pauses whose time has come; returns their sites. */
   async function endPauses(now = Date.now()) {
     const ended = Object.keys(pauses).filter((site) => pauses[site] <= now);
@@ -152,12 +153,12 @@
     if (ended.length) await savePauses();
     return ended;
   }
-  /** The saved modes with every running pause laid over them: Relaxed, and cleaning off. */
+  /** The saved modes with every off or paused site laid over them: Relaxed, cleaning off, and named in `off`. */
   function effectiveModes() {
     const live = Object.keys(pauses).filter((site) => requestedPausedUntil(site));
     if (!live.length) return modes;
     return {...modes, sites: {...modes.sites, ...Object.fromEntries(live.map((site) => [site, "relaxed"]))},
-      cleanOff: [...new Set([...modes.cleanOff, ...live])].sort()};
+      cleanOff: [...new Set([...modes.cleanOff, ...live])].sort(), off: live.sort()};
   }
   const savedModeFor = (site) => (site && modes.sites[site]) || modes.defaultMode;
   const modeFor = (site, topHost = site) => {
@@ -431,7 +432,24 @@
     if (C.webNavigation.onErrorOccurred) C.webNavigation.onErrorOccurred.addListener((details) => { explainRefusal(details).catch(() => {}); });
   }
 
+  // The toolbar says "off" on a tab whose site is off or paused. A tab's own badge text outranks the blocked count.
+  const marked = new Set();
+  async function markTab(tabId, url) {
+    if (!C.action || !C.action.setBadgeText) return;
+    const off = Boolean(pausedUntil(hosts.siteOf(hosts.hostOfUrl(url) || "")));
+    if (!off && !marked.has(tabId)) return;
+    if (off) marked.add(tabId); else marked.delete(tabId);
+    try { await C.action.setBadgeText({tabId, text: off ? "off" : null}); } catch { /* the tab closed */ }
+  }
+  async function markSite(site) {
+    for (const tab of await C.tabs.query({url: ["http://*/*", "https://*/*"]}).catch(() => [])) {
+      if (!site || hosts.siteOf(hosts.hostOfUrl(tab.url) || "") === site) await markTab(tab.id, tab.url);
+    }
+  }
+  ready.then(() => markSite()).catch(() => {});
+
   C.tabs.onUpdated.addListener((tabId, info, tab) => {
+    if (tab && tab.url && (info.status || info.url)) ready.then(() => markTab(tabId, tab.url)).catch(() => {});
     if (typeof info.url === "string") {
       knownTabs.set(tabId, {id: tabId, url: info.url});
       const top = hosts.hostOfUrl(info.url);
@@ -484,7 +502,7 @@
     await sync().catch(() => {});
     if (before.length) await scriptlets.sync();
     if (policy.state === "applied") {
-      for (const site of before) if (!pausedUntil(site)) await broadcastSite(site);
+      for (const site of before) if (!pausedUntil(site)) { await broadcastSite(site); await markSite(site); }
       await broadcast();
     }
   });
@@ -517,7 +535,7 @@
     crossesIsolation, ISOLATION_REPAIR_ERROR, loadEmbed, isThreat, blocked, addScannerPass, schedule, learn, learningOn, siteOfUrl, telemetryApi,
     saveAggSoon, PASS_BASE, bump, CONTINUE_MINUTES, addContinue, consent, learnerApi, learnerLoaded, readTabs, preparedHostScope, preparationForUrl,
     preparationFor, weekTotals, rulesApi, isolationFor, savedModeFor, countsReady, counts, MAX_MODE_SITES, saveModes, copyClean, isolationSelected,
-    requestedPausedUntil, endPauses, MAX_PAUSES, PAUSE_MINUTES, savePauses, clearWorkers, MAX_ALLOWED_HOSTS, tiersApi, saveLearner, decoApi, fpApi,
+    requestedPausedUntil, endPauses, MAX_PAUSES, PAUSE_MINUTES, FOREVER, markSite, savePauses, clearWorkers, MAX_ALLOWED_HOSTS, tiersApi, saveLearner, decoApi, fpApi,
     MAX_GENERIC_OFF, GENERIC_KEY, EXCEPTION_MINUTES_MAX, dropEndpointsNow, serial, hardeningStatus, setHardeningNow, retryHardeningNow,
     browserPrivacy, recentBlocks, breakageSignal, decisionState, urlIndex, suspectOf, expectReload, easing, siteReset});
   const {handle, broadcast, broadcastSite} = msg;
