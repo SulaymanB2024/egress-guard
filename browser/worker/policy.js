@@ -464,7 +464,8 @@
       }
       const activeSites = [...new Set(Object.keys(tabIdsBySite).map((h) => hosts.siteOf(h)).filter((site) => site && safelyScopedSite(site)))].sort();
       const requestedModes = clone(effectiveModes());
-      const topSites = preparationCandidates(activeSites, requestedModes, now);
+      // Only a Strict default writes a rule per open site; otherwise the saved receipt has no business naming them.
+      const topSites = requestedModes.defaultMode === "strict" ? preparationCandidates(activeSites, requestedModes, now) : [];
       const compiled = dnr.compileUserState(store.rules.filter((r) => r.action !== "allow"), [], now, {off: requestedModes.off});
       const persistent = dnr.compileUserState(store.rules.filter((r) => r.action === "allow"), [], now, {firstId: PERSISTENT_ALLOW_BASE, tabIdsBySite});
       endpointIds = Object.fromEntries(store.exceptions.filter((exc) => Number.isInteger(endpointIds[exc.id])).map((exc) => [exc.id, endpointIds[exc.id]]));
