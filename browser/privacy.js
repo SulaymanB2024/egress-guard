@@ -181,6 +181,7 @@
   function renderReport(data) {
     const {dates, daily, totals, reportsMatches, recordedStops, parties, learningOff, learning, listsAt} = data;
     $("report-period").textContent = `${dateLabel(dates[0])} – ${dateLabel(dates[6])}`;
+    $("report-period").hidden = !reportsMatches;
     $("week-blocked").textContent = recordedStops === null ? "–" : fmt(recordedStops);
     $("week-blocked").dataset.state = recordedStops === null ? "unknown" : "normal";
     $("hero-words").textContent = recordedStops === null ? reportsMatches ? "Blocking is on. Your week fills in as you browse." : "Blocking is on." :
