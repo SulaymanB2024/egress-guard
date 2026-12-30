@@ -126,3 +126,14 @@ The request is a faster, less disruptive way to recover one site while keeping t
 ## Web dashboard on the welcome page's card, December 29
 
 No new pattern: the web dashboard takes the accepted [welcome page](browser/welcome.html) look (white page, shadowed cards, one blue, pill tabs as on the Mac dashboard). The card references are the December 4 rows above (Apple App Privacy Report, Stripe, Linear Docs for dark).
+
+## Popup from scratch, December 29 (second design, not yet approved)
+
+The owner rejected the card-and-callout popup as ugly. [Mockup](docs/design/review/popup-v2/mock.html), made-up data.
+
+| Date | Reference | Screenshot | Take | Avoid | Used in | Added by |
+|---|---|---|---|---|---|---|
+| 2026-12-29 | Welcome page (`browser/welcome.html`, accepted) | [Capture](docs/design/review/current/welcome-after-1440.png) | White ground, one big sentence, one dark button, hairline rows. | Cards and tinted boxes. | Popup second design | Claude |
+| 2026-12-29 | [Privacy Badger collapsed popup](https://github.com/EFForg/privacybadger) (logged above) | [Official capture](docs/design/references/privacybadger-popup-collapsed.jpg) | One sentence answer; detail behind a control. | Review nag, header icons. | Popup second design | Claude |
+| 2026-12-29 | [Mullvad connection panel](https://mullvad.net/en/help/using-mullvad-vpn-app#connection-details) (logged above) | [Official capture](docs/design/references/mullvad-connection.png) | State in words first, one full-width action under it. | Map and technical block. | Popup second design | Claude |
+| 2026-12-29 | [Brave Shields](https://brave.com/shields/) (logged above) | [Official capture](docs/design/references/brave-shields-panel.jpg) | The remedy explained in one line beside the control. | Two panels of equal weight. | Popup second design | Claude |
