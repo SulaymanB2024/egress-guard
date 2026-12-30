@@ -547,13 +547,12 @@
     }), list === "threats" ? "threat" : null)));
 
     const none = !items.length && !(counted && ids.length);
-    $("blocked-empty").hidden = !none;
-    if (state.feedback === "badge") {
-      $("blocked-empty-title").textContent = "Counts are on the toolbar badge";
-      $("blocked-empty-text").textContent = "This copy cannot list what was blocked; the toolbar badge shows Chrome's count.";
-    } else if (state.feedback === "counts") {
+    // An installed copy hears nothing about single matches: no empty list, and nothing that says nothing was blocked.
+    $("blocked-empty").hidden = !none || state.feedback === "badge";
+    $("panel-blocked-label").textContent = state.feedback === "badge" ? "Your rules" : "Every address and your rules";
+    if (state.feedback === "counts") {
       $("blocked-empty-title").textContent = "Nothing blocked on this page";
-      $("blocked-empty-text").textContent = "Addresses are listed only when Flypaper is loaded unpacked.";
+      $("blocked-empty-text").textContent = "This copy counts by reason and does not list addresses.";
     } else {
       $("blocked-empty-title").textContent = "Nothing blocked on this page";
       $("blocked-empty-text").textContent = "Trackers and ads appear here as the page loads them.";
