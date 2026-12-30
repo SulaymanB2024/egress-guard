@@ -86,17 +86,18 @@
       const target = Number(url.searchParams.get("tab"));
       return Number.isSafeInteger(target) && target >= 0 && target !== sender.tab.id ? target : null;
     }
-    async function run(message, sender) {
+    async function run(message, sender, allowed) {
       const tabId = targetFrom(sender);
       if (tabId === null) return {error: "Site reset is available only from its confirmation page."};
       const key = keyFor(sender);
-      if (!C.browsingData?.remove || !C.scripting?.executeScript) return {error: "Site reset is unavailable."};
+      if (!C.scripting?.executeScript) return {error: "Site reset is unavailable."};
       if (message.type === "site-reset-plan") {
         const scope = await snapshot(tabId), token = crypto.randomUUID();
         await C.storage.session.set({[key]: {scope, token, expires: Date.now() + TTL}});
         return {ok: true, token, site: scope.site, origin: scope.origin, tabs: scope.documents.length, publisher: scope.publisher, cache: scope.cache};
       }
       if (message.type !== "site-reset-confirm" || typeof message.token !== "string") return {error: "Review the reset first."};
+      if (!await allowed || !C.browsingData?.remove) return {error: "Site reset is unavailable."};
       const saved = (await C.storage.session.get(key))[key];
       if (!saved || saved.token !== message.token || saved.expires < Date.now()) return {error: "The reset review expired. Review the site again."};
       const scope = await snapshot(tabId);
@@ -128,7 +129,9 @@
       return {ok: true, site: scope.site, origin: scope.origin, tabsClosed, siteCleared, cacheCleared};
     }
     function handle(message, sender) {
-      const result = queue.then(() => run(message, sender)).catch((error) => ({error: error.message || "Could not prepare the site reset."}));
+      // Clearing site data is an optional permission, asked for here while the confirming click still counts.
+      const allowed = message.type === "site-reset-confirm" && targetFrom(sender) !== null ? root.EGWorkerOptional.ask(C, root.EGWorkerOptional.CLEAR) : false;
+      const result = queue.then(() => run(message, sender, allowed)).catch((error) => ({error: error.message || "Could not prepare the site reset."}));
       queue = result.then(() => undefined);
       return result;
     }

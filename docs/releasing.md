@@ -1,7 +1,7 @@
 # Release checks
 
 1. Run all isolated unit tests and the loopback transport test with the pinned mitmproxy version.
-   Run `node --test tests/browser/*.test.cjs` and `node scripts/update-psl.mjs --check` for the browser source. A test model of Chrome APIs is not actual browser qualification; run the throwaway-profile browser fixtures on a permitted target as well. Exercise cold default-Strict navigation, private-tenant boundaries, prerender/history transitions and actual origin/header assertions. Verify that preparation failure never releases the installed hold, and that recovery never automatically replays a POST or page action.
+   Run `node --test tests/browser/*.test.{cjs,mjs}` and `node scripts/update-psl.mjs --check` for the browser source. A test model of Chrome APIs is not actual browser qualification; run the throwaway-profile browser fixtures on a permitted target as well. Exercise cold default-Strict navigation, private-tenant boundaries, prerender/history transitions and actual origin/header assertions. Verify that preparation failure never releases the installed hold, and that recovery never automatically replays a POST or page action.
 2. Build an sdist and wheel; install the wheel into a clean temporary target and exercise its version, initialization, empty-cache refusal and packaged dashboard assets.
 3. Exercise dashboard authentication, hostile origins/hosts, CSRF and timed controls using temporary state only. Inspect the actual desktop and phone rendering.
 4. Review the final source, package file list and dependency/license metadata. Exclude secrets, logs, generated certificates, feed caches, local records and personal paths.

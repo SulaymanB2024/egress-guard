@@ -587,6 +587,16 @@ addons = [EgressGuard(), LoopbackOnly()]
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM events").fetchone()[0], before)
         self.assertNotIn("Traceback", (self.state / "proxy.log").read_text())
 
+    def test_unreadable_history_database_still_filters_and_is_reported(self):
+        self.database.write_bytes(b"not a database" * 512)
+        self.manual.write_text("plaintext.test\n")
+        self.start_proxy(ready=False)
+        self.assert_origin_status(403)
+        self.assertEqual(self.http("http://blocked.test/")[0], 403)
+        status, body = self.http("http://egress-guard.invalid/health")[:2]
+        self.assertFalse(json.loads(body)["ready"], "history is not being recorded")
+        self.assertEqual(self.database.read_bytes(), b"not a database" * 512, "nothing is discarded")
+
     def test_invalid_manual_rules_at_start_are_unready_and_recover(self):
         self.manual.write_text("plaintext.test\ninvalid/domain\n")
         self.start_proxy(ready=False)

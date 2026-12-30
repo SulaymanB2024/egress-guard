@@ -155,6 +155,12 @@ async function screenshot(session, file, width) {
 }
 
 try {
+  // This suite calls the worker directly, and Chrome grants an optional permission only on a click. So the fixture
+  // already holds the ones that moved, as an updated install does. chrome-permissions.mjs clicks for them instead.
+  const manifestFile = path.join(ext, "manifest.json"), manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8")), moved = ["browsingData", "offscreen", "clipboardWrite"];
+  manifest.permissions.push(...moved);
+  manifest.optional_permissions = manifest.optional_permissions.filter((p) => !moved.includes(p));
+  fs.writeFileSync(manifestFile, JSON.stringify(manifest));
   const loaded = await cdp("Extensions.loadUnpacked", {path: ext});
   check("extension loads", loaded.id === built.extensionId, loaded.id);
   const id = loaded.id;

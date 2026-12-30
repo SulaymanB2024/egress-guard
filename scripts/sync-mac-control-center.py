@@ -2,6 +2,8 @@
 """Install only the reviewed control-center adapter into an existing legacy runtime.
 
 Does not activate routing, change filters, restart services, or install a job.
+Never replaces a runtime file whose content main has never had, such as a fix
+made only in the running folder: bring that change into the repository first.
 The portable package uses its own dashboard API; this adapter preserves Mac-only
 scanner/maintenance/learning features while versioning their source in Git.
 """
@@ -10,10 +12,37 @@ import argparse
 import ast
 import os
 from pathlib import Path
-import shutil
+import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+
+def git(*command):
+    return subprocess.run(["git", "-C", str(ROOT), *command], capture_output=True, text=True, timeout=30)
+
+
+def main_has_had(source, target):
+    """True if any commit on main held the runtime file's exact content at the source path.
+
+    Without Git history nothing can be shown to be safe to replace, so the answer is False.
+    """
+    try:
+        branches = [name for name in ("origin/main", "main")
+                    if git("rev-parse", "--verify", "--quiet", name + "^{commit}").returncode == 0]
+        if not branches:
+            return False
+        history = git("log", "--format=", "--raw", "--no-abbrev", "--no-renames", "--full-history", "-m",
+                      *branches, "--", source.relative_to(ROOT).as_posix())
+        content = git("hash-object", "--no-filters", "--", str(target))
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if history.returncode or content.returncode:
+        return False
+    # Raw lines read ":oldmode newmode oldblob newblob status<TAB>path".
+    known = {blob for line in history.stdout.splitlines() if line.startswith(":") for blob in line.split()[2:4]}
+    return content.stdout.strip() in known
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -57,6 +86,14 @@ def main():
             ast.parse(source.read_text(), filename=str(source))
     changed = [(source, target) for source, target in mapping
                if not target.exists() or source.read_bytes() != target.read_bytes()]
+    unknown = [target.relative_to(runtime).as_posix() for source, target in changed
+               if target.exists() and not main_has_had(source, target)]
+    if unknown:
+        advice = (f"main has never had what is in: {', '.join(unknown)}. Commit those runtime changes "
+                  "to main first (an older clone may need `git fetch`); replacing them would erase them.")
+        if args.install:
+            parser.error("Refusing to install. " + advice)
+        print(advice, file=sys.stderr)
     if args.install:
         for source, target in changed:
             target.parent.mkdir(parents=True, exist_ok=True)

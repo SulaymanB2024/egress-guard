@@ -466,7 +466,7 @@
           if (message.mode === "relaxed") noteBreakage(site, "relax");
           // Rules cannot see what a service worker answers from its cache: clear the site's workers and caches.
           const mode = modeFor(site);
-          const cleared = mode === "noscript" || mode === "strict" ? await clearWorkers(site).catch(() => ({ok: false, origins: []})) : null;
+          const cleared = mode === "noscript" || mode === "strict" ? await clearAllowed.then(() => clearWorkers(site)).catch(() => ({ok: false, origins: []})) : null;
           await broadcastSite(site);
           return {ok: true, site, mode, cleared, isolation: isolationFor(site, host)};
         }
@@ -622,6 +622,7 @@
       }
     }
 
+    let clearAllowed = Promise.resolve(false);   // the answer to the last request to clear site data
     function handle(message, sender) {
       // Separate authority and queue: DNR/storage recovery cannot block the exact
       // extension-owned privacy page's independent profile-control receipt.
@@ -631,6 +632,8 @@
       }
       // Consent automation messages are frequent and need no policy queue.
       if (message && root.EGWorkerConsent.TYPES.has(message.type)) return consent.handle(message, sender);
+      // Strict and No scripts clear the site's old workers. Ask for that permission now: after the queue the click is spent.
+      if (message && message.type === "set-mode" && fromPopup(sender) && ["strict", "noscript", "default"].includes(message.mode)) clearAllowed = root.EGWorkerOptional.ask(C, root.EGWorkerOptional.CLEAR);
       // One queue owns all intent mutations and reconciliation. An event cannot
       // publish a half-saved message preference or overwrite a simultaneous edit.
       return serial(() => handleMessage(message, sender));

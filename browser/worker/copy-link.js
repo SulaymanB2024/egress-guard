@@ -1,6 +1,7 @@
 /* "Copy clean link": the link's address without tracking, copied through an offscreen document so the page never
  * sees the copy. A tracker is unwrapped only where the page is that tracker's own site (core/links.js allowedFrom); a
  * mail scanner's link is never changed, not even its parameters.
+ * The offscreen and clipboard permissions are optional: the first use of the menu asks for them (worker/optional.js).
  * This module owns the context-menu entry and the offscreen document's lifetime. */
 (function (root) {
   "use strict";
@@ -25,6 +26,8 @@
     }
     async function copyClean(linkUrl, pageUrl = null) {
       if (typeof linkUrl !== "string" || !/^https?:/i.test(linkUrl)) return {ok: false};
+      const O = root.EGWorkerOptional;
+      if (!await O.ask(C, O.COPY)) return {ok: false};       // before any other await: Chrome needs the click
       const text = cleanLink(linkUrl, hosts.hostOfUrl(pageUrl || ""));
       const result = await copyText(text);
       return {ok: Boolean(result && result.ok), text};
