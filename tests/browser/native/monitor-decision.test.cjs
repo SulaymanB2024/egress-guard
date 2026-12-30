@@ -1,4 +1,4 @@
-// node --test tests/monitor-decision.test.cjs with playwright on NODE_PATH.
+// node --test tests/browser/native/monitor-decision.test.cjs with playwright on NODE_PATH.
 // CHROMIUM_PATH may point to a locally installed headless Chromium.
 'use strict';
 const path = require('node:path');
@@ -170,7 +170,7 @@ after(async () => {
   await browser?.close();
 });
 async function setup(t, width = 1440) {
-  const f = await fixture(browser, path.join(__dirname, '../macos/control-center/dashboard'), width);
+  const f = await fixture(browser, path.join(__dirname, '../../../macos/control-center/dashboard'), width);
   t.after(async () => {
     await f.page.close();
     assert.deepEqual(f.errors, []);
