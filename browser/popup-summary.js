@@ -172,7 +172,7 @@
     const ul = el("ul", "kinds");
     const entries = Object.entries(sums).filter(([, n]) => n > 0).sort((a, b) => (b[0] === "threats") - (a[0] === "threats") || b[1] - a[1]);
     for (const [id, n] of entries.slice(0, ROWS + (sums.threats > 0 ? 1 : 0))) {
-      const li = el("li");
+      const li = el("li", "kinds-row");
       li.dataset.purpose = COUNTED[id] || "other";
       li.append(el("span", "name", labelOf(id)), el("span", "num", fmt(n)));
       ul.append(li);
@@ -209,8 +209,11 @@
   }
 
   /**
-   * Keep the everyday view inside the popup's height budget without scrolling: drop the third company,
-   * then the "Also" sentence, then the second company (all of them beside a threat), then the kinds, as callouts (paused, reduced, a breakage) take room. Full addresses stay available in the blocked list. `main` is the scrolling element.
+   * Keep the everyday view inside the popup's height budget without scrolling, so Pause is always in reach. As
+   * callouts (paused, reduced, a breakage, a dangerous address) take room, give up in this order: the third company,
+   * the "Also" sentence, the second company (all of them beside a threat), the kinds, the picture, the link to the
+   * full list (the Blocked tab has it), who it was, and last the purpose rows of a counts-only build, smallest first.
+   * A threat's own row and warning are never dropped. `main` is the scrolling element.
    */
   const BUDGET = 580;   // the whole popup, header and footer included (DESIGN.md)
   // Hides, never removes: every call starts from the full summary, so a call made while the popup is still laying out
@@ -219,13 +222,25 @@
     if (!box || !main || !main.clientHeight) return;
     const rows = [...box.querySelectorAll(".company")].slice(box.querySelector(".threat-callout") ? 0 : 1).reverse();
     const one = (selector) => box.querySelector(selector);
-    const optional = [...rows.slice(0, -1), one(".also"), ...rows.slice(-1), one(".kinds-line")].filter(Boolean);
-    for (const n of optional) if (n.dataset.fit === "hidden") { n.hidden = false; delete n.dataset.fit; }
+    const card = one(".answer-card");
+    const hide = (n) => n && (() => { if (!n.hidden) { n.hidden = true; n.dataset.fit = "hidden"; } });
+    const steps = [...rows.slice(0, -1), one(".also"), ...rows.slice(-1), one(".kinds-line")].map(hide);
+    if (card) steps.push(() => { card.dataset.compact = "true"; });
+    steps.push(...[...box.querySelectorAll(".see-all")].map(hide));
+    steps.push(() => { for (const n of box.querySelectorAll(".company")) hide(n)(); });
+    steps.push(...[...box.querySelectorAll(".kinds-row")].filter((li) => li.getAttribute("data-purpose") !== "threat").reverse().map(hide));
+    for (const n of box.querySelectorAll("[data-fit]")) { n.hidden = false; delete n.dataset.fit; }
+    if (card) delete card.dataset.compact;
     const label = box.querySelector(".who-label");
     if (label) label.hidden = false;   // measured with its rows, or a second pass brings back a row that does not fit
     const chrome = document.body.getBoundingClientRect().height - main.clientHeight;
     const over = () => main.scrollHeight > Math.min(main.clientHeight, BUDGET - chrome) + 1;
-    for (const n of optional) { if (!over()) break; if (!n.hidden) { n.hidden = true; n.dataset.fit = "hidden"; } }
+    for (const step of steps) {
+      if (!over()) break;
+      if (!step) continue;
+      step();
+      if (label) label.hidden = !box.querySelector(".company:not([hidden])");
+    }
     if (label) label.hidden = !box.querySelector(".company:not([hidden])");
     const action = box.querySelector(".see-all[data-total]");
     if (action && action.firstChild) {

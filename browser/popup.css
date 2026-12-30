@@ -250,6 +250,14 @@ main:has(#panel-page[data-repair="true"]) { max-height: calc(var(--popup-h) - va
 .answer-art { --art: 4.5px; display: grid; place-items: center; align-self: stretch; overflow: hidden; background: var(--accent-tint); }
 .answer-art[data-state="threat"] { background: var(--threat-tint); }
 .answer-art[data-state="threat"] .type-art { color: var(--threat); }
+/* Short of room (popup-summary.js fit): the picture goes first and the number sits beside its words. */
+.summary .answer-card[data-compact] { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+.answer-card[data-compact] .answer-art { display: none; }
+.answer-card[data-compact] .answer-text { padding-block: var(--s3); }
+.answer-card[data-compact] .answer { flex-direction: row; flex-wrap: wrap; align-items: baseline; column-gap: var(--s3); }
+.summary .see-all[hidden], .company[hidden], .kinds-row[hidden] { display: none; }
+/* Several warnings at once can still outgrow the popup: Pause then stays pinned above the footer. */
+body:not([data-advanced="true"]) #protection { position: sticky; bottom: 0; background: var(--ground); }
 #paused ~ #protection { border-top: 0; }
 .read-delay { display: grid; gap: var(--s3); margin: var(--s4); padding: var(--s4); background: var(--well); border-radius: var(--r-surface); }
 #read-retry { min-height: var(--hit-touch); }
