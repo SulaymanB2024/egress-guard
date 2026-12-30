@@ -2,7 +2,7 @@
  * request headers, or profile-wide storage scan. The observer correlates only likely reporting requests. */
 (function (root) {
   "use strict";
-  function create({chrome: C, api, learner, tiers, decorations, fp, hosts, getState, getLearner, ready, isEnabled, topOf, propose, fired, save, sync, intervention}) {
+  function create({chrome: C, api, learner, tiers, decorations, fp, hosts, getState, getLearner, ready, isEnabled, isPrivate = () => false, topOf, propose, fired, save, sync, intervention}) {
     const pendingBodies = new Map(), documentBudget = new Map(), recentCookies = new Map();
     const MAX_PENDING = 64, MAX_DOCUMENTS = 256, MAX_PROBES = 4, RECENT_COOKIE_MS = 5000;
     let inFlight = 0, generation = 0;
@@ -18,7 +18,7 @@
     const siteOf = (origin) => { try { return hosts.siteOf(new URL(origin).hostname); } catch { return null; } };
     const routeFor = (d, url, top) => api.routeFor(d, url, top || siteOf(d.initiator));
     function beforeRequest(d) {
-      if (d.method !== "POST" || !d.requestBody || !d.documentId || d.frameId !== 0 || !isEnabled() || d.tabId < 0) return;
+      if (d.method !== "POST" || !d.requestBody || !d.documentId || d.frameId !== 0 || !isEnabled() || d.tabId < 0 || isPrivate(d.tabId)) return;
       let url;
       try { url = new URL(d.url); } catch { return; }
       const route = routeFor(d, url, topOf(d.tabId));
@@ -153,7 +153,7 @@
       if (tiers.tierOn(tiers.get(getState().tiers, key), top) === "T2") fired(key, top, d.tabId, party, now);
     }
     function redirect(d) {
-      if (!isEnabled() || !getState()?.collectors) return;
+      if (!isEnabled() || !getState()?.collectors || isPrivate(d.tabId)) return;
       let url, next;
       try { url = new URL(d.url); next = new URL(d.redirectUrl); } catch { return; }
       if (url.origin !== next.origin || url.pathname !== next.pathname || !url.search || url.search === next.search) return;

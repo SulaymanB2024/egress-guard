@@ -55,10 +55,17 @@
     let learning = null, learningTimer = null;   // {tiers, decorations, fpCookies}
     let agg = telemetryApi ? telemetryApi.create() : null, siteBlocks = {}, aggTimer = null;
     let settingsReadable = true;
-    const learnerLoaded = !learnerApi ? Promise.resolve(null) : C.storage.local.get([LEARNER_KEY, LEARNING_KEY]).then((stored) => {
+    // Private windows: blocked like any other, never learned from. Chrome puts no incognito mark on a request, so keep
+    // the private tabs' ids; learnerLoaded waits for the first list, because a restarted worker has forgotten them.
+    const privateTabs = new Set(), notePrivate = (tab) => { if (tab?.incognito) privateTabs.add(tab.id); };
+    C.tabs?.onCreated?.addListener(notePrivate);
+    const tabsKnown = C.tabs?.query ? C.tabs.query({}).then((tabs) => tabs.forEach(notePrivate), () => {}) : Promise.resolve();
+    const learnerLoaded = !learnerApi ? Promise.resolve(null) : Promise.all([C.storage.local.get([LEARNER_KEY, LEARNING_KEY]), tabsKnown]).then(([stored]) => {
       learnerState = learnerApi.validState(stored[LEARNER_KEY]);
       // Preserve a known opt-out even if unrelated parts of the old schema are malformed.
       if (stored[LEARNER_KEY]?.off) learnerState.off = true;
+      // The Chrome Web Store copy keeps no browsing history until the person turns learning on.
+      if (root.EGLists?.store && !stored[LEARNER_KEY]) learnerState.off = true;
       learnerApi.prune(learnerState);
       const saved = stored[LEARNING_KEY] || {};
       learning = {tiers: tiersApi ? tiersApi.validState(saved.tiers) : null, decorations: decoApi ? decoApi.validState(saved.decorations) : null,
@@ -225,7 +232,7 @@
     }
     const collector = collectorApi && root.EGWorkerCollectorLearning && root.EGWorkerCollectorLearning.create({
       chrome: C, api: collectorApi, learner: learnerApi, tiers: tiersApi, decorations: decoApi, fp: fpApi, hosts,
-      getState: () => learning, getLearner: () => learnerState, ready: learnerLoaded, isEnabled: learningOn, topOf: (tabId) => tabTop.get(tabId),
+      getState: () => learning, getLearner: () => learnerState, ready: learnerLoaded, isEnabled: learningOn, isPrivate: (tabId) => privateTabs.has(tabId), topOf: (tabId) => tabTop.get(tabId),
       propose, fired, save: saveLearner, sync, intervention: rememberIntervention,
     });
     function learnRecord(top, party, type, cookie, ids, url, now) {
@@ -283,6 +290,7 @@
       const party = siteOfHost(url.hostname);
       if (!party) return;
       const now = Date.now();
+      if (privateTabs.has(d.tabId)) { if (d.type === "main_frame") tabTop.set(d.tabId, party); return; }
       if (d.type === "main_frame") {
         if (collector) collector.navigation(d, url, party, now).catch(() => {});
         tabTop.set(d.tabId, party); observeNavigation(d, url, party, now); return;
@@ -345,6 +353,7 @@
     /** `seenTop`: the site the tab showed when the request was blocked; the tab may have moved on since. */
     function observeBlocked(d, seenTop) {
       if (d.error !== "net::ERR_BLOCKED_BY_CLIENT" || !Number.isInteger(d.tabId) || d.tabId < 0) return;
+      if (privateTabs.has(d.tabId)) { matchedCategory.delete(d.requestId); return; }
       let url;
       try { url = new URL(d.url); } catch { return; }
       const party = siteOfHost(url.hostname);
@@ -478,13 +487,13 @@
         }).catch(() => {});
       }, {urls: ["http://*/*", "https://*/*"]});
       if (C.tabs && C.tabs.onRemoved) C.tabs.onRemoved.addListener((tabId) => {
-        tabTop.delete(tabId); pages.delete(tabId); navFired.delete(tabId); suspects.delete(tabId); selfReloads.delete(tabId);
+        privateTabs.delete(tabId); tabTop.delete(tabId); pages.delete(tabId); navFired.delete(tabId); suspects.delete(tabId); selfReloads.delete(tabId);
       });
     }
     if (C.webNavigation && (decoApi || tiersApi)) {
       // The address a navigation started with, before Chrome's rules rewrote it: which learned decorations it carries.
       if (C.webNavigation.onBeforeNavigate) C.webNavigation.onBeforeNavigate.addListener((d) => {
-        if (d.frameId !== 0 || !learning || !Number.isInteger(d.tabId) || d.tabId < 0) return;
+        if (d.frameId !== 0 || !learning || !Number.isInteger(d.tabId) || d.tabId < 0 || privateTabs.has(d.tabId)) return;
         let url;
         try { url = new URL(d.url); } catch { return; }
         if (!url.search) return;
@@ -499,7 +508,7 @@
       // that tab until it goes somewhere else; a reload the worker started itself says nothing.
       if (C.webNavigation.onCommitted) C.webNavigation.onCommitted.addListener((d) => {
         if (d.frameId !== 0) return;
-        if (learnerApi && d.documentLifecycle !== "prerender") learnerLoaded.then(() => visited(d.url, Date.now())).catch(() => {});
+        if (learnerApi && d.documentLifecycle !== "prerender") learnerLoaded.then(() => { if (!privateTabs.has(d.tabId)) return visited(d.url, Date.now()); }).catch(() => {});
         suspects.delete(d.tabId);
         if (d.transitionType !== "reload") return;
         const page = pages.get(d.tabId), prev = page && page.prev;
@@ -554,7 +563,7 @@
 
     return {
       learnerApi, tiersApi, telemetryApi, decoApi, fpApi, collectorApi, collector, LEARNED_URLS, LEARNED_BASE, DECORATION_BASE, URL_OVERRIDE_BASE, COLLECTOR_BASE, LEARN_ALARM, EMAIL_DIRECT,
-      tabTop, partyCookie, matchedCategory, urlIndex, fpMemory, learnerLoaded, saveLearner, saveAggSoon, learningOn, setEnabled, countWeek, weekTotals,
+      tabTop, isPrivate: (tabId) => privateTabs.has(tabId), partyCookie, matchedCategory, urlIndex, fpMemory, learnerLoaded, saveLearner, saveAggSoon, learningOn, setEnabled, countWeek, weekTotals,
       siteOfHost, siteOfUrl, fired, recentBlocks, breakageSignal, flushTelemetry, learningTick, decisionState, suspectOf, expectReload,
       // State that is reassigned (on load, on a new day): read it through these, never keep a copy.
       get learnerState() { return learnerState; },
