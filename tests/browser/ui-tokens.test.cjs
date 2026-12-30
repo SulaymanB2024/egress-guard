@@ -135,7 +135,7 @@ async function popupWith(state, page = {site: "publisher.example", paused: false
     runtime: {sendMessage: async (msg) => { sent.push(msg); return msg.type === "popup-state" ? JSON.parse(JSON.stringify(state)) : {ok: true}; }},
     tabs: {query: async () => [{id: 1, url: "https://publisher.example/a"}], sendMessage: async () => page},
   };
-  if (options.chrome) browser.runtime.getManifest = () => ({manifest_version: 3});
+  if (options.chrome) browser.runtime.getManifest = () => ({manifest_version: 3, optional_permissions: options.store ? [] : ["nativeMessaging"]});
   if (options.native) {
     browser.permissions = {request: async value => { sent.push({type: "permission", value}); return options.permission !== false; }};
     browser.runtime.sendNativeMessage = async (host, value) => {
@@ -189,7 +189,7 @@ test("isolation shows its confirmed boundary and suppresses ordinary repair and 
   assert.equal(p.$("isolate").getAttribute("aria-pressed"), "true");
   assert.equal(p.text("isolate-label"), "Stop isolating this site");
   assert.equal(p.$("default-modes").children.length, 2, "isolation is a named-site choice");
-  assert.equal(p.$("pause").disabled, true);
+  assert.equal(p.$("pause-quick").disabled, true);
   assert.equal(p.$("isolation-note").hidden, false);
   assert.match(p.text("isolation-note"), /rules are installed/);
   assert.match(p.text("isolation-note"), /existing connections are not forcibly closed/i);
@@ -205,7 +205,7 @@ test("isolation shows its confirmed boundary and suppresses ordinary repair and 
 test("a requested isolation mode is never displayed as installed before readback", async () => {
   for (const receipt of [undefined, {state: "pending", active: false}, {state: "unsupported", active: false}, {state: "degraded", active: false}]) {
     const p = await popupWith({...STATE, requestedMode: "isolated", isolation: receipt}, undefined, {chrome: true});
-    assert.equal(p.$("pause").disabled, true);
+    assert.equal(p.$("pause-quick").disabled, true);
     assert.equal(p.$("isolation-note").hidden, false);
     assert.doesNotMatch(p.text("isolation-note"), /^Isolation rules are installed/);
     assert.match(p.text("isolation-note"), /not confirmed/);
@@ -214,7 +214,7 @@ test("a requested isolation mode is never displayed as installed before readback
   const retained = await popupWith({...STATE, requestedMode: "standard", mode: "isolated",
     isolation: {state: "degraded", active: true}}, undefined, {chrome: true});
   assert.match(retained.text("isolation-note"), /last verified isolation rules remain/);
-  assert.equal(retained.$("pause").disabled, true);
+  assert.equal(retained.$("pause-quick").disabled, true);
 });
 
 test("runtime cosmetic failures and hard work caps reduce the page receipt, source exemptions do not", async () => {
@@ -227,29 +227,25 @@ test("runtime cosmetic failures and hard work caps reduce the page receipt, sour
   assert.equal(intended.text("status-word"), "Protected");
 });
 
-test("popup tabs follow the ARIA tabs pattern: one tab stop, arrows, Home and End select and focus", async () => {
+test("popup: Blocked and Options are one step from home, and Back and Escape return", async () => {
   const p = await popupWith(STATE);
-  userClick(p.$("advanced-toggle"));
-  const tab = (id) => p.$(`tab-${id}`);
-  assert.equal(p.$("tabs").getAttribute("role"), "tablist");
-  assert.equal(tab("page").getAttribute("aria-selected"), "true");
   assert.equal(p.$("panel-blocked").hidden, true);
-  const key = (k) => { const e = event("keydown", {key: k}); p.$("tabs").dispatchEvent(e); return e; };
-  assert.ok(key("ArrowRight").defaultPrevented);
-  assert.equal(tab("blocked").getAttribute("aria-selected"), "true");
-  assert.equal(tab("blocked").getAttribute("tabindex"), "0");
-  assert.equal(tab("page").getAttribute("tabindex"), "-1");
-  assert.equal(p.doc.activeElement, tab("blocked"));
+  userClick(p.$("row-blocked"));
+  assert.equal(p.$("view-blocked").hidden, false);
   assert.equal(p.$("panel-blocked").hidden, false);
   assert.equal(p.$("panel-page").hidden, true);
-  key("End");
-  assert.equal(tab("settings").getAttribute("aria-selected"), "true");
-  key("ArrowRight");
-  assert.equal(tab("page").getAttribute("aria-selected"), "true", "wraps around");
-  key("ArrowLeft");
-  assert.equal(tab("settings").getAttribute("aria-selected"), "true");
-  for (const id of ["page", "blocked", "learning", "settings"]) assert.equal(tab(id).getAttribute("aria-controls"), `panel-${id}`);
-  assert.equal(tab("learning").hidden, true, "no learning layer and no weekly counts: no Learning tab to step through");
+  userClick(p.$("view-back"));
+  assert.equal(p.doc.activeElement.id, "row-blocked", "focus returns to the row");
+  userClick(p.$("row-settings"));
+  userClick(p.$("row-hood"));
+  assert.equal(p.$("panel-settings").hidden, false);
+  userClick(p.$("view-back"));
+  assert.equal(p.$("view-settings").hidden, false, "Under the hood goes back to Options");
+  const escape = event("keydown", {key: "Escape"});
+  p.doc.dispatchEvent(escape);
+  assert.ok(escape.defaultPrevented);
+  assert.equal(p.$("panel-page").hidden, false);
+  assert.equal(p.sent.filter(message => message.type !== "popup-state").length, 0, "looking changes no preference");
 });
 
 test("popup: a stopped threat is counted in the threat colour and never offered a timed exception", async () => {
@@ -292,7 +288,7 @@ test("popup: every second-level view has its empty state; unsupported pages say 
   assert.equal(p.$("who").hidden, true);
   const none = await popupWith({site: null});
   assert.equal(none.$("unsupported").hidden, false);
-  assert.equal(none.$("tab-blocked").hidden, true);
+  assert.equal(none.$("row-blocked").hidden, true);
   assert.equal(none.$("status").getAttribute("data-state"), "neutral");
 });
 
@@ -313,30 +309,27 @@ test("popup: protection levels are a segmented control; Pause and the default st
   assert.equal(ff.text("status-word"), "Manual rules");
 });
 
-test("popup opens with one site action and keeps advanced choices reversible by keyboard", async () => {
+test("popup: one button turns the site off, a quiet link pauses it, and Options turns sites back on", async () => {
   const p = await popupWith(STATE);
-  assert.equal(p.$("tabs").hidden, true);
-  assert.equal(p.$("mode-options").hidden, true);
-  assert.equal(p.$("page-details").hidden, true);
-  assert.equal(p.$("advanced-toggle").getAttribute("aria-expanded"), "false");
-  assert.equal(p.text("mode-summary"), "", "the everyday view does not restate the default level");
-  userClick(p.$("row-settings"));
-  userClick(p.$("row-advanced"));
-  assert.equal(p.$("tabs").hidden, false);
-  assert.equal(p.$("mode-options").hidden, false);
-  userClick(p.$("tab-settings"));
-  assert.equal(p.$("panel-settings").hidden, false);
-  const escape = event("keydown", {key: "Escape"});
-  p.doc.dispatchEvent(escape);
-  assert.ok(escape.defaultPrevented);
-  assert.equal(p.$("panel-page").hidden, false);
-  assert.equal(p.$("tabs").hidden, true);
-  assert.equal(p.$("advanced-toggle").getAttribute("aria-expanded"), "false");
-  assert.equal(p.doc.activeElement.id, "row-settings", "focus returns to the row that led to Advanced");
-  assert.equal(p.sent.filter(message => message.type !== "popup-state").length, 0, "looking at settings changes no protection preference");
+  assert.equal(p.text("mode-summary"), "", "the level is not restated");
+  userClick(p.$("pause"));
+  await new Promise((r) => setImmediate(r));
+  assert.ok(p.sent.some((m) => m.type === "pause-site" && m.forever === true && m.reload === true));
+  const q = await popupWith(STATE);
+  userClick(q.$("pause-quick"));
+  await new Promise((r) => setImmediate(r));
+  assert.ok(q.sent.some((m) => m.type === "pause-site" && !m.forever && m.reload === true));
+  const off = await popupWith({...STATE, paused: Number.MAX_SAFE_INTEGER, off: true, offSites: ["publisher.example"]});
+  assert.equal(off.$("site-control").hidden, true);
+  assert.equal(off.text("status-word"), "Off");
+  assert.match(off.text("summary"), /Turned off on this site/);
+  assert.match(off.text("off-sites"), /publisher\.example/);
+  userClick(off.$("resume"));
+  await new Promise((r) => setImmediate(r));
+  assert.ok(off.sent.some((m) => m.type === "resume-site" && m.reload === true));
   const broke = await popupWith({...STATE, suspect: {hosts: ["tracker-fixture.test"]}});
   assert.equal(broke.$("broke").hidden, false);
-  assert.equal(broke.$("broke-pause").hidden, true, "the repair hint uses the one site Pause action");
+  assert.equal(broke.$("broke-pause").hidden, true, "the repair hint uses the one site button");
   assert.equal(broke.$("pause").hidden, false);
 });
 
@@ -420,14 +413,14 @@ test("popup: what was stopped is grouped into plain reasons with why, who it cam
   assert.deepEqual(rows[4], ["Cleaned up", "2 links cleaned · 3 page elements hidden", ""]);
   assert.equal(p.text("stopped-all"), "1 more in Blocked");
   userClick(p.$("stopped-all"));
-  assert.equal(p.$("tab-blocked").getAttribute("aria-selected"), "true");
+  assert.equal(p.$("panel-blocked").open, true);
   assert.equal(p.text("who"), "From doubleclick.net, criteo.com and 4 more", "not the site itself");
   assert.doesNotMatch(p.text("page-view"), /request|ruleset|endpoint/i, "no internal words on the main view");
   const stale = await popupWith({...STATE, policy: {state: "applied"}, coverage: {complete: true, missing: [], stale: ["easyprivacy", "easylist"]}});
   assert.equal(stale.text("status-word"), "Reduced");
   assert.equal(stale.text("cause-text"), "Built with 2 out-of-date block lists.");
   userClick(stale.$("cause-more"));
-  assert.equal(stale.$("tab-settings").getAttribute("aria-selected"), "true", "Details opens the lists");
+  assert.equal(stale.$("panel-settings").hidden, false, "Details opens the lists");
   const kept = await popupWith({...STATE, policy: {state: "applied"}, coverage: {complete: false, missing: [], stale: [], parameters: {reduced: true, disabled: false, quarantined: ["analytics_trace_id"]}}});
   assert.equal(kept.text("cause-text"), "1 link parameter is kept to avoid breaking sites.", "the specific reason, not a generic one");
   const fine = await popupWith({...STATE, policy: {state: "applied"}, coverage: {complete: true, missing: [], stale: []}});
@@ -440,7 +433,6 @@ test("popup: Learning shows decisions on trial and in effect, and this week's pr
     learned: [{party: "tracker.example", why: ["shared-id"], sites: 3, tier: "T2", state: "active"}], decorations: [], cookies: [], urls: []};
   const week = {consent_rejected: 5, consent_confirmed: 4, consent_corrected: 1, email_direct: 2, email_stopped: 1};
   const p = await popupWith({...STATE, learning, week, consent: {on: true, tab: null}}, undefined, {chrome: true});
-  assert.equal(p.$("tab-learning").hidden, false);
   assert.match(p.text("learning-tiers"), /Learning.*2 in effect · 1 on trial/);
   const rows = p.$("week").childNodes.map((li) => [allText(li.querySelector(".line1")), allText(li.querySelector(".trail"))]);
   assert.deepEqual(rows, [["Cookie prompts rejected", "5"], ["Old acceptance changed", "1"], ["Email link trackers skipped", "3"]]);
@@ -578,8 +570,33 @@ test("site overview separates known ad, tracker and threat matches without guess
   assert.match(allText(rows[0]), /Malware/);
   assert.deepEqual(rows.slice(1, 6).map(li => allText(li).replace(/^\D+/, "")), ["9", "7", "5", "3", "2"], "then the largest lists");
   assert.match(p.text("summary"), /1 address is allowed/);
-  assert.equal(p.$("page-details").hidden, true, "primary counts live outside advanced details");
+  assert.equal(p.$("view-blocked").hidden, true, "primary counts live on home");
   const unknown = await popupWith({...STATE, feedback:"badge", blocked:[]}, undefined, {chrome:true});
   assert.equal(unknown.text("blocked-count"), "–");
   assert.match(unknown.text("summary"), /toolbar button/);
+});
+
+test("the store copy, without nativeMessaging, says nothing about a Mac app", async () => {
+  const p = await popupWith(STATE, undefined, {chrome: true, store: true, native: {}});
+  for (const id of ["native-group", "learning-native-group", "repair-mac"]) assert.equal(p.$(id).hidden, true, id);
+  const local = await popupWith(STATE, undefined, {chrome: true, native: {}});
+  for (const id of ["native-group", "learning-native-group", "repair-mac"]) assert.equal(local.$(id).hidden, false, id);
+});
+
+test("with learning off the popup never says it is on or counts learned results", async () => {
+  const learning = {on: false, learned: [], decorations: [], cookies: [], urls: [], collectors: [], counts: {shadow: 2, active: 3, demoted: 0}};
+  const p = await popupWith({...STATE, learning, week: {}}, undefined, {chrome: true});
+  assert.equal(p.$("learning-on").checked, false);
+  assert.match(p.text("learning-tiers"), /^Off.*paused/);
+  assert.doesNotMatch(p.text("learning-tiers"), /in effect|on trial|Watching/);
+  assert.doesNotMatch(p.text("glance"), /learned/i);
+});
+
+test("with learning off, kept finds are listed as paused and an empty list shows no zero", async () => {
+  const off = {on: false, learned: [], decorations: [{name: "xid", sites: 3, state: "active"}], cookies: [], urls: [], collectors: [], counts: {shadow: 0, active: 1, demoted: 0}};
+  const p = await popupWith({...STATE, learning: off}, undefined, {chrome: true});
+  assert.match(p.text("learned"), /Paused while learning is off/);
+  assert.doesNotMatch(p.text("learned"), /Removed from links/);
+  const empty = await popupWith({...STATE, learning: {...off, decorations: []}}, undefined, {chrome: true});
+  assert.equal(empty.text("learning-count"), "");
 });

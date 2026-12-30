@@ -428,7 +428,8 @@
         case "copy-clean": return copyClean(message.url, message.tabUrl);
         case "pause-site": case "resume-site": {
           // Options turns a site back on with no tab for it, so it names the site.
-          const site = hosts.siteOf(hosts.hostOfUrl(message.tabUrl) || (message.type === "resume-site" && typeof message.site === "string" ? message.site : ""));
+          const named = message.type === "resume-site" && typeof message.site === "string" ? message.site : null;
+          const site = hosts.siteOf(named || hosts.hostOfUrl(message.tabUrl) || "");
           if (!site || !hosts.canScopeSite(site)) return {error: "Open a web page with a safely scoped registrable site first."};
           if (message.type === "pause-site") {
             const forever = message.forever === true;
@@ -447,7 +448,7 @@
           await savePauses(); await apply(); await broadcastSite(site); await markSite(site);
           if (message.type === "pause-site") noteBreakage(site, "pause");
           // The page loads again without the blocking that may have broken it (or with it back, on the way back on).
-          if (message.reload === true && Number.isInteger(message.tabId) && message.tabId >= 0 && C.tabs && C.tabs.reload) {
+          if (message.reload === true && !named && Number.isInteger(message.tabId) && message.tabId >= 0 && C.tabs && C.tabs.reload) {
             if (expectReload) expectReload(message.tabId);
             await C.tabs.reload(message.tabId).catch(() => {});
           }
