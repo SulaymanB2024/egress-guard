@@ -124,7 +124,7 @@ class Element extends Node {
     const siblings = this.parentNode.children;
     return siblings[siblings.indexOf(this) - 1] || null;
   }
-  get dataset() { return {}; }
+  get dataset() { return this._dataset || (this._dataset = {}); }
   set onclick(_) { throw new Error("inline handlers are not used by the companion"); }
   set innerHTML(_) { throw new Error("innerHTML is forbidden in the companion"); }
   attachShadow({mode}) { this.shadowRoot = new ShadowRoot(this.ownerDocument, this, mode); return this.shadowRoot; }
