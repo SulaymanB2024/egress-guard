@@ -92,7 +92,7 @@ export async function packageStore({key, draft = false, feeds, filtersDir, offli
     const {manifest} = storeManifest(JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8")));
     fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
     for (const file of NOT_SHIPPED) fs.rmSync(path.join(dir, file));
-    fs.mkdirSync(path.join(dir, "icons"));
+    fs.mkdirSync(path.join(dir, "icons"), {recursive: true});
     for (const size of ICONS) fs.copyFileSync(path.join(STORE, "icons", `${size}.png`), path.join(dir, "icons", `${size}.png`));
     fs.mkdirSync(path.join(dir, "licenses"));
     fs.copyFileSync(path.join(ROOT, "LICENSE"), path.join(dir, "licenses", "LICENSE.txt"));

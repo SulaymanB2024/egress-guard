@@ -1057,6 +1057,10 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
     fs.writeFileSync(path.join(chrome, "tracking-protocols.json"), protocolBody);
     summary.protocols = compiledFilters.protocols.stats;
     fs.mkdirSync(path.join(chrome, "rules"));
+    for (const file of Object.values(chromeManifest.icons)) {
+      fs.mkdirSync(path.dirname(path.join(chrome, file)), {recursive: true});
+      fs.copyFileSync(path.join(ROOT, "docs/store", file), path.join(chrome, file));
+    }
     const meta = {};
     const resources = [];
     for (const kind of ["threats", "trackers", "cname"]) {

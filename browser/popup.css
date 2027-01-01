@@ -1,7 +1,8 @@
 /* The popup answers one question, then offers one button. Everything else is a row. */
 :root { --popup-w: 340px; --popup-h: 580px; --popup-rest: 468px; --bar-h: 48px; --tabs-h: 44px; --footer-h: 48px; }
 html { overflow-x: hidden; }
-body { width: min(var(--popup-w), 100vw); background: var(--ground); }
+/* Chrome sizes the popup window from this width, so it must not depend on the window (vw, %): that collapses it. */
+body { width: var(--popup-w); background: var(--ground); }
 .bar { display: flex; align-items: center; gap: var(--s2); height: var(--bar-h); padding: 0 var(--s5); }
 .brand { font-size: var(--t-caption); line-height: var(--lh-caption); font-weight: var(--w-strong); color: var(--ink); }
 .site { flex: 1; min-width: 0; text-align: right; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -172,7 +173,7 @@ main:has(#panel-page[data-repair="true"]) { max-height: calc(var(--popup-h) - va
 #pause-scope { margin-top: var(--s1); }
 @media (max-width: 360px) {
   .company .who { flex-direction: column; gap: 0; align-items: stretch; }
-  .site.host { max-width: calc(100vw - var(--s8)); }
+  .site.host { max-width: calc(var(--popup-w) - var(--s8)); }
 }
 /* A repair is a reversible choice. Keep the one filled action for Resume. */
 #repair-start { background: var(--raised); color: var(--accent-ink); border-color: currentColor; }

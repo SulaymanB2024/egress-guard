@@ -198,6 +198,10 @@ test("build emits Chrome and Firefox from shared sources; Chrome gets rulesets, 
     assert.match(notice, /GPL-3\.0/);
     assert.match(notice, /tif\.medium-onlydomains\.txt/);
     assert.match(notice, /AdGuard CNAME-cloaked trackers/);
+    const icons = JSON.parse(fs.readFileSync(path.join(chrome, "manifest.json"), "utf8")).icons;
+    assert.deepEqual(Object.keys(icons), ["16", "32", "48", "128"]);
+    for (const file of Object.values(icons)) assert.ok(fs.existsSync(path.join(chrome, file)), file);
+    assert.doesNotMatch(fs.readFileSync(path.join(chrome, "popup.css"), "utf8"), /^(html|body)\b[^{]*\{[^}]*width:[^;}]*(vw|%)/m, "Chrome sizes the popup from its page");
     const fm = JSON.parse(fs.readFileSync(path.join(firefox, "manifest.json"), "utf8"));
     assert.deepEqual(fm, JSON.parse(fs.readFileSync(path.join(root, "browser/manifest.json"), "utf8")));
     for (const f of [...fm.background.scripts, ...fm.content_scripts[0].js, "popup.html", "ui.css"]) assert.ok(fs.existsSync(path.join(firefox, f)), f);
