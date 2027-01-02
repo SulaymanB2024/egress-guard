@@ -1098,7 +1098,7 @@ export function build({out = path.join(ROOT, "dist-browser"), lists = null, filt
       if (row) sourceCoverage.push(listCoverage.validateRow({...row, id: spec.id, name: spec.name}));
     }
     let extra = {params: compiledParams.rules, "embed-params": dnr.compileEmbedParams(), links: dnr.compileLinks(unwrapUrl), gpc: privacy.gpc, referrer: privacy.referrer,
-      beacons: privacy.beacons, cookies: privacy.cookies, bounce: privacy.bounce, surrogates: dnr.compileSurrogates(), ...compiledFilters.rulesets};
+      beacons: privacy.beacons, cookies: privacy.cookies, bounce: privacy.bounce, surrogates: dnr.compileSurrogates(), dashboards: dnr.compileDashboards(), ...compiledFilters.rulesets};
     const optimization = optimizeRegex ? optimizeRulesets(extra, re2Python) : null;
     if (optimization) extra = optimization.rulesets;
     summary.filters = compiledFilters.stats;

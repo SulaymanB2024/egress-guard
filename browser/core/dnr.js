@@ -21,7 +21,7 @@
   // explicit embed-cookie consent is subresources-only. They cannot compete.
   const PRIORITY = Object.freeze({easylist: 1, easylistAllow: 2, easyprivacy: 3, easyprivacyAllow: 4, filterImportant: 5, hand: 6,
     mode: 7, embed: 8, params: 9, clean: 10, scanner: 11, scannerPass: 12, candidateHeaders: 13, embedCookies: 13, relax: 14,
-    learned: 16, list: 17, surrogate: 18, userAllow: 20, exception: 21, grantHeaders: 22, isolation: 24, off: 29, threat: 30, continue: 31,
+    learned: 16, list: 17, surrogate: 18, dashboard: 19, userAllow: 20, exception: 21, grantHeaders: 22, isolation: 24, off: 29, threat: 30, continue: 31,
     continueHeaders: 32, userBlock: 40, modeHeaders: 45, isolationHeaders: 46, clientHints: 48, gpc: 50});
   // Each URL filter list's own block / exception pair.
   const FILTER_PRIORITY = Object.freeze({easylist: {block: PRIORITY.easylist, allow: PRIORITY.easylistAllow},
@@ -87,7 +87,7 @@
     learned: {label: "Learned trackers"},
     "learned-browser-T2": {label: "Learned tracker address"},
     "learned-browser-T1": {quiet: true},
-    params: {quiet: true}, "embed-params": {quiet: true}, gpc: {quiet: true}, "client-hints": {quiet: true}, referrer: {quiet: true}, "filter-allow": {quiet: true}, cookies: {quiet: true}, bounce: {quiet: true},
+    params: {quiet: true}, "embed-params": {quiet: true}, gpc: {quiet: true}, "client-hints": {quiet: true}, referrer: {quiet: true}, "filter-allow": {quiet: true}, dashboards: {quiet: true}, cookies: {quiet: true}, bounce: {quiet: true},
   });
   const DEFAULT_CHUNK = 25000;
 
@@ -561,6 +561,28 @@
     };
   }
 
+  /**
+   * Analytics dashboards. The lists name the hosts a dashboard is served from, so its own page came up blank. On the
+   * dashboard's pages (`top`) the hosts it is built from (`hosts`) are let through; everywhere else the lists still
+   * block them, and trackers on the dashboard's own pages stay blocked. `except` keeps collectors under a listed host
+   * blocked. Exact dashboard hosts only: never one that also serves a tracking script.
+   */
+  const DASHBOARDS = Object.freeze([
+    {top: ["analytics.google.com"], hosts: ["analytics.google.com"], except: ["region1.analytics.google.com"]},
+    {top: ["tagmanager.google.com"], hosts: ["tagmanager.google.com"]},
+    {top: ["clarity.microsoft.com"], hosts: ["clarity.microsoft.com", "claritystatic.azureedge.net"]},
+    {top: ["app.posthog.com", "us.posthog.com", "eu.posthog.com"], hosts: ["app.posthog.com", "us.posthog.com", "eu.posthog.com",
+      "app-static-prod.posthog.com", "app-static.eu.posthog.com", "us-media.posthog.com", "eu-media.posthog.com"]},
+    {top: ["mixpanel.com"], hosts: ["mixpanel.com"], except: ["api.mixpanel.com", "api-js.mixpanel.com", "api-eu.mixpanel.com", "api-in.mixpanel.com"]},
+    ...["app.amplitude.com", "app.hotjar.com", "insights.hotjar.com", "app.segment.com", "app.fullstory.com", "app.usefathom.com",
+      "dashboard.simpleanalytics.com"].map((host) => ({top: [host], hosts: [host]})),
+  ]);
+  function compileDashboards() {
+    return DASHBOARDS.map(({top, hosts: own, except}, i) => ({id: i + 1, priority: PRIORITY.dashboard, action: {type: "allow"},
+      condition: {topDomains: [...top], requestDomains: [...own], ...(except ? {excludedRequestDomains: [...except]} : {}),
+        resourceTypes: [...SUBRESOURCE_TYPES]}}));
+  }
+
   /** A response policy alone is insufficient: parser-time and dynamic meta tags can override it before an observer
    *  runs. DNR cannot compute an origin-only replacement, so the network ceiling removes cross-site Referer instead.
    *  Same-site requests, functional hosts and higher-priority explicit repair scopes retain their existing behavior. */
@@ -835,8 +857,8 @@
   }
 
   const api = Object.freeze({PRIORITY, FILTER_PRIORITY, SUBRESOURCE_TYPES, TYPE_MAP, CHROME_TO_CORE, EXCEPTION_TYPE_MAP, ISOLATION_REQUEST_HEADERS, TRACKING_PARAMS, SCOPED_PARAMS, KEPT_PARAMS,
-    LIST_KINDS, CATEGORIES, DEFAULT_CHUNK, FUNCTIONAL_HOSTS, TRACKER_COOKIE_HOSTS, BOUNCE_HOSTS, EMBEDS, SITE_MODES, MODE_BASE, HAND_FILTERS, SURROGATES,
-    endpointRegex, minimize, compileList, compileParams, compileEmbedParams, compileLinks, scannerPassRule, emailCandidatePassRule, emailCandidatePassRules, compilePrivacy, compileReferrer, bounceCovers, bounceExempt, compileHand, compileSurrogates, compileModes, embedRule, compileUserState, continueRules,
+    LIST_KINDS, CATEGORIES, DEFAULT_CHUNK, FUNCTIONAL_HOSTS, TRACKER_COOKIE_HOSTS, BOUNCE_HOSTS, EMBEDS, SITE_MODES, MODE_BASE, HAND_FILTERS, SURROGATES, DASHBOARDS,
+    endpointRegex, minimize, compileList, compileParams, compileEmbedParams, compileLinks, scannerPassRule, emailCandidatePassRule, emailCandidatePassRules, compilePrivacy, compileReferrer, bounceCovers, bounceExempt, compileHand, compileSurrogates, compileDashboards, compileModes, embedRule, compileUserState, continueRules,
     parseWarning, extensionIdFromHex, categoryOf, compileLearnedUrl, LEARNED_PATH});
   if (isNode) module.exports = api;
   else root.EGDnr = api;

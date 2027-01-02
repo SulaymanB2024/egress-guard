@@ -568,3 +568,22 @@ test("the network referrer ceiling covers pixels, pings and navigations while pr
   assert.ok(drop.priority < dnr.PRIORITY.exception);
   assert.equal(new Set(all.map(r => r.id)).size, all.length);
 });
+
+test("an analytics dashboard loads its own hosts; the same hosts and every collector stay blocked elsewhere", () => {
+  const listed = ["analytics.google.com", "tagmanager.google.com", "clarity.microsoft.com", "claritystatic.azureedge.net", "app.posthog.com",
+    "app-static-prod.posthog.com", "us-media.posthog.com", "i.posthog.com", "googletagmanager.com", "clarity.ms", "mixpanel.com", "app.amplitude.com"];
+  const all = [...dnr.compileList("trackers", listed).rules, ...dnr.compileDashboards()];
+  const ask = (top, host) => outcome(all, {url: `https://${host}/x.js`, type: "script", top, initiator: top});
+  for (const [top, host] of [["analytics.google.com", "analytics.google.com"], ["tagmanager.google.com", "tagmanager.google.com"],
+    ["clarity.microsoft.com", "claritystatic.azureedge.net"], ["us.posthog.com", "app-static-prod.posthog.com"],
+    ["us.posthog.com", "us-media.posthog.com"], ["mixpanel.com", "mixpanel.com"], ["app.amplitude.com", "app.amplitude.com"]]) {
+    assert.equal(ask(top, host), "allow", `${host} on ${top}`);
+    assert.equal(ask("news.example", host), "block", `${host} on another site`);
+  }
+  for (const [top, host] of [["us.posthog.com", "us.i.posthog.com"], ["analytics.google.com", "www.googletagmanager.com"],
+    ["analytics.google.com", "region1.analytics.google.com"], ["clarity.microsoft.com", "www.clarity.ms"], ["mixpanel.com", "api.mixpanel.com"],
+    ["us.posthog.com", "analytics.google.com"]]) assert.equal(ask(top, host), "block", `${host} on ${top}`);
+  const p = dnr.PRIORITY;
+  assert.ok(p.dashboard > p.surrogate && p.dashboard < p.userAllow && p.dashboard < p.threat && p.dashboard < p.userBlock,
+    "a dashboard beats the lists, never malware protection or your own block");
+});
